@@ -470,6 +470,11 @@ describe("vendors and their bills", () => {
     );
     await refused(send("PATCH", `/v1/expenses/${repair.id}`, { amount: 299 }), 409, "accounting-state");
     await ok(send("PATCH", `/v1/expenses/${repair.id}`, { notes: "Brakes" }));
+    const judge = (body: Record<string, unknown>) =>
+      ok(send("POST", `/v1/expenses/${repair.id}/review`, body));
+    await judge({ decision: "reject", note: "Check it", waiveDocuments: { reason: "On the bill" } });
+    await refused(send("POST", `/v1/expenses/${repair.id}/resubmit`), 409, "accounting-state");
+    await judge({ decision: "approve" });
     const other = await ok(
       send("POST", `${A}/vendors`, {
         name: "Tire Place",

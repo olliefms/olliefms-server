@@ -1371,7 +1371,7 @@ Push subscriptions (`push_subscription`) are one per browser endpoint, at most 1
 
 ## 33. Expense
 
-Since migration 0044. One `expense` row per cost, any category (fuel and tolls included; there are no separate fuel or toll records). Receipts are documents linked through `document_link.expense_id` (section 31). `submitted_by`, `reviewed_by` and `voided_by` reference `principal.id`. Every write goes through `src/expenses/store.ts`, which locks the expense row for update and writes one event. Explicit: `expense.status`, a generated column (`voided` when `voided_at` is set, else `submitted` when `decision` is null, else `decision`: `approved` or `rejected`). `disposition` (approved, partial, rejected) and `payEffect` are worked out when read, never stored.
+Since migration 0044 (resubmission: 0080). One `expense` row per cost, any category (fuel and tolls included; there are no separate fuel or toll records). Receipts are documents linked through `document_link.expense_id` (section 31). `submitted_by`, `reviewed_by` and `voided_by` reference `principal.id`. Every write goes through `src/expenses/store.ts`, which locks the expense row for update and writes one event. Explicit: `expense.status`, a generated column (`voided` when `voided_at` is set, else `submitted` when `decision` is null, else `decision`: `approved` or `rejected`). `disposition` (approved, partial, rejected) and `payEffect` are worked out when read, never stored.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1380,6 +1380,8 @@ Since migration 0044. One `expense` row per cost, any category (fuel and tolls i
 | Submitted | `PATCH /v1/expenses/{id}` | Submitted, the named fields changed |
 | Approved or Rejected | `PATCH` naming only `notes` or `documentIds` | the same state |
 | Rejected | `PATCH` naming anything else | Submitted, the review cleared (a resubmission) |
+| Rejected | `POST …/resubmit` `{note?}` (`expenses:write`, or `expenses:write:self` on the caller's own) | Submitted, the review cleared (a resubmission), nothing else changed |
+| Submitted, Approved or Voided | `POST …/resubmit` | refused, 409 `expense-state` |
 | Approved | `PATCH` naming anything else, with `expenses:review` | Submitted, the review cleared |
 | Approved | the same without `expenses:review` | refused, 403 naming `expenses:review` |
 | Submitted, Approved or Rejected | `POST …/review` `{decision: approve, approvedAmount?, note?}` (`expenses:review`) | Approved |
@@ -1401,7 +1403,8 @@ Invariants:
 - **X7.** `(source, external_ref)` is unique when `external_ref` is set (409 `expense-external-ref-taken`), so an import can never add one transaction twice.
 - **X8.** Reads: `expenses:read` reaches all, `expenses:read:self` those whose `driver_id` is the caller's driver profile (a device reaches none). `payEffect` needs `pay:read`, except on a driver's own. Events `expense.created`, `expense.updated` (old and new values, masked like the expense), `expense.reviewed`, `expense.voided` and `expense.deleted` are shown to `expenses:read`.
 - **X9.** A review by someone other than the submitter raises `expense.reviewed` to the submitter (section 17).
-- **X10.** An expense on an approved settlement statement's line is locked (section 41, ST-I3): `PATCH` naming anything but `notes` or `documentIds`, `…/review` and `…/void` answer 409 `settled` until the statement is reopened.
+- **X10.** An expense on an approved settlement statement's line is locked (section 41, ST-I3): `PATCH` naming anything but `notes` or `documentIds`, `…/resubmit`, `…/review` and `…/void` answer 409 `settled` until the statement is reopened. One a live vendor bill counts refuses `…/resubmit` too (409 `accounting-state`, section 49).
+- **X11.** Every resubmission, by the call or by an edit, records `resubmitted_at`, `resubmitted_by`, `resubmit_note` (the call's, null for an edit) and `rejection_note` (the cleared review's note), shown as `resubmission`. It stays through later reviews and is replaced by the next resubmission; a reviewer's edit of an approved expense is not one. The time and the person are set together, and no note without them (CHECK `expense_resubmission_whole`). It writes `expense.updated`, `changed` naming `status`, `review` and `resubmission`.
 
 ---
 

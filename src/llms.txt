@@ -777,8 +777,11 @@ only on fuel (400). `documentIds` are R24 documents the caller can read (the rec
 linked with a link of kind `expense`, and drivers read documents linked to their own expenses. `approve:
 {approvedAmount?, note?, waiveDocuments?}` with `expenses:review` records it approved. PATCH /v1/expenses/{id}
 changes only what it names; changing anything but `notes` or `documentIds` on an approved or rejected expense sends
-it back to `submitted` (a rejected one is resubmitted that way; an approved one needs `expenses:review`). A voided
-expense is not changed (409 `expense-state`). POST /v1/expenses/{id}/review `{decision: approve|reject,
+it back to `submitted` (an approved one needs `expenses:review`). A voided
+expense is not changed (409 `expense-state`). POST /v1/expenses/{id}/resubmit `{note?}` sends a rejected expense back
+for review as it stands, once its receipt or notes are put right (whoever may change it; 409 `expense-state` unless
+rejected, `settled` when an approved statement counts it, `accounting-state` when a bill does). `resubmission` `{resubmittedAt, resubmittedBy, note, rejectionNote}` tells the
+reviewer what was answered and why it was rejected, after either kind of resubmission. POST /v1/expenses/{id}/review `{decision: approve|reject,
 approvedAmount?, note?, chargeTo?, billable?, waiveDocuments?: {reason}}` (`expenses:review`): approve all or part
 (less than the amount needs a note: `disposition` partial); reject needs a note. A review that reimburses or deducts
 needs a document linked (not archived) or `waiveDocuments`, else 409 `documents-missing`. POST

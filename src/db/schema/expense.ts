@@ -81,7 +81,7 @@ export type ExpenseSource = (typeof EXPENSE_SOURCES)[number];
 // it belongs to (a driver, truck, trailer, trip, load). Receipts are R24
 // documents linked to it (document_link.expense_id). A reviewer approves it,
 // in full or in part, or rejects it; a rejected one goes back to submitted
-// when edited. Approved or rejected expenses are voided, never deleted, so a
+// when edited or resubmitted. Approved or rejected expenses are voided, never deleted, so a
 // settlement that counted one can still show what happened.
 // src/expenses/store.ts is the code that writes it.
 export const expense = pgTable(
@@ -131,6 +131,12 @@ export const expense = pgTable(
     reviewNote: text("review_note"),
     // Reviewed with a pay effect but no receipt, and why (E7).
     documentsWaivedReason: text("documents_waived_reason"),
+    // The last time it was rejected and sent back for review: who and when,
+    // what they said, and the rejection's note, which the review no longer holds.
+    resubmittedAt: timestamp("resubmitted_at", { withTimezone: true }),
+    resubmittedBy: uuid("resubmitted_by").references(() => principal.id),
+    resubmitNote: text("resubmit_note"),
+    rejectionNote: text("rejection_note"),
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidedBy: uuid("voided_by").references(() => principal.id),
     voidReason: text("void_reason"),
@@ -192,6 +198,11 @@ export const expense = pgTable(
       "expense_review_whole",
       sql`(${table.decision} is null) = (${table.reviewedAt} is null)
         and (${table.reviewedAt} is null) = (${table.reviewedBy} is null)`,
+    ),
+    check(
+      "expense_resubmission_whole",
+      sql`(${table.resubmittedAt} is null) = (${table.resubmittedBy} is null)
+        and (${table.resubmittedAt} is not null or (${table.resubmitNote} is null and ${table.rejectionNote} is null))`,
     ),
     check(
       "expense_void_whole",

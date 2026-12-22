@@ -154,6 +154,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/expenses/{id}": any(SCOPE.expensesWrite, SCOPE.expensesWriteSelf),
   "DELETE /v1/expenses/{id}": any(SCOPE.expensesDelete, SCOPE.expensesWrite, SCOPE.expensesWriteSelf),
   "POST /v1/expenses/{id}/review": any(SCOPE.expensesReview),
+  "POST /v1/expenses/{id}/resubmit": any(SCOPE.expensesWrite, SCOPE.expensesWriteSelf),
   "POST /v1/expenses/{id}/void": any(SCOPE.expensesReview),
   "GET /v1/settlements": any(SCOPE.driverSettlementsRead, SCOPE.driverSettlementsReadSelf),
   "GET /v1/settlements/{id}": any(SCOPE.driverSettlementsRead, SCOPE.driverSettlementsReadSelf),

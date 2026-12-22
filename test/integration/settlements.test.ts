@@ -429,6 +429,35 @@ describe("statements (ST6 to ST11)", () => {
     expect(kinds(next)).toEqual([]);
   });
 
+  it("does not resubmit a rejected expense an approved statement deducted", async () => {
+    const d = await newDriver();
+    const spent = await ok(
+      send(owner, "POST", "/v1/expenses", {
+        category: "supplies",
+        amount: 40,
+        paidBy: "company",
+        chargeTo: "fleet",
+        driverId: d.id,
+      }),
+      201,
+    );
+    await ok(
+      send(owner, "POST", `/v1/expenses/${spent.id}/review`, {
+        decision: "reject",
+        note: "Personal",
+        waiveDocuments: { reason: "Card record" },
+      }),
+    );
+    const s = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(0) }), 201);
+    expect(kinds(s)).toEqual([["expense_deduction", -40]]);
+    await ok(send(billing, "POST", `/v1/settlements/${s.id}/approve`));
+    await refused(send(owner, "POST", `/v1/expenses/${spent.id}/resubmit`), 409, "settled");
+    await ok(send(billing, "POST", `/v1/settlements/${s.id}/reopen`));
+    const back = await ok(send(owner, "POST", `/v1/expenses/${spent.id}/resubmit`));
+    expect(back).toMatchObject({ status: "submitted", payEffect: null });
+    expect(kinds(await ok(send(billing, "GET", `/v1/settlements/${s.id}`)))).toEqual([]);
+  });
+
   it("pays escrow out by a withdrawal, never past the balance", async () => {
     const d = await newDriver({ classification: "lease_purchase" });
     const account = await ok(

@@ -20,7 +20,7 @@ import type { FieldSet } from "./types.js";
 //   expenses whose driver is the caller. A truck device holds neither.
 // - expenses:write records and edits any expense; expenses:write:self records
 //   the caller's own, as their driver, on their own trips and equipment, and
-//   edits it until it is approved. Neither sets who carries the cost, the
+//   edits it until it is approved, and resubmits it when rejected. Neither sets who carries the cost, the
 //   billable flag, the load or an import reference without expenses:write.
 // - expenses:review approves, rejects, voids, and edits an approved expense
 //   (which sends it back for review). expenses:delete deletes any submitted
@@ -107,6 +107,12 @@ export type ExpenseView = {
   externalRef: string | null;
   documentIds: string[];
   review: { reviewedAt: string; reviewedBy: string; note: string | null } | null;
+  resubmission: {
+    resubmittedAt: string;
+    resubmittedBy: string;
+    note: string | null;
+    rejectionNote: string | null;
+  } | null;
   documentsWaived: { reason: string } | null;
   voided: { reason: string; voidedAt: string; voidedBy: string } | null;
   payEffect: PayEffect | null;
@@ -146,6 +152,7 @@ const BASE = fields<ExpenseView>()(
   "externalRef",
   "documentIds",
   "review",
+  "resubmission",
   "documentsWaived",
   "voided",
   "submittedBy",
@@ -200,6 +207,15 @@ function viewOf(row: ExpenseRecord): ExpenseView {
     review:
       row.reviewedAt && row.reviewedBy
         ? { reviewedAt: row.reviewedAt.toISOString(), reviewedBy: row.reviewedBy, note: row.reviewNote }
+        : null,
+    resubmission:
+      row.resubmittedAt && row.resubmittedBy
+        ? {
+            resubmittedAt: row.resubmittedAt.toISOString(),
+            resubmittedBy: row.resubmittedBy,
+            note: row.resubmitNote,
+            rejectionNote: row.rejectionNote,
+          }
         : null,
     documentsWaived: row.documentsWaivedReason ? { reason: row.documentsWaivedReason } : null,
     voided:

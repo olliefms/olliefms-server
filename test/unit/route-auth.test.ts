@@ -42,6 +42,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/events/stream": any(SCOPE.eventsRead),
   "GET /v1/notifications": any(SCOPE.notificationsRead),
   "GET /v1/notifications/stream": any(SCOPE.notificationsRead),
+  "POST /v1/notifications/read": any(SCOPE.notificationsWrite),
   "POST /v1/notifications/{id}/read": any(SCOPE.notificationsWrite),
   "GET /v1/me/notification-settings": any(SCOPE.notificationsRead),
   "PUT /v1/me/notification-settings": any(SCOPE.notificationsWrite),

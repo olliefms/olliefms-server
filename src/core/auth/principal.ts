@@ -20,7 +20,7 @@ import { routeAuthFor } from "../../policy/credentials.js";
 import { inDefaultTenant } from "../../tenancy/context.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
-import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject, noteSeen } from "./directory.js";
 import type { TokenVerifier } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
 import { covers, type Scope, scopesHere } from "./scopes.js";
@@ -126,7 +126,13 @@ export function bearerValue(header: string | undefined): string | null {
   return header.slice(7).trim();
 }
 
-type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
+// lastSeenAt is the principal row's, set whenever principal is signed in.
+type Resolved = {
+  principal: Principal;
+  caller?: Caller;
+  lastSeenAt?: Date | null;
+  authError?: Problem;
+};
 
 // Either mode. An olldv_ bearer is a device's and nothing else's: it never
 // reaches an issuer's verifier.
@@ -148,6 +154,7 @@ async function resolveDeviceBearer(db: Db, bearer: string): Promise<Resolved> {
       expiresAt: row.expiresAt,
     },
     caller: { username: null, expiresAt: row.expiresAt },
+    lastSeenAt: row.lastSeenAt,
   };
 }
 
@@ -220,6 +227,7 @@ async function resolveIssuerToken(
       expiresAt: token.expiresAt,
     },
     caller: { username: row.username, expiresAt: token.expiresAt },
+    lastSeenAt: row.lastSeenAt,
   };
 }
 
@@ -272,6 +280,7 @@ async function resolveBuiltinToken(
       expiresAt: token.expiresAt,
     },
     caller: { username: row.username, expiresAt: token.expiresAt },
+    lastSeenAt: row.lastSeenAt,
   };
 }
 
@@ -320,7 +329,14 @@ export function resolvePrincipal(
       console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
       resolved = { principal: { kind: "anonymous" }, authError: internalError() };
     }
-    c.set("principal", resolved.principal);
+    const { principal, lastSeenAt = null } = resolved;
+    if (isSignedIn(principal)) {
+      // Bookkeeping only: a failure to write it never refuses the request.
+      await noteSeen(deps.db, { principalId: principal.principalId, lastSeenAt }).catch((err: unknown) => {
+        console.error(`last_seen_at was not recorded: ${errorCodeOrName(err)}`);
+      });
+    }
+    c.set("principal", principal);
     if (resolved.caller) c.set("caller", resolved.caller);
     if (resolved.authError) c.set("authError", resolved.authError);
     return next();

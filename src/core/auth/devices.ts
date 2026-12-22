@@ -282,6 +282,7 @@ export async function resolveDeviceToken(db: Db, token: string, now = new Date()
       deviceId: device.id,
       truckId: device.truckId,
       displayName: principal.displayName,
+      lastSeenAt: principal.lastSeenAt,
       scopes: device.scopes,
     })
     .from(deviceCredential)

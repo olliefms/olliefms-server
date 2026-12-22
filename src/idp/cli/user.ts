@@ -128,7 +128,12 @@ const listUsers: Command = {
     const role: Role | undefined = wanted === undefined ? undefined : roleArg(wanted);
     return async ({ db }) => {
       const rows = await db
-        .select({ ...USER_COLUMNS, principalId: principalTable.id, principalStatus: principalTable.status })
+        .select({
+          ...USER_COLUMNS,
+          principalId: principalTable.id,
+          principalStatus: principalTable.status,
+          lastSeenAt: principalTable.lastSeenAt,
+        })
         .from(userTable)
         .leftJoin(principalTable, builtinPrincipalOf(userTable.id))
         .where(
@@ -186,6 +191,7 @@ const show: Command = {
           ["sessions", String(user.sessions)],
           ["created", user.createdAt.toISOString()],
           ["updated", user.updatedAt.toISOString()],
+          ["last used", user.lastSeenAt?.toISOString() ?? "never recorded"],
         ]),
       };
     };

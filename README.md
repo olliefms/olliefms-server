@@ -1765,6 +1765,28 @@ A public route (`/v1/system/health`, `/v1/system/version`, `/openapi.json`,
 `/llms.txt`, the metadata) needs no credential and refuses none. In external
 mode a credential sent to one is not even verified.
 
+### When an account was last used
+
+The server records when a principal's credential was last accepted on an API
+request: a person's or a service account's access token, or a truck device's.
+`GET /v1/principals` and, in built-in mode, `GET /v1/idp/users` return it as
+`lastSeenAt`; `olliefms user show` and `principal show` print it as "last used",
+and the lists carry it with `--json`. Use it to see who has not used a new
+account yet, and which accounts to disable.
+
+- It is written at most every five minutes for each principal, so it can be up
+  to five minutes behind.
+- It counts a request whose credential was accepted, even if the request was then
+  refused for a missing scope. Signing in at the identity provider without
+  calling the API, a refused credential, a public route and a stream that is
+  only held open do not count.
+- `null` means not since the server began recording it. After an upgrade from a
+  version that did not, every account is `null` until its next request, so wait
+  before you treat `null` on an old account as unused.
+
+There is nothing to configure. A change to `lastSeenAt` is not a change to the
+account: `updatedAt` stays, and no event is written.
+
 ### Principals over HTTP
 
 The same directory is served in both modes. Creating, relinking and unlinking
@@ -1779,7 +1801,8 @@ stay with the CLI.
 
 A principal is shown as `id`, `kind`, `issuer`, `subject`, `status`,
 `displayName`, `username`, `name`, `email`, `emailVerified`, `orphaned`,
-`createdAt` and `lastSeenAt` (not recorded yet, so null). `issuer` is a URL: for
+`createdAt` and `lastSeenAt` ([When an account was last
+used](#when-an-account-was-last-used)). `issuer` is a URL: for
 a built-in account in built-in mode, `IDP_ISSUER`. It
 is null for a device, for an unlinked principal (whose `subject` is null too),
 and for a built-in account while `OIDC_ISSUER` is set. `email` is null unless

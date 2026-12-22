@@ -187,6 +187,11 @@
             "type": "string",
             "format": "date-time"
           },
+          "lastSeenAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the account's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
+          },
           "hasPassword": {
             "type": "boolean"
           },
@@ -211,7 +216,8 @@
           "userStatus",
           "principalStatus",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "lastSeenAt"
         ]
       },
       "IdpClient": {
@@ -29798,7 +29804,8 @@
                           },
                           "lastSeenAt": {
                             "type": ["string", "null"],
-                            "format": "date-time"
+                            "format": "date-time",
+                            "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                           }
                         },
                         "required": [
@@ -30006,7 +30013,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [
@@ -30218,7 +30226,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [
@@ -30508,7 +30517,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [

@@ -7,7 +7,9 @@ import {
   invoiceCollectionNote,
   setTenantSetting,
 } from "../db/schema/index.js";
-import { fleetToday } from "../fleet/common.js";
+import { fleetZone } from "../fleet/common.js";
+import { hourIn } from "../fleet/days.js";
+import { localDay } from "../ifta/distance.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { COLLECTION_NOTE_KIND } from "./store.js";
 
@@ -20,12 +22,9 @@ import { COLLECTION_NOTE_KIND } from "./store.js";
 const SCAN_KEY = "receivables_scan";
 
 export async function scanReceivables(db: Db, now = new Date(), fromHour = 6): Promise<number> {
-  const today = await fleetToday(db, now);
-  const zoneHour = await db.execute(sql`
-    select extract(hour from (${now.toISOString()}::timestamptz at time zone coalesce(
-      (select timezone from terminal where is_default limit 1), 'UTC')))::int as h`);
-  const hour = Number((zoneHour.rows[0] as { h?: number } | undefined)?.h ?? 0);
-  if (hour < fromHour) return 0;
+  const zone = await fleetZone(db);
+  if (hourIn(now, zone) < fromHour) return 0;
+  const today = localDay(now, zone);
   if ((await getTenantSetting<string>(db, SCAN_KEY)) === today) return 0;
   const res = await db.execute(sql`
     select distinct on (n.invoice_id)

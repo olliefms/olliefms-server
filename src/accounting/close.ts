@@ -17,7 +17,9 @@ import {
   tripStop,
 } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
+import { dayEnd, dayStart } from "../fleet/days.js";
 import { accountingState } from "../http/problems.js";
+import { localDay } from "../ifta/distance.js";
 import { cents } from "../loads/store.js";
 import { payOf } from "../policy/trips.js";
 import { dayIn } from "../settlements/compute.js";
@@ -97,7 +99,7 @@ export async function unbilledRevenue(db: Read, book: BookRow, through: string):
         sql`not exists (
           select 1 from ${invoiceLine} il join ${invoice} i on i.id = il.invoice_id
           where il.rate_item_id = ${loadRateItem}.id and i.invoiced_on <= ${through}::date
-            and (i.voided_at is null or (i.voided_at at time zone ${zone})::date > ${through}::date))`,
+            and (i.voided_at is null or i.voided_at >= ${dayEnd(through, zone)}))`,
       ),
     )
     .orderBy(load.loadNumber, load.id, loadRateItem.position);
@@ -140,14 +142,14 @@ export type UnsettledTrip = {
 // days up to `through`, on no approved statement whose period ended by then.
 export async function unsettledPay(db: Read, book: BookRow, through: string): Promise<UnsettledTrip[]> {
   const zone = await fleetZone(db);
-  const ended = sql`(coalesce(${trip.cancelledAt}, ${trip.deliveredAt}, ${trip.completedAt}) at time zone ${zone})::date`;
+  const ended = sql`coalesce(${trip.cancelledAt}, ${trip.deliveredAt}, ${trip.completedAt})`;
   const rows = await db
-    .select({ id: trip.id, on: sql<string>`${ended}::text` })
+    .select({ id: trip.id, at: sql<number>`extract(epoch from ${ended})::float8` })
     .from(trip)
     .where(
       and(
         sql`(${trip.completedAt} is not null or ${trip.deliveredAt} is not null or (${trip.cancelledAt} is not null and ${trip.dispatchedAt} is not null))`,
-        sql`${ended} between ${book.startsOn}::date and ${through}::date`,
+        sql`${ended} >= ${dayStart(book.startsOn, zone)} and ${ended} < ${dayEnd(through, zone)}`,
         sql`exists (select 1 from (values (${trip}.driver_id), (${trip}.co_driver_id)) as d(id)
           where d.id is not null and not exists (
             select 1 from ${settlementLine} l join ${settlement} s on s.id = l.settlement_id
@@ -168,7 +170,7 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
       (await db.execute(sql`select id, classification from driver`)).rows as Array<Record<string, string>>
     ).map((r) => [r.id as string, r.classification as string]),
   );
-  const endedOn = new Map(rows.map((r) => [r.id, r.on]));
+  const endedOn = new Map(rows.map((r) => [r.id, localDay(new Date(r.at * 1000), zone)]));
   const out: UnsettledTrip[] = [];
   for (let i = 0; i < ids.length; i += 500) {
     for (const record of await findTrips(db, ids.slice(i, i + 500))) {

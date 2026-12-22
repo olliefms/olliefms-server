@@ -1,4 +1,18 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
@@ -28,6 +42,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Site } from "../facilities/hours.js";
 import { fleetToday } from "../fleet/common.js";
+import { dayEnd, dayStart } from "../fleet/days.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import type { ListOrder, TimeWindow } from "../http/listFilters.js";
 import {
@@ -1055,6 +1070,35 @@ export async function findLoad(db: Pick<Tx, "select">, id: string): Promise<Load
   return (await withChildren(db, rows))[0];
 }
 
+// That a stop's appointment starts on a local day between two (YYYY-MM-DD,
+// both included), each stop in its own zone: one range of moments per zone
+// among the first stops that could match, a day either side in UTC.
+async function pickupBetween(db: Pick<Tx, "select">, from?: string, to?: string): Promise<SQL> {
+  const at = loadStop.appointmentStart;
+  const day = sql`interval '1 day'`;
+  const near = await db
+    .select({ zone: loadStop.timezone })
+    .from(loadStop)
+    .where(
+      and(
+        eq(loadStop.position, 1),
+        isNotNull(at),
+        from ? sql`${at} >= ${dayStart(from, "UTC")} - ${day}` : undefined,
+        to ? sql`${at} < ${dayEnd(to, "UTC")} + ${day}` : undefined,
+      ),
+    )
+    .groupBy(loadStop.timezone);
+  const ranges = near.map(({ zone }) =>
+    and(
+      eq(loadStop.timezone, zone),
+      isNotNull(at),
+      from ? sql`${at} >= ${dayStart(from, zone)}` : undefined,
+      to ? sql`${at} < ${dayEnd(to, zone)}` : undefined,
+    ),
+  );
+  return or(...ranges) ?? sql`false`;
+}
+
 export async function listLoads(
   db: Pick<Tx, "select">,
   q: {
@@ -1078,6 +1122,7 @@ export async function listLoads(
   },
 ): Promise<LoadRecord[]> {
   if (q.carrier === "none") return [];
+  const pickedUp = q.pickupFrom || q.pickupTo ? await pickupBetween(db, q.pickupFrom, q.pickupTo) : undefined;
   const newest = q.order === "newest";
   const rows = await db
     .select(loadColumns)
@@ -1100,24 +1145,12 @@ export async function listLoads(
           : undefined,
         q.tag ? sql`${load.tags} @> array[${q.tag}]::text[]` : undefined,
         q.q ? loadMatches(q.q) : undefined,
-        q.pickupFrom || q.pickupTo
+        pickedUp
           ? exists(
               db
                 .select({ one: sql`1` })
                 .from(loadStop)
-                .where(
-                  and(
-                    eq(loadStop.loadId, load.id),
-                    eq(loadStop.position, 1),
-                    isNotNull(loadStop.appointmentStart),
-                    q.pickupFrom
-                      ? sql`(${loadStop.appointmentStart} at time zone ${loadStop.timezone})::date >= ${q.pickupFrom}::date`
-                      : undefined,
-                    q.pickupTo
-                      ? sql`(${loadStop.appointmentStart} at time zone ${loadStop.timezone})::date <= ${q.pickupTo}::date`
-                      : undefined,
-                  ),
-                ),
+                .where(and(eq(loadStop.loadId, load.id), eq(loadStop.position, 1), pickedUp)),
             )
           : undefined,
         q.after ? (newest ? lt : gt)(load.id, q.after) : undefined,

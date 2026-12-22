@@ -10,8 +10,9 @@ import {
   payment,
   paymentApplication,
   paymentRefund,
-  terminal,
 } from "../db/schema/index.js";
+import { fleetZone } from "../fleet/common.js";
+import { dayEnd } from "../fleet/days.js";
 import { exposureOf } from "../invoices/store.js";
 import { cents } from "../loads/store.js";
 
@@ -23,7 +24,7 @@ import { cents } from "../loads/store.js";
 // payments, adjustments and refunds dated by then and not reversed by then.
 // So an aging run for last month's end gives the same answer next month.
 
-type Db = Pick<Tx, "execute">;
+type Db = Pick<Tx, "select" | "execute">;
 
 export const AGING_BUCKETS = ["current", "days1to30", "days31to60", "days61to90", "over90"] as const;
 export type AgingBucket = (typeof AGING_BUCKETS)[number];
@@ -39,10 +40,6 @@ export function bucketOf(daysPast: number): AgingBucket {
   if (daysPast <= 90) return "days61to90";
   return "over90";
 }
-
-const zoneSql = sql`coalesce((select ${terminal.timezone} from ${terminal} where ${terminal.isDefault} limit 1), 'UTC')`;
-// A timestamp's day where the fleet is.
-const dayOf = (col: string) => sql.raw(`(${col} at time zone z.tz)::date`);
 
 export type OpenInvoice = {
   id: string;
@@ -63,21 +60,21 @@ export async function openInvoicesAsOf(
   basis: AgingBasis,
   customerId?: string,
 ): Promise<OpenInvoice[]> {
+  const over = dayEnd(asOf, await fleetZone(db));
   const res = await db.execute(sql`
-    with z as (select ${zoneSql} as tz)
     select i.id, i.invoice_number, i.customer_id, i.invoiced_on::text as invoiced_on, i.due_on::text as due_on,
       i.total::text as total,
       (i.total
         - coalesce((select sum(a.amount) from ${paymentApplication} a
             where a.invoice_id = i.id and a.applied_on <= ${asOf}::date
-              and (a.reversed_at is null or ${dayOf("a.reversed_at")} > ${asOf}::date)), 0)
+              and (a.reversed_at is null or a.reversed_at >= ${over})), 0)
         - coalesce((select sum(d.amount) from ${invoiceAdjustment} d
             where d.invoice_id = i.id and d.adjusted_on <= ${asOf}::date
-              and (d.reversed_at is null or ${dayOf("d.reversed_at")} > ${asOf}::date)), 0)
+              and (d.reversed_at is null or d.reversed_at >= ${over})), 0)
       )::text as balance
-    from ${invoice} i, z
+    from ${invoice} i
     where i.invoiced_on <= ${asOf}::date
-      and (i.voided_at is null or ${dayOf("i.voided_at")} > ${asOf}::date)
+      and (i.voided_at is null or i.voided_at >= ${over})
       ${customerId ? sql`and i.customer_id = ${customerId}` : sql``}
     order by i.due_on, i.invoice_number`);
   const out: OpenInvoice[] = [];
@@ -107,20 +104,20 @@ export function daysBetween(from: string, to: string): number {
 
 // Each customer's money received and not applied or refunded as of the day.
 export async function creditAsOf(db: Db, asOf: string, customerId?: string): Promise<Map<string, number>> {
+  const over = dayEnd(asOf, await fleetZone(db));
   const res = await db.execute(sql`
-    with z as (select ${zoneSql} as tz)
     select p.customer_id,
       sum(p.amount
         - coalesce((select sum(a.amount) from ${paymentApplication} a
             where a.payment_id = p.id and a.applied_on <= ${asOf}::date
-              and (a.reversed_at is null or ${dayOf("a.reversed_at")} > ${asOf}::date)), 0)
+              and (a.reversed_at is null or a.reversed_at >= ${over})), 0)
         - coalesce((select sum(r.amount) from ${paymentRefund} r
             where r.payment_id = p.id and r.refunded_on <= ${asOf}::date
-              and (r.reversed_at is null or ${dayOf("r.reversed_at")} > ${asOf}::date)), 0)
+              and (r.reversed_at is null or r.reversed_at >= ${over})), 0)
       )::text as credit
-    from ${payment} p, z
+    from ${payment} p
     where p.received_on <= ${asOf}::date
-      and (p.voided_at is null or ${dayOf("p.voided_at")} > ${asOf}::date)
+      and (p.voided_at is null or p.voided_at >= ${over})
       ${customerId ? sql`and p.customer_id = ${customerId}` : sql``}
     group by p.customer_id`);
   const out = new Map<string, number>();
@@ -203,7 +200,7 @@ export async function aging(
 
 export const PAY_HISTORY_DAYS = 90;
 
-export async function account(db: Db & Pick<Tx, "select">, customerId: string, today: string) {
+export async function account(db: Db, customerId: string, today: string) {
   const open = await openInvoicesAsOf(db, today, "due", customerId);
   const credit = (await creditAsOf(db, today, customerId)).get(customerId) ?? 0;
   const exposure = (await exposureOf(db, [customerId], today)).get(customerId);

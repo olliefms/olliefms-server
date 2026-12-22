@@ -7746,7 +7746,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 100,
-            "description": "What it advances of an invoice, a percent"
+            "description": "What it advances of an invoice, before or after its fee: when advance, fee and reserve come to 100 or less (90, 3 and 7), the advance is taken as after the fee, a percent"
           },
           "feePercent": {
             "type": "number",
@@ -7851,7 +7851,7 @@
             "type": "number",
             "minimum": 0,
             "maximum": 100,
-            "description": "What it advances of an invoice, a percent"
+            "description": "What it advances of an invoice, before or after its fee: when advance, fee and reserve come to 100 or less (90, 3 and 7), the advance is taken as after the fee, a percent"
           },
           "feePercent": {
             "type": "number",

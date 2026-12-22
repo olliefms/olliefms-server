@@ -882,9 +882,35 @@ export type FundingLine = {
   reserve?: number | undefined;
 };
 
+type FundingRow = { invoiceId: string; advance: number; fee: number; reserve: number };
+
+// The ledger keeps an advance before its fee comes off. Factors quote it both
+// ways. 90 advanced, 3 fee and 10 held takes the fee out of the 90; 90, 3 and
+// 7 already left it out, so the whole fee is added back. Either way advance
+// and reserve come to the invoice, which is what the debtor pays the factor,
+// and the factor's account clears once the reserve is released.
+
+// Advance, fee and reserve are each rounded, so together they can miss the
+// invoice by a cent: it goes to the reserve or, with none held, to the fee.
+// The deposit (advance less fee) stays the same.
+function fitted(r: FundingRow, amount: number): FundingRow {
+  const off = amount - r.advance - r.reserve;
+  if (Math.abs(off) !== 1) return r;
+  if (r.reserve > 0) return { ...r, reserve: r.reserve + off };
+  return r.fee > 0 ? { ...r, advance: r.advance + off, fee: r.fee + off } : r;
+}
+
+// The line with its advance read as after the fee, if the three fit in the
+// invoice (to the cent of rounding).
+const readAfterFee = (r: FundingRow, amount: number): FundingRow | undefined =>
+  r.advance + r.fee + r.reserve <= amount + 1
+    ? fitted({ ...r, advance: r.advance + r.fee }, amount)
+    : undefined;
+
 // The factor bought the schedule: one advance, fee and reserve entry per
 // invoice (prefilled from the factor's terms, or as given) and any other
-// fees, which must come to the deposit received, to the cent.
+// fees, which must come to the deposit received, to the cent. An advance given
+// may be before or after the fee; the deposit tells which.
 export async function fundSchedule(
   tx: Tx,
   actor: SignedIn,
@@ -913,26 +939,42 @@ export async function fundSchedule(
     }
   }
   const of = (amount: number, rate: string) => Math.round((amount * Number(rate)) / 100);
-  const rows: Array<{ invoiceId: string; advance: number; fee: number; reserve: number }> = [];
+  // How the factor's own terms are meant: over 100 together, the fee comes out
+  // of the advance; exactly 100, it is on top. Under 100 (no reserve recorded,
+  // say) is taken as on top, but the deposit may show otherwise.
+  const terms = Number(f.advanceRate) + Number(f.feePercent) + Number(f.reservePercent) - 100;
+  const termsSay = Math.abs(terms) < 1e-6 ? "after" : terms > 0 ? "before" : "either";
+  // Each line as first read, and with every advance after or before its fee.
+  const first: FundingRow[] = [];
+  const after: FundingRow[] = [];
+  const before: FundingRow[] = [];
   for (const i of live) {
     const amount = Math.round(i.amount * 100);
     const l = given.get(i.invoiceId);
-    rows.push({
+    const r = {
       invoiceId: i.invoiceId,
       advance: l?.advance !== undefined ? cents(l.advance) : of(amount, f.advanceRate),
       fee: l?.fee !== undefined ? cents(l.fee) : of(amount, f.feePercent),
       reserve: l?.reserve !== undefined ? cents(l.reserve) : of(amount, f.reservePercent),
-    });
+    };
+    const asBefore = fitted(r, amount);
+    const asAfter = readAfterFee(r, amount) ?? asBefore;
+    const says = l?.advance !== undefined ? "given" : termsSay;
+    first.push(says === "given" || says === "before" ? asBefore : asAfter);
+    after.push(says === "before" ? asBefore : asAfter);
+    before.push(says === "after" ? asAfter : asBefore);
   }
   const other = cents(input.otherFees ?? 0);
-  const expected = rows.reduce((sum, r) => sum + r.advance - r.fee, 0) - other;
-  if (expected !== cents(input.deposit)) {
+  const comesTo = (rows: FundingRow[]) => rows.reduce((sum, r) => sum + r.advance - r.fee, 0) - other;
+  const expected = comesTo(first);
+  const rows = [first, after, before].find((r) => comesTo(r) === cents(input.deposit));
+  if (!rows) {
     throw conflict(
       "funding-mismatch",
       `Advances less fees come to ${asMoney(expected)}, not the ${asMoney(cents(input.deposit))} deposited; give each invoice's advance, fee and reserve as the factor's purchase report shows`,
       {
         expected: expected / 100,
-        lines: rows.map((r) => ({
+        lines: first.map((r) => ({
           ...r,
           advance: r.advance / 100,
           fee: r.fee / 100,

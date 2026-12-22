@@ -185,8 +185,8 @@ describe("a factoring backend", () => {
     const { f, inv, s } = await setup();
     await ok(send("POST", `/v1/factoring/schedules/${s.id}/submit`, { method: "module" }));
     await drain();
-    // 2000 at 95%, 2% fee: 1900 - 40.
-    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-11-03", deposit: 1860 }));
+    // 2000 at 95% after a 2% fee, 3% held: 1940 - 40.
+    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-11-03", deposit: 1900 }));
     factorSystem.report = [
       {
         reference: "R-1",

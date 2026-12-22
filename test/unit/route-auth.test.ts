@@ -386,6 +386,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/trips": any(SCOPE.tripsWrite),
   "GET /v1/trips/{id}": any(SCOPE.tripsRead, SCOPE.tripsReadSelf),
   "PATCH /v1/trips/{id}": any(SCOPE.tripsWrite),
+  "PATCH /v1/trips/{id}/pay": any(SCOPE.payWrite),
   "DELETE /v1/trips/{id}": any(SCOPE.tripsDelete),
   "GET /v1/trips/{id}/stops": any(SCOPE.stopsRead, SCOPE.stopsReadSelf),
   "PATCH /v1/trips/{id}/stops/{stopId}": any(SCOPE.stopsWrite, SCOPE.stopsWriteSelf),

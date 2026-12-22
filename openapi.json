@@ -10301,6 +10301,33 @@
         "required": ["itemKey", "held"],
         "additionalProperties": false
       },
+      "SettlementApproval": {
+        "type": "object",
+        "properties": {
+          "earnings": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's earnings as reviewed"
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's deductions as reviewed"
+          },
+          "netPay": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's netPay as reviewed"
+          },
+          "carriedOut": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's carriedOut as reviewed"
+          }
+        },
+        "additionalProperties": false,
+        "description": "What the approver saw the draft come to; one left out is not checked"
+      },
       "SettlementPayment": {
         "type": "object",
         "properties": {
@@ -10781,10 +10808,12 @@
             "type": "string"
           },
           "targetAmount": {
-            "type": ["number", "null"]
+            "type": ["number", "null"],
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
-            "type": ["number", "null"]
+            "type": ["number", "null"],
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           },
           "balance": {
             "type": "number"
@@ -10860,13 +10889,13 @@
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "US dollars"
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "US dollars"
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           }
         },
         "required": ["driverId", "name"],
@@ -10884,13 +10913,13 @@
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "US dollars"
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "US dollars"
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           },
           "closedOn": {
             "type": ["string", "null"],
@@ -18387,6 +18416,22 @@
               }
             ]
           },
+          "driverRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string"
+                },
+                "payRates": {
+                  "$ref": "#/components/schemas/PayRates"
+                }
+              },
+              "required": ["driverId", "payRates"]
+            },
+            "description": "Per driver on the trip, the rates set for that driver on this trip alone: they win over payRates. With pay:read only."
+          },
           "pay": {
             "type": "array",
             "items": {
@@ -18546,7 +18591,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18571,7 +18617,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18596,7 +18643,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18621,7 +18669,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18646,7 +18695,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18671,7 +18721,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18696,7 +18747,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18721,7 +18773,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18746,7 +18799,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18771,7 +18825,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18796,7 +18851,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18821,7 +18877,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -18846,7 +18903,8 @@
                   },
                   "source": {
                     "type": ["string", "null"],
-                    "enum": ["trip", "driver", "terminal", null]
+                    "enum": ["trip_driver", "trip", "driver", "terminal", null],
+                    "description": "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the driver's, else the terminal's. Null: not set"
                   }
                 },
                 "required": ["value", "source"]
@@ -19385,6 +19443,25 @@
                 "maxLength": 64,
                 "description": "Unique, ignoring case (409 trip-number-taken)"
               },
+              "driverRates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "driverId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "payRates": {
+                      "$ref": "#/components/schemas/PayRatesPatch"
+                    }
+                  },
+                  "required": ["driverId", "payRates"],
+                  "additionalProperties": false
+                },
+                "maxItems": 2,
+                "description": "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs pay:write as well"
+              },
               "paidHours": {
                 "type": "array",
                 "items": {
@@ -19411,6 +19488,131 @@
             "additionalProperties": false
           }
         ]
+      },
+      "TripPayCorrection": {
+        "type": "object",
+        "properties": {
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "payRates": {
+            "$ref": "#/components/schemas/PayRatesPatch"
+          },
+          "driverRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "payRates": {
+                  "$ref": "#/components/schemas/PayRatesPatch"
+                }
+              },
+              "required": ["driverId", "payRates"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Rates for one driver of the trip, over payRates"
+          },
+          "paidHours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hours": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 744,
+                  "description": "null clears the entry: the trip's own times count again"
+                }
+              },
+              "required": ["driverId", "hours"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Hours a driver is paid for under hourly pay"
+          },
+          "was": {
+            "$ref": "#/components/schemas/TripPayRead"
+          }
+        },
+        "required": ["was"],
+        "additionalProperties": false
+      },
+      "TripPayRead": {
+        "type": "object",
+        "properties": {
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "payRates": {
+            "$ref": "#/components/schemas/PayRatesPatch"
+          },
+          "driverRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "payRates": {
+                  "$ref": "#/components/schemas/PayRatesPatch"
+                }
+              },
+              "required": ["driverId", "payRates"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Rates for one driver of the trip, over payRates"
+          },
+          "paidHours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hours": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 744,
+                  "description": "null clears the entry: the trip's own times count again"
+                }
+              },
+              "required": ["driverId", "hours"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Hours a driver is paid for under hourly pay"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Each value being changed, as the caller last read it: loadedMiles, deadheadMiles, payRates and driverRates as the trip shows them, and hours from pay[].hourly when hoursFrom is entered, else null"
       },
       "TripStopPatch": {
         "type": "object",
@@ -60580,7 +60782,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -60825,7 +61027,7 @@
         "tags": ["settlements"],
         "operationId": "settlements.update",
         "summary": "Change a statement's dates or notes",
-        "description": "Dates change on a draft only; notes any time until paid. Accepts Idempotency-Key.",
+        "description": "Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -60993,7 +61195,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61201,7 +61403,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61500,7 +61702,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61774,7 +61976,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -61868,7 +62070,7 @@
         "tags": ["settlements"],
         "operationId": "settlements.approve",
         "summary": "Approve a draft statement",
-        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). The driver is notified (settlement.approved). Accepts Idempotency-Key.",
+        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -61889,6 +62091,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettlementApproval"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The statement",
@@ -61896,6 +62108,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Settlement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
                 }
               }
             }
@@ -62001,7 +62238,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -62228,7 +62465,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -62490,7 +62727,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -62886,7 +63123,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -91941,7 +92178,7 @@
             }
           },
           "403": {
-            "description": "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
+            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -92211,7 +92448,7 @@
         "tags": ["trips"],
         "operationId": "trips.update",
         "summary": "Change a trip",
-        "description": "Only the fields given change; the chain (previousTripId) changes only when given. A completed or cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state). A dispatched trip keeps a truck and a driver, and new equipment on it must be in service and free. A patch that changes nothing writes nothing. Accepts Idempotency-Key.",
+        "description": "Only the fields given change; the chain (previousTripId) changes only when given. A completed or cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state); trips.correctPay changes its pay. A dispatched trip keeps a truck and a driver, and new equipment on it must be in service and free. A patch that changes nothing writes nothing. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -92312,7 +92549,7 @@
             }
           },
           "403": {
-            "description": "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
+            "description": "stops without stops:write, or payRates, driverRates or paidHours without pay:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -92818,6 +93055,268 @@
           }
         ],
         "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"]
+      }
+    },
+    "/v1/trips/{id}/pay": {
+      "patch": {
+        "tags": ["trips"],
+        "operationId": "trips.correctPay",
+        "summary": "Correct what a completed or cancelled trip pays",
+        "description": "Changes only the values named, and the trip stays closed, its completion or cancellation as it was. was carries each of those values as the caller read it: if one is different now, nothing is written (409 trip-pay-changed, its fields naming which). A value already as asked is left alone, so the same correction can be sent again. Miles and payRates count for every driver, so an approved statement counting any driver's pay for the trip refuses them, and so does one that paid a percentage of a load this trip shares when loadedMiles change; driverRates and paidHours are refused only when it counts that driver's (409 settled). An open trip is changed with trips.update. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripPayCorrection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The trip as it is now, as far as the caller may read it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, a value was leaves out, or a driver not on the trip (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip, or not one the caller may read (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip is not closed (trip-state), a value changed since it was read (trip-pay-changed), an approved statement counts it (settled), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:pay:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:pay:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/stops/{stopId}": {

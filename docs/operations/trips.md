@@ -119,7 +119,8 @@ set its times.
   be invoiced. Clearing a departure takes it back to in transit, but not
   while an invoiced load depends on it (409 `load-invoiced`).
 - **Completing**: `PUT /v1/trips/{id}/completion` closes a delivered trip for
-  pay and settlement; after that only its number and notes change.
+  pay and settlement; after that only its number and notes change, and its
+  pay by a [correction](#correcting-pay-on-a-closed-trip).
   `DELETE` on the same path reopens it, except while an approved settlement
   statement counts the trip (409 `settled`; [settlements](settlements.md)).
   Reinstating a cancelled trip, or changing its cancellation, is refused the
@@ -128,7 +129,8 @@ set its times.
   reasons: tonu, customer_cancelled, no_driver_available, equipment_failure,
   weather, or other with a note), only before the truck has left any stop
   (a fuel stop, or a relayed delivery made first, counts). After that,
-  change the stops instead. A cancelled trip takes notes only. `DELETE` on the same path reinstates the
+  change the stops instead. A cancelled trip takes notes and a
+  [pay correction](#correcting-pay-on-a-closed-trip) only. `DELETE` on the same path reinstates the
   trip if its equipment and load stops are still free. A TONU'd trip comes
   back dispatched, the truck waiting at the stop again (the release time is
   cleared).
@@ -209,18 +211,56 @@ lunch break, a trip over two days), enter the hours for a driver with
 two decimals, up to 744; `null` clears it). `pay.hourly.hoursFrom` says which
 was used. Hours entered for a driver taken off the trip are dropped. A
 trip cancelled before any hours were worked pays no hourly pay (a TONU still
-pays `tonuPay`). Like other pay changes, hours are entered before the trip is
-completed. An event names `paidHours` as changed.
+pays `tonuPay`). Once the trip is closed, hours change by a
+[correction](#correcting-pay-on-a-closed-trip). An event names `paidHours` as changed.
 
 Teams: each of the two drivers is paid at their own resolved rates on the
 whole trip. Set a team's per-mile rate as each driver's share (a $0.70 team
 rate split evenly is $0.35 on each driver), as carriers usually quote it.
+A rate in the trip's `payRates` is both drivers'. To set one driver's alone,
+use `driverRates: [{driverId, payRates}]` on `PATCH /v1/trips/{id}`
+(`pay:write` too): it wins over the trip's rate for that driver, shows as
+source `trip_driver` in `pay`, and goes when the driver is taken off the trip.
+
+### Correcting pay on a closed trip
+
+A completed or cancelled trip whose pay is wrong or can't be worked out (a
+rate nobody set, miles entered late) is fixed without reopening it:
+
+```
+PATCH /v1/trips/<id>/pay
+{
+  "payRates": { "loadedRatePerMile": 0.62 },
+  "was": { "payRates": { "loadedRatePerMile": null } }
+}
+```
+
+It needs `pay:write` (owner and fleet manager), takes `loadedMiles`,
+`deadheadMiles`, `payRates`, `driverRates` and `paidHours`, and changes only
+the values named. `was` carries each of them as it was read. Refusals:
+
+- 409 `trip-pay-changed`: someone changed a value in between (`fields` names
+  it). Nothing was written; read the trip again.
+- 409 `settled`: an approved statement counts it. Reopen the statement, or
+  once it is paid put an adjustment on the next one. On a team trip, miles and
+  `payRates` are held by either driver's statement, `driverRates` and
+  `paidHours` only by that driver's. On a relay, `loadedMiles` are also held
+  by a statement that paid another leg a percentage of the shared load.
+- 409 `trip-state`: the trip is still open; change it with
+  `PATCH /v1/trips/{id}`.
+
+The trip's history shows each correction with old and new values and who made
+it. The reasons behind these rules are in
+[design/pay-corrections.md](../design/pay-corrections.md).
 
 Upgrade: migration 0055 adds the pay method and its rates to terminals,
 drivers, trips and dispatch snapshots, all empty (paid by the mile as before),
 and the `trip_paid_hours` table. Nothing to do unless you pay by percent, by
 the hour or flat: then set `payMethod` and its rates on the terminal or the
 driver.
+
+Upgrade: migration 0079 adds the empty `trip_driver_rates` table for
+`driverRates`. Nothing to do, and no setting.
 
 Upgrade: migration 0076 adds indexes on the times of trip and load stops, for
 the lists' time window. It builds them in the migration (not concurrently), so

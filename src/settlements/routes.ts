@@ -77,6 +77,7 @@ const money = (max: number) =>
     .max(max)
     .refine(twoPlaces, "at most two decimal places")
     .openapi({ description: "US dollars" });
+const seenAmount = z.number().min(0).refine(twoPlaces, "at most two decimal places");
 const day = (description: string) =>
   z
     .string()
@@ -208,6 +209,18 @@ const HoldBody = z
   })
   .strict()
   .openapi("SettlementHold");
+
+const ApproveBody = z
+  .object({
+    earnings: seenAmount.optional().openapi({ description: "The draft's earnings as reviewed" }),
+    deductions: seenAmount.optional().openapi({ description: "The draft's deductions as reviewed" }),
+    netPay: seenAmount.optional().openapi({ description: "The draft's netPay as reviewed" }),
+    carriedOut: seenAmount.optional().openapi({ description: "The draft's carriedOut as reviewed" }),
+  })
+  .strict()
+  .openapi("SettlementApproval", {
+    description: "What the approver saw the draft come to; one left out is not checked",
+  });
 
 const PaymentBody = z
   .object({
@@ -362,13 +375,24 @@ const EscrowEntry = z
   })
   .openapi("EscrowEntry");
 
+const TARGET =
+  "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes " +
+  "it below. Null: no limit";
+const MINIMUM =
+  "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. " +
+  "Null: none. Never more than targetAmount";
+const escrowAmounts = {
+  targetAmount: money(1_000_000).nullable().optional().openapi({ description: TARGET }),
+  minimumAmount: money(1_000_000).nullable().optional().openapi({ description: MINIMUM }),
+};
+
 const EscrowAccount = z
   .object({
     id: z.string(),
     driverId: z.string(),
     name: z.string(),
-    targetAmount: z.number().nullable(),
-    minimumAmount: z.number().nullable(),
+    targetAmount: z.number().nullable().openapi({ description: TARGET }),
+    minimumAmount: z.number().nullable().openapi({ description: MINIMUM }),
     balance: z.number(),
     closedOn: z.string().nullable(),
     createdAt: z.string().datetime(),
@@ -380,8 +404,7 @@ const EscrowCreate = z
   .object({
     driverId: idField,
     name: singleLine(100),
-    targetAmount: money(1_000_000).nullable().optional(),
-    minimumAmount: money(1_000_000).nullable().optional(),
+    ...escrowAmounts,
   })
   .strict()
   .openapi("EscrowAccountCreate");
@@ -389,8 +412,7 @@ const EscrowCreate = z
 const EscrowPatch = z
   .object({
     name: singleLine(100).optional(),
-    targetAmount: money(1_000_000).nullable().optional(),
-    minimumAmount: money(1_000_000).nullable().optional(),
+    ...escrowAmounts,
     closedOn: day("Closed on: the balance must be zero").nullable().optional(),
   })
   .strict()
@@ -444,7 +466,7 @@ const writeProblems = {
   ...keyResponses,
 };
 const settlementProblems = problemResponse(
-  "settlement-state (not in a state that allows it), settled, pay-incomplete, escrow-balance, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
 );
 
 const listSettlementsRoute = classifyRoute(
@@ -556,7 +578,7 @@ const patchSettlementRoute = classifyRoute(
     path: "/v1/settlements/{id}",
     operationId: "settlements.update",
     summary: "Change a statement's dates or notes",
-    description: `Dates change on a draft only; notes any time until paid. ${IDEMPOTENT}`,
+    description: `Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
     request: { params: Id, ...body(SettlementPatch) },
     responses: {
       200: ok("The statement", Settlement),
@@ -597,12 +619,12 @@ const approveRoute = classifyRoute(
     operationId: "settlements.approve",
     summary: "Approve a draft statement",
     description:
-      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). The driver is notified (settlement.approved). " +
+      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
       IDEMPOTENT,
-    request: { params: Id },
+    request: { params: Id, body: { content: json(ApproveBody), required: false } },
     responses: {
       200: ok("The statement", Settlement),
-      ...keyResponses,
+      ...writeProblems,
       404: missing("statement"),
       409: settlementProblems,
     },
@@ -1072,11 +1094,13 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
 
   app.openapi(approveRoute, async (c) => {
     const id = idParam(c);
+    const saw = (c.req.valid("json") as z.infer<typeof ApproveBody> | undefined) ?? {};
     const out = await run(
       c,
       "POST",
       200,
-      async (tx, current) => (id ? statement(current, await approveSettlement(tx, current, id)) : undefined),
+      async (tx, current) =>
+        id ? statement(current, await approveSettlement(tx, current, id, saw)) : undefined,
       "Statement",
     );
     return c.json(out, 200);

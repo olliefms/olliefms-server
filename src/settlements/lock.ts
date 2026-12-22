@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { settlement, settlementLine } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
@@ -9,7 +9,7 @@ import { Problem } from "../http/problems.js";
 
 export async function settlementOf(
   tx: Pick<Tx, "select">,
-  where: ReturnType<typeof eq>,
+  where: SQL | undefined,
 ): Promise<{ id: string; number: string | null } | undefined> {
   const [row] = await tx
     .select({ id: settlement.id, number: settlement.settlementNumber })
@@ -20,18 +20,46 @@ export async function settlementOf(
   return row;
 }
 
+// Refuses new loaded miles for a trip when an approved statement paid a
+// percentage of a load it shares with another trip (a relay): the share paid
+// there was worked out from these miles.
+export async function assertSharesNotSettled(tx: Pick<Tx, "select">, otherTripIds: string[], what: string) {
+  if (!otherTripIds.length) return;
+  const on = await settlementOf(
+    tx,
+    and(
+      inArray(settlementLine.tripId, otherTripIds),
+      eq(settlementLine.kind, "trip_pay"),
+      sql`${settlementLine.detail}->>'method' = 'percent'`,
+    ),
+  );
+  if (on) {
+    throw new Problem(
+      409,
+      "settled",
+      "Conflict",
+      `${what}: statement ${on.number} paid a percentage of a load this trip shares, by these miles. Reopen that statement first, or correct the pay with adjustments`,
+      { settlementId: on.id },
+    );
+  }
+}
+
 // Refuses a change to something an approved statement counts. Called by the
 // trip, expense and adjustment writers after they lock their row; approval
 // takes the fleet lock and then locks the expense and adjustment rows it
 // counts, so the two never interleave.
 export async function assertNotSettled(
   tx: Pick<Tx, "select">,
-  source: { tripId: string } | { expenseId: string } | { adjustmentId: string },
+  // A trip alone: any of its drivers' pay; with a driver: that driver's.
+  source: { tripId: string; driverId?: string } | { expenseId: string } | { adjustmentId: string },
   what: string,
 ) {
   const where =
     "tripId" in source
-      ? eq(settlementLine.tripId, source.tripId)
+      ? and(
+          eq(settlementLine.tripId, source.tripId),
+          source.driverId === undefined ? undefined : eq(settlementLine.driverId, source.driverId),
+        )
       : "expenseId" in source
         ? eq(settlementLine.expenseId, source.expenseId)
         : eq(settlementLine.adjustmentId, source.adjustmentId);

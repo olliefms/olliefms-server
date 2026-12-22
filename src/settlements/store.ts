@@ -27,7 +27,7 @@ import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
-import { dayIn, payZoneOf, type Worked, workOut } from "./compute.js";
+import { dayIn, payeesOf, payZoneOf, type Worked, workOut } from "./compute.js";
 import { assertNotSettled } from "./lock.js";
 import { isPayFrequency, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
 
@@ -495,11 +495,16 @@ export async function setHold(
   return now;
 }
 
+// What the approver saw the draft come to; one left out is not checked.
+const TOTALS = ["earnings", "deductions", "netPay", "carriedOut"] as const;
+export type SeenTotals = { [K in (typeof TOTALS)[number]]?: number | undefined };
+
 // Approves a draft (ST8): number, frozen lines, escrow moves, the lock.
 export async function approveSettlement(
   tx: Tx,
   actor: SignedIn,
   id: string,
+  saw: SeenTotals = {},
   now = new Date(),
 ): Promise<SettlementRecord | undefined> {
   // Trip writes take the fleet lock first; so does approval, so a trip can't
@@ -533,6 +538,23 @@ export async function approveSettlement(
       .where(inArray(payAdjustment.id, adjustmentIds))
       .orderBy(asc(payAdjustment.id))
       .for("update");
+  // Escrow accounts too: how much a deposit takes depends on the balance. An
+  // adjustment may name one of a driver this one no longer settles through.
+  const payeeIds = (await payeesOf(tx, before.driverId)).map((p) => p.id);
+  await tx
+    .select({ id: escrowAccount.id })
+    .from(escrowAccount)
+    .where(
+      or(
+        inArray(escrowAccount.driverId, payeeIds),
+        inArray(
+          escrowAccount.id,
+          first.lines.map((l) => l.detail?.escrowAccountId as string | null).filter((v) => !!v) as string[],
+        ),
+      ),
+    )
+    .orderBy(asc(escrowAccount.id))
+    .for("update");
   const worked = await workOut(tx, before);
   // Anything that turned up between the two reads isn't locked: start again.
   const lockedExpenses = new Set(expenseIds);
@@ -551,6 +573,16 @@ export async function approveSettlement(
       "Items were added to this statement while it was being approved; review it and approve again",
     );
   }
+  // The approver's figures, against the ones about to be stored.
+  if (TOTALS.some((k) => saw[k] !== undefined && c(saw[k]) !== c(worked[k]))) {
+    throw new Problem(
+      409,
+      "settlement-changed",
+      "Conflict",
+      "This statement comes to something else than when it was reviewed; review it and approve again",
+      Object.fromEntries(TOTALS.map((k) => [k, worked[k]])),
+    );
+  }
   if (worked.incomplete.length) {
     throw new Problem(
       409,
@@ -560,8 +592,9 @@ export async function approveSettlement(
       { tripIds: worked.incomplete },
     );
   }
-  // An escrow withdrawal can't take more than the account holds, and a
-  // closed account takes nothing. Accounts are locked so a close waits.
+  // An escrow withdrawal can't take more than the account holds, nor leave
+  // less than its minimum unless the driver leaves by the period's end, and a
+  // closed account takes nothing.
   const moves = worked.lines.flatMap((l) => {
     const account = l.detail?.escrowAccountId as string | null | undefined;
     const cents = c(l.amount as number);
@@ -571,12 +604,20 @@ export async function approveSettlement(
   for (const m of moves) drawn.set(m.account, (drawn.get(m.account) ?? 0) + m.cents);
   const accounts = drawn.size
     ? await tx
-        .select({ id: escrowAccount.id, driverId: escrowAccount.driverId, closedOn: escrowAccount.closedOn })
+        .select({
+          id: escrowAccount.id,
+          driverId: escrowAccount.driverId,
+          name: escrowAccount.name,
+          minimum: escrowAccount.minimumAmount,
+          closedOn: escrowAccount.closedOn,
+          terminatedOn: driver.terminatedOn,
+        })
         .from(escrowAccount)
-        .where(inArray(escrowAccount.id, [...drawn.keys()].sort()))
-        .orderBy(asc(escrowAccount.id))
-        .for("update")
+        .innerJoin(driver, eq(driver.id, escrowAccount.driverId))
+        .where(inArray(escrowAccount.id, [...drawn.keys()]))
     : [];
+  const zone = await payZoneOf(tx, before.driverId);
+  const today = dayIn(now, zone);
   const closed = accounts.find((a) => a.closedOn !== null);
   if (closed) throw escrowClosed(closed.id);
   const balances = await escrowBalances(tx, [...new Set(accounts.map((a) => a.driverId))]);
@@ -594,9 +635,20 @@ export async function approveSettlement(
         },
       );
     }
+    const a = accounts.find((x) => x.id === account);
+    const left = a?.terminatedOn && a.terminatedOn <= before.periodEnd;
+    const withdrawn = moves.some((m) => m.account === account && m.cents > 0);
+    if (a?.minimum && withdrawn && !left && balance - delta < c(a.minimum)) {
+      throw new Problem(
+        409,
+        "escrow-minimum",
+        "Conflict",
+        `This withdrawal leaves less than the minimum of ${a.minimum} in ${a.name}: change it, or lower or clear the account's minimumAmount`,
+        { escrowAccountId: account, minimumAmount: Number(a.minimum), balance: (balance - delta) / 100 },
+      );
+    }
   }
-  const zone = await payZoneOf(tx, before.driverId);
-  const number = before.settlementNumber ?? (await nextSettlementNumber(tx, dayIn(now, zone)));
+  const number = before.settlementNumber ?? (await nextSettlementNumber(tx, today));
   try {
     let position = 0;
     for (const l of worked.lines) {
@@ -1201,6 +1253,12 @@ const escrowEvent = (
     payload: { ...payload, driverId: row.driverId },
   });
 
+// Deposits stop at the target, so a higher minimum could never be reached.
+function checkEscrowAmounts(target: number | string | null, minimum: number | string | null) {
+  if (target !== null && minimum !== null && c(minimum) > c(target))
+    throw badInput("minimumAmount is more than targetAmount, where deposits stop", "minimumAmount");
+}
+
 export async function createEscrowAccount(
   tx: Tx,
   actor: SignedIn,
@@ -1213,6 +1271,7 @@ export async function createEscrowAccount(
 ) {
   const [d] = await tx.select({ id: driver.id }).from(driver).where(eq(driver.id, input.driverId));
   if (!d) throw badInput("No such driver", "driverId");
+  checkEscrowAmounts(input.targetAmount ?? null, input.minimumAmount ?? null);
   try {
     const [row] = (await tx
       .insert(escrowAccount)
@@ -1259,6 +1318,10 @@ export async function updateEscrowAccount(
     if (col === before[k]) continue;
     next[k] = col;
     changed.push(k);
+  }
+  if (next.targetAmount !== undefined || next.minimumAmount !== undefined) {
+    const after = { ...before, ...next };
+    checkEscrowAmounts(after.targetAmount, after.minimumAmount);
   }
   if (patch.closedOn !== undefined && patch.closedOn !== before.closedOn) {
     if (patch.closedOn !== null) {

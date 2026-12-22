@@ -14,7 +14,7 @@ import { registerEventVisibility } from "../events/policy.js";
 import type { FacilityIssue } from "../facilities/hours.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
-import { type PayRates, payRatesOf } from "../pay/rates.js";
+import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { Suggestion } from "../routing/legs.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
@@ -63,7 +63,7 @@ export type TripStopView = {
   dwellMinutes: number | null;
 };
 
-type RateSource = "trip" | typeof DRIVER_KIND | "terminal" | null;
+type RateSource = "trip_driver" | "trip" | typeof DRIVER_KIND | "terminal" | null;
 type Rate<V> = { value: V | null; source: RateSource };
 export type PercentLoadView = {
   loadId: string;
@@ -123,6 +123,7 @@ export type TripView = {
   notes: string | null;
   internalNotes: string | null;
   payRates: PayRates;
+  driverRates: Array<{ driverId: string; payRates: PayRates }>;
   pay: DriverPayView[];
   loadRevenue: LoadRevenueView[];
   stops: TripStopView[];
@@ -159,7 +160,7 @@ const BASE = fields<TripView>()(
   "updatedAt",
 );
 const OFFICE = fields<TripView>()("internalNotes", "suggestedMiles");
-const PAY = fields<TripView>()("payRates", "pay");
+const PAY = fields<TripView>()("payRates", "driverRates", "pay");
 const REVENUE = fields<TripView>()("loadRevenue");
 
 export const ownersOfTrip = (row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">): RecordOwners => ({
@@ -211,32 +212,35 @@ const money = (quantity: number | null, rate: number | null) =>
         ? null
         : Math.round(quantity * rate * 100) / 100;
 
-// Each driver is paid at their own rates, each rate resolved as the trip's,
-// else the driver's, else the driver's terminal's. Extra stops are service
+// Each driver is paid at their own rates, each rate resolved as the one set
+// for them on this trip, else the trip's, else the driver's, else the driver's terminal's. Extra stops are service
 // stops (pickups, deliveries, relays, empty moves) beyond the first two;
 // detention is the time at each stop beyond the free dwell time.
 export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
+  const ownRates = payRatesOf(d.tripRates ?? NO_PAY_RATES);
   const tripRates = payRatesOf(row);
   const driverRates = payRatesOf(d.rates);
   const terminalRates = d.terminalRates ? payRatesOf(d.terminalRates) : null;
   // Once dispatched, the driver's and terminal's rates are the ones copied
-  // onto the trip then; only the trip's own rates override them.
+  // onto the trip then; only rates set on the trip itself override them.
   const snapshot = d.snapshot ? payRatesOf(d.snapshot.rates) : null;
   const rates = {} as Record<PayRateField, Rate<number | PayMethod>>;
   for (const field of PAY_RATE_FIELDS) {
     rates[field] =
-      tripRates[field] !== null
-        ? { value: tripRates[field], source: "trip" }
-        : snapshot && d.snapshot
-          ? {
-              value: snapshot[field],
-              source: snapshot[field] === null ? null : ((d.snapshot.sources[field] ?? null) as RateSource),
-            }
-          : driverRates[field] !== null
-            ? { value: driverRates[field], source: DRIVER_KIND }
-            : terminalRates && terminalRates[field] !== null
-              ? { value: terminalRates[field], source: "terminal" }
-              : { value: null, source: null };
+      ownRates[field] !== null
+        ? { value: ownRates[field], source: "trip_driver" }
+        : tripRates[field] !== null
+          ? { value: tripRates[field], source: "trip" }
+          : snapshot && d.snapshot
+            ? {
+                value: snapshot[field],
+                source: snapshot[field] === null ? null : ((d.snapshot.sources[field] ?? null) as RateSource),
+              }
+            : driverRates[field] !== null
+              ? { value: driverRates[field], source: DRIVER_KIND }
+              : terminalRates && terminalRates[field] !== null
+                ? { value: terminalRates[field], source: "terminal" }
+                : { value: null, source: null };
   }
   const r = rates as DriverPayView["rates"];
   const method: PayMethod = r.payMethod.value ?? "per_mile";
@@ -497,6 +501,10 @@ function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null =
     notes: row.notes,
     internalNotes: row.internalNotes,
     payRates: payRatesOf(row),
+    driverRates: row.drivers.map((d) => ({
+      driverId: d.id,
+      payRates: payRatesOf(d.tripRates ?? NO_PAY_RATES),
+    })),
     pay: row.drivers.map((d) => payOf(row, d)),
     loadRevenue: loadRevenueOf(row),
     stops: row.stops.map((s) => stopView(s, office)),

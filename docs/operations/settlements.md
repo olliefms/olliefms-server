@@ -95,16 +95,21 @@ forward.
   approved one (409 `settlement-period`), on creation and when a draft's
 `periodEnd` is changed. `POST /v1/settlements/run` lists such drivers under
 `skipped`. Dates and notes change with
-  `PATCH`; a draft can be deleted, and what it counted goes back to waiting.
+  `PATCH` (once approved, `internalNotes` only); a draft can be deleted, and what it counted goes back to waiting.
   `driverNotes` print on the statement; `internalNotes` are never shown to the
   driver.
 - **Approved** (`POST /v1/settlements/{id}/approve`): the statement gets its
   number (`ST-YYYY-NNNN`, unique for good), its lines and totals are stored,
   escrow deposits and withdrawals are posted, and the driver is notified
-  (`settlement.approved`). Approval waits until every trip's pay can be
-  worked out (409 `pay-incomplete` names the trips: set the missing rate, or
+  (`settlement.approved`). Send the `earnings`, `deductions`, `netPay` and
+  `carriedOut` that were reviewed: if any is different by then, nothing is approved
+  (409 `settlement-changed`, with the figures it comes to now). Without them
+  it approves whatever the draft comes to. Approval waits until every trip's pay can be
+  worked out (409 `pay-incomplete` names the trips: set the missing rate
+  ([on a closed trip too](trips.md#correcting-pay-on-a-closed-trip)), or
   hold the trip over), refuses a withdrawal larger than the escrow
-  balance (409 `escrow-balance`) or a move into or out of a closed account
+  balance (409 `escrow-balance`) or below its minimum (409 `escrow-minimum`),
+  or a move into or out of a closed account
   (409 `escrow-closed`), and answers 409 `settlement-changed` if an item
   turned up while it was approving (approve again).
 - **Reopened** (`POST /v1/settlements/{id}/reopen`): back to draft, keeping its
@@ -116,7 +121,7 @@ forward.
   A paid statement never changes.
 
 **The lock (ST9).** While a statement is approved, what it counts can't
-change: reopening or reinstating its trips, changing the TONU of a cancelled
+change: reopening or reinstating its trips, correcting what they pay, changing the TONU of a cancelled
 one, changing, reviewing or voiding its expenses (notes and receipts still
 change), and changing or voiding its adjustments all answer 409 `settled`
 naming the statement. Reopen the statement to change them, or, once it is
@@ -165,6 +170,31 @@ and a balance held before OllieFMS kept it are posted by hand
 `GET /v1/escrow-accounts/{id}` shows the balance and every entry. An account
 closes (`closedOn`) only at a zero balance and once no escrow deposit
 deduction pays into it (409 `escrow-in-use`: end or archive the deduction).
+
+- **`targetAmount`**: deposits fill the account up to it and stop, the last one
+  taken in part. After a withdrawal, deposits start again on the
+  next statement. Interest and opening balances may go past it. Null: no
+  limit.
+- **`minimumAmount`**: approval refuses a withdrawal that leaves less (409
+  `escrow-minimum`), unless the driver's `terminatedOn` is by the period's end:
+  the fund is then due back. To let one through before that, lower or clear the minimum
+  (`PATCH /v1/escrow-accounts/{id}`). It can't be more than the target.
+
+No deposit is taken from a driver whose `terminatedOn` is by the period's end,
+with or without a target.
+
+**Upgrade note.** Before 2026-12-22 both amounts were stored and did nothing.
+On an account already at its target, drafts stop showing the deposit, and a
+waiting withdrawal below the minimum is refused. Check the amounts on open
+accounts, and clear any that were only a note:
+
+```sql
+select d.name, a.name, a.target_amount, a.minimum_amount,
+  (select coalesce(sum(amount), 0) from escrow_entry where account_id = a.id) as balance
+from escrow_account a join driver d on d.id = a.driver_id
+where a.closed_on is null and (a.target_amount is not null or a.minimum_amount is not null);
+```
+
 A closed account takes no deposit or withdrawal (409 `escrow-closed`). A hired
 driver's own escrow account is paid out by an `escrow_withdrawal` on their
 name, through the owner-operator's statement, which lists both drivers'
@@ -219,7 +249,8 @@ Events (`settlement.*`, `pay_adjustment.*`, `pay_deduction.*`,
 - **Why something isn't on a draft.** It is dated after the period's end,
   held (`settlement_hold`), already on an approved statement (a
   `settlement_line` names it), a trip not completed, or an expense not
-  reviewed or with no pay effect.
+  reviewed or with no pay effect. An escrow deposit is left off while its
+  account is at its `targetAmount`.
 - **Why something can't change (409 `settled`).** The problem names the
   statement. Reopen it, change the item, approve it again; its number stays.
 - **A wrong paid statement.** Never edit the rows. Add an adjustment naming it

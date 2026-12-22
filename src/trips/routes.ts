@@ -54,6 +54,7 @@ import { routesOf, stillAsked } from "../routing/store.js";
 import {
   cancelTrip,
   completeTrip,
+  correctTripPay,
   createTrip,
   deleteTrip,
   dispatchTrip,
@@ -162,7 +163,14 @@ const Rate = z.object({
     .openapi({
       description: "A number, or for payMethod the method's name",
     }),
-  source: z.enum(["trip", DRIVER_KIND, "terminal"]).nullable(),
+  source: z
+    .enum(["trip_driver", "trip", DRIVER_KIND, "terminal"])
+    .nullable()
+    .openapi({
+      description:
+        "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the " +
+        "driver's, else the terminal's. Null: not set",
+    }),
 });
 const PercentLoad = z
   .object({
@@ -291,6 +299,14 @@ const Trip = z
       description:
         "The trip's own rates; one not set is the driver's, then the terminal's. With pay:read only.",
     }),
+    driverRates: z
+      .array(z.object({ driverId: z.string(), payRates: PayRatesSchema }))
+      .optional()
+      .openapi({
+        description:
+          "Per driver on the trip, the rates set for that driver on this trip alone: they win over payRates. " +
+          "With pay:read only.",
+      }),
     pay: z
       .array(DriverPay)
       .optional()
@@ -446,31 +462,63 @@ const CreateBody = z
   .strict()
   .openapi("TripCreate");
 
+const paidHours = z
+  .array(
+    z
+      .object({
+        driverId: z.string().uuid(),
+        hours: z
+          .number()
+          .min(0)
+          .max(744)
+          .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, "at most two decimal places")
+          .nullable()
+          .openapi({ description: "null clears the entry: the trip's own times count again" }),
+      })
+      .strict(),
+  )
+  .max(2);
+const driverRates = z
+  .array(z.object({ driverId: z.string().uuid(), payRates: PayRatesPatchSchema }).strict())
+  .max(2);
+
 const PatchBody = CreateBody.extend({
   tripNumber: tripFields.tripNumber.optional(),
-  paidHours: z
-    .array(
-      z
-        .object({
-          driverId: z.string().uuid(),
-          hours: z
-            .number()
-            .min(0)
-            .max(744)
-            .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, "at most two decimal places")
-            .nullable()
-            .openapi({ description: "null clears the entry: the trip's own times count again" }),
-        })
-        .strict(),
-    )
-    .max(2)
-    .optional()
-    .openapi({
-      description:
-        "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
-        "departure. Needs pay:write as well",
-    }),
+  driverRates: driverRates.optional().openapi({
+    description:
+      "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs " +
+      "pay:write as well",
+  }),
+  paidHours: paidHours.optional().openapi({
+    description:
+      "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
+      "departure. Needs pay:write as well",
+  }),
 }).openapi("TripPatch");
+
+const payFields = {
+  loadedMiles: tripFields.loadedMiles.optional(),
+  deadheadMiles: tripFields.deadheadMiles.optional(),
+  payRates: PayRatesPatchSchema.optional(),
+  driverRates: driverRates.optional().openapi({
+    description: "Rates for one driver of the trip, over payRates",
+  }),
+  paidHours: paidHours.optional().openapi({ description: "Hours a driver is paid for under hourly pay" }),
+};
+const PayBody = z
+  .object({
+    ...payFields,
+    was: z
+      .object(payFields)
+      .strict()
+      .openapi("TripPayRead", {
+        description:
+          "Each value being changed, as the caller last read it: loadedMiles, deadheadMiles, payRates and " +
+          "driverRates as the trip shows them, and hours from pay[].hourly when hoursFrom is entered, else null",
+      }),
+  })
+  .strict()
+  .openapi("TripPayCorrection");
 
 const CancelBody = z
   .object({
@@ -600,9 +648,7 @@ const createTripRoute = classifyRoute(
     responses: {
       201: tripAnswer("The new trip"),
       400: problemResponse("An invalid field, time or stop (validation)"),
-      403: problemResponse(
-        "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
-      ),
+      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
       409: problemResponse(writeConflicts),
       ...keyResponses,
     },
@@ -619,7 +665,8 @@ const updateRoute = classifyRoute(
     summary: "Change a trip",
     description:
       "Only the fields given change; the chain (previousTripId) changes only when given. A completed or " +
-      "cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state). A dispatched trip " +
+      "cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state); trips.correctPay changes " +
+      "its pay. A dispatched trip " +
       "keeps a truck and a driver, and new equipment on it must be in service and free. A patch that changes " +
       `nothing writes nothing. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.tripsWrite)],
@@ -628,7 +675,7 @@ const updateRoute = classifyRoute(
       200: tripAnswer("The trip as it is now"),
       400: problemResponse("An invalid field, time or stop (validation)"),
       403: problemResponse(
-        "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
+        "stops without stops:write, or payRates, driverRates or paidHours without pay:write (insufficient_scope)",
       ),
       404: missing,
       409: problemResponse(writeConflicts),
@@ -636,6 +683,38 @@ const updateRoute = classifyRoute(
     },
   }),
   scoped(SCOPE.tripsWrite),
+);
+
+const payRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/trips/{id}/pay",
+    tags: ["trips"],
+    operationId: "trips.correctPay",
+    summary: "Correct what a completed or cancelled trip pays",
+    description:
+      "Changes only the values named, and the trip stays closed, its completion or cancellation as it was. was " +
+      "carries each of those values as the caller read it: if one is different now, nothing is written (409 " +
+      "trip-pay-changed, its fields naming which). A value already as asked is left alone, so the same correction " +
+      "can be sent again. Miles and payRates count for every driver, so an approved statement counting any " +
+      "driver's pay for the trip refuses them, and so does one that paid a percentage of a load this trip shares when loadedMiles change; driverRates and paidHours are refused only when it counts that " +
+      `driver's (409 settled). An open trip is changed with trips.update. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.payWrite)],
+    request: { params: TripId, body: { content: json(PayBody), required: true } },
+    responses: {
+      200: tripAnswer("The trip as it is now, as far as the caller may read it"),
+      400: problemResponse(
+        "An invalid field, a value was leaves out, or a driver not on the trip (validation)",
+      ),
+      404: problemResponse("No such trip, or not one the caller may read (not-found)"),
+      409: problemResponse(
+        "The trip is not closed (trip-state), a value changed since it was read (trip-pay-changed), an approved " +
+          "statement counts it (settled), or idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.payWrite),
 );
 
 const updateStopRoute = classifyRoute(
@@ -919,9 +998,19 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const patch = c.req.valid("json");
     const body = await write(c, SCOPE.tripsWrite, "PATCH", tripPath(c, id), async (tx, current) => {
       if (patch.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
-      if (patch.payRates || patch.paidHours) assertStillHolds(current, SCOPE.payWrite, prefix(c));
+      if (patch.payRates || patch.driverRates || patch.paidHours)
+        assertStillHolds(current, SCOPE.payWrite, prefix(c));
       return id === null ? undefined : updateTrip(tx, current, id, patch);
     });
+    return c.json(body, 200);
+  });
+
+  app.openapi(payRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const fix = c.req.valid("json");
+    const body = await write(c, SCOPE.payWrite, "PATCH", tripPath(c, id, "/pay"), async (tx, current) =>
+      id === null ? undefined : correctTripPay(tx, current, id, fix, (row) => canReadTrip(current, row)),
+    );
     return c.json(body, 200);
   });
 

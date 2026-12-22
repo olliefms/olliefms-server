@@ -3,6 +3,8 @@ import type { Tx } from "../db/client.js";
 import {
   driver,
   EARNING_ADJUSTMENTS,
+  escrowAccount,
+  escrowEntry,
   expense,
   OPTIONAL_DEDUCTIONS,
   type PayAdjustmentKind,
@@ -147,6 +149,31 @@ async function takenSoFar(db: Db, deductionIds: string[]) {
     out.set(r.id as string, e);
   }
   return out;
+}
+
+// How much more each of these drivers' escrow accounts with a target takes, in
+// cents, before this statement's own moves (one with no target is left out),
+// and the accounts of drivers who leave by the period's end: their fund is due
+// back, so nothing more goes in.
+async function escrowRoom(db: Db, driverIds: string[], periodEnd: string) {
+  const rows = await db
+    .select({
+      id: escrowAccount.id,
+      target: escrowAccount.targetAmount,
+      terminatedOn: driver.terminatedOn,
+      balance: sql<string>`coalesce((select sum(e.amount) from ${escrowEntry} e where e.account_id = ${escrowAccount}.id), 0)`,
+    })
+    .from(escrowAccount)
+    .innerJoin(driver, eq(driver.id, escrowAccount.driverId))
+    .where(inArray(escrowAccount.driverId, driverIds));
+  return {
+    room: new Map(
+      rows.flatMap((r) =>
+        r.target === null ? [] : [[r.id, c(Number(r.target)) - c(Number(r.balance))] as const],
+      ),
+    ),
+    leaving: new Set(rows.filter((r) => r.terminatedOn && r.terminatedOn <= periodEnd).map((r) => r.id)),
+  };
 }
 
 export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string };
@@ -351,6 +378,10 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     db,
     deductions.map((d) => d.id),
   );
+  // Deposits fill an escrow account up to its target and stop. What this
+  // statement pays out makes room on the next one: taking it straight back
+  // would leave the driver with nothing.
+  const { room, leaving } = await escrowRoom(db, ids, s.periodEnd);
   for (const d of deductions) {
     const so = taken.get(d.id) ?? { total: 0, months: [] };
     if (d.frequency === "monthly" && so.months.includes(s.periodEnd.slice(0, 7))) continue;
@@ -360,6 +391,13 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       remaining = c(Number(d.totalAmount)) - c(Number(d.startingPaid)) - so.total;
       if (remaining <= 0) continue;
       owed = Math.min(owed, remaining);
+    }
+    if (d.escrowAccountId && leaving.has(d.escrowAccountId)) continue;
+    const space = d.escrowAccountId ? room.get(d.escrowAccountId) : undefined;
+    if (d.escrowAccountId && space !== undefined) {
+      if (space <= 0) continue;
+      owed = Math.min(owed, space);
+      if (!holds.has(`deduction:${d.id}`)) room.set(d.escrowAccountId, space - owed);
     }
     all.push({
       ...blank,

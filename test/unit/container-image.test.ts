@@ -118,8 +118,65 @@ describe("pruning node_modules for the runtime image", () => {
       },
       ["node_modules/web-darwin"],
     );
-    expect(prune(app)).toMatchObject({ removed: [], absentOptional: 0, absentDevOnly: 0 });
+    expect(prune(app)).toMatchObject({ removed: [], absentOptional: 1, absentDevOnly: 0 });
     expect(has("node_modules/native")).toBe(true);
+  });
+
+  // web -> native (absent here) -> linter, which npm installed as a devDependency.
+  const sharedWithAbsent: Packages = {
+    "": root(),
+    "node_modules/web": { optionalDependencies: { native: "1" } },
+    "node_modules/native": { optional: true, dependencies: { linter: "1" } },
+    "node_modules/linter": {},
+  };
+
+  it("removes a dev package that otherwise only an absent optional package needs", () => {
+    install(sharedWithAbsent, ["node_modules/native"]);
+    writeJson("package.json", { devDependencies: { linter: "1" } });
+    expect(installedDevDependencies(app, at(lockPath))).toEqual({ leaked: ["linter"], shared: [] });
+    expect(prune(app)).toMatchObject({
+      removed: ["node_modules/linter"],
+      absentOptional: 1,
+      absentDevOnly: 0,
+    });
+  });
+
+  it("keeps installed root peers and fails when a required one does not resolve", () => {
+    const peers = {
+      peerDependencies: { host: "1", extra: "1" },
+      peerDependenciesMeta: { extra: { optional: true } },
+    };
+    const packages = {
+      "": root(peers),
+      "node_modules/web": {},
+      "node_modules/host": {},
+      "node_modules/extra": {},
+    };
+    install(packages);
+    expect(prune(app).removed).toEqual([]);
+    install({ "": root(peers), "node_modules/web": {} });
+    expect(() => prune(app)).toThrow("<root> peer -> host");
+    install({ "": root(), "node_modules/web": { peerDependencies: { host: "1" } } });
+    expect(() => prune(app)).toThrow("node_modules/web peer -> host");
+  });
+
+  it("treats a root name in both maps as optional, as npm does", () => {
+    install(
+      {
+        "": { dependencies: { web: "1", native: "1" }, optionalDependencies: { native: "1" } },
+        "node_modules/web": {},
+        "node_modules/native": { optional: true },
+      },
+      ["node_modules/native"],
+    );
+    expect(prune(app)).toMatchObject({ removed: [], absentOptional: 1 });
+  });
+
+  it("leaves a dangling link outside .bin for CI to report", () => {
+    install({ "": root(), "node_modules/web": {} });
+    link("node_modules/web/broken", "nowhere");
+    expect(prune(app).unlinkedBins).toBe(0);
+    expect(has("node_modules/web/broken")).toBe(true);
   });
 
   it("removes nothing when a required package is missing", () => {
@@ -131,13 +188,16 @@ describe("pruning node_modules for the runtime image", () => {
     expect(has("node_modules/devtool")).toBe(true);
   });
 
-  it("fails when a dev tool is part of what is left", () => {
-    install({
-      "": root(),
-      "node_modules/web": { dependencies: { esbuild: "1" } },
-      "node_modules/esbuild": {},
-    });
-    expect(() => prune(app)).toThrow("dev tooling package");
+  it.each([
+    ["node_modules/web/node_modules/esbuild/index.js", "dev tooling package"],
+    ["node_modules/web/node_modules/@esbuild/linux-x64/index.js", "dev tooling package"],
+    ["node_modules/web/node_modules/@esbuild-kit/core/index.js", "dev tooling package"],
+    ["node_modules/web/node_modules/.bin/vitest", "dev tooling .bin entry"],
+    ["node_modules/web/bin/esbuild", "esbuild file"],
+  ])("fails when %s is part of what is left", (file, message) => {
+    install({ "": root(), "node_modules/web": {} });
+    writeJson(file, {});
+    expect(() => prune(app)).toThrow(message);
   });
 
   it.each([
@@ -191,6 +251,16 @@ describe("devDependencies in the runtime image", () => {
     install(packages);
     writeJson("package.json", { devDependencies: { linter: "1", shared: "1", absent: "1" } });
     expect(check()).toEqual({ leaked: ["linter"], shared: ["shared"] });
+  });
+
+  it("exits 1 on a leak and 0 without one, which is what CI reads", () => {
+    const script = path.join(repo, "scripts/image/check-dev-dependencies.ts");
+    const run = () => spawnSync(process.execPath, [script, app, at(lockPath)], { encoding: "utf8" });
+    install(packages);
+    writeJson("package.json", { devDependencies: { linter: "1" } });
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining("linter") });
+    writeJson("package.json", { devDependencies: { shared: "1" } });
+    expect(run()).toMatchObject({ status: 0, stdout: expect.stringContaining("shared") });
   });
 
   it("passes a package.json without devDependencies", () => {

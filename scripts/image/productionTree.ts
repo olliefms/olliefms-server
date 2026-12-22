@@ -82,21 +82,29 @@ function resolveDep(packages: Packages, from: string, name: string): string | nu
 export type ProductionTree = {
   /** Every path the production install needs. */
   keep: Set<string>;
-  /** Paths needed only by a root optional dependency or peer that is not installed here. */
+  /** Paths needed only by optional packages that are not installed here. */
   notInstalledOptional: Set<string>;
 };
 
 /**
  * The packages reachable from the root's dependencies, optionalDependencies
  * and peerDependencies, following each one's dependencies,
- * optionalDependencies and non-optional peers. An optional root entry that is
- * not installed is left out of `keep`. Throws when a required name does not
+ * optionalDependencies and non-optional peers. An optional package that is not
+ * installed is left out of `keep`, and so is what only it needs: npm can
+ * install a devDependency such a package shares. Throws when a required name does not
  * resolve.
  */
 export function productionTree(packages: Packages, installed: (pkgPath: string) => boolean): ProductionTree {
   const missing: string[] = [];
 
-  function walk(start: string, seen: Set<string>, onMissing: (line: string) => void): void {
+  // Without onAbsentOptional, an optional package that is not installed is
+  // followed like any other.
+  function walk(
+    start: string,
+    seen: Set<string>,
+    onMissing: (line: string) => void,
+    onAbsentOptional?: (pkgPath: string) => void,
+  ): void {
     const queue = [start];
     for (let pkgPath = queue.pop(); pkgPath !== undefined; pkgPath = queue.pop()) {
       if (seen.has(pkgPath)) continue;
@@ -105,8 +113,11 @@ export function productionTree(packages: Packages, installed: (pkgPath: string) 
       const optional = pkg.optionalDependencies ?? {};
       for (const name of Object.keys({ ...pkg.dependencies, ...optional })) {
         const resolved = resolveDep(packages, pkgPath, name);
-        if (resolved) queue.push(resolved);
-        else if (!Object.hasOwn(optional, name)) onMissing(`${pkgPath} -> ${name}`);
+        const isOptional = Object.hasOwn(optional, name);
+        if (!resolved) {
+          if (!isOptional) onMissing(`${pkgPath} -> ${name}`);
+        } else if (isOptional && onAbsentOptional && !installed(resolved)) onAbsentOptional(resolved);
+        else queue.push(resolved);
       }
       for (const name of Object.keys(pkg.peerDependencies ?? {})) {
         if (pkg.peerDependenciesMeta?.[name]?.optional) continue;
@@ -126,7 +137,13 @@ export function productionTree(packages: Packages, installed: (pkgPath: string) 
     if (!resolved) {
       if (!optional) missing.push(`<root>${label} -> ${name}`);
     } else if (optional && !installed(resolved)) skipped.push(resolved);
-    else walk(resolved, keep, (line) => missing.push(line));
+    else
+      walk(
+        resolved,
+        keep,
+        (line) => missing.push(line),
+        (pkgPath) => skipped.push(pkgPath),
+      );
   };
   // npm lets an optional entry override the same name in dependencies.
   for (const name of Object.keys(root.dependencies ?? {})) visitRoot(name, optionalNames.has(name), "");
@@ -193,7 +210,7 @@ export function prune(app: string): Pruned {
   if (!exists(nodeModules)) throw new Error("node_modules is missing");
   const { keep, notInstalledOptional } = productionTree(packages, installed);
   for (const pkgPath of keep) {
-    if (!installed(pkgPath) && !packages[pkgPath]?.optional) {
+    if (!installed(pkgPath)) {
       throw new Error(`required package is not installed: ${pkgPath}`);
     }
   }
@@ -214,7 +231,7 @@ export function prune(app: string): Pruned {
   }
   // Nothing kept may have sat inside something removed.
   for (const pkgPath of keep) {
-    if (!installed(pkgPath) && !packages[pkgPath]?.optional) {
+    if (!installed(pkgPath)) {
       throw new Error(`required package was removed: ${pkgPath}`);
     }
   }

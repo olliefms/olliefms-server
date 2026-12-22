@@ -214,6 +214,29 @@ export const tripPaidHours = pgTable(
   ],
 );
 
+// A driver's own rates on one trip (docs/design/pay-corrections.md, PC4), over
+// the trip's: what one of a team is paid when it is not what the other is. A
+// row with every rate empty is not kept, and a driver taken off the trip
+// takes theirs along.
+export const tripDriverRates = pgTable(
+  "trip_driver_rates",
+  {
+    tenantId: tenantId(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trip.id, { onDelete: "cascade" }),
+    driverId: uuid("driver_id")
+      .notNull()
+      .references(() => driver.id),
+    ...payRateColumns(),
+  },
+  (table) => [
+    ...payRateChecks("trip_driver_rates", table),
+    primaryKey({ columns: [table.tripId, table.driverId] }),
+    index("trip_driver_rates_driver_idx").on(table.driverId),
+  ],
+);
+
 export const tripTrailer = pgTable(
   "trip_trailer",
   {

@@ -40,6 +40,7 @@ import {
   terminal,
   trailer,
   trip,
+  tripDriverRates,
   tripNumberCounter,
   tripPaidHours,
   tripPaySnapshot,
@@ -75,7 +76,7 @@ import {
 } from "../http/problems.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
-import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
 import { assertNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
@@ -131,6 +132,8 @@ export type TripDriver = {
   name: string;
   rates: PayRateColumns;
   terminalRates: PayRateColumns | null;
+  // Rates set for this driver on this trip, over the trip's own; null: none.
+  tripRates: PayRateColumns | null;
   // The rates as they resolved at dispatch; null before dispatch.
   snapshot: { rates: PayRateColumns; sources: Record<string, string | null> } | null;
   // Hours entered for hourly pay (ST4); null: from the trip's own times.
@@ -180,6 +183,8 @@ export type TripStopEdit = Omit<TripStopInput, "id" | "loadStopId"> & {
   geofencePaused?: boolean | undefined;
 };
 
+export type DriverRatesInput = { driverId: string; payRates: PayRatesPatch };
+
 export type TripInput = {
   tripNumber?: string | undefined;
   truckId?: string | null | undefined;
@@ -192,6 +197,8 @@ export type TripInput = {
   notes?: string | null | undefined;
   internalNotes?: string | null | undefined;
   payRates?: PayRatesPatch | undefined;
+  // Rates of one driver on this trip, over the trip's. PATCH only.
+  driverRates?: DriverRatesInput[] | undefined;
   // Hours each driver is paid for under hourly pay; null clears an entry.
   // PATCH only.
   paidHours?: Array<{ driverId: string; hours: number | null }> | undefined;
@@ -368,7 +375,9 @@ export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promis
   }));
 }
 
-const rateColumns = (t: typeof driver | typeof terminal | typeof tripPaySnapshot) => ({
+const rateColumns = (
+  t: typeof driver | typeof terminal | typeof tripPaySnapshot | typeof tripDriverRates,
+) => ({
   payMethod: t.payMethod,
   loadedRatePerMile: t.loadedRatePerMile,
   deadheadRatePerMile: t.deadheadRatePerMile,
@@ -493,6 +502,14 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
     })
     .from(tripPaySnapshot)
     .where(inArray(tripPaySnapshot.tripId, ids));
+  const ownRates = await db
+    .select({
+      tripId: tripDriverRates.tripId,
+      driverId: tripDriverRates.driverId,
+      rates: rateColumns(tripDriverRates),
+    })
+    .from(tripDriverRates)
+    .where(inArray(tripDriverRates.tripId, ids));
   const hours = await db
     .select({ tripId: tripPaidHours.tripId, driverId: tripPaidHours.driverId, hours: tripPaidHours.hours })
     .from(tripPaidHours)
@@ -514,6 +531,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
             name: d.name,
             rates: d.rates,
             terminalRates: d.terminalId ? d.terminalRates : null,
+            tripRates: ownRates.find((x) => x.tripId === tripId && x.driverId === id)?.rates ?? null,
             snapshot: snap ? { rates: snap.rates, sources: snap.sources } : null,
             paidHours: entered ? Number(entered.hours) : null,
           },
@@ -1342,6 +1360,9 @@ async function writeTrailers(tx: Tx, tripId: string, before: string[], after: st
 
 // ---- trips ----
 
+// What a pay correction may change on a closed trip.
+const PAY_CHANGES = ["loadedMiles", "deadheadMiles", "payRates", "driverRates", "paidHours"];
+
 const PLAIN = ["notes", "internalNotes"] as const;
 
 export async function createTrip(
@@ -1481,7 +1502,7 @@ export async function updateTrip(
     "driverId" in next ? next.driverId : before.driverId,
     "coDriverId" in next ? next.coDriverId : before.coDriverId,
   ];
-  // Hours entered for a driver taken off the trip go with them, so they don't
+  // Hours and rates of a driver taken off the trip go with them, so they don't
   // come back if the driver is put back on later.
   if (changed.includes("driverId") || changed.includes("coDriverId")) {
     const stay = crew.filter((d): d is string => d !== null && d !== undefined);
@@ -1492,6 +1513,20 @@ export async function updateTrip(
       )
       .returning({ driverId: tripPaidHours.driverId });
     if (gone.length && !changed.includes("paidHours")) changed.push("paidHours");
+    const dropped = await tx
+      .delete(tripDriverRates)
+      .where(
+        and(
+          eq(tripDriverRates.tripId, id),
+          stay.length ? notInArray(tripDriverRates.driverId, stay) : undefined,
+        ),
+      )
+      .returning({ driverId: tripDriverRates.driverId });
+    if (dropped.length) changed.push("driverRates");
+  }
+  if (patch.driverRates !== undefined) {
+    if ((await writeDriverRates(tx, id, crew, patch.driverRates)) && !changed.includes("driverRates"))
+      changed.push("driverRates");
   }
   if (patch.paidHours !== undefined) {
     if ((await writePaidHours(tx, id, crew, patch.paidHours)) && !changed.includes("paidHours"))
@@ -1499,7 +1534,14 @@ export async function updateTrip(
   }
   if (!changed.length) return was;
   const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));
-  if (changesHere.length) closed(before, "change it");
+  if (changesHere.length) {
+    closed(
+      before,
+      changesHere.every((c) => PAY_CHANGES.includes(c))
+        ? "change it, or correct its pay with PATCH /v1/trips/{id}/pay"
+        : "change it",
+    );
+  }
   const [updated] = Object.keys(next).length
     ? await guardNumber(tx.update(trip).set(next).where(eq(trip.id, id)).returning())
     : await tx.update(trip).set({ updatedAt: new Date() }).where(eq(trip.id, id)).returning();
@@ -1558,6 +1600,161 @@ async function writePaidHours(
     changed = true;
   }
   return changed;
+}
+
+// Sets one driver's own rates on the trip, over the trip's; true when any
+// changed. Only the trip's own drivers (after this write) may have rates.
+async function writeDriverRates(
+  tx: Tx,
+  tripId: string,
+  crew: Array<string | null | undefined>,
+  entries: DriverRatesInput[],
+): Promise<boolean> {
+  const seen = new Set<string>();
+  let changed = false;
+  for (const e of entries) {
+    if (seen.has(e.driverId)) throw badInput(`driverRates names driver ${e.driverId} twice`);
+    seen.add(e.driverId);
+    if (!crew.includes(e.driverId)) throw badInput(`driverRates: driver ${e.driverId} is not on the trip`);
+    const at = and(eq(tripDriverRates.tripId, tripId), eq(tripDriverRates.driverId, e.driverId));
+    const [current] = await tx.select(rateColumns(tripDriverRates)).from(tripDriverRates).where(at);
+    const before = current ?? NO_PAY_RATES;
+    const rates = payRateChanges(before, e.payRates);
+    if (!rates.changed.length) continue;
+    changed = true;
+    if (Object.values({ ...before, ...rates.set }).every((v) => v === null)) {
+      await tx.delete(tripDriverRates).where(at);
+      continue;
+    }
+    const set = rates.set as Partial<PayRateColumns>;
+    await tx
+      .insert(tripDriverRates)
+      .values({ tripId, driverId: e.driverId, ...set })
+      .onConflictDoUpdate({ target: [tripDriverRates.tripId, tripDriverRates.driverId], set });
+  }
+  return changed;
+}
+
+export type TripPayFields = {
+  loadedMiles?: number | null | undefined;
+  deadheadMiles?: number | null | undefined;
+  payRates?: PayRatesPatch | undefined;
+  driverRates?: DriverRatesInput[] | undefined;
+  paidHours?: Array<{ driverId: string; hours: number | null }> | undefined;
+};
+export type TripPayCorrection = TripPayFields & { was: TripPayFields };
+
+// Each value a set of pay fields names, by a flat name such as
+// payRates.hourlyRate or paidHours.<driver id>.
+function payValues(f: TripPayFields): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  const put = (name: string, value: unknown) => {
+    // Compared as stored: at most four decimal places.
+    if (value !== undefined)
+      out.set(name, typeof value === "number" ? Math.round(value * 10_000) / 10_000 : value);
+  };
+  const rates = (name: string, r: PayRatesPatch | undefined) => {
+    for (const field of PAY_RATE_FIELDS) put(`${name}.${field}`, r?.[field]);
+  };
+  put("loadedMiles", f.loadedMiles);
+  put("deadheadMiles", f.deadheadMiles);
+  rates("payRates", f.payRates);
+  for (const d of f.driverRates ?? []) rates(`driverRates.${d.driverId}`, d.payRates);
+  for (const h of f.paidHours ?? []) put(`paidHours.${h.driverId}`, h.hours);
+  return out;
+}
+
+// Corrects what a closed trip pays (docs/design/pay-corrections.md): its
+// miles, rates and hours, and nothing else, so it stays completed or
+// cancelled as it was. Each value comes with the one the caller read; one
+// changed since refuses the whole correction, unless it is already what was
+// asked for (the same correction sent twice). What an approved statement
+// counts doesn't change: miles and the trip's rates are every driver's, a
+// driver's own rates and hours only theirs.
+export async function correctTripPay(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  fix: TripPayCorrection,
+  may: (row: TripRow) => boolean = () => true,
+): Promise<TripRecord | undefined> {
+  // Read without a lock first, as updateTripStop does.
+  const [seen] = await tx.select().from(trip).where(eq(trip.id, id));
+  if (!seen || !may(seen)) return undefined;
+  const before = await lockTrip(tx, id);
+  if (!before || !may(before)) return undefined;
+  if (before.completedAt === null && before.cancelledAt === null) {
+    throw tripState(`The trip is ${before.status}; change its pay with the trip itself until it is closed`);
+  }
+  const was = await lockedTrip(tx, id);
+  const crew = was.drivers.map((d) => d.id);
+  for (const list of ["driverRates", "paidHours"] as const) {
+    for (const from of [fix, fix.was]) {
+      const ids = (from[list] ?? []).map((e) => e.driverId);
+      if (new Set(ids).size !== ids.length) throw badInput(`${list} names a driver twice`);
+    }
+    for (const e of fix[list] ?? []) {
+      if (!crew.includes(e.driverId)) throw badInput(`${list}: driver ${e.driverId} is not on the trip`);
+    }
+  }
+  const wanted = payValues(fix);
+  if (!wanted.size) throw badInput("Name at least one value to correct");
+  const read = payValues(fix.was);
+  const unread = [...wanted.keys()].filter((name) => !read.has(name));
+  if (unread.length) throw badInput(`was: give the value read for ${unread.join(", ")}`);
+  const current = payValues({
+    loadedMiles: before.loadedMiles === null ? null : Number(before.loadedMiles),
+    deadheadMiles: before.deadheadMiles === null ? null : Number(before.deadheadMiles),
+    payRates: payRatesOf(before),
+    driverRates: was.drivers.map((d) => ({
+      driverId: d.id,
+      payRates: payRatesOf(d.tripRates ?? NO_PAY_RATES),
+    })),
+    paidHours: was.drivers.map((d) => ({ driverId: d.id, hours: d.paidHours })),
+  });
+  const moving = [...wanted.keys()].filter((name) => wanted.get(name) !== current.get(name));
+  const stale = moving.filter((name) => read.get(name) !== current.get(name));
+  if (stale.length) {
+    throw new Problem(
+      409,
+      "trip-pay-changed",
+      "Conflict",
+      `Changed since it was read: ${stale.join(", ")}. Read the trip again`,
+      { fields: stale },
+    );
+  }
+  if (!moving.length) return was;
+  // driverRates.<id>.<rate> and paidHours.<id> are one driver's; the rest is everyone's.
+  const whose = moving.map((name) =>
+    /^(driverRates|paidHours)\./.test(name) ? name.split(".")[1] : undefined,
+  );
+  const shared = whose.includes(undefined);
+  for (const driverId of shared ? [undefined] : new Set(whose)) {
+    await assertNotSettled(
+      tx,
+      driverId === undefined ? { tripId: id } : { tripId: id, driverId },
+      "This trip's pay can't change",
+    );
+  }
+  const next: Partial<TripRow> = {};
+  const changed: string[] = [];
+  for (const key of ["loadedMiles", "deadheadMiles"] as const) {
+    if (!moving.includes(key)) continue;
+    next[key] = milesColumn(fix[key] ?? null);
+    changed.push(key);
+  }
+  const rates = payRateChanges(before, fix.payRates);
+  if (rates.changed.length) {
+    Object.assign(next, rates.set);
+    changed.push("payRates");
+  }
+  if (await writeDriverRates(tx, id, crew, fix.driverRates ?? [])) changed.push("driverRates");
+  if (await writePaidHours(tx, id, crew, fix.paidHours ?? [])) changed.push("paidHours");
+  await tx
+    .update(trip)
+    .set({ ...next, updatedAt: new Date() })
+    .where(eq(trip.id, id));
+  return tripUpdated(tx, actor, was, changed);
 }
 
 const STRUCTURAL = [

@@ -97,6 +97,10 @@ export function payRatesOf(row: PayRateColumnsRow): PayRates {
   };
 }
 
+export const NO_PAY_RATES = Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, null])) as {
+  [K in PayRateField]: null;
+};
+
 // The columns a patch writes, with the names of those that change.
 export function payRateChanges(
   before: PayRateColumnsRow | null,

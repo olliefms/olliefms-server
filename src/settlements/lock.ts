@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, type SQL } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { settlement, settlementLine } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
@@ -9,7 +9,7 @@ import { Problem } from "../http/problems.js";
 
 export async function settlementOf(
   tx: Pick<Tx, "select">,
-  where: ReturnType<typeof eq>,
+  where: SQL | undefined,
 ): Promise<{ id: string; number: string | null } | undefined> {
   const [row] = await tx
     .select({ id: settlement.id, number: settlement.settlementNumber })
@@ -26,12 +26,16 @@ export async function settlementOf(
 // counts, so the two never interleave.
 export async function assertNotSettled(
   tx: Pick<Tx, "select">,
-  source: { tripId: string } | { expenseId: string } | { adjustmentId: string },
+  // A trip alone: any of its drivers' pay; with a driver: that driver's.
+  source: { tripId: string; driverId?: string } | { expenseId: string } | { adjustmentId: string },
   what: string,
 ) {
   const where =
     "tripId" in source
-      ? eq(settlementLine.tripId, source.tripId)
+      ? and(
+          eq(settlementLine.tripId, source.tripId),
+          source.driverId === undefined ? undefined : eq(settlementLine.driverId, source.driverId),
+        )
       : "expenseId" in source
         ? eq(settlementLine.expenseId, source.expenseId)
         : eq(settlementLine.adjustmentId, source.adjustmentId);

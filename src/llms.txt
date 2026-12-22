@@ -509,7 +509,8 @@ shown the stops, a load number or a stop's name, facility or "City, ST") and GET
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
 needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paidHours` `[{driverId, hours}]` (hours
-0 to 744, two decimals; null clears; only the trip's drivers, else 400; `pay:write`), the hours paid under hourly pay. Without `tripNumber` the next `TR-<year>-<n>` is used
+0 to 744, two decimals; null clears; only the trip's drivers, else 400; `pay:write`), the hours paid under hourly pay, and `driverRates`
+`[{driverId, payRates}]` (`pay:write`), rates for one driver of the trip that win over the trip's `payRates`. Without `tripNumber` the next `TR-<year>-<n>` is used
 (409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
 drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. Miles are kept as
 entered and only those are paid; with `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues
@@ -554,8 +555,8 @@ DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched t
 `trip-in-use`). A write that would leave an invoiced load undelivered is 409 `load-invoiced`.
 
 Driver and terminal rates are copied onto the trip at dispatch, so later changes to them never reprice it; the
-trip's own rates still override. With `pay:read` a trip answers `payRates` (its own) and `pay`: per driver, each rate with its `source` (trip, driver
-or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
+trip's own rates still override. With `pay:read` a trip answers `payRates` (its own), `driverRates` (each driver's on this trip alone)
+and `pay`: per driver, each rate with its `source` (trip_driver, trip, driver or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
 (none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
 dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace
 set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), `percent`, `hourly`, `flat`, and `total` (null while a needed rate is unset). `method` is the
@@ -571,6 +572,11 @@ cancelled as a TONU shares only `tonu` lines and a live trip never does, any oth
 trip; `truckId`, `driverId`/`coDriverId` and `trailerIds` values are the trip's `truck`, `drivers` and `trailers`; an
 auto-dispatch names the delivered trip as `afterTrip`; a stop write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
 and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.
+
+PATCH /v1/trips/{id}/pay (`pay:write`) corrects a completed or cancelled trip's pay without reopening it: `{loadedMiles?,
+deadheadMiles?, payRates?, driverRates?, paidHours?, was}`, `was` repeating each value named as you read it (hours: null
+unless `hoursFrom` is entered). 409 `trip-pay-changed` (`fields`) when one changed since, nothing written; `settled` when an
+approved statement counts it (`driverRates` and `paidHours`: that driver's only); `trip-state` on an open trip. Safe to resend.
 
 ## Positions
 
@@ -806,8 +812,9 @@ through this one), `occurredOn`, `description`, signed `amount` (null: the trip'
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
 driverNotes?, internalNotes?}` starts a draft for the schedule's period holding periodEnd (or the latest ended; both
 dates: as given); POST /v1/settlements/run `{periodEnd?, terminalId?}` drafts every driver with something to settle;
-PATCH /v1/settlements/{id}; POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve (number, stored lines,
-escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`); POST …/reopen (same number;
+PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{netPay?, carriedOut?}`
+(send both as reviewed: 409 `settlement-changed` when the draft comes to something else now; number, stored lines,
+escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`, `escrow-minimum`); POST …/reopen (same number;
 409 once paid or when a later statement is approved); POST …/payment `{paidOn, method ach|check|cash|card|other,
 reference?}`; DELETE (drafts only). A draft counts every trip completed or cancelled after dispatch, reviewed expense
 with a pay effect, adjustment and due recurring deduction dated on or before the period's end and on no approved
@@ -822,8 +829,8 @@ documentId?, waiveDocuments?}` (a chargeback to an owner-operator or lease-purch
 POST /v1/pay-deductions `{driverId, kind insurance|eld|truck_lease|trailer_rent|plates_permits|loan|escrow_deposit|other,
 amount, frequency every_statement|monthly, startsOn, endsOn?, totalAmount?, startingPaid?, leaseReference?,
 escrowAccountId?}`, PATCH /v1/pay-deductions/{id} (`archived`), GET /v1/drivers/{id}/pay-deductions (`taken`,
-`remaining`). POST /v1/escrow-accounts `{driverId, name, targetAmount?, minimumAmount?}`, PATCH (`closedOn` at a zero
-balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
+`remaining`). POST /v1/escrow-accounts `{driverId, name, targetAmount? (deposits stop there), minimumAmount?
+(a withdrawal may not leave less until the driver's `terminatedOn`)}`, PATCH (`closedOn` at a zero balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
 /v1/escrow-accounts/{id}/entries `{kind interest|opening, amount, occurredOn, note?}`. Pay schedule `{frequency
 weekly|biweekly|semimonthly|monthly, anchor (weekly, biweekly: a period's first day), payDayOffsetDays}`: a
 terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's

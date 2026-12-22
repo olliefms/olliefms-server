@@ -3,6 +3,8 @@ import type { Tx } from "../db/client.js";
 import {
   driver,
   EARNING_ADJUSTMENTS,
+  escrowAccount,
+  escrowEntry,
   expense,
   OPTIONAL_DEDUCTIONS,
   type PayAdjustmentKind,
@@ -147,6 +149,20 @@ async function takenSoFar(db: Db, deductionIds: string[]) {
     out.set(r.id as string, e);
   }
   return out;
+}
+
+// How much more each of these drivers' escrow accounts with a target takes, in
+// cents, before this statement's own moves. One with no target is left out.
+async function escrowRoom(db: Db, driverIds: string[]): Promise<Map<string, number>> {
+  const rows = await db
+    .select({
+      id: escrowAccount.id,
+      target: escrowAccount.targetAmount,
+      balance: sql<string>`coalesce((select sum(e.amount) from ${escrowEntry} e where e.account_id = ${escrowAccount}.id), 0)`,
+    })
+    .from(escrowAccount)
+    .where(and(inArray(escrowAccount.driverId, driverIds), isNotNull(escrowAccount.targetAmount)));
+  return new Map(rows.map((r) => [r.id, c(Number(r.target)) - c(Number(r.balance))]));
 }
 
 export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string };
@@ -351,6 +367,14 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     db,
     deductions.map((d) => d.id),
   );
+  // Deposits fill an escrow account up to its target and stop; what this
+  // statement pays out of it makes room again.
+  const room = await escrowRoom(db, ids);
+  for (const l of all) {
+    const from = l.kind === "adjustment" ? (l.detail?.escrowAccountId as string | null) : null;
+    const left = from ? room.get(from) : undefined;
+    if (from && left !== undefined && !holds.has(l.itemKey)) room.set(from, left + c(l.amount as number));
+  }
   for (const d of deductions) {
     const so = taken.get(d.id) ?? { total: 0, months: [] };
     if (d.frequency === "monthly" && so.months.includes(s.periodEnd.slice(0, 7))) continue;
@@ -360,6 +384,12 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       remaining = c(Number(d.totalAmount)) - c(Number(d.startingPaid)) - so.total;
       if (remaining <= 0) continue;
       owed = Math.min(owed, remaining);
+    }
+    const space = d.escrowAccountId ? room.get(d.escrowAccountId) : undefined;
+    if (d.escrowAccountId && space !== undefined) {
+      if (space <= 0) continue;
+      owed = Math.min(owed, space);
+      if (!holds.has(`deduction:${d.id}`)) room.set(d.escrowAccountId, space - owed);
     }
     all.push({
       ...blank,

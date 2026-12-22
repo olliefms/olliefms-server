@@ -461,7 +461,7 @@ const Figures = z
     baseJurisdiction: z.string().nullable(),
     trucks: z.array(z.object({ truckId: z.string(), unitNumber: z.string() })).openapi({
       description:
-        "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's",
+        "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's (the id, if the truck was deleted)",
     }),
     fuel: z.array(
       z.object({

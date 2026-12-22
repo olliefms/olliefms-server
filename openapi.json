@@ -13552,7 +13552,7 @@
               },
               "required": ["truckId", "unitNumber"]
             },
-            "description": "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's"
+            "description": "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's (the id, if the truck was deleted)"
           },
           "fuel": {
             "type": "array",

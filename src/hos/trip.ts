@@ -1,8 +1,21 @@
-import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { facility, position, SERVICE_STOP_KINDS, trip } from "../db/schema/index.js";
+import {
+  dayAndTime,
+  facilityIssues,
+  firstOpening,
+  type HoursService,
+  hoursServiceOf,
+  type Opening,
+  openingAt,
+  openings,
+  type Site,
+  servedFrom,
+} from "../facilities/hours.js";
+import { centreOf } from "../facilities/polygon.js";
 import { fleetZone } from "../fleet/common.js";
-import { hoursPlan, Problem, tripState } from "../http/problems.js";
+import { facilityUnavailable, hoursPlan, Problem, tripState } from "../http/problems.js";
 import { haversineMiles } from "../ifta/distance.js";
 import { latestTruckPositions } from "../positions/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
@@ -28,6 +41,8 @@ const MOVED = 5;
 const OTHER_STOP = 30 * MINUTE;
 // Past stops at a facility needed before their usual time there is used.
 const LEARNED_FROM = 3;
+// And how many of its latest are looked at.
+const LEARNED_AT_MOST = 200;
 // The lower 48 states, whose federal rules these are.
 const FEDERAL = new Set(
   (
@@ -48,6 +63,10 @@ export const PLAN_WARNINGS = [
   "busy_elsewhere",
   "earlier_trip_unplanned",
   "truck_moved",
+  "closed_on_arrival",
+  "outside_hours",
+  "closes_before_done",
+  "rebook",
 ] as const;
 // about: the other trip it speaks of, which not every caller may know of
 // (src/policy/hos.ts presentWarning).
@@ -165,41 +184,180 @@ function rested(cycle: Tunables["hosCycle"], days: readonly number[], now: numbe
   return c;
 }
 
-// The usual time at each facility: the middle of its stops in the last year,
-// from the later of arrival and appointment to departure.
-async function usualService(db: Pick<Tx, "execute">, facilityIds: string[], now: number) {
+type Place = { id: string; name: string; site: Site; at: Point | undefined };
+
+// The facilities named, as a plan needs them. A site drawn but not geocoded is
+// taken to be at its drawing's centre.
+async function placesOf(db: Pick<Tx, "select">, ids: string[], zone: string): Promise<Map<string, Place>> {
+  const rows = ids.length
+    ? await db
+        .select({
+          id: facility.id,
+          name: facility.name,
+          lat: facility.lat,
+          lng: facility.lng,
+          polygon: facility.geofencePolygon,
+          hours: facility.hours,
+          appointmentRequired: facility.appointmentRequired,
+          timezone: facility.timezone,
+        })
+        .from(facility)
+        .where(inArray(facility.id, ids))
+    : [];
+  return new Map(
+    rows.map((r) => [
+      r.id,
+      {
+        id: r.id,
+        name: r.name,
+        site: { hours: r.hours, appointmentRequired: r.appointmentRequired, zone: r.timezone ?? zone },
+        at:
+          r.lat !== null && r.lng !== null
+            ? { lat: r.lat, lng: r.lng }
+            : r.polygon
+              ? centreOf(r.polygon)
+              : undefined,
+      },
+    ]),
+  );
+}
+
+// The usual time at each facility: the middle of its last stops in the last
+// year, from when the truck could first be served (servedFrom) to departure.
+async function usualService(db: Pick<Tx, "execute">, places: Map<string, Place>, now: number) {
   const out = new Map<string, number>();
-  if (!facilityIds.length) return out;
+  if (!places.size) return out;
   const ids = sql.join(
-    facilityIds.map((id) => sql`${id}::uuid`),
+    [...places.keys()].map((id) => sql`${id}::uuid`),
     sql`, `,
   );
   const since = new Date(now - 365 * 24 * HOUR).toISOString();
+  const ms = (at: SQL) => sql`(extract(epoch from ${at}) * 1000)::float8`;
+  const columns = sql`ls.type as type, ${ms(sql`s.actual_arrival`)} as arrived,
+    ${ms(sql`s.actual_departure`)} as departed,
+    ${ms(sql`coalesce(ls.appointment_start, s.appointment_start)`)} as opens,
+    ${ms(sql`coalesce(ls.appointment_end, s.appointment_end, ls.appointment_start, s.appointment_start)`)} as due`;
   // Two branches, so each finds its stops by an index on the facility.
-  const minutes = sql`extract(epoch from s.actual_departure
-    - greatest(s.actual_arrival, ls.appointment_start, s.appointment_start)) / 60`;
   const result = await db.execute(sql`
-    select facility_id, percentile_cont(0.5) within group (order by minutes) as minutes
-    from (
-      select s.facility_id, ${minutes} as minutes
-      from trip_stop s left join load_stop ls on ls.id = s.load_stop_id
-      where s.facility_id in (${ids}) and s.actual_departure > ${since}
-        and (ls.id is not null or s.kind in ('relay', 'empty_move'))
-      union all
-      select ls.facility_id, ${minutes} as minutes
-      from load_stop ls join trip_stop s on s.load_stop_id = ls.id
-      where ls.facility_id in (${ids}) and s.facility_id is null and s.actual_departure > ${since}
-    ) x
-    where minutes between 1 and 1440
-    group by facility_id having count(*) >= ${LEARNED_FROM}`);
-  for (const r of result.rows as Array<{ facility_id: string; minutes: number | string }>) {
-    out.set(r.facility_id, Math.round(Number(r.minutes)) * MINUTE);
+    select * from (
+      select x.*, row_number() over (partition by facility_id order by departed desc) as n
+      from (
+        select s.facility_id, ${columns}
+        from trip_stop s left join load_stop ls on ls.id = s.load_stop_id
+        where s.facility_id in (${ids}) and s.actual_departure > ${since} and s.actual_arrival > ${since}
+          and (ls.id is not null or s.kind in ('relay', 'empty_move'))
+        union all
+        select ls.facility_id, ${columns}
+        from load_stop ls join trip_stop s on s.load_stop_id = ls.id
+        where ls.facility_id in (${ids}) and s.facility_id is null
+          and s.actual_departure > ${since} and s.actual_arrival > ${since}
+      ) x
+    ) y where n <= ${LEARNED_AT_MOST}`);
+  type Past = {
+    facility_id: string;
+    type: string | null;
+    arrived: number;
+    departed: number;
+    opens: number | null;
+    due: number | null;
+  };
+  const past = result.rows as Past[];
+  for (const { id, site } of places.values()) {
+    const rows = past.filter((r) => r.facility_id === id);
+    if (rows.length < LEARNED_FROM) continue;
+    const oldest = Math.min(...rows.map((r) => r.arrived));
+    const lists = new Map<HoursService, Opening[] | null>();
+    const minutes = rows
+      .map((r) => {
+        const service = hoursServiceOf(r.type);
+        if (!lists.has(service)) lists.set(service, openings(site, service, oldest, now));
+        const list = lists.get(service);
+        const ready = Math.max(r.arrived, r.opens ?? r.arrived);
+        const served = list
+          ? servedFrom((at) => openingAt(list, at), { start: r.opens, due: r.due }, r.arrived)
+          : ready;
+        // Gone before it opened: the hours are wrong, or not kept to.
+        return (r.departed - (served !== null && served < r.departed ? served : ready)) / MINUTE;
+      })
+      .filter((m) => m >= 1 && m <= 1440)
+      .sort((a, b) => a - b);
+    if (minutes.length < LEARNED_FROM) continue;
+    const middle = (minutes.length - 1) / 2;
+    const median = ((minutes[Math.floor(middle)] as number) + (minutes[Math.ceil(middle)] as number)) / 2;
+    out.set(id, Math.round(median) * MINUTE);
   }
   return out;
 }
 
+// What a plan is told of a facility's hours, for one kind of stop: worked out
+// once, when first asked.
+function hoursOf(site: Site, service: HoursService, now: number, horizon: number): PlanStop["hours"] {
+  if (openings(site, service, now, now) === null) return undefined;
+  let list: Opening[] | null = null;
+  return (at) => {
+    // Asked of a time before now only for a truck already there.
+    if (at < now) return firstOpening(site, service, at, horizon) ?? null;
+    list ??= openings(site, service, now, horizon) ?? [];
+    return openingAt(list, at);
+  };
+}
+
+// A stop as the notes after a plan speak of it.
+type Spoken = {
+  name: string;
+  service: HoursService;
+  site: Site | null;
+  start: number | null;
+  end: number | null;
+  arrived: boolean;
+  hours: PlanStop["hours"];
+};
+
+// What the hours of the places on a plan mean for it (FD4). None of it makes
+// the verdict: an appointment made is made, and what closes only moves what
+// comes after, which the plan already counts.
+function noteHours(spoken: Spoken[], result: PlanResult, prefix: string, warn: (w: PlanWarning) => void) {
+  spoken.forEach((s, i) => {
+    const r = result.stops[i];
+    if (!r || !s.site || s.arrived) return;
+    const zone = s.site.zone;
+    const due = s.end ?? s.start;
+    const made = due !== null && r.arrive <= due;
+    const at = (d: number | null) => (d === null ? null : new Date(d));
+    const booking = { service: s.service, kind: null, start: at(s.start), end: at(s.end) };
+    if (s.start !== null && facilityIssues(s.site, booking).includes("closed")) {
+      warn({
+        code: "outside_hours",
+        message: `${prefix}${s.name} is booked for ${dayAndTime(s.start, zone)}, when it is closed`,
+      });
+    }
+    if (due !== null && !made && s.site.appointmentRequired) {
+      warn({
+        code: "rebook",
+        message: `${prefix}${s.name} takes trucks by appointment only; one that comes late may need a new one`,
+      });
+    }
+    if (!s.hours) return;
+    if (r.begin > Math.max(r.arrive, s.start ?? r.arrive)) {
+      warn({
+        code: "closed_on_arrival",
+        message: `${prefix}${s.name} is closed when the truck gets there; it opens ${dayAndTime(r.begin, zone)}`,
+      });
+    }
+    // A set time is the facility's word that it will do the work.
+    const open = made && s.end === null ? null : s.hours(r.begin);
+    if (open && open.start <= r.begin && open.end < r.depart) {
+      warn({
+        code: "closes_before_done",
+        message: `${prefix}${s.name} closes at ${dayAndTime(open.end, zone)}, before the work there is likely done`,
+      });
+    }
+  });
+}
+
 type Ctx = {
   now: number;
+  horizon: number;
   mph: number;
   service: number;
   coords: Coords;
@@ -245,7 +403,7 @@ function stopsLeft(
 ) {
   const { stops, straight, miles, estimated } = legMiles(row, from, ctx);
   const next = stops.findIndex((s) => s.actualDeparture === null);
-  if (next < 0) return { left: [], refs: [], rolling: false, unknown: false };
+  if (next < 0) return { left: [], refs: [], spoken: [], rolling: false, unknown: false };
   const current = stops[next] as (typeof stops)[number];
   const left = stops[next - 1]?.actualDeparture?.getTime() ?? null;
   const toNext = ctx.coords.get(current.place.id);
@@ -320,19 +478,39 @@ function stopsLeft(
       : s.type === "waypoint"
         ? 0
         : OTHER_STOP;
+    const due = (s.plannedEnd ?? s.plannedStart)?.getTime() ?? null;
+    const hours =
+      s.type === "waypoint" ? undefined : hoursOf(s.site, hoursServiceOf(s.type), ctx.now, ctx.horizon);
+    let opens = s.plannedStart?.getTime() ?? null;
     if (s.actualArrival) {
-      const began = Math.max(s.actualArrival.getTime(), s.plannedStart?.getTime() ?? 0);
+      // Work began, or will, when the truck was there and the place open.
+      const arrived = s.actualArrival.getTime();
+      const ready = Math.max(arrived, opens ?? arrived);
+      const began = hours ? (servedFrom(hours, { start: opens, due }, arrived) ?? ready) : ready;
       service = Math.max(0, service - Math.max(0, ctx.now - began));
+      opens = began;
     }
     return {
       miles: legs[i] ?? 0,
       service,
-      opens: s.plannedStart?.getTime() ?? null,
+      opens,
       // Whether a stop already reached was late is known, not planned.
-      due: s.actualArrival ? null : ((s.plannedEnd ?? s.plannedStart)?.getTime() ?? null),
+      due: s.actualArrival ? null : due,
+      ...(hours && !s.actualArrival ? { hours } : {}),
     };
   });
-  return { left: out, refs: remaining, rolling, unknown };
+  const spoken = remaining.map(
+    (s, i): Spoken => ({
+      name: s.label ?? s.loadStop?.label ?? s.place.name,
+      service: hoursServiceOf(s.type),
+      site: s.type === "waypoint" ? null : s.site,
+      start: s.plannedStart?.getTime() ?? null,
+      end: s.plannedEnd?.getTime() ?? null,
+      arrived: s.actualArrival !== null,
+      hours: out[i]?.hours,
+    }),
+  );
+  return { left: out, refs: remaining, spoken, rolling, unknown };
 }
 
 const crewIds = (row: Pick<TripRecord, "driverId" | "coDriverId">) =>
@@ -422,7 +600,18 @@ export type PlanOptions = {
 
 // What a plan asks for when there is no trip yet: the stops, and either a
 // driver on file or hours given with the request (or neither: a rested driver).
-export type Loose = { stops: PlanStop[]; driverId: string | null; given: Statement | null };
+export type LooseStop = {
+  name: string | null;
+  miles: number;
+  // Null: the facility's usual time, else the tenant's.
+  service: number | null;
+  start: number | null;
+  end: number | null;
+  // Where it is, for its hours, usual time and name.
+  facilityId: string | null;
+  type: HoursService;
+};
+export type Loose = { stops: LooseStop[]; driverId: string | null; given: Statement | null };
 
 // Plans a trip, or loose stops for the drivers named, after what those
 // drivers are already doing. Problems: trip-state for a trip that is over,
@@ -431,7 +620,7 @@ export async function planTrip(
   db: Pick<Tx, "select" | "execute">,
   what: { trip: TripRecord } | Loose,
   options: PlanOptions = {},
-): Promise<Planned & { refs: TripRecord["stops"] }> {
+): Promise<Planned & { refs: TripRecord["stops"]; places: Array<{ name: string | null; zone: string }> }> {
   const now = (options.now ?? new Date()).getTime();
   const tunables = await tenantTunables(db);
   const cycle = tunables.hosCycle;
@@ -471,17 +660,23 @@ export async function planTrip(
   }
 
   const all = target ? [...earlier, target] : earlier;
-  const facilities = [...new Set(all.flatMap((t) => t.stops.map((s) => s.place.id)))];
-  const coords: Coords = new Map();
-  if (facilities.length) {
-    const rows = await db
-      .select({ id: facility.id, lat: facility.lat, lng: facility.lng })
-      .from(facility)
-      .where(inArray(facility.id, facilities));
-    for (const r of rows) if (r.lat !== null && r.lng !== null) coords.set(r.id, { lat: r.lat, lng: r.lng });
+  const loose = "stops" in what ? what.stops : [];
+  const places = await placesOf(
+    db,
+    [
+      ...new Set([
+        ...all.flatMap((t) => t.stops.map((s) => s.place.id)),
+        ...loose.flatMap((s) => (s.facilityId === null ? [] : [s.facilityId])),
+      ]),
+    ],
+    zone,
+  );
+  if (loose.some((s) => s.facilityId !== null && !places.has(s.facilityId))) {
+    throw facilityUnavailable("No facility has one of these facilityId values");
   }
+  const coords: Coords = new Map([...places].flatMap(([id, p]) => (p.at ? [[id, p.at] as const] : [])));
   const mph = options.mph ?? tunables.hosAverageSpeedMph;
-  const usual = await usualService(db, facilities, now);
+  const usual = await usualService(db, places, now);
   const service = tunables.hosServiceMinutes * MINUTE;
   const preTrip = tunables.hosPreTripMinutes * MINUTE;
   const horizon = Math.max(now, options.startAt?.getTime() ?? now) + MAX_PLAN;
@@ -518,7 +713,27 @@ export async function planTrip(
 
   const after: Planned["after"] = [];
   let at = options.startAt ? Math.max(now, options.startAt.getTime()) : now;
-  let stops: PlanStop[] = "stops" in what ? what.stops : [];
+  const looseSite = (s: LooseStop) => (s.facilityId === null ? undefined : places.get(s.facilityId));
+  let stops: PlanStop[] = loose.map((s) => {
+    const site = looseSite(s)?.site;
+    const hours = site && hoursOf(site, s.type, now, horizon);
+    return {
+      miles: s.miles,
+      service: s.service ?? usual.get(s.facilityId ?? "") ?? service,
+      opens: s.start,
+      due: s.end ?? s.start,
+      ...(hours ? { hours } : {}),
+    };
+  });
+  let spoken: Spoken[] = loose.map((s, i) => ({
+    name: s.name ?? looseSite(s)?.name ?? `Stop ${i + 1}`,
+    service: s.type,
+    site: looseSite(s)?.site ?? null,
+    start: s.start,
+    end: s.end,
+    arrived: false,
+    hours: stops[i]?.hours,
+  }));
   let refs: TripRecord["stops"] = [];
   let rolling = false;
   let started = false;
@@ -551,15 +766,12 @@ export async function planTrip(
       const previous = await findTrip(db, row.previousTripId);
       const last = previous?.stops.filter((s) => s.skippedAt === null).at(-1);
       if (last) {
-        const [place] = await db
-          .select({ lat: facility.lat, lng: facility.lng })
-          .from(facility)
-          .where(eq(facility.id, last.place.id));
-        if (place && place.lat !== null && place.lng !== null) from = { lat: place.lat, lng: place.lng };
+        from = (await placesOf(db, [last.place.id], zone)).get(last.place.id)?.at;
       }
     }
     const ctx: Ctx = {
       now,
+      horizon,
       mph,
       service,
       coords,
@@ -589,10 +801,12 @@ export async function planTrip(
     if (own) {
       stops = part?.left ?? [];
       refs = part?.refs ?? [];
+      spoken = part?.spoken ?? [];
       rolling = goesOn;
     } else {
       if (part?.left.length) {
         const { result } = runPlan(who, part.left, at, goesOn);
+        noteHours(part.spoken, result, `${row.tripNumber}: `, (w) => warn({ ...w, about: row }));
         at = result.finishAt;
         before = { who, inspect: result.inspect };
       }
@@ -611,6 +825,7 @@ export async function planTrip(
   }
 
   const { input, result } = runPlan(crew, stops, at, rolling);
+  noteHours(spoken, result, "", warn);
   const verdict: PlanVerdict = result.stops.some((s) => s.lateBy > 0)
     ? "late"
     : warnings.some((w) => UNSURE.has(w.code)) ||
@@ -630,6 +845,10 @@ export async function planTrip(
     verdict,
     warnings,
     refs,
+    places: loose.map((s) => ({
+      name: s.name ?? looseSite(s)?.name ?? null,
+      zone: looseSite(s)?.site.zone ?? zone,
+    })),
   };
 }
 

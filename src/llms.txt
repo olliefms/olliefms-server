@@ -147,7 +147,8 @@ a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes a
 
 A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager, billing, safety) or
 a service, never a truck device. The server raises these types, each naming the event that caused it (`causeEventId`):
-`stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES), `check_call.delayed` and
+`stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES, or at all when the facility is closed by then:
+`opensAt`), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
 cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
 `compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
@@ -370,7 +371,8 @@ truck with drivers seated or trailers hooked, or a hooked trailer, cannot be arc
 
 A facility is a place loads are picked up or delivered. GET /v1/facilities (cursor pages, oldest first; `q` finds
 text in the name, address line 1 or city, ignoring case; `state`; `tag`; `archived` as for terminals) and GET /v1/facilities/{id} need
-`facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, tags?, contacts?}` and PATCH
+`facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, tags?, contacts?,
+geofenceRadiusMeters?, geofencePolygon?, hours?, appointmentRequired?}` and PATCH
 /v1/facilities/{id} need `facilities:write`. `address` is `{line1, line2?, city, state, postalCode?, country?}`:
 state is a state or province code, country an ISO 3166-1 alpha-2 code (US when left out), and a PATCH replaces the
 whole address. A facility created or moved without `lat` and `lng` is geocoded in the background (US Census,
@@ -383,7 +385,11 @@ coordinates and geocodes the address again. Without a `timezone` given, it is lo
 follows them (`timezoneSource` `coordinates`); one given is kept (`manual`), and null hands it back. Until there are
 coordinates, a facility in a US state, DC or territory lying in one zone takes that zone (`state`); a split state
 (TX, FL, ...) or another country has none until geocoding answers. `geofenceRadiusMeters` (50 to 5000, null for the
-instance default) is the circle used for automatic stop arrival and departure. Tags are stored
+instance default) is the circle used for automatic stop arrival and departure; `geofencePolygon` (3 to 100
+`{lat, lng}` points, null for none) is used in its place, and works without coordinates; a new address clears it.
+`hours` `{weekly: [{days: [mon..sun], opens HH:MM, closes HH:MM (to 24:00; at or before opens: the next day), for?
+pickup|delivery}], exceptions?: [{date, windows (empty: closed), note?}]}` are local to the facility and replaced
+whole; null: not known. `appointmentRequired` true|false|null (not known). They warn and never refuse. Tags are stored
 lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with at least one set. DELETE
 /v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to (a
 terminal or a load's stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
@@ -494,7 +500,9 @@ Times are local to the stop or with an offset. An arrival waits for every earlie
 Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
 `appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing),
 `arrivalSource`/`departureSource` (`manual` or `geofence`), `geofencePaused`, `runningLateMinutes` (not reached yet
-and the ETA past the window's end), and `load`
+and the ETA past the window's end), `etaOpensAt` (the facility is closed at the ETA: when it opens), `facilityHours`,
+`appointmentRequired`, `facilityIssues` (`closed`: booked outside its hours; `appointment_required`: none booked; load
+stops have it too, and dispatch `warnings` repeat it), and `load`
 `{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `unscheduled` for a load stop still
 to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
 `stop-unscheduled`).
@@ -549,8 +557,8 @@ no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000)
 /v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
 
 A truck on a dispatched or moving trip whose points stay inside its current stop's facility geofence (the facility's
-`geofenceRadiusMeters`, else GEOFENCE_RADIUS_METERS) for GEOFENCE_DWELL_SECONDS records the stop's arrival at the
-first point inside, and, staying outside 1.2 times the radius as long, its departure at the first point outside, a
+`geofencePolygon`, else `geofenceRadiusMeters`, else GEOFENCE_RADIUS_METERS) for GEOFENCE_DWELL_SECONDS records the stop's arrival at the
+first point inside, and, staying outside 1.2 times the radius (50 m outside a polygon) as long, its departure at the first point outside, a
 moment later, as a `trip.updated` event by the system with `source: "geofence"`. Only empty times are filled; a stop
 whose time a person cleared is `geofencePaused` until PATCH sets it false (`stops:write`). GEOFENCE=arrival records
 arrivals only, off neither.
@@ -898,12 +906,12 @@ are a log, never changed. GET /v1/hos/hours?driverId= (newest first) and GET /v1
 its own) `{items: [{driver, entered?, now? {driveMinutes, windowMinutes, cycleMinutes, breakMinutes, drivableMinutes},
 unusable? none|too_old|moved_since}]}`: on duty counts as driving ever since (usable 14 h), at rest as resting ever since
 (usable 7 days, until a trip stop says otherwise). GET /v1/trips/{id}/hours-plan?startAt=&averageSpeedMph= (hos, trips and
-stops read) and POST /v1/hos/plan `{driverId? | hours? (not kept), startAt?, averageSpeedMph?, stops: [{name?, miles,
-serviceMinutes?, appointmentStart?, appointmentEnd?}]}` answer `{verdict on_time|late|unknown, notice, drivers, after
+stops read) and POST /v1/hos/plan `{driverId? | hours? (not kept), startAt?, averageSpeedMph?, stops: [{name?, facilityId? (`facilities:read`),
+type? pickup|delivery, miles, serviceMinutes?, appointmentStart?, appointmentEnd?}]}` answer `{verdict on_time|late|unknown, notice, drivers, after
 (trips finished first), startAt, finishAt, miles, drivingMinutes, cycleStrategy? recap|restart, leaveBy?, stops: [{arriveAt,
 departAt, lateMinutes, miles, hoursOnArrival (one per driver)}], events: [{type
 drive|pre_trip|service|wait|break|rest|recap|restart, from, to, driver?, stop?, miles, milesToStop}], warnings: [{code,
-message}]}`; 409 `hours-plan` when it can't be planned. Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
+message}]}`; 409 `hours-plan` when it can't be planned. A plan waits where a facility's hours have it closed (warnings `closed_on_arrival`, `outside_hours`, `closes_before_done`, `rebook`). Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
 Dispatch `warnings` say when the hours entered would miss an appointment. Event `driver_hours.created`.
 
 Scale tickets (decisions SC1-SC14; federal Interstate limits only, `weights.notice` says what is left out). POST

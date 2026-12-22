@@ -434,6 +434,14 @@ geocoding below); coordinates can also be entered by hand. A facility
 that a terminal uses cannot be deleted, or archived while that terminal is
 active; archive facilities rather than deleting them once loads exist.
 
+A facility can hold its hours (shipping and receiving apart, with holidays),
+whether it takes trucks by appointment only, and a drawn outline of its site in
+place of the geofence circle. Loads and trips then show a stop booked for when
+its facility is closed, dispatch warns of it, hours of service plans wait for a
+facility to open, and a truck a few minutes late for a gate that shuts is
+reported at once. Nothing is refused for them, and no setting is needed:
+[docs/operations/facilities.md](docs/operations/facilities.md).
+
 Every create, change and delete is checked against the caller's account as it
 is now, not just the access token, so taking a role away or disabling an
 account stops that person's terminal and facility changes at once, even with
@@ -736,7 +744,7 @@ only. Settings, with their defaults:
 | Variable | Default | |
 |---|---|---|
 | `GEOFENCE` | `on` | `on` records arrivals and departures, `arrival` arrivals only, `off` neither |
-| `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) |
+| `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) and has no `geofencePolygon` |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
 | `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them. A fleet with an IFTA profile keeps its own trucks' positions 52 months |
 | `POSITION_MIN_INTERVAL_SECONDS` | `5` | Of a sender's points for one truck or driver closer together than this (0 to 60), one is kept; `0` keeps them all |
@@ -1072,7 +1080,8 @@ the hours left on arrival, how late the driver can leave, and whether the
 appointments are made. It counts from the truck's last position once under
 way, starts after the trip the driver is on, plans teams, and never says "on
 time" when hours or miles are missing. `POST /v1/hos/plan` does the same for a
-load not booked yet. Dispatch warns when the hours entered can't make an
+load not booked yet, at facilities on file or not, and a plan waits where a
+facility's hours have it closed. Dispatch warns when the hours entered can't make an
 appointment, and never refuses for it.
 
 This is a planning aid under the US property-carrier rules, **not a record of

@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { HOS_DUTY_STATUSES, HOS_SOURCES } from "../db/schema/index.js";
+import { HOS_DUTY_STATUSES, HOS_SOURCES, STOP_TYPES } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -158,7 +158,7 @@ const PlanEventView = z
   .object({
     type: z.enum(PLAN_EVENTS).openapi({
       description:
-        "drive; pre_trip and service (on duty, not driving); wait (early for a stop, off duty); break (30 " +
+        "drive; pre_trip and service (on duty, not driving); wait (early for a stop, or it is closed; off duty); break (30 " +
         "minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)",
     }),
     from: local("In timezone, with its offset"),
@@ -243,9 +243,18 @@ const PlanBody = z
         z
           .object({
             name: z.string().max(200).optional(),
+            facilityId: idField.optional().openapi({
+              description:
+                "Where it is: planned with that facility's hours, usual time and name. Needs facilities:read",
+            }),
+            type: z.enum(STOP_TYPES).optional().openapi({
+              description:
+                "Which of the facility's hours count: a pickup's or a delivery's; all when left out",
+            }),
             miles: z.number().min(0).max(10_000).openapi({ description: "From the stop before" }),
             serviceMinutes: minutes(1440).optional().openapi({
-              description: "On duty there; HOS_SERVICE_MINUTES when left out",
+              description:
+                "On duty there; the facility's usual time, else HOS_SERVICE_MINUTES, when left out",
             }),
             appointmentStart: instant.optional(),
             appointmentEnd: instant.optional(),
@@ -345,8 +354,10 @@ const planRoute = classifyRoute(
       200: { description: "The plan", content: json(Plan) },
       400: problemResponse("An invalid field or time (validation)"),
       409: problemResponse(
-        "No such driver, or not the caller's (driver-unavailable); stops that can't be planned (hours-plan)",
+        "No such driver, or not the caller's (driver-unavailable); no such facility (facility-unavailable); " +
+          "stops that can't be planned (hours-plan)",
       ),
+      403: problemResponse("A facilityId without facilities:read (insufficient_scope)"),
     },
   }),
   scoped(...reads),
@@ -546,6 +557,9 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const input = c.req.valid("json");
     const now = new Date();
     const tunables = await tenantTunables(deps.db);
+    if (input.stops.some((s) => s.facilityId) && !hasScope(p.scopes, SCOPE.facilitiesRead)) {
+      throw insufficientScope(SCOPE.facilitiesRead, c.get("scopePrefix"));
+    }
     if (input.driverId) {
       const own = await ownDriverIds(deps.db, p, now);
       const [known] = mayReadHours(p, input.driverId, own)
@@ -572,18 +586,21 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         driverId: input.driverId ?? null,
         given,
         stops: input.stops.map((s) => ({
+          name: s.name ?? null,
           miles: s.miles,
-          service: (s.serviceMinutes ?? tunables.hosServiceMinutes) * MINUTE,
-          opens: when(s.appointmentStart)?.getTime() ?? null,
-          due: when(s.appointmentEnd ?? s.appointmentStart)?.getTime() ?? null,
+          service: s.serviceMinutes === undefined ? null : s.serviceMinutes * MINUTE,
+          start: when(s.appointmentStart)?.getTime() ?? null,
+          end: when(s.appointmentEnd)?.getTime() ?? null,
+          facilityId: s.facilityId ?? null,
+          type: s.type ?? null,
         })),
       },
       { now, startAt: startOf(input.startAt, now), mph: input.averageSpeedMph },
     );
-    const labels = input.stops.map((s) => ({
+    const labels = input.stops.map((s, i) => ({
       id: null,
-      name: s.name ?? null,
-      zone: planned.zone,
+      name: planned.places[i]?.name ?? null,
+      zone: planned.places[i]?.zone ?? planned.zone,
       start: when(s.appointmentStart),
       end: when(s.appointmentEnd),
     }));

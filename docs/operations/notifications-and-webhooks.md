@@ -13,7 +13,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
 
   | Type | Who gets it | When |
   | --- | --- | --- |
-  | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment; once while it stays late, at most hourly when its ETA goes back and forth, afresh after a new appointment |
+  | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment, or past it at all when the facility is closed by then (`opensAt` says until when, `appointmentRequired` whether it must be booked again; [facilities](facilities.md)); once while it stays late, at most hourly when its ETA goes back and forth, afresh after a new appointment |
   | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
   | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched |
   | `trip.changed` | those who had the trip | a held trip is undispatched, cancelled, TONU'd, or its stops change |

@@ -5,7 +5,7 @@ import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { type FacilityContact, TIMEZONE_SOURCES } from "../db/schema/index.js";
+import { type FacilityContact, STOP_TYPES, TIMEZONE_SOURCES, WEEKDAYS } from "../db/schema/index.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -14,6 +14,7 @@ import { notFound } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadFacility, presentFacility } from "../policy/facilities.js";
+import { openRing, POLYGON_MAX_POINTS, POLYGON_MIN_POINTS, polygonProblem } from "./polygon.js";
 import {
   createFacility,
   deleteFacility,
@@ -83,6 +84,95 @@ const Address = z
   })
   .openapi("FacilityAddress");
 
+const OPENS = /^([01]\d|2[0-3]):[0-5]\d$/;
+const CLOSES = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
+const windowFields = {
+  opens: z.string().regex(OPENS, "must be a time from 00:00 to 23:59").openapi({ example: "07:00" }),
+  closes: z.string().regex(CLOSES, "must be a time from 00:00 to 24:00").openapi({
+    description:
+      "Trucks are taken until then. Before opens: the next day. 24:00 is midnight at the end of the day",
+    example: "15:30",
+  }),
+  for: z.enum(STOP_TYPES).optional().openapi({
+    description: "Only pickups (shipping hours) or only deliveries (receiving hours); both when left out",
+  }),
+};
+const spans = (w: { opens: string; closes: string }) => w.opens !== w.closes;
+const SPANS = { message: "must not equal opens; all day is 00:00 to 24:00", path: ["closes"] };
+const withFor = <T extends { for?: "pickup" | "delivery" | undefined }>({ for: only, ...rest }: T) => ({
+  ...rest,
+  ...(only ? { for: only } : {}),
+});
+const isDate = (d: string) => {
+  const at = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === d;
+};
+const Hours = z
+  .object({
+    weekly: z
+      .array(
+        z
+          .object({
+            days: z
+              .array(z.enum(WEEKDAYS))
+              .min(1)
+              .max(7)
+              .transform((given) => WEEKDAYS.filter((d) => given.includes(d))),
+            ...windowFields,
+          })
+          .strict()
+          .refine(spans, SPANS)
+          .transform(withFor),
+      )
+      .min(1)
+      .max(50)
+      .openapi({
+        description:
+          "Windows it is open, each on the days listed. A day in none is closed. If every window is for " +
+          "pickups, the hours for deliveries are not known, and the other way round",
+      }),
+    exceptions: z
+      .array(
+        z
+          .object({
+            date: z
+              .string()
+              .regex(/^\d{4}-\d{2}-\d{2}$/)
+              .refine(isDate, "must be a date, YYYY-MM-DD"),
+            windows: z
+              .array(z.object(windowFields).strict().refine(spans, SPANS).transform(withFor))
+              .max(10)
+              .openapi({ description: "In place of the weekly windows that open that day; empty: closed" }),
+            note: singleLine(200).optional(),
+          })
+          .strict()
+          .transform(({ note, ...e }) => ({ ...e, ...(note ? { note } : {}) })),
+      )
+      .max(100)
+      .refine((list) => new Set(list.map((e) => e.date)).size === list.length, "a date is listed twice")
+      .transform((list) => [...list].sort((a, b) => a.date.localeCompare(b.date)))
+      .default([])
+      .openapi({ description: "Holidays and other days that differ" }),
+  })
+  .strict()
+  .openapi("FacilityHoursInput", {
+    description: "In the facility's time zone",
+  });
+
+const ShownWindow = z.object({
+  opens: z.string(),
+  closes: z.string(),
+  for: z.enum(STOP_TYPES).optional(),
+});
+export const ShownHours = z
+  .object({
+    weekly: z.array(ShownWindow.extend({ days: z.array(z.enum(WEEKDAYS)) })),
+    exceptions: z.array(
+      z.object({ date: z.string(), windows: z.array(ShownWindow), note: z.string().optional() }),
+    ),
+  })
+  .openapi("FacilityHours");
+
 const Facility = z
   .object({
     id: z.string(),
@@ -123,7 +213,22 @@ const Facility = z
       .openapi({
         description:
           "The geofence around the coordinates for automatic stop arrival and departure, in metres. Null: the " +
-          "instance default (GEOFENCE_RADIUS_METERS).",
+          "instance default (GEOFENCE_RADIUS_METERS). Not used while there is a geofencePolygon.",
+      }),
+    geofencePolygon: z
+      .array(z.object({ lat: z.number(), lng: z.number() }))
+      .nullable()
+      .openapi({ description: "The geofence as a polygon, used in place of the circle; null: the circle" }),
+    hours: ShownHours.nullable().openapi({
+      description: "When it is open, in its time zone; null: not known",
+    }),
+    appointmentRequired: z
+      .boolean()
+      .nullable()
+      .openapi({
+        description:
+          "true: trucks are taken by appointment only. false: without one too, in the order they come. Null: " +
+          "not known",
       }),
     notes: z.string().nullable(),
     tags: z.array(z.string()),
@@ -149,6 +254,24 @@ const geofenceRadius = z.number().int().min(50).max(5000).nullable().openapi({
   description: "In metres, 50 to 5000; null uses the instance default",
 });
 const lng = z.number().min(-180).max(180);
+const geofencePolygon = z
+  .array(z.object({ lat, lng }).strict())
+  // One more than kept, for a ring that repeats its first point.
+  .max(POLYGON_MAX_POINTS + 1)
+  .transform(openRing)
+  .superRefine((points, ctx) => {
+    const message = polygonProblem(points);
+    if (message) ctx.addIssue({ code: "custom", message });
+  })
+  .nullable()
+  .openapi({
+    description:
+      `The site's outline, ${POLYGON_MIN_POINTS} to ${POLYGON_MAX_POINTS} points in order, sides not crossing, ` +
+      "used in place of the circle. It works without coordinates. null goes back to the circle",
+  });
+const appointmentRequired = z.boolean().nullable().openapi({
+  description: "true: by appointment only; false: without one too; null: not known",
+});
 const tags = z
   .array(singleLine(64))
   .max(50)
@@ -176,6 +299,9 @@ const CreateBody = z
           "the state's zone when the state has only one",
       }),
     geofenceRadiusMeters: geofenceRadius.optional(),
+    geofencePolygon: geofencePolygon.optional(),
+    hours: Hours.nullable().optional(),
+    appointmentRequired: appointmentRequired.optional(),
     notes: notes.optional(),
     tags: tags.optional(),
     contacts: contacts.optional(),
@@ -190,7 +316,8 @@ const PatchBody = z
     address: AddressInput.optional().openapi({
       description:
         "Replaces the whole address. A changed address without lat and lng clears the coordinates and " +
-        "queues a geocode.",
+        "queues a geocode. One that differs in more than line 2 also clears a geofencePolygon not given " +
+        "again.",
     }),
     lat: lat.nullable().optional().openapi({
       description: "With lng, set by hand. null for both clears them and queues a geocode",
@@ -201,6 +328,9 @@ const PatchBody = z
         "Set by hand. null goes back to the zone at the coordinates (or the state's, until there are any)",
     }),
     geofenceRadiusMeters: geofenceRadius.optional(),
+    geofencePolygon: geofencePolygon.optional(),
+    hours: Hours.nullable().optional().openapi({ description: "Replaces the hours whole; null clears them" }),
+    appointmentRequired: appointmentRequired.optional(),
     notes: notes.optional(),
     tags: tags.optional().openapi({ description: "Replaces the list" }),
     contacts: contacts.optional().openapi({ description: "Replaces the list" }),

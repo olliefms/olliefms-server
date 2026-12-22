@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, type RecordOwners, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import {
+  type FacilityHours,
   PAY_RATE_FIELDS,
   type PayMethod,
   type PayRateField,
@@ -10,9 +11,11 @@ import {
 } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import type { FacilityIssue } from "../facilities/hours.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { type PayRates, payRatesOf } from "../pay/rates.js";
+import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
@@ -51,6 +54,10 @@ export type TripStopView = {
   geofencePaused: boolean;
   lateMinutes: number | null;
   runningLateMinutes: number | null;
+  etaOpensAt: string | null;
+  facilityHours: FacilityHours | null;
+  appointmentRequired: boolean | null;
+  facilityIssues: FacilityIssue[];
   dwellMinutes: number | null;
 };
 
@@ -417,6 +424,7 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
   // set time). Worked out on every read; nothing stores it.
   const etaLate = s.actualArrival || s.skippedAt ? null : minutesBetween(due, s.eta);
   const runningLate = etaLate !== null && etaLate > 0 ? etaLate : null;
+  const opens = closedAtEta(s);
   return {
     id: s.id,
     position: s.position,
@@ -455,6 +463,10 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
     geofencePaused: s.geofencePaused,
     lateMinutes: late === null ? null : Math.max(0, late),
     runningLateMinutes: runningLate,
+    etaOpensAt: opens === null ? null : at(new Date(opens)),
+    facilityHours: s.site.hours,
+    appointmentRequired: s.site.appointmentRequired,
+    facilityIssues: stopIssues(s),
     dwellMinutes: minutesBetween(s.actualArrival, s.actualDeparture),
   };
 }
@@ -524,7 +536,11 @@ const ownersInPayload = (payload: Record<string, unknown>) => {
   return { driverId, coDriverId, truckId: owners?.truckId ?? null } as TripRecord;
 };
 registerChangeView<TripRecord>(TRIP_KIND, {
-  view: (row) => viewOf(row, false),
+  // A facility's hours are not the trip's to change, and can be long.
+  view: (row) => {
+    const view = viewOf(row, false);
+    return { ...view, stops: view.stops.map(({ facilityHours: _, ...s }) => s) };
+  },
   mask: (p, payload) => tripFieldMask(p as SignedIn, ownersInPayload(payload)),
   names: {
     truckId: ["truck"],

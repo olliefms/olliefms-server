@@ -26,6 +26,7 @@ import {
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import type { Site } from "../facilities/hours.js";
 import { fleetToday } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -61,6 +62,7 @@ export type StopRow = typeof loadStop.$inferSelect & {
   facilityName: string;
   facilityCity: string;
   facilityState: string;
+  site: Site;
   // The trip stop that works it, on a trip not cancelled; null when none.
   trip: StopCoverage | null;
 };
@@ -988,6 +990,9 @@ async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promis
       facilityName: facility.name,
       facilityCity: facility.city,
       facilityState: facility.state,
+      hours: facility.hours,
+      facilityZone: facility.timezone,
+      appointmentRequired: facility.appointmentRequired,
     })
     .from(loadStop)
     .innerJoin(facility, eq(facility.id, loadStop.facilityId))
@@ -1024,6 +1029,11 @@ async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promis
         facilityName: s.facilityName,
         facilityCity: s.facilityCity,
         facilityState: s.facilityState,
+        site: {
+          hours: s.hours,
+          appointmentRequired: s.appointmentRequired,
+          zone: s.facilityZone ?? s.stop.timezone,
+        },
         trip: covered.get(s.stop.id) ?? null,
       })),
     rateItems: rates

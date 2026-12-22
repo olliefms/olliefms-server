@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   doublePrecision,
   index,
@@ -22,6 +23,22 @@ export type FacilityContact = {
   email?: string;
   notes?: string;
 };
+
+export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+// Local times, HH:MM; closes may be 24:00, and one at or before opens is the
+// next day's. for: only pickups (shipping) or only deliveries (receiving);
+// both when absent.
+export type FacilityWindow = { opens: string; closes: string; for?: "pickup" | "delivery" };
+// When a facility is open, in its own time zone (src/facilities/hours.ts). An
+// exception's windows replace those that open on its date; none: closed.
+export type FacilityHours = {
+  weekly: Array<FacilityWindow & { days: Weekday[] }>;
+  exceptions: Array<{ date: string; windows: FacilityWindow[]; note?: string }>;
+};
+
+export type LatLng = { lat: number; lng: number };
 
 // Where a facility's time zone came from. manual: set by hand, kept whatever
 // the coordinates do. coordinates: looked up from lat and lng, and looked up
@@ -71,6 +88,14 @@ export const facility = pgTable(
     // The geofence around the coordinates for automatic arrival and departure,
     // in metres; null: the instance default (GEOFENCE_RADIUS_METERS).
     geofenceRadiusMeters: integer("geofence_radius_meters"),
+    // The geofence drawn as a polygon (src/facilities/polygon.ts), used in place
+    // of the circle when set; its first point is not repeated at the end.
+    geofencePolygon: jsonb("geofence_polygon").$type<LatLng[]>(),
+    // Null: not known.
+    hours: jsonb("hours").$type<FacilityHours>(),
+    // true: trucks are taken by appointment only; false: without one too;
+    // null: not known.
+    appointmentRequired: boolean("appointment_required"),
     notes: text("notes"),
     // Lowercase, trimmed and distinct, in the order given.
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
@@ -114,6 +139,11 @@ export const facility = pgTable(
       sql`(${table.timezone} is null) = (${table.timezoneSource} is null) and coalesce(${table.timezoneSource} in ('manual', 'coordinates', 'state'), true)`,
     ),
     check("facility_geofence_radius_range", sql`${table.geofenceRadiusMeters} between 50 and 5000`),
+    check(
+      "facility_geofence_polygon_points",
+      sql`case when jsonb_typeof(${table.geofencePolygon}) = 'array' then jsonb_array_length(${table.geofencePolygon}) between 3 and 100 else ${table.geofencePolygon} is null end`,
+    ),
+    check("facility_hours_object", sql`jsonb_typeof(${table.hours}) = 'object'`),
     check("facility_contacts_array", sql`jsonb_typeof(${table.contacts}) = 'array'`),
   ],
 );

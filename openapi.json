@@ -2430,7 +2430,30 @@
           },
           "geofenceRadiusMeters": {
             "type": ["integer", "null"],
-            "description": "The geofence around the coordinates for automatic stop arrival and departure, in metres. Null: the instance default (GEOFENCE_RADIUS_METERS)."
+            "description": "The geofence around the coordinates for automatic stop arrival and departure, in metres. Null: the instance default (GEOFENCE_RADIUS_METERS). Not used while there is a geofencePolygon."
+          },
+          "geofencePolygon": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "properties": {
+                "lat": {
+                  "type": "number"
+                },
+                "lng": {
+                  "type": "number"
+                }
+              },
+              "required": ["lat", "lng"]
+            },
+            "description": "The geofence as a polygon, used in place of the circle; null: the circle"
+          },
+          "hours": {
+            "$ref": "#/components/schemas/FacilityHours"
+          },
+          "appointmentRequired": {
+            "type": ["boolean", "null"],
+            "description": "true: trucks are taken by appointment only. false: without one too, in the order they come. Null: not known"
           },
           "notes": {
             "type": ["string", "null"]
@@ -2494,6 +2517,9 @@
           "timezone",
           "timezoneSource",
           "geofenceRadiusMeters",
+          "geofencePolygon",
+          "hours",
+          "appointmentRequired",
           "notes",
           "tags",
           "contacts",
@@ -2552,6 +2578,73 @@
         },
         "required": ["status", "source", "matchedAddress", "geocodedAt"]
       },
+      "FacilityHours": {
+        "type": ["object", "null"],
+        "properties": {
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "opens": {
+                  "type": "string"
+                },
+                "closes": {
+                  "type": "string"
+                },
+                "for": {
+                  "type": "string",
+                  "enum": ["pickup", "delivery"]
+                },
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                  }
+                }
+              },
+              "required": ["opens", "closes", "days"]
+            }
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "windows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "opens": {
+                        "type": "string"
+                      },
+                      "closes": {
+                        "type": "string"
+                      },
+                      "for": {
+                        "type": "string",
+                        "enum": ["pickup", "delivery"]
+                      }
+                    },
+                    "required": ["opens", "closes"]
+                  }
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": ["date", "windows"]
+            }
+          }
+        },
+        "required": ["weekly", "exceptions"],
+        "description": "When it is open, in its time zone; null: not known"
+      },
       "FacilityCreate": {
         "type": "object",
         "properties": {
@@ -2584,6 +2677,35 @@
             "minimum": 50,
             "maximum": 5000,
             "description": "In metres, 50 to 5000; null uses the instance default"
+          },
+          "geofencePolygon": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "properties": {
+                "lat": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                },
+                "lng": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                }
+              },
+              "required": ["lat", "lng"],
+              "additionalProperties": false
+            },
+            "maxItems": 101,
+            "description": "The site's outline, 3 to 100 points in order, sides not crossing, used in place of the circle. It works without coordinates. null goes back to the circle"
+          },
+          "hours": {
+            "$ref": "#/components/schemas/FacilityHoursInput"
+          },
+          "appointmentRequired": {
+            "type": ["boolean", "null"],
+            "description": "true: by appointment only; false: without one too; null: not known"
           },
           "notes": {
             "type": ["string", "null"],
@@ -2647,6 +2769,102 @@
         "required": ["line1", "city", "state"],
         "additionalProperties": false
       },
+      "FacilityHoursInput": {
+        "type": ["object", "null"],
+        "properties": {
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "days": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                  },
+                  "minItems": 1,
+                  "maxItems": 7
+                },
+                "opens": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                  "example": "07:00"
+                },
+                "closes": {
+                  "type": "string",
+                  "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+                  "description": "Trucks are taken until then. Before opens: the next day. 24:00 is midnight at the end of the day",
+                  "example": "15:30"
+                },
+                "for": {
+                  "type": "string",
+                  "enum": ["pickup", "delivery"],
+                  "description": "Only pickups (shipping hours) or only deliveries (receiving hours); both when left out"
+                }
+              },
+              "required": ["days", "opens", "closes"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "Windows it is open, each on the days listed. A day in none is closed. If every window is for pickups, the hours for deliveries are not known, and the other way round"
+          },
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "windows": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "opens": {
+                        "type": "string",
+                        "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                        "example": "07:00"
+                      },
+                      "closes": {
+                        "type": "string",
+                        "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+                        "description": "Trucks are taken until then. Before opens: the next day. 24:00 is midnight at the end of the day",
+                        "example": "15:30"
+                      },
+                      "for": {
+                        "type": "string",
+                        "enum": ["pickup", "delivery"],
+                        "description": "Only pickups (shipping hours) or only deliveries (receiving hours); both when left out"
+                      }
+                    },
+                    "required": ["opens", "closes"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 10,
+                  "description": "In place of the weekly windows that open that day; empty: closed"
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": ["date", "windows"],
+              "additionalProperties": false
+            },
+            "maxItems": 100,
+            "default": [],
+            "description": "Holidays and other days that differ"
+          }
+        },
+        "required": ["weekly"],
+        "additionalProperties": false,
+        "description": "In the facility's time zone"
+      },
       "FacilityContact": {
         "type": "object",
         "properties": {
@@ -2691,7 +2909,7 @@
                 "$ref": "#/components/schemas/FacilityAddressInput"
               },
               {
-                "description": "Replaces the whole address. A changed address without lat and lng clears the coordinates and queues a geocode."
+                "description": "Replaces the whole address. A changed address without lat and lng clears the coordinates and queues a geocode. One that differs in more than line 2 also clears a geofencePolygon not given again."
               }
             ]
           },
@@ -2717,6 +2935,128 @@
             "minimum": 50,
             "maximum": 5000,
             "description": "In metres, 50 to 5000; null uses the instance default"
+          },
+          "geofencePolygon": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "properties": {
+                "lat": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                },
+                "lng": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                }
+              },
+              "required": ["lat", "lng"],
+              "additionalProperties": false
+            },
+            "maxItems": 101,
+            "description": "The site's outline, 3 to 100 points in order, sides not crossing, used in place of the circle. It works without coordinates. null goes back to the circle"
+          },
+          "hours": {
+            "type": ["object", "null"],
+            "properties": {
+              "weekly": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                      },
+                      "minItems": 1,
+                      "maxItems": 7
+                    },
+                    "opens": {
+                      "type": "string",
+                      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                      "example": "07:00"
+                    },
+                    "closes": {
+                      "type": "string",
+                      "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+                      "description": "Trucks are taken until then. Before opens: the next day. 24:00 is midnight at the end of the day",
+                      "example": "15:30"
+                    },
+                    "for": {
+                      "type": "string",
+                      "enum": ["pickup", "delivery"],
+                      "description": "Only pickups (shipping hours) or only deliveries (receiving hours); both when left out"
+                    }
+                  },
+                  "required": ["days", "opens", "closes"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 50,
+                "description": "Windows it is open, each on the days listed. A day in none is closed. If every window is for pickups, the hours for deliveries are not known, and the other way round"
+              },
+              "exceptions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                    },
+                    "windows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "opens": {
+                            "type": "string",
+                            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                            "example": "07:00"
+                          },
+                          "closes": {
+                            "type": "string",
+                            "pattern": "^(([01]\\d|2[0-3]):[0-5]\\d|24:00)$",
+                            "description": "Trucks are taken until then. Before opens: the next day. 24:00 is midnight at the end of the day",
+                            "example": "15:30"
+                          },
+                          "for": {
+                            "type": "string",
+                            "enum": ["pickup", "delivery"],
+                            "description": "Only pickups (shipping hours) or only deliveries (receiving hours); both when left out"
+                          }
+                        },
+                        "required": ["opens", "closes"],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 10,
+                      "description": "In place of the weekly windows that open that day; empty: closed"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": ["date", "windows"],
+                  "additionalProperties": false
+                },
+                "maxItems": 100,
+                "default": [],
+                "description": "Holidays and other days that differ"
+              }
+            },
+            "required": ["weekly"],
+            "additionalProperties": false,
+            "description": "Replaces the hours whole; null clears them"
+          },
+          "appointmentRequired": {
+            "type": ["boolean", "null"],
+            "description": "true: by appointment only; false: without one too; null: not known"
           },
           "notes": {
             "type": ["string", "null"],
@@ -5494,6 +5834,14 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "facilityIssues": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["closed", "appointment_required"]
+            },
+            "description": "What is booked that the facility does not take, while the stop is not reached. closed: outside its hours. appointment_required: it takes trucks by appointment only and none is booked. Never refused for either"
+          },
           "trip": {
             "type": ["object", "null"],
             "properties": {
@@ -5528,6 +5876,7 @@
           "reference",
           "label",
           "notes",
+          "facilityIssues",
           "trip"
         ]
       },
@@ -13408,7 +13757,11 @@
                     "outside_rules",
                     "busy_elsewhere",
                     "earlier_trip_unplanned",
-                    "truck_moved"
+                    "truck_moved",
+                    "closed_on_arrival",
+                    "outside_hours",
+                    "closes_before_done",
+                    "rebook"
                   ]
                 },
                 "message": {
@@ -13493,7 +13846,7 @@
           "type": {
             "type": "string",
             "enum": ["drive", "pre_trip", "service", "wait", "break", "rest", "recap", "restart"],
-            "description": "drive; pre_trip and service (on duty, not driving); wait (early for a stop, off duty); break (30 minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)"
+            "description": "drive; pre_trip and service (on duty, not driving); wait (early for a stop, or it is closed; off duty); break (30 minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)"
           },
           "from": {
             "type": "string",
@@ -13550,6 +13903,16 @@
                   "type": "string",
                   "maxLength": 200
                 },
+                "facilityId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                  "description": "Where it is: planned with that facility's hours, usual time and name. Needs facilities:read"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["pickup", "delivery"],
+                  "description": "Which of the facility's hours count: a pickup's or a delivery's; all when left out"
+                },
                 "miles": {
                   "type": "number",
                   "minimum": 0,
@@ -13560,7 +13923,7 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 1440,
-                  "description": "On duty there; HOS_SERVICE_MINUTES when left out"
+                  "description": "On duty there; the facility's usual time, else HOS_SERVICE_MINUTES, when left out"
                 },
                 "appointmentStart": {
                   "type": "string",
@@ -18360,6 +18723,32 @@
           "runningLateMinutes": {
             "type": ["integer", "null"],
             "description": "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise"
+          },
+          "etaOpensAt": {
+            "type": ["string", "null"],
+            "description": "Not reached yet, and the facility's hours have it closed at the ETA: when it next opens. Null when it is open then, the ETA makes the appointment, or its hours are not known"
+          },
+          "facilityHours": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FacilityHours"
+              },
+              {
+                "description": "When the facility is open, in its own time zone; null: not known"
+              }
+            ]
+          },
+          "appointmentRequired": {
+            "type": ["boolean", "null"],
+            "description": "The facility takes trucks by appointment only; null: not known"
+          },
+          "facilityIssues": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["closed", "appointment_required"]
+            },
+            "description": "What is booked that the facility does not take, while the stop is not reached. closed: outside its hours. appointment_required: it takes trucks by appointment only and none is booked. Never refused for either"
           }
         },
         "required": [
@@ -18385,7 +18774,11 @@
           "arrivalSource",
           "departureSource",
           "geofencePaused",
-          "runningLateMinutes"
+          "runningLateMinutes",
+          "etaOpensAt",
+          "facilityHours",
+          "appointmentRequired",
+          "facilityIssues"
         ]
       },
       "TripCreate": {
@@ -75246,15 +75639,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "A facilityId without facilities:read (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -75271,15 +75656,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -75288,7 +75664,7 @@
             }
           },
           "409": {
-            "description": "No such driver, or not the caller's (driver-unavailable); stops that can't be planned (hours-plan)",
+            "description": "No such driver, or not the caller's (driver-unavailable); no such facility (facility-unavailable); stops that can't be planned (hours-plan)",
             "content": {
               "application/problem+json": {
                 "schema": {

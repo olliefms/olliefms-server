@@ -1110,6 +1110,22 @@ enrolled again to enter hours, and an external identity provider needs the
 `hos:*` scopes added. The admin guide:
 [docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).
 
+## What needs attention
+
+`GET /v1/attention` lists the work that needs the caller now, most urgent
+first: late, silent, held or uncrewed trips and those the drivers' hours can't
+make; loads with no trip near pickup, missing papers or never priced; loads
+ready to invoice, invoices overdue or paid short; service due and open defects;
+papers and fuel tax returns running out. `GET /v1/attention/counts` gives the
+numbers per section for a menu.
+
+It is worked out from the records at each call, so an item goes when its cause
+does. Scopes decide who gets it: an item reaches whoever may read it and could
+call an operation that puts it right, and names those operations. Settings:
+`ATTENTION_SILENT_MINUTES` (240), `ATTENTION_FREE_MINUTES` (120) and
+`ATTENTION_PICKUP_HOURS` (48); a tenant may set its own. No migration. The
+admin guide: [docs/operations/attention.md](docs/operations/attention.md).
+
 ## Scale tickets
 
 A driver, a truck device or the office enters the weights off a scale ticket

@@ -1,0 +1,170 @@
+import type { RecordOwners } from "../core/auth/reach.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+
+// What needs somebody's attention (docs/STATE_MACHINES.md section 51): the
+// words the list is made of. Nothing here or in ./store.ts is stored: every
+// item is worked out from the records when asked, so an item goes when its
+// cause does. Who sees one is src/policy/attention.ts's to say.
+
+export const ATTENTION_SECTIONS = ["trips", "loads", "billing", "maintenance", "compliance"] as const;
+export type AttentionSection = (typeof ATTENTION_SECTIONS)[number];
+
+// In this order in the list.
+export const URGENCIES = ["now", "today", "soon"] as const;
+export type Urgency = (typeof URGENCIES)[number];
+
+export const ATTENTION_KINDS = {
+  trip_late: "trips",
+  trip_hours_short: "trips",
+  trip_silent: "trips",
+  trip_unassigned: "trips",
+  trip_held: "trips",
+  load_uncovered: "loads",
+  load_papers_missing: "loads",
+  load_rate_missing: "loads",
+  load_ready_to_invoice: "billing",
+  invoice_overdue: "billing",
+  invoice_short_paid: "billing",
+  maintenance_overdue: "maintenance",
+  maintenance_due_soon: "maintenance",
+  defect_open: "maintenance",
+  compliance_expired: "compliance",
+  compliance_expiring: "compliance",
+  ifta_return_due: "compliance",
+} as const satisfies Record<string, AttentionSection>;
+export type AttentionKind = keyof typeof ATTENTION_KINDS;
+export const ATTENTION_KIND_NAMES = Object.keys(ATTENTION_KINDS) as [AttentionKind, ...AttentionKind[]];
+
+export const SUBJECT_TYPES = [
+  "trip",
+  "load",
+  "invoice",
+  "truck",
+  "trailer",
+  DRIVER_KIND,
+  "customer",
+  "maintenance_defect",
+  "compliance_record",
+  "ifta_return",
+] as const;
+export type SubjectType = (typeof SUBJECT_TYPES)[number];
+export type Ref = { type: SubjectType; id: string; label: string };
+
+// How a trip is known to be late: the appointment has passed with no arrival;
+// the ETA is past it; or a plan from the driver's hours gets there too late.
+export const LATE_BASES = ["passed", "eta", "plan"] as const;
+export const COMPLIANCE_ITEMS = [
+  "license",
+  "medical_card",
+  "annual_inspection",
+  "registration",
+  "record",
+] as const;
+
+// What the wording needs, by kind. Times are local to the stop, with offset.
+export type Facts = {
+  stopId?: string;
+  loadStopId?: string | null;
+  stopName?: string;
+  stopType?: string;
+  appointmentStart?: string | null;
+  appointmentEnd?: string | null;
+  eta?: string | null;
+  opensAt?: string | null;
+  basis?: (typeof LATE_BASES)[number];
+  minutesLate?: number;
+  rest?: "break" | "rest" | "recap" | "restart";
+  lastReportAt?: string;
+  minutesSilent?: number;
+  missing?: Array<"truck" | typeof DRIVER_KIND>;
+  minutesHeld?: number;
+  minutesOver?: number;
+  missingDocuments?: string[];
+  deliveredAt?: string;
+  amount?: number;
+  balance?: number;
+  amountPaid?: number;
+  dueOn?: string | null;
+  daysLeft?: number | null;
+  promisedOn?: string | null;
+  followUpOn?: string | null;
+  serviceId?: string;
+  serviceName?: string;
+  milesLeft?: number | null;
+  engineHoursLeft?: number | null;
+  maintenanceId?: string | null;
+  category?: string;
+  description?: string;
+  unsafe?: boolean;
+  item?: (typeof COMPLIANCE_ITEMS)[number];
+  recordKind?: string;
+  recordType?: string;
+  recordName?: string | null;
+  quarter?: string;
+};
+
+// What a caller must be able to read to be told of an item.
+export type Reading =
+  | "trip"
+  | "stops"
+  | "hours"
+  | "load"
+  | "rates"
+  | "receivables"
+  | "maintenance"
+  | "compliance"
+  | typeof DRIVER_KIND
+  | "asset"
+  | "ifta";
+
+// The operations that put items right, by operation id. What each asks of its
+// caller is in src/policy/attention.ts, held to the routes by a test.
+export const FIXES = [
+  "trips.update",
+  "trips.dispatch",
+  "trips.cancel",
+  "trips.updateStop",
+  "trips.create",
+  "checkCalls.create",
+  "hos.hours.create",
+  "loads.update",
+  "loads.updateStop",
+  "loads.cancel",
+  "documents.create",
+  "invoices.create",
+  "invoices.recordPayment",
+  "invoices.send",
+  "invoices.adjust",
+  "invoices.addCollectionNote",
+  "payments.create",
+  "maintenance.create",
+  "maintenance.update",
+  "maintenance.complete",
+  "maintenance.defects.close",
+  "compliance.records.renew",
+  "compliance.records.update",
+  "drivers.update",
+  "trucks.update",
+  "trailers.update",
+  "ifta.returns.file",
+] as const;
+export type Fix = (typeof FIXES)[number];
+
+// An item before anybody is asked about: everything known, for the policy to
+// cut down to what this caller may see and do.
+export type Candidate = {
+  kind: AttentionKind;
+  // The same while the problem lasts, though its kind (due soon, then overdue)
+  // and urgency change.
+  key: string;
+  urgency: Urgency;
+  // When it became, or becomes, a problem; null: not by a time (miles).
+  dueAt: Date | null;
+  subject: Ref;
+  related: Ref[];
+  // Whose trip it is, for :self reach; left out where there is no own form.
+  owners?: RecordOwners;
+  facts: Facts;
+  reads: Reading[];
+  fixes: Fix[];
+};

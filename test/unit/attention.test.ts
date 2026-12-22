@@ -1,0 +1,101 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { type AttentionKind, type Candidate, FIXES, type Fix } from "../../src/attention/kinds.js";
+import { progress } from "../../src/attention/store.js";
+import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
+import type { SignedIn } from "../../src/core/auth/principal.js";
+import type { Scope } from "../../src/core/auth/scopes.js";
+import { FIX_NEEDS, mayHaveSection, presentAttention } from "../../src/policy/attention.js";
+import type { TripStopRecord } from "../../src/trips/store.js";
+
+const spec = JSON.parse(readFileSync(new URL("../../openapi.json", import.meta.url), "utf8")) as {
+  paths: Record<string, Record<string, { operationId?: string; "x-required-scopes"?: string[] }>>;
+};
+const published = new Map(
+  Object.values(spec.paths).flatMap((methods) =>
+    Object.values(methods).map((o) => [o.operationId, o["x-required-scopes"]] as const),
+  ),
+);
+const wire = (s: Scope) => toWire(s, DEFAULT_SCOPE_PREFIX);
+
+const who = (...scopes: Scope[]) => ({ kind: "token", scopes, driverProfileId: "d1" }) as unknown as SignedIn;
+const candidate = (kind: AttentionKind, fixes: Fix[], over: Partial<Candidate> = {}): Candidate => ({
+  kind,
+  key: `${kind}:x`,
+  urgency: "now",
+  dueAt: null,
+  subject: { type: "trip", id: "x", label: "X" },
+  related: [],
+  facts: {},
+  reads: ["trip"],
+  fixes,
+  ...over,
+});
+
+describe("the operations that put things right", () => {
+  it.each(FIXES)("%s exists and asks the scopes the policy checks", (fix) => {
+    const need = FIX_NEEDS[fix];
+    // A driver may file papers against their own trips, but items on loads go
+    // to the office only, so the policy leaves that form out.
+    const own = need.own || fix === "documents.create";
+    const scopes = need.all.flatMap((s) => (own ? [wire(s), wire(`${s}:self` as Scope)] : [wire(s)]));
+    expect([...(published.get(fix) ?? [])].sort()).toEqual(scopes.sort());
+  });
+});
+
+describe("who is told", () => {
+  const trip = candidate("trip_late", ["trips.update", "trips.updateStop"], {
+    owners: { driverProfileIds: ["d1"], truckId: null },
+  });
+  it("gives an item only with an operation the caller could call on it", () => {
+    expect(presentAttention(who("trips:read"), trip)).toBeNull();
+    expect(presentAttention(who("trips:write"), trip)).toBeNull();
+    expect(presentAttention(who("trips:read", "trips:write"), trip)?.operations).toEqual(["trips.update"]);
+    const driver = who("trips:read:self", "stops:write:self");
+    expect(presentAttention(driver, trip)?.operations).toEqual(["trips.updateStop"]);
+    expect(
+      presentAttention(driver, { ...trip, owners: { driverProfileIds: ["d2"], truckId: null } }),
+    ).toBeNull();
+    // No link matches nobody's trip.
+    expect(presentAttention(driver, { ...trip, owners: undefined } as Candidate)).toBeNull();
+  });
+  it("keeps money from a caller who may not read rates", () => {
+    const bill = candidate("invoice_overdue", ["invoices.send"], {
+      reads: ["load"],
+      facts: { balance: 5, amount: 9, amountPaid: 4, dueOn: "2026-01-01", promisedOn: null },
+    });
+    expect(presentAttention(who("loads:read", "loads:invoice"), bill)?.facts).toEqual({
+      dueOn: "2026-01-01",
+    });
+    expect(presentAttention(who("loads:read", "loads:invoice", "rates:read"), bill)?.facts.balance).toBe(5);
+  });
+  it("offers a section only to who could act in it", () => {
+    expect(mayHaveSection(who("trips:read"), "trips")).toBe(false);
+    expect(mayHaveSection(who("trips:read:self", "stops:write:self"), "trips")).toBe(true);
+    expect(mayHaveSection(who("loads:read:self", "blobs:write:self"), "loads")).toBe(false);
+  });
+});
+
+describe("where a trip has got to", () => {
+  const s = (id: string, arrived: boolean, left: boolean, skipped = false) =>
+    ({
+      id,
+      actualArrival: arrived ? new Date() : null,
+      actualDeparture: left ? new Date() : null,
+      skippedAt: skipped ? new Date() : null,
+    }) as TripStopRecord;
+  it("stands at an arrival with no departure, and passes over stops with no times", () => {
+    const at = progress([
+      s("a", false, false),
+      s("b", true, false),
+      s("c", false, false, true),
+      s("d", false, false),
+    ]);
+    expect(at.at?.id).toBe("b");
+    expect(at.ahead.map((x) => x.id)).toEqual(["d"]);
+    expect(progress([s("a", true, true), s("b", false, false)])).toMatchObject({
+      at: null,
+      ahead: [{ id: "b" }],
+    });
+  });
+});

@@ -1,0 +1,150 @@
+import {
+  ATTENTION_KINDS,
+  type AttentionKind,
+  type AttentionSection,
+  type Candidate,
+  type Facts,
+  type Fix,
+  type Reading,
+  type Ref,
+  type Urgency,
+} from "../attention/kinds.js";
+import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, type PlainScope, type RecordOwners, reachOf } from "../core/auth/reach.js";
+import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+
+// Who is told what needs attention: whoever may read what an item speaks of
+// and could call at least one operation that puts it right, on that subject.
+// Operations the caller could not call are left out of the item, so an app can
+// offer each one it is given. Scopes only, never roles.
+
+// What an operation asks: every scope in `all`, or its :self form where the
+// subject is the caller's own (own: true, on a trip).
+type Need = { all: readonly PlainScope[]; own?: true };
+
+export const FIX_NEEDS: Record<Fix, Need> = {
+  "trips.create": { all: [SCOPE.tripsWrite] },
+  "trips.update": { all: [SCOPE.tripsWrite] },
+  "trips.dispatch": { all: [SCOPE.tripsWrite] },
+  "trips.cancel": { all: [SCOPE.tripsWrite] },
+  "trips.updateStop": { all: [SCOPE.stopsWrite], own: true },
+  "checkCalls.create": { all: [SCOPE.checkCallsWrite], own: true },
+  "hos.hours.create": { all: [SCOPE.hosWrite], own: true },
+  "loads.update": { all: [SCOPE.loadsWrite] },
+  "loads.updateStop": { all: [SCOPE.loadsWrite] },
+  "loads.cancel": { all: [SCOPE.loadsCancel] },
+  "documents.create": { all: [SCOPE.blobsWrite] },
+  "invoices.create": { all: [SCOPE.loadsInvoice] },
+  "invoices.recordPayment": { all: [SCOPE.loadsInvoice] },
+  "invoices.send": { all: [SCOPE.loadsInvoice] },
+  "invoices.adjust": { all: [SCOPE.revenueSettlementsWrite] },
+  "invoices.addCollectionNote": { all: [SCOPE.revenueSettlementsWrite] },
+  "payments.create": { all: [SCOPE.revenueSettlementsWrite] },
+  "maintenance.create": { all: [SCOPE.maintenanceWrite] },
+  "maintenance.update": { all: [SCOPE.maintenanceWrite] },
+  "maintenance.complete": { all: [SCOPE.maintenanceWrite] },
+  "maintenance.defects.close": { all: [SCOPE.maintenanceWrite] },
+  "compliance.records.renew": { all: [SCOPE.complianceWrite] },
+  "compliance.records.update": { all: [SCOPE.complianceWrite] },
+  "drivers.update": { all: [SCOPE.driversWrite] },
+  "trucks.update": { all: [SCOPE.assetsWrite] },
+  "trailers.update": { all: [SCOPE.assetsWrite] },
+  "ifta.returns.file": { all: [SCOPE.iftaWrite] },
+};
+
+const READS: Record<Reading, PlainScope> = {
+  trip: SCOPE.tripsRead,
+  stops: SCOPE.stopsRead,
+  hours: SCOPE.hosRead,
+  load: SCOPE.loadsRead,
+  rates: SCOPE.ratesRead,
+  receivables: SCOPE.revenueSettlementsRead,
+  maintenance: SCOPE.maintenanceRead,
+  compliance: SCOPE.complianceRead,
+  [DRIVER_KIND]: SCOPE.driversRead,
+  asset: SCOPE.assetsRead,
+  ifta: SCOPE.iftaRead,
+};
+
+// Setting a load's revenue lines needs rates:write beside the route's scope.
+const ALSO: Partial<Record<AttentionKind, Partial<Record<Fix, Scope>>>> = {
+  load_rate_missing: { "loads.update": SCOPE.ratesWrite },
+};
+
+const NOBODYS: RecordOwners = { driverProfileIds: [], truckId: null };
+
+const mayFix = (p: SignedIn, c: Candidate, fix: Fix) => {
+  const need = FIX_NEEDS[fix];
+  const also = ALSO[c.kind]?.[fix];
+  if (also && !hasScope(p.scopes, also)) return false;
+  return need.all.every((scope) =>
+    need.own ? inReach(reachOf(p, scope), c.owners ?? NOBODYS) : hasScope(p.scopes, scope),
+  );
+};
+
+const mayRead = (p: SignedIn, c: Candidate, reading: Reading) =>
+  inReach(reachOf(p, READS[reading]), c.owners ?? NOBODYS);
+
+export type AttentionItem = {
+  key: string;
+  kind: AttentionKind;
+  section: AttentionSection;
+  urgency: Urgency;
+  dueAt: string | null;
+  subject: Ref;
+  related: Ref[];
+  facts: Facts;
+  operations: Fix[];
+};
+
+// Facts beyond an item's own reads, shown only with the scope named.
+const GATED: Array<{ scope: Scope; fields: Array<keyof Facts> }> = [
+  { scope: SCOPE.ratesRead, fields: ["amount", "balance", "amountPaid"] },
+  { scope: SCOPE.revenueSettlementsRead, fields: ["promisedOn", "followUpOn"] },
+];
+
+// The item as this caller sees it, or null when it is not theirs to act on.
+export function presentAttention(p: SignedIn, c: Candidate): AttentionItem | null {
+  if (!c.reads.every((r) => mayRead(p, c, r))) return null;
+  const operations = c.fixes.filter((f) => mayFix(p, c, f));
+  if (!operations.length) return null;
+  const hidden = new Set(GATED.filter((g) => !hasScope(p.scopes, g.scope)).flatMap((g) => g.fields));
+  return {
+    key: c.key,
+    kind: c.kind,
+    section: ATTENTION_KINDS[c.kind],
+    urgency: c.urgency,
+    dueAt: c.dueAt?.toISOString() ?? null,
+    subject: c.subject,
+    related: c.related,
+    facts: Object.fromEntries(
+      Object.entries(c.facts).filter(([name]) => !hidden.has(name as keyof Facts)),
+    ) as Facts,
+    operations,
+  };
+}
+
+// A section is offered to a caller who could be given an item of it at all.
+const touches = (p: SignedIn, scope: PlainScope) => reachOf(p, scope).kind !== "none";
+const SECTION_READS: Record<AttentionSection, readonly PlainScope[]> = {
+  trips: [SCOPE.tripsRead],
+  loads: [SCOPE.loadsRead],
+  billing: [SCOPE.loadsRead],
+  maintenance: [SCOPE.maintenanceRead],
+  compliance: [SCOPE.complianceRead, SCOPE.driversRead, SCOPE.assetsRead, SCOPE.iftaRead],
+};
+const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
+  trips: [SCOPE.tripsWrite, SCOPE.stopsWrite, SCOPE.checkCallsWrite, SCOPE.hosWrite, SCOPE.loadsWrite],
+  loads: [SCOPE.tripsWrite, SCOPE.loadsWrite, SCOPE.loadsCancel, SCOPE.blobsWrite],
+  billing: [SCOPE.loadsInvoice, SCOPE.revenueSettlementsWrite],
+  maintenance: [SCOPE.maintenanceWrite],
+  compliance: [SCOPE.complianceWrite, SCOPE.driversWrite, SCOPE.assetsWrite, SCOPE.iftaWrite],
+};
+// Only trips have an own form: a :self scope elsewhere opens nothing here.
+export const mayHaveSection = (p: SignedIn, section: AttentionSection) => {
+  const has = (scope: PlainScope) => (section === "trips" ? touches(p, scope) : hasScope(p.scopes, scope));
+  return SECTION_READS[section].some(has) && SECTION_FIXES[section].some(has);
+};
+export const mayPlanHours = (p: SignedIn) => touches(p, SCOPE.hosRead);
+export const tripsInReach = (p: SignedIn) => reachOf(p, SCOPE.tripsRead);

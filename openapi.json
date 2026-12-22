@@ -1285,7 +1285,10 @@
               "HOS_CYCLE",
               "HOS_AVERAGE_SPEED_MPH",
               "HOS_SERVICE_MINUTES",
-              "HOS_PRE_TRIP_MINUTES"
+              "HOS_PRE_TRIP_MINUTES",
+              "ATTENTION_SILENT_MINUTES",
+              "ATTENTION_FREE_MINUTES",
+              "ATTENTION_PICKUP_HOURS"
             ]
           },
           "summary": {
@@ -1378,6 +1381,21 @@
             "type": ["string", "null"],
             "maxLength": 200,
             "description": "on-duty minutes a plan allows before driving after a 10-hour rest. null follows the server's value again"
+          },
+          "ATTENTION_SILENT_MINUTES": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "minutes with no position, check call or stop time before a trip under way needs attention. null follows the server's value again"
+          },
+          "ATTENTION_FREE_MINUTES": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "minutes a truck is held at a stop before it needs attention. null follows the server's value again"
+          },
+          "ATTENTION_PICKUP_HOURS": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "hours before pickup that a load with no trip, or a trip with no truck or driver, needs attention. null follows the server's value again"
           }
         },
         "additionalProperties": false
@@ -19185,6 +19203,319 @@
         },
         "required": ["reason"],
         "additionalProperties": false
+      },
+      "AttentionCounts": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["trips", "loads", "billing", "maintenance", "compliance"]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "now": {
+            "type": "integer"
+          },
+          "today": {
+            "type": "integer"
+          },
+          "soon": {
+            "type": "integer"
+          }
+        },
+        "required": ["section", "total", "now", "today", "soon"]
+      },
+      "AttentionItem": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The same for the same problem in every answer, though its urgency changes or due soon becomes overdue. Opaque"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "trip_late",
+              "trip_hours_short",
+              "trip_silent",
+              "trip_unassigned",
+              "trip_held",
+              "load_uncovered",
+              "load_papers_missing",
+              "load_rate_missing",
+              "load_ready_to_invoice",
+              "invoice_overdue",
+              "invoice_short_paid",
+              "maintenance_overdue",
+              "maintenance_due_soon",
+              "defect_open",
+              "compliance_expired",
+              "compliance_expiring",
+              "ifta_return_due"
+            ]
+          },
+          "section": {
+            "type": "string",
+            "enum": ["trips", "loads", "billing", "maintenance", "compliance"]
+          },
+          "urgency": {
+            "type": "string",
+            "enum": ["now", "today", "soon"]
+          },
+          "dueAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the delivery, the report. Null when it is not by a time"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/AttentionReference"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionReference"
+            },
+            "description": "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer and loads; a defect's unit; a record's holder"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/AttentionFacts"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "trips.update",
+                "trips.dispatch",
+                "trips.cancel",
+                "trips.updateStop",
+                "trips.create",
+                "checkCalls.create",
+                "hos.hours.create",
+                "loads.update",
+                "loads.updateStop",
+                "loads.cancel",
+                "documents.create",
+                "invoices.create",
+                "invoices.recordPayment",
+                "invoices.send",
+                "invoices.adjust",
+                "invoices.addCollectionNote",
+                "payments.create",
+                "maintenance.create",
+                "maintenance.update",
+                "maintenance.complete",
+                "maintenance.defects.close",
+                "compliance.records.renew",
+                "compliance.records.update",
+                "drivers.update",
+                "trucks.update",
+                "trailers.update",
+                "ifta.returns.file"
+              ]
+            },
+            "minItems": 1,
+            "description": "Operation ids that put it right, the likeliest first: only those this caller could call on the subject"
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "section",
+          "urgency",
+          "dueAt",
+          "subject",
+          "related",
+          "facts",
+          "operations"
+        ]
+      },
+      "AttentionReference": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "trip",
+              "load",
+              "invoice",
+              "truck",
+              "trailer",
+              "driver",
+              "customer",
+              "maintenance_defect",
+              "compliance_record",
+              "ifta_return"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "A uuid; for ifta_return the quarter, such as 2026-Q3"
+          },
+          "label": {
+            "type": "string",
+            "description": "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. A defect's is its unit's number"
+          }
+        },
+        "required": ["type", "id", "label"]
+      },
+      "AttentionFacts": {
+        "type": "object",
+        "properties": {
+          "stopId": {
+            "type": "string",
+            "description": "trip_*: the trip stop it is about (trip_silent: the next one)"
+          },
+          "loadStopId": {
+            "type": ["string", "null"],
+            "description": "The load's stop, for trip_* (null: a stop of the trip's own) and load_uncovered"
+          },
+          "stopName": {
+            "type": "string"
+          },
+          "stopType": {
+            "type": "string",
+            "description": "As a trip stop's type"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "description": "The appointment, or when its window opens, local to the stop, with its offset"
+          },
+          "appointmentEnd": {
+            "type": ["string", "null"],
+            "description": "When the window closes; null for a set time, local to the stop, with its offset"
+          },
+          "eta": {
+            "type": ["string", "null"],
+            "description": "trip_late: the ETA; null when none is recorded, local to the stop, with its offset"
+          },
+          "opensAt": {
+            "type": ["string", "null"],
+            "description": "trip_late: when the facility next opens, if it is closed at the ETA, local to the stop, with its offset"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["passed", "eta", "plan"],
+            "description": "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past it; plan: driving from now, by the hours entered, gets there late"
+          },
+          "minutesLate": {
+            "type": "integer",
+            "description": "Past the appointment's end: so far, or as expected, whichever is more"
+          },
+          "rest": {
+            "type": "string",
+            "enum": ["break", "rest", "recap", "restart"],
+            "description": "trip_hours_short: the longest stop the hours force before that stop: a 30-minute break, a 10-hour rest, waiting for cycle hours to come back at midnight, a 34-hour restart"
+          },
+          "lastReportAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "trip_silent: the last position, check call, hours entry or stop time"
+          },
+          "minutesSilent": {
+            "type": "integer"
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["truck", "driver"]
+            },
+            "description": "trip_unassigned"
+          },
+          "minutesHeld": {
+            "type": "integer",
+            "description": "trip_held: since the arrival, or the appointment when the truck came early"
+          },
+          "minutesOver": {
+            "type": "integer",
+            "description": "trip_held: past the free time"
+          },
+          "missingDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "load_papers_missing: document types the customer requires"
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "amount": {
+            "type": "number",
+            "description": "The load's revenue, or the invoice's total. Money is shown with rates:read only"
+          },
+          "balance": {
+            "type": "number"
+          },
+          "amountPaid": {
+            "type": "number"
+          },
+          "dueOn": {
+            "type": ["string", "null"],
+            "description": "YYYY-MM-DD: when an invoice, service or return is due or a paper runs out. Null: due by miles or hours only"
+          },
+          "daysLeft": {
+            "type": ["integer", "null"],
+            "description": "To dueOn; negative once past"
+          },
+          "promisedOn": {
+            "type": ["string", "null"],
+            "description": "From the latest collection note; shown with revenue-settlements:read"
+          },
+          "followUpOn": {
+            "type": ["string", "null"]
+          },
+          "serviceId": {
+            "type": "string"
+          },
+          "serviceName": {
+            "type": "string"
+          },
+          "milesLeft": {
+            "type": ["number", "null"],
+            "description": "Negative once past"
+          },
+          "engineHoursLeft": {
+            "type": ["number", "null"]
+          },
+          "maintenanceId": {
+            "type": ["string", "null"],
+            "description": "maintenance_overdue: the open maintenance record already booked for it"
+          },
+          "category": {
+            "type": "string",
+            "description": "As a maintenance record's or defect's category"
+          },
+          "description": {
+            "type": "string",
+            "description": "defect_open: what was reported"
+          },
+          "unsafe": {
+            "type": "boolean"
+          },
+          "item": {
+            "type": "string",
+            "enum": ["license", "medical_card", "annual_inspection", "registration", "record"],
+            "description": "compliance_*: what runs out"
+          },
+          "recordKind": {
+            "type": "string",
+            "description": "For item record: permit, filing or insurance"
+          },
+          "recordType": {
+            "type": "string"
+          },
+          "recordName": {
+            "type": ["string", "null"],
+            "description": "Given for type other"
+          },
+          "quarter": {
+            "type": "string"
+          }
+        }
       },
       "CheckCall": {
         "type": "object",
@@ -93554,6 +93885,336 @@
         ],
         "x-required-scopes": ["olliefms:trips:write"],
         "x-idempotent": true
+      }
+    },
+    "/v1/attention/counts": {
+      "get": {
+        "tags": ["attention"],
+        "operationId": "attention.counts",
+        "summary": "Count what needs the caller's attention, by section",
+        "description": "For menu badges. Counts exactly what the list gives. A section the caller could act on nothing in is left out. Worked out from the records at each call and never stored: an item goes when its cause does. An item is given only to a caller who may read what it speaks of and could call one of the operations that put it right, so any signed-in caller may ask, and one who could act on nothing gets nothing.",
+        "responses": {
+          "200": {
+            "description": "Counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "asOf": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "sections": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AttentionCounts"
+                      }
+                    }
+                  },
+                  "required": ["asOf", "sections"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": []
+          }
+        ],
+        "x-required-scopes": []
+      }
+    },
+    "/v1/attention": {
+      "get": {
+        "tags": ["attention"],
+        "operationId": "attention.list",
+        "summary": "List what needs the caller's attention",
+        "description": "Most urgent first, then by dueAt (null last). Worked out from the records at each call and never stored: an item goes when its cause does. An item is given only to a caller who may read what it speaks of and could call one of the operations that put it right, so any signed-in caller may ask, and one who could act on nothing gets nothing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["trips", "loads", "billing", "maintenance", "compliance"],
+              "description": "All of them when left out"
+            },
+            "required": false,
+            "description": "All of them when left out",
+            "name": "section",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "trip_late",
+                "trip_hours_short",
+                "trip_silent",
+                "trip_unassigned",
+                "trip_held",
+                "load_uncovered",
+                "load_papers_missing",
+                "load_rate_missing",
+                "load_ready_to_invoice",
+                "invoice_overdue",
+                "invoice_short_paid",
+                "maintenance_overdue",
+                "maintenance_due_soon",
+                "defect_open",
+                "compliance_expired",
+                "compliance_expiring",
+                "ifta_return_due"
+              ]
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["now", "today", "soon"]
+            },
+            "required": false,
+            "name": "urgency",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "asOf": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AttentionItem"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["asOf", "items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": []
+          }
+        ],
+        "x-required-scopes": []
       }
     },
     "/v1/trips/{id}/check-calls": {

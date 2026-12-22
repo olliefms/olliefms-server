@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
 // Where a webhook may be sent (issue #4's SSRF guard). Checked when a webhook
 // is registered or changed, and again on every delivery: the host is resolved,
@@ -95,6 +95,18 @@ export function parseTarget(raw: string, allow: Allowance): URL {
 }
 
 export type Resolved = { url: URL; address: string; family: 4 | 6 };
+
+// A lookup for http(s).request that answers the address resolveTarget checked,
+// so the host is never resolved a second time.
+export const pinnedLookup =
+  (target: Resolved): LookupFunction =>
+  (_host, opts, cb) => {
+    if ((opts as { all?: boolean }).all) {
+      (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [
+        { address: target.address, family: target.family },
+      ]);
+    } else cb(null, target.address, target.family);
+  };
 
 export type Resolver = (host: string) => Promise<Array<{ address: string; family: number }>>;
 const systemResolver: Resolver = (host) => lookup(host, { all: true, verbatim: true });

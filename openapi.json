@@ -233,8 +233,8 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["interactive", "service", "dynamic"],
-            "description": "interactive: registered by an admin for the code flow; service: a service account (client_credentials); dynamic: a public client that registered itself (IDP_DCR)"
+            "enum": ["interactive", "service", "dynamic", "metadata"],
+            "description": "interactive: registered by an admin for the code flow; service: a service account (client_credentials); dynamic: a public client that registered itself (IDP_DCR); metadata: a public client whose id is the https address of a document describing it (IDP_CIMD)"
           },
           "name": {
             "type": ["string", "null"]
@@ -24000,7 +24000,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["interactive", "service", "dynamic"]
+              "enum": ["interactive", "service", "dynamic", "metadata"]
             },
             "required": false,
             "name": "kind",
@@ -24410,9 +24410,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Percent-encoded: a metadata client's id is an https address"
             },
             "required": true,
+            "description": "Percent-encoded: a metadata client's id is an https address",
             "name": "clientId",
             "in": "path"
           }
@@ -24530,9 +24532,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Percent-encoded: a metadata client's id is an https address"
             },
             "required": true,
+            "description": "Percent-encoded: a metadata client's id is an https address",
             "name": "clientId",
             "in": "path"
           },
@@ -24706,9 +24710,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Percent-encoded: a metadata client's id is an https address"
             },
             "required": true,
+            "description": "Percent-encoded: a metadata client's id is an https address",
             "name": "clientId",
             "in": "path"
           },
@@ -24924,9 +24930,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Percent-encoded: a metadata client's id is an https address"
             },
             "required": true,
+            "description": "Percent-encoded: a metadata client's id is an https address",
             "name": "clientId",
             "in": "path"
           },
@@ -25142,9 +25150,11 @@
         "parameters": [
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "Percent-encoded: a metadata client's id is an https address"
             },
             "required": true,
+            "description": "Percent-encoded: a metadata client's id is an https address",
             "name": "clientId",
             "in": "path"
           }

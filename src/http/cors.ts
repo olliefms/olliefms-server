@@ -6,8 +6,15 @@ export const CORS_PATHS = ["/v1/*", "/openapi.json", "/llms.txt", "/.well-known/
 
 // The methods the API's routes use.
 const ALLOW_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
-// The request headers a client sets.
-const ALLOW_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID"];
+// The request headers a client sets. An MCP client in a browser sends its
+// protocol version even while it reads the discovery documents.
+const ALLOW_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "Idempotency-Key",
+  "Last-Event-ID",
+  "MCP-Protocol-Version",
+];
 // The response headers a client reads. Content-Disposition names a downloaded
 // PDF, CSV or document page.
 export const EXPOSE_HEADERS = ["WWW-Authenticate", "Retry-After", "Location", "Content-Disposition"];

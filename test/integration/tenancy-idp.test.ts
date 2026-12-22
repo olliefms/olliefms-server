@@ -1,7 +1,9 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
+import { oauthClient } from "../../src/db/schema/idp.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { perTenantAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -46,10 +48,25 @@ beforeAll(async () => {
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
     RATE_LIMIT: "off",
+    IDP_CIMD: "on",
   });
   bus = await createEventBus(t.db, t.pool);
   authServer = perTenantAuthServer(t.db, tenantConfig(config));
-  const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
+  const builtin = createBuiltinAccounts({
+    db: t.db,
+    config,
+    authServer,
+    fetchDocument: async (url) => ({
+      status: 200,
+      contentType: "application/json",
+      cacheControl: "",
+      body: JSON.stringify({
+        client_id: url,
+        client_name: "Agent",
+        redirect_uris: ["https://agent.test/cb"],
+      }),
+    }),
+  });
   // What boot does for the default tenant; tenant B is prepared on its first request.
   await runInTenant(DEFAULT_TENANT_ID, () => builtin.prepare());
   app = buildApp({
@@ -139,6 +156,42 @@ describe("the built-in identity provider per tenant", () => {
     expect(await serviceToken(tenantB, "https://b.test", "http://localhost:3000/mcp")).toContain(
       "invalid_target",
     );
+  });
+
+  it("keeps a program known by its address apart in each tenant", async () => {
+    noteTenantBaseUrl(tenantB, "https://b.test");
+    const clientId = "https://agent.test/client.json";
+    const authorize = (base: string) =>
+      app.request(
+        `${base}/idp/oauth2/authorize?${new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://agent.test/cb",
+          scope: "openid olliefms:trips:read",
+          code_challenge: "x".repeat(43),
+          code_challenge_method: "S256",
+          resource: `${new URL(base).origin}/mcp`,
+        })}`,
+        { headers: { accept: "text/html" } },
+      );
+    const rows = (tenant: string) =>
+      runInTenant(tenant, () =>
+        t.db
+          .select({ disabled: oauthClient.disabled })
+          .from(oauthClient)
+          .where(eq(oauthClient.clientId, clientId)),
+      );
+    expect((await authorize("https://b.test")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
+    expect(await rows(DEFAULT_TENANT_ID)).toHaveLength(0);
+    expect((await authorize("http://localhost:3000")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
+    // The same id in both; disabling one leaves the other.
+    await runInTenant(tenantB, () =>
+      t.db.update(oauthClient).set({ disabled: true }).where(eq(oauthClient.clientId, clientId)),
+    );
+    expect(await rows(tenantB)).toEqual([{ disabled: true }]);
+    expect(await rows(DEFAULT_TENANT_ID)).toEqual([{ disabled: false }]);
+    expect((await authorize("https://b.test")).headers.get("location") ?? "").not.toMatch(/sign-in/);
+    expect((await authorize("http://localhost:3000")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
   });
 
   it("accepts a tenant's token at that tenant only", async () => {

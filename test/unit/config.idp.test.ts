@@ -23,6 +23,7 @@ describe("the built-in identity provider's settings", () => {
       logoFile: null,
       bootstrapOwner: null,
       dcr: null,
+      cimd: null,
     });
   });
 
@@ -215,6 +216,53 @@ describe("IDP_DCR and IDP_DCR_SCOPES", () => {
     fails(
       { ...external, IDP_DCR_SCOPES: "trips:read" },
       /IDP_DCR_SCOPES: configures the built-in identity provider/,
+    );
+  });
+});
+
+describe("IDP_CIMD, IDP_CIMD_HOSTS and IDP_CIMD_SCOPES", () => {
+  const on = { ...base, IDP_CIMD: "on" };
+
+  it("are off by default; on alone allows any host and everything the user may do", () => {
+    expect(loadConfig({ ...base, IDP_CIMD: "off" }).idp?.cimd).toBeNull();
+    expect(loadConfig(on).idp?.cimd).toEqual({ hosts: null, scopes: null });
+    expect(loadConfig({ ...on, IDP_CIMD_HOSTS: "*", IDP_CIMD_SCOPES: "*" }).idp?.cimd).toEqual({
+      hosts: null,
+      scopes: null,
+    });
+  });
+
+  it("take host names and scopes", () => {
+    expect(
+      loadConfig({ ...on, IDP_CIMD_HOSTS: "Claude.ai, chatgpt.com claude.ai", IDP_CIMD_SCOPES: "trips:read" })
+        .idp?.cimd,
+    ).toEqual({ hosts: ["claude.ai", "chatgpt.com"], scopes: ["olliefms:trips:read"] });
+    // A person's own agent may be let do what only an administrator does.
+    expect(loadConfig({ ...on, IDP_CIMD_SCOPES: "system:admin" }).idp?.cimd?.scopes).toEqual([
+      "olliefms:system:admin",
+    ]);
+  });
+
+  it("refuse anything else", () => {
+    fails({ ...base, IDP_CIMD: "yes" }, /IDP_CIMD: must be on or off/);
+    fails({ ...base, IDP_CIMD_HOSTS: "claude.ai" }, /IDP_CIMD_HOSTS: is set but IDP_CIMD is not on/);
+    fails({ ...base, IDP_CIMD_SCOPES: "*" }, /IDP_CIMD_SCOPES: is set but IDP_CIMD is not on/);
+    for (const host of [
+      "https://claude.ai",
+      "claude.ai:443",
+      "*.claude.ai",
+      "claude.ai/x",
+      "* claude.ai",
+      ",",
+    ]) {
+      fails({ ...on, IDP_CIMD_HOSTS: host }, /IDP_CIMD_HOSTS: /);
+    }
+    for (const name of ["positions:write", "instance:read", "nope:read", "openid", "* trips:read"]) {
+      fails({ ...on, IDP_CIMD_SCOPES: name }, /IDP_CIMD_SCOPES: /);
+    }
+    fails(
+      { ...base, OIDC_ISSUER: "https://id.example.com", IDP_CIMD: "on" },
+      /IDP_CIMD: configures the built-in/,
     );
   });
 });

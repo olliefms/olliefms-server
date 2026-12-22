@@ -20,6 +20,7 @@ export function accountingTickHandler(db: Db): JobHandler {
   return {
     kind: TICK_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
     async run() {

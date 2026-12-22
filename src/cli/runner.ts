@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { type Config, loadConfig } from "../config.js";
 import type { OwnerGuard } from "../core/auth/builtin.js";
-import { createDb, type Db } from "../db/client.js";
+import { createDb, type Db, surviveDrops } from "../db/client.js";
 import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
 import { DEFAULT_TENANT_SLUG, runInTenant, setFallbackTenant } from "../tenancy/context.js";
 import { findTenantBySlug, TENANT_SLUG_RE } from "../tenancy/store.js";
@@ -250,10 +250,8 @@ export async function runCli(
     const execute = command.prepare(input, { config: settings, io, ...(owners ? { owners } : {}) });
 
     const { db, pool } = createDb(settings.databaseUrl, { max: 2, connectionTimeoutMillis: 10_000 });
-    // A dropped connection fails the query that is using it. Without a listener
-    // the same event would crash the process and print the raw error.
-    pool.on("error", () => {});
-    pool.on("connect", (client) => client.on("error", () => {}));
+    // Said by the query that fails, never by the raw error.
+    surviveDrops(pool);
     close = () => pool.end();
     await ensureSchema(pool, input.flag("migrate"), moduleMigrations);
     // Every command works in one tenant, as that tenant: row-level security

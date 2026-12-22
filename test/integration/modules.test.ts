@@ -6,6 +6,7 @@ import { jobHandlers } from "../../src/boot.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import { adminAudit, job, moduleState, user as userTable } from "../../src/db/schema/index.js";
 import type { EventRow } from "../../src/events/journal.js";
+import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { defineModule, RetryLater } from "../../src/module-api/index.js";
 import { EVENTS_JOB } from "../../src/modules/host.js";
@@ -330,6 +331,55 @@ describe("module host", () => {
     expect(await resumed.json()).toMatchObject({ enabled: true, events: { error: null } });
     await drain();
     expect(flaky.seen).toEqual([a, b, c]);
+  });
+
+  it("retries a module's job when its state cannot be read", async () => {
+    await call(owner, "PATCH", "/v1/modules/hello", { enabled: true });
+    await drain();
+    await enqueue(t.db, { kind: "hello.greet", dedupeKey: "unread", maxAttempts: 3 });
+    await t.pool.query("alter table module_state rename to module_state_away");
+    try {
+      await drain();
+    } finally {
+      await t.pool.query("alter table module_state_away rename to module_state");
+    }
+    const [waiting] = await t.db.select().from(job).where(eq(job.dedupeKey, "unread"));
+    expect(waiting).toMatchObject({ status: "queued", attempts: 1 });
+    await t.db.delete(job).where(eq(job.dedupeKey, "unread"));
+  });
+
+  it("waits and goes on when the server's own work fails, not the module's", async () => {
+    const before = flaky.seen.length;
+    const res = await call(owner, "POST", "/v1/facilities", {
+      name: "Flaky D",
+      address: { line1: "1 Main St", city: "Springfield", state: "IL", postalCode: "62701" },
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    // The cursor cannot be saved, as when the database drops the connection.
+    await t.pool.query(`create function no_cursor() returns trigger language plpgsql as
+      $$ begin raise exception 'the database hiccuped'; end $$`);
+    await t.pool.query(
+      "create trigger no_cursor before update of event_cursor on module_state for each row execute function no_cursor()",
+    );
+    try {
+      await nudgeDelivery();
+      await drain();
+    } finally {
+      await t.pool.query("drop trigger no_cursor on module_state");
+      await t.pool.query("drop function no_cursor()");
+    }
+    const [waiting] = await t.db.select().from(job).where(eq(job.dedupeKey, "module.events:flaky"));
+    expect(waiting).toMatchObject({ status: "queued", attempts: 1 });
+    const state = await (await call(owner, "GET", "/v1/modules/flaky")).json();
+    expect(state).toMatchObject({ events: { error: null } });
+    // Delivered again, at least once, and on from there.
+    await nudgeDelivery();
+    await drain();
+    expect(flaky.seen.slice(before)).toEqual([id, id]);
+    expect(await t.db.select().from(job).where(eq(job.dedupeKey, "module.events:flaky"))).toMatchObject([
+      { status: "queued", attempts: 0 },
+    ]);
   });
 });
 

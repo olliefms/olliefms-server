@@ -255,6 +255,9 @@ handler fails:
   delivery waits and tries the same event again, with backoff (or after the
   wait the module asked for), up to 25 times; new events do not cut the wait
   short;
+- when what failed is the server's own work around the handler (reading the
+  journal, saving how far it got), it waits and tries again the same way. A
+  database error inside the handler is the module's to call retryable;
 - otherwise, or once retries run out, delivery stops at that event. Nothing
   after it is delivered until an administrator resumes it. `GET /v1/modules`
   and `olliefms module list` show `events.error`.

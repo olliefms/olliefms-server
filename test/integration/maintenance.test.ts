@@ -598,11 +598,12 @@ describe("programs and what is due", () => {
     await ok(send(owner, "POST", `/v1/maintenance/${m.id}/reopen`));
     await ok(send(owner, "PATCH", `/v1/maintenance/${m.id}`, { odometer: 100_200, engineHours: 900 }));
     expect(await current()).toEqual(on(100_200, daysAgo(0), 900, daysAgo(45)));
-    // Given with the completion: the day the work was done.
+    // Given with the completion: the day the work was done. The one already
+    // there is not from after it either.
     await ok(
       send(owner, "POST", `/v1/maintenance/${m.id}/complete`, { completedOn: daysAgo(2), engineHours: 950 }),
     );
-    expect(await current()).toEqual(on(100_200, daysAgo(0), 950, daysAgo(2)));
+    expect(await current()).toEqual(on(100_200, daysAgo(2), 950, daysAgo(2)));
     await ok(send(owner, "PATCH", `/v1/maintenance/${m.id}`, { odometer: null }));
     expect(await current()).toEqual(on(null, null, 950, daysAgo(2)));
 
@@ -626,8 +627,16 @@ describe("programs and what is due", () => {
     await ok(send(owner, "POST", `/v1/maintenance/${old.id}/complete`, { completedOn: daysAgo(25) }));
     expect(await current()).toMatchObject({ odometer: 102_000, odometerReadOn: daysAgo(30) });
     // Completed before the upgrade.
-    await set(old.id, { odometerReadOn: null });
+    await set(old.id, { odometerReadOn: null, startedAt: null, createdAt: new Date() });
     expect(await current()).toMatchObject({ odometer: 102_000, odometerReadOn: daysAgo(25) });
+    // Reopening it keeps that day, though it was entered later.
+    await ok(send(owner, "POST", `/v1/maintenance/${old.id}/reopen`));
+    expect(await current()).toMatchObject({ odometer: 102_000, odometerReadOn: daysAgo(25) });
+    // Correcting one cancelled before the upgrade keeps the day it was entered.
+    await ok(send(owner, "POST", `/v1/maintenance/${old.id}/cancel`, { reason: "Not needed" }));
+    await set(old.id, { odometerReadOn: null, createdAt: new Date(`${daysAgo(40)}T12:00:00Z`) });
+    await ok(send(owner, "PATCH", `/v1/maintenance/${old.id}`, { odometer: 102_100 }));
+    expect(await current()).toMatchObject({ odometer: 102_100, odometerReadOn: daysAgo(40) });
   });
 
   it("renames and swaps services, keeping their ids", async () => {

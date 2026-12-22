@@ -50,8 +50,9 @@ import {
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
-import { ownTickets, ticketsOfTrips } from "../scaleTickets/reach.js";
+import { ownTickets } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
+import { assertBacksNoInvoice, backsInvoice, holdInvoiceEvidence } from "./evidence.js";
 
 // Every write to the document tables, and their reads. A document is one
 // paper with one or more pages; each page names bytes in the blob store by
@@ -422,6 +423,10 @@ export async function updateDocument(
     JSON.stringify(audience.map(audienceKey).sort()) !==
       JSON.stringify(before.audience.map(audienceKey).sort());
   if (changed.length === 0 && !linksChanged && !audienceChanged) return before;
+  const evidenceHeld =
+    linksChanged || changed.includes("type")
+      ? await holdInvoiceEvidence(tx, [id], { links: linksChanged ? links : [] })
+      : async () => {};
   if (changed.length) await tx.update(document).set(set).where(eq(document.id, id));
   else await tx.update(document).set({ updatedAt: new Date() }).where(eq(document.id, id));
   if (linksChanged) {
@@ -431,6 +436,7 @@ export async function updateDocument(
     old.links = before.links;
     now.links = links;
   }
+  await evidenceHeld();
   if (audienceChanged) {
     await tx.delete(documentAudience).where(eq(documentAudience.documentId, id));
     await insertAudience(tx, id, audience);
@@ -446,59 +452,6 @@ export async function updateDocument(
     payload: { type: patch.type ?? before.type, changed, before: old, after: now },
   });
   return findDocument(tx, id);
-}
-
-// Whether a document backs a live invoice: it is linked to a load, or one of
-// its stops, that has one.
-async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
-  // Loads the document reaches through any link: the load, one of its stops,
-  // a trip stop serving one of its stops, or a trip carrying one of its stops.
-  const links = await tx.select().from(documentLink).where(eq(documentLink.documentId, id));
-  const loadIds = new Set<string>();
-  const loadStopIds: string[] = [];
-  const tripStopIds: string[] = [];
-  const tripIds: string[] = [];
-  for (const l of links) {
-    if (l.loadId) loadIds.add(l.loadId);
-    if (l.loadStopId) loadStopIds.push(l.loadStopId);
-    if (l.tripStopId) tripStopIds.push(l.tripStopId);
-    if (l.tripId) tripIds.push(l.tripId);
-  }
-  // A scale ticket's papers go where its trip does, voided or not.
-  const ticketIds = links.flatMap((l) => (l.scaleTicketId ? [l.scaleTicketId] : []));
-  if (ticketIds.length > 0) {
-    const tickets = await tx
-      .select({ tripId: scaleTicket.tripId })
-      .from(scaleTicket)
-      .where(inArray(scaleTicket.id, ticketIds));
-    for (const t of tickets) if (t.tripId) tripIds.push(t.tripId);
-  }
-  if (tripStopIds.length > 0 || tripIds.length > 0) {
-    const served = await tx
-      .select({ loadStopId: tripStop.loadStopId })
-      .from(tripStop)
-      .where(
-        or(
-          tripStopIds.length > 0 ? inArray(tripStop.id, tripStopIds) : undefined,
-          tripIds.length > 0 ? inArray(tripStop.tripId, tripIds) : undefined,
-        ),
-      );
-    for (const s of served) if (s.loadStopId) loadStopIds.push(s.loadStopId);
-  }
-  if (loadStopIds.length > 0) {
-    const stops = await tx
-      .select({ loadId: loadStop.loadId })
-      .from(loadStop)
-      .where(inArray(loadStop.id, loadStopIds));
-    for (const s of stops) loadIds.add(s.loadId);
-  }
-  if (loadIds.size === 0) return false;
-  const rows = await tx
-    .select({ one: sql`1` })
-    .from(load)
-    .where(and(inArray(load.id, [...loadIds]), isNotNull(load.invoiceId)))
-    .limit(1);
-  return rows.length > 0;
 }
 
 // Archives a document: it leaves the lists (office callers still read it by id
@@ -517,14 +470,7 @@ export async function archiveDocument(
   const record = await findDocument(tx, id);
   if (!record || !(await may(record))) return undefined;
   if (locked.archivedAt) return "already";
-  if (await backsInvoice(tx, id)) {
-    throw new Problem(
-      409,
-      "document-in-use",
-      "Conflict",
-      "The document backs a live invoice; void the invoice first",
-    );
-  }
+  await assertBacksNoInvoice(tx, id);
   await tx
     .update(document)
     .set({ archivedAt: new Date(), archivedBy: actor.principalId })
@@ -745,78 +691,6 @@ export async function isOwnDocument(db: Pick<Tx, "select">, id: string, own: SQL
     .from(document)
     .where(and(eq(document.id, id), own));
   return rows.length > 0;
-}
-
-// The document types a load has: documents not archived linked to the load,
-// one of its stops, a trip stop on one of its stops, a trip that carries it, or
-// a scale ticket (not voided) of such a trip.
-export async function documentTypesOfLoad(
-  db: Pick<Tx, "select">,
-  loadId: string,
-): Promise<Set<DocumentType>> {
-  return new Set((await documentsOfLoad(db, loadId)).map((r) => r.type));
-}
-
-// The documents themselves, oldest first, by the same links.
-export async function documentsOfLoad(
-  db: Pick<Tx, "select">,
-  loadId: string,
-): Promise<Array<{ id: string; type: DocumentType }>> {
-  const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
-  // Trip stops serving this load's stops, not skipped, on trips not cancelled.
-  const tripStops = db
-    .select({ id: tripStop.id })
-    .from(tripStop)
-    .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .where(and(inArray(tripStop.loadStopId, stops), isNull(tripStop.skippedAt), isNull(trip.cancelledAt)));
-  // A document linked to a whole trip counts only when that trip carries no
-  // other load: on a two-load trip a POD must name its stop or load.
-  const trips = db
-    .select({ id: tripStop.tripId })
-    .from(tripStop)
-    .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
-    .where(isNull(trip.cancelledAt))
-    .groupBy(tripStop.tripId)
-    .having(
-      and(
-        sql`bool_or(${loadStop.loadId} = ${loadId} and ${tripStop.skippedAt} is null)`,
-        sql`count(distinct ${loadStop.loadId}) = 1`,
-      ),
-    );
-  return db
-    .select({ id: document.id, type: document.type, createdAt: document.createdAt })
-    .from(document)
-    .innerJoin(documentLink, eq(documentLink.documentId, document.id))
-    .where(
-      and(
-        isNull(document.archivedAt),
-        or(
-          eq(documentLink.loadId, loadId),
-          inArray(documentLink.loadStopId, stops),
-          inArray(documentLink.tripStopId, tripStops),
-          inArray(documentLink.tripId, trips),
-          inArray(documentLink.scaleTicketId, ticketsOfTrips(db, trips)),
-        ),
-      ),
-    )
-    .groupBy(document.id)
-    .orderBy(asc(document.createdAt), asc(document.id));
-}
-
-// The required types a load lacks. podFromBol: a BOL counts as the POD when
-// there is no POD.
-export async function missingDocuments(
-  db: Pick<Tx, "select">,
-  loadId: string,
-  required: readonly string[],
-  podFromBol: boolean,
-): Promise<string[]> {
-  if (required.length === 0) return [];
-  const have = await documentTypesOfLoad(db, loadId);
-  return required.filter(
-    (t) => !(have.has(t as DocumentType) || (t === "pod" && podFromBol && have.has("bol"))),
-  );
 }
 
 // Deletes archived documents archived before `before`, except any that backs

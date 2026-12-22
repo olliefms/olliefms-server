@@ -29,7 +29,7 @@ const validation = (issues: { path: (string | number | symbol)[]; message: strin
 import { classifyRoute } from "../policy/credentials.js";
 import {
   canReadDocument,
-  documentReadFilter,
+  documentListFilter,
   hiddenTypesFor,
   mayArchiveDocument,
   mayCreateDocument,
@@ -170,7 +170,7 @@ const ListQuery = listParamsSchema.extend({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional()
-    .openapi({ description: "true lists archived documents instead" }),
+    .openapi({ description: "true lists archived documents instead (none for a blobs:read:self caller)" }),
 });
 
 const DocId = z.object({ id: z.string() });
@@ -264,7 +264,9 @@ const patchRoute = classifyRoute(
       200: { description: "The document", content: json(Document) },
       400: problemResponse("A bad field (validation)"),
       404: missing,
-      409: problemResponse("An archived document (document-archived), or idempotency-in-progress"),
+      409: problemResponse(
+        "An archived document (document-archived), links or a type that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
+      ),
       422: problemResponse("A linked record that does not exist (link-unavailable), or idempotency-mismatch"),
     },
   }),
@@ -648,7 +650,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       q: q.q,
       archived: q.archived,
       hiddenTypes: hiddenTypesFor(p),
-      own: documentReadFilter(deps.db, p),
+      own: documentListFilter(deps.db, p, q.archived ?? false),
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
     const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));

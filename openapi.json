@@ -74630,7 +74630,7 @@
             }
           },
           "409": {
-            "description": "Voided (scale-ticket-state), scale-ticket-exists, or idempotency-in-progress",
+            "description": "Voided (scale-ticket-state), scale-ticket-exists, a change that takes its papers off a load with a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -74867,7 +74867,7 @@
             }
           },
           "409": {
-            "description": "A later ticket weighed it again (scale-ticket-state), or idempotency-in-progress",
+            "description": "A later ticket weighed it again (scale-ticket-state), a photo an invoiced load's customer requires (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -87482,7 +87482,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), stops changed so that papers behind a live invoice no longer count (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -87855,7 +87855,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), stops changed so that papers behind a live invoice no longer count (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -88062,7 +88062,7 @@
             }
           },
           "409": {
-            "description": "trip-in-use, or idempotency-in-progress",
+            "description": "trip-in-use, papers on it that back a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -91373,10 +91373,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true lists archived documents instead"
+              "description": "true lists archived documents instead (none for a blobs:read:self caller)"
             },
             "required": false,
-            "description": "true lists archived documents instead",
+            "description": "true lists archived documents instead (none for a blobs:read:self caller)",
             "name": "archived",
             "in": "query"
           }
@@ -91821,7 +91821,7 @@
             }
           },
           "409": {
-            "description": "An archived document (document-archived), or idempotency-in-progress",
+            "description": "An archived document (document-archived), links or a type that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

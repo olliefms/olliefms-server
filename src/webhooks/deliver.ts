@@ -1,15 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { NotificationsConfig } from "../config.js";
-import { hasScope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
-import {
-  notification,
-  notificationAudience,
-  principal,
-  webhook,
-  webhookDelivery,
-} from "../db/schema/index.js";
+import { notification, webhook, webhookDelivery } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
+import { type Entitlement, stillReceives } from "../notifications/audience.js";
 import { notificationType } from "../notifications/catalog.js";
 import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookCarries } from "../notifications/fanout.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -31,6 +25,8 @@ export const AUTO_DISABLE_MS = 3 * 86_400_000;
 
 export type DeliverDeps = {
   config: NotificationsConfig;
+  // Built-in mode: what a person is entitled to now.
+  entitlement?: Entitlement;
   send?: WebhookSender;
   resolve?: Resolver;
   now?: () => Date;
@@ -102,20 +98,19 @@ export async function deliverWebhook(
     const [row] = await db.select().from(notification).where(eq(notification.id, d.notificationId));
     if (!row || row.recipientPrincipalId !== hook.principalId) return skip("the notification is gone");
     n = row;
-    // Never more than the owner gets now: the owner active, and the type's
-    // scope still in both the owner's record and the webhook's grant.
+    // Never more than the owner gets now: the owner active and entitled to
+    // it, and the type's scope still in the webhook's grant.
     const def = notificationType(row.type);
-    const [owner] = await db
-      .select({ scopes: notificationAudience.scopes })
-      .from(principal)
-      .innerJoin(notificationAudience, eq(notificationAudience.principalId, principal.id))
-      .where(and(eq(principal.id, hook.principalId), eq(principal.status, "active")));
-    if (
-      !def ||
-      !owner ||
-      !webhookCarries(def, hook.scopes) ||
-      !def.scopes.some((s) => hasScope(owner.scopes, s))
-    )
+    const scopes = await stillReceives(
+      db,
+      {
+        ttlDays: deps.config.audienceTtlDays,
+        now,
+        ...(deps.entitlement ? { entitlement: deps.entitlement } : {}),
+      },
+      row,
+    );
+    if (!def || !scopes || !webhookCarries(def, hook.scopes))
       return skip("the owner or the webhook no longer holds this notification's scope");
   }
   const messageId = n ? `ntf_${n.id}` : `ping_${d.id}`;

@@ -174,10 +174,10 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   // Where a sign-in continues. Off this server, for a dynamic client, only
   // once the user just signed in has consented to it (src/idp/oauthRoutes.ts,
   // mayRedirectTo); otherwise our error page, still setting the new session.
+  const offServer = (location: string) => new URL(location, issuerOrigin()).origin !== issuerOrigin();
+
   const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
-    if (client.kind !== "dynamic" || new URL(location, issuerOrigin()).origin === issuerOrigin()) {
-      return seeOther(location, setCookies);
-    }
+    if (client.kind !== "dynamic" || !offServer(location)) return seeOther(location, setCookies);
     const signedIn = await session(
       new Headers({ cookie: setCookies.map((line) => line.split(";")[0]).join("; ") }),
     );
@@ -497,7 +497,17 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     if (!(await confirmConsent(db, signedIn.userId)))
       return fail("access_denied", "consent: account inactive");
     const location = await redirectOf(res);
-    if (location) return seeOther(location, res.headers.getSetCookie());
+    if (location) {
+      // Accepting has stored the consent by now; a denial stores none, so a
+      // client that registered itself is not told of it: the answer is ours.
+      if (offServer(location)) {
+        const next = await nextStop(query);
+        if (!next || !(await mayRedirectTo(db, next.client, signedIn.userId))) {
+          return fail("access_denied", "consent post: dynamic client without consent");
+        }
+      }
+      return seeOther(location, res.headers.getSetCookie());
+    }
     return fail("server_error", `consent: instance answered ${res.status}`);
   });
 

@@ -188,6 +188,54 @@ describe("D2: no redirect to a dynamic client before consent", () => {
     expect(sendsTo(confirmed, "one.example.com")).toBe(false);
   });
 
+  // The consent page for the client, answered with this decision.
+  async function decide(clientId: string, decision: "accept" | "deny") {
+    const first = await get(authorizeUrl(clientId, HOST_ONE, { prompt: "consent" }), cookie);
+    const at = first.headers.get("location") ?? "";
+    expect(at.startsWith("/idp/consent?"), at).toBe(true);
+    const text = await (await get(at, cookie)).text();
+    const value = (name: string) =>
+      (new RegExp(`name="${name}" value="([^"]*)"`).exec(text)?.[1] ?? "").replace(/&amp;/g, "&");
+    return t.app.request(`${ORIGIN}/idp/consent`, {
+      method: "POST",
+      headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        oauth_query: value("oauth_query"),
+        csrf: value("csrf"),
+        scope: value("scope"),
+        decision,
+      }).toString(),
+    });
+  }
+
+  it("answers Deny with a page until consent, then at the client's address", async () => {
+    const clientId = (await register({ redirect_uris: [HOST_ONE] })).body.client_id as string;
+    const denied = await decide(clientId, "deny");
+    expect(denied.headers.get("location")).toBeNull();
+    expect(denied.status).toBeGreaterThanOrEqual(400);
+    const allowed = await decide(clientId, "accept");
+    expect(sendsTo(allowed, "one.example.com")).toBe(true);
+    expect(new URL(allowed.headers.get("location") ?? "").searchParams.get("code")).not.toBeNull();
+    const later = await decide(clientId, "deny");
+    expect(sendsTo(later, "one.example.com")).toBe(true);
+    expect(new URL(later.headers.get("location") ?? "").searchParams.get("error")).toBe("access_denied");
+  });
+
+  it("answers Deny at the address of a client an administrator registered", async () => {
+    const made = await t.db.transaction((tx) =>
+      registerClient(tx, RESOURCE, {
+        kind: "interactive",
+        name: "Office app",
+        redirectUris: [HOST_ONE],
+        postLogoutRedirectUris: [],
+        authMethod: "none",
+        scopes: ["olliefms:trips:read"],
+        firstParty: false,
+      }),
+    );
+    expect(sendsTo(await decide(made.clientId, "deny"), "one.example.com")).toBe(true);
+  });
+
   it("redirects as usual once the user has consented, and ends a session at its address with its hint", async () => {
     const kit = oauthKit(t);
     await consent(clientId);

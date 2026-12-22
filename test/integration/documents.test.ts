@@ -1,9 +1,9 @@
 import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { blob, document, events, principal } from "../../src/db/schema/index.js";
+import { blob, document, events, load as loadTable, principal } from "../../src/db/schema/index.js";
 import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
 import { lockBlob } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -351,6 +351,9 @@ describe("documents", () => {
     expect(idsOf(await ok(send(owner, "GET", "/v1/documents?archived=true&limit=200")))).toContain(
       receipt.id,
     );
+    expect(idsOf(await ok(send(driverUser, "GET", "/v1/documents?archived=true&limit=200")))).toEqual([]);
+    const { device } = await danTrip();
+    expect(idsOf(await ok(send(device, "GET", "/v1/documents?archived=true&limit=200")))).toEqual([]);
     await refused(
       send(owner, "PATCH", `/v1/documents/${receipt.id}`, { title: "x" }),
       409,
@@ -754,5 +757,280 @@ describe("documents required before an invoice", () => {
     await ok(upload(dispatcher, { type: "pod", links: [{ kind: "loadStop", id: aDrop?.id }] }, [PNG]), 201);
     await ok(send(owner, "POST", "/v1/invoices", { loadId: a.id }), 201);
     await refused(send(owner, "POST", "/v1/invoices", { loadId: b.id }), 409, "documents-missing");
+  });
+
+  describe("papers behind a live invoice", () => {
+    // An invoiced load with a BOL on its first stop, and a trip that carried it.
+    async function invoiced() {
+      const made = await dispatchedTrip();
+      await deliver(made.trip);
+      const stopId = (made.trip.stops as Rec[])[0]?.id as string;
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "tripStop", id: stopId }] }, [PDF]),
+        201,
+      );
+      const issued = await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      return { ...made, bol, issued };
+    }
+    const relink = (h: H, id: string, links: unknown) => send(h, "PATCH", `/v1/documents/${id}`, { links });
+
+    it("can't be linked away from the invoiced load, then archived", async () => {
+      const { bol, load, trip, issued } = await invoiced();
+      const other = await dispatchedTrip();
+      for (const links of [
+        [],
+        [{ kind: "load", id: other.load.id }],
+        [{ kind: "trip", id: other.trip.id }],
+      ]) {
+        await refused(relink(dispatcher, bol.id, links), 409, "document-in-use");
+        await refused(relink(owner, bol.id, links), 409, "document-in-use");
+      }
+      expect((await ok(send(owner, "GET", `/v1/documents/${bol.id}`))).links).toEqual(bol.links);
+      // Other changes, another place on the same load, and more links are fine.
+      await ok(send(owner, "PATCH", `/v1/documents/${bol.id}`, { title: "Signed BOL" }));
+      await ok(relink(owner, bol.id, [{ kind: "load", id: load.id }]));
+      await ok(
+        relink(owner, bol.id, [
+          { kind: "trip", id: trip.id },
+          { kind: "load", id: other.load.id },
+        ]),
+      );
+      await refused(send(owner, "DELETE", `/v1/documents/${bol.id}`), 409, "document-in-use");
+      // Voiding the invoice frees it.
+      await ok(send(owner, "POST", `/v1/invoices/${issued.id}/void`, { reason: "Wrong rate" }));
+      await ok(relink(owner, bol.id, []));
+      expect((await send(owner, "DELETE", `/v1/documents/${bol.id}`)).status).toBe(204);
+    });
+
+    it("can't leave with the scale ticket they are on", async () => {
+      const { trip } = await invoiced();
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ok(
+        send(owner, "POST", "/v1/scale-tickets", {
+          truckId: trip.truckId,
+          tripId: trip.id,
+          weighedAt: new Date().toISOString(),
+          grossLbs: 70_000,
+          documentIds: [photo.id],
+        }),
+        201,
+      );
+      const patch = (body: unknown) => send(owner, "PATCH", `/v1/scale-tickets/${ticket.id}`, body);
+      await refused(send(owner, "DELETE", `/v1/documents/${photo.id}`), 409, "document-in-use");
+      await refused(patch({ documentIds: [] }), 409, "document-in-use");
+      await refused(patch({ tripId: null }), 409, "document-in-use");
+      await ok(patch({ grossLbs: 71_000 }));
+    });
+
+    // A trip never dispatched that planned these stops, then was cancelled.
+    async function plannedAndCancelled(stops: Rec[]) {
+      n += 1;
+      const planned = await ok(
+        send(dispatcher, "POST", "/v1/trips", { stops: stops.map((s) => ({ loadStopId: s.id })) }),
+        201,
+      );
+      await ok(
+        send(dispatcher, "PUT", `/v1/trips/${planned.id}/cancellation`, { reason: "no_driver_available" }),
+      );
+      return planned;
+    }
+
+    it("can't move to a cancelled trip of the load, or go with a trip or stop removed", async () => {
+      const made = await dispatchedTrip();
+      const old = made.trip;
+      await ok(
+        send(dispatcher, "PUT", `/v1/trips/${old.id}/cancellation`, { reason: "no_driver_available" }),
+      );
+      const planned = await plannedAndCancelled(made.load.stops as Rec[]);
+      const note = await ok(
+        upload(dispatcher, { type: "other", links: [{ kind: "trip", id: planned.id }] }, [PDF]),
+        201,
+      );
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "load", id: made.load.id }] }, [PDF]),
+        201,
+      );
+      const run = await ok(
+        send(dispatcher, "POST", "/v1/trips", {
+          truckId: made.truck.id,
+          driverId: made.driverId,
+          stops: (made.load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+        }),
+        201,
+      );
+      await deliver(await ok(send(dispatcher, "PUT", `/v1/trips/${run.id}/dispatch`)));
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      await refused(relink(owner, bol.id, [{ kind: "trip", id: planned.id }]), 409, "document-in-use");
+      await refused(send(owner, "DELETE", `/v1/trips/${planned.id}`), 409, "document-in-use");
+      // On the load as well, it stays when the trip goes.
+      await ok(
+        relink(owner, note.id, [
+          { kind: "trip", id: planned.id },
+          { kind: "load", id: made.load.id },
+        ]),
+      );
+      expect((await send(owner, "DELETE", `/v1/trips/${planned.id}`)).status).toBe(204);
+      expect((await ok(send(owner, "GET", `/v1/documents/${note.id}`))).links).toHaveLength(1);
+    });
+
+    it("can't move to a voided scale ticket, and an archived photo holds no ticket back", async () => {
+      const { trip, truck, bol } = await invoiced();
+      const ticketOn = (body: Record<string, unknown>) =>
+        ok(
+          send(owner, "POST", "/v1/scale-tickets", {
+            truckId: truck.id,
+            weighedAt: new Date().toISOString(),
+            grossLbs: 70_000,
+            ...body,
+          }),
+          201,
+        );
+      const voided = await ticketOn({ tripId: trip.id });
+      await ok(send(owner, "POST", `/v1/scale-tickets/${voided.id}/void`, { reason: "Wrong truck" }));
+      await refused(relink(owner, bol.id, [{ kind: "scaleTicket", id: voided.id }]), 409, "document-in-use");
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ticketOn({ tripId: null, documentIds: [photo.id] });
+      expect((await send(owner, "DELETE", `/v1/documents/${photo.id}`)).status).toBe(204);
+      const patch = (body: unknown) => send(owner, "PATCH", `/v1/scale-tickets/${ticket.id}`, body);
+      await ok(patch({ tripId: trip.id }));
+      await ok(patch({ tripId: null }));
+    });
+
+    it("keeps the type of the only document a customer requires", async () => {
+      const made = await dispatchedTrip();
+      const strict = await ok(
+        send(owner, "POST", "/v1/customers", { name: `Strict ${n}`, requiredDocuments: ["pod"] }),
+        201,
+      );
+      await ok(send(owner, "PATCH", `/v1/loads/${made.load.id}`, { customerId: strict.id }));
+      await deliver(made.trip);
+      const pod = () =>
+        ok(upload(dispatcher, { type: "pod", links: [{ kind: "load", id: made.load.id }] }, [PNG]), 201);
+      const first = await pod();
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      const retype = () => send(owner, "PATCH", `/v1/documents/${first.id}`, { type: "other" });
+      await refused(retype(), 409, "document-in-use");
+      await pod();
+      await ok(retype());
+    });
+
+    it("keeps a required paper counting when its ticket is voided or a load joins the trip", async () => {
+      const made = await dispatchedTrip();
+      const strict = await ok(
+        send(owner, "POST", "/v1/customers", {
+          name: `Both ${n}`,
+          requiredDocuments: ["pod", "scale_ticket"],
+        }),
+        201,
+      );
+      await ok(send(owner, "PATCH", `/v1/loads/${made.load.id}`, { customerId: strict.id }));
+      const stops = made.trip.stops as Rec[];
+      const withFuel = await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${made.trip.id}`, {
+          stops: [...stops.map((s) => ({ id: s.id })), { kind: "fuel", facilityId: pickup }],
+        }),
+      );
+      await deliver({ ...made.trip, stops: (withFuel.stops as Rec[]).slice(0, 2) });
+      const pod = await ok(
+        upload(dispatcher, { type: "pod", links: [{ kind: "trip", id: made.trip.id }] }, [PNG]),
+        201,
+      );
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ok(
+        send(owner, "POST", "/v1/scale-tickets", {
+          truckId: made.truck.id,
+          tripId: made.trip.id,
+          weighedAt: new Date().toISOString(),
+          grossLbs: 70_000,
+          documentIds: [photo.id],
+        }),
+        201,
+      );
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      const voidIt = () => send(owner, "POST", `/v1/scale-tickets/${ticket.id}/void`, { reason: "Twice" });
+      await refused(voidIt(), 409, "document-in-use");
+      const second = await ok(
+        send(owner, "POST", "/v1/loads", {
+          customerId,
+          stops: [
+            { type: "pickup", facilityId: pickup, appointmentStart: "2026-12-03T08:00" },
+            { type: "delivery", facilityId: delivery, appointmentStart: "2026-12-04T09:00" },
+          ],
+          rateItems: [{ type: "linehaul", amount: 500 }],
+        }),
+        201,
+      );
+      const join = () =>
+        send(dispatcher, "PATCH", `/v1/trips/${made.trip.id}`, {
+          stops: [
+            ...(withFuel.stops as Rec[]).map((s) => ({ id: s.id })),
+            ...(second.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+          ],
+        });
+      await refused(join(), 409, "document-in-use");
+      for (const d of [pod, photo])
+        await ok(
+          relink(owner, d.id, [
+            ...(d === photo
+              ? [{ kind: "scaleTicket", id: ticket.id }]
+              : [{ kind: "trip", id: made.trip.id }]),
+            { kind: "load", id: made.load.id },
+          ]),
+        );
+      await ok(join());
+      await ok(voidIt());
+    });
+
+    it("a relink and a trip's stop writes take their locks in one order", async () => {
+      const { bol, load, trip } = await invoiced();
+      const stop = (trip.stops as Rec[])[1] as Rec;
+      for (let i = 0; i < 8; i++) {
+        const [a, b] = await Promise.all([
+          relink(owner, bol.id, [
+            { kind: "load", id: load.id },
+            ...(i % 2 ? [{ kind: "trip", id: trip.id }] : []),
+          ]),
+          send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${stop.id}`, { notes: `Dock ${i}` }),
+        ]);
+        expect([a.status, b.status]).toEqual([200, 200]);
+      }
+    });
+
+    it("a relink waits for an invoice being issued, and is then refused", async () => {
+      const made = await dispatchedTrip();
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "load", id: made.load.id }] }, [PDF]),
+        201,
+      );
+      const [some] = await t.db
+        .select({ invoiceId: loadTable.invoiceId })
+        .from(loadTable)
+        .where(isNotNull(loadTable.invoiceId))
+        .limit(1);
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let locked = () => {};
+      const lockTaken = new Promise<void>((r) => {
+        locked = r;
+      });
+      // Issuing: the load is locked, its documents counted, then it is stamped.
+      const issuing = t.db.transaction(async (tx) => {
+        await tx.select().from(loadTable).where(eq(loadTable.id, made.load.id)).for("update");
+        locked();
+        await held;
+        await tx
+          .update(loadTable)
+          .set({ invoiceId: some?.invoiceId as string })
+          .where(eq(loadTable.id, made.load.id));
+      });
+      await lockTaken;
+      const res = relink(owner, bol.id, []);
+      await new Promise((r) => setTimeout(r, 300));
+      release();
+      await issuing;
+      await refused(res, 409, "document-in-use");
+    });
   });
 });

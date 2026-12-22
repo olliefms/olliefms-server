@@ -4,6 +4,7 @@ import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import { notification, principal, pushSubscription } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
+import { type Entitlement, stillReceives } from "../notifications/audience.js";
 import { notificationType } from "../notifications/catalog.js";
 import { PUSH_JOB, PUSH_MAX_ATTEMPTS } from "../notifications/fanout.js";
 import { pushEndpointAllowed, vapidKeys } from "./keys.js";
@@ -48,6 +49,8 @@ export async function deliverPush(
   config: NotificationsConfig,
   payload: { notificationId: number; subscriptionId: string },
   send: PushSender = defaultSender,
+  // Built-in mode: what a person is entitled to now.
+  entitlement?: Entitlement,
 ): Promise<"sent" | "gone" | "skipped"> {
   if (!config.vapidSubject) return "skipped";
   const [found] = await db
@@ -65,6 +68,12 @@ export async function deliverPush(
   // The subscription was removed, or the recipient disabled: nothing to send.
   if (!found) return "skipped";
   if (!pushEndpointAllowed(found.sub.endpoint, config.pushAllowedHosts)) return "skipped";
+  const receives = await stillReceives(
+    db,
+    { ttlDays: config.audienceTtlDays, now: new Date(), ...(entitlement ? { entitlement } : {}) },
+    found.n,
+  );
+  if (!receives) return "skipped";
   const keys = await vapidKeys(db);
   const message = pushMessage(found.n);
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
@@ -104,7 +113,12 @@ export async function deliverPush(
   return "sent";
 }
 
-export function pushHandler(db: Db, config: NotificationsConfig, send?: PushSender): JobHandler {
+export function pushHandler(
+  db: Db,
+  config: NotificationsConfig,
+  send?: PushSender,
+  entitlement?: Entitlement,
+): JobHandler {
   return {
     kind: PUSH_JOB,
     lane: "delivery",
@@ -112,7 +126,13 @@ export function pushHandler(db: Db, config: NotificationsConfig, send?: PushSend
     // 5 tries over about an hour.
     backoff: { baseMs: 60_000, capMs: 30 * 60_000 },
     async run(p) {
-      await deliverPush(db, config, p as { notificationId: number; subscriptionId: string }, send);
+      await deliverPush(
+        db,
+        config,
+        p as { notificationId: number; subscriptionId: string },
+        send,
+        entitlement,
+      );
     },
   };
 }

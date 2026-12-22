@@ -16,7 +16,7 @@ import {
   loadRateItem,
   paymentApplication,
 } from "../db/schema/index.js";
-import { missingDocuments } from "../documents/store.js";
+import { missingDocuments } from "../documents/evidence.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { factorForCustomer, liveScheduleOf } from "../factoring/assign.js";

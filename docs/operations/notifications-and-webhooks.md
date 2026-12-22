@@ -61,7 +61,9 @@ notifications, open the notifications stream, call `/v1/me`, or register a
 webhook, and is good for `NOTIFICATION_AUDIENCE_TTL_DAYS`. Someone who has
 not opened the app in that time gets nothing until they do. In built-in mode
 the record's scopes are cut to what the account is entitled to now, so a
-role taken away stops notifications at once; with an external identity
+role taken away stops notifications at once, those already queued for push or a
+webhook, their retries and their resends included (the delivery log shows them
+`skipped`); with an external identity
 provider a role change shows from their next sign-in. A disabled principal
 gets nothing, and so does anyone without `notifications:read` (truck
 devices).

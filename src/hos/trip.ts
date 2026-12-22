@@ -19,6 +19,8 @@ import { fleetZone } from "../fleet/common.js";
 import { facilityUnavailable, hoursPlan, Problem, tripState } from "../http/problems.js";
 import { haversineMiles } from "../ifta/distance.js";
 import { latestTruckPositions } from "../positions/store.js";
+import type { RoutedLeg } from "../routing/legs.js";
+import { routesOf } from "../routing/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { findTrip, findTrips, type TripRecord } from "../trips/store.js";
 import { leaveBy, type PlanInput, type PlanResult, type PlanStop, PlanTooLong, plan } from "./plan.js";
@@ -424,30 +426,69 @@ type Ctx = {
   service: number;
   coords: Coords;
   usual: Map<string, number>;
+  // Each trip's legs with the miles a truck route takes, where known.
+  routes: Map<string, RoutedLeg[]>;
   warn: (w: PlanWarning) => void;
 };
 
 const between = (a: Point | undefined, b: Point | undefined) =>
   a && b ? haversineMiles(a.lat, a.lng, b.lat, b.lng) : null;
 
-// Miles of each leg, the first being the run to the first stop. Entered
-// loaded miles are shared over the legs by the distance between their stops,
-// evenly when a facility has no coordinates.
+// How far from where the trip before ended the truck may be for the routed
+// miles from there to stand.
+const NEAR_START = 2;
+
+// Miles of each leg, the first being the run to the first stop. Entered miles
+// win: loaded miles are shared over the legs by the distance between their
+// stops, evenly when a facility has no coordinates. With every leg between the
+// stops routed (src/routing/), they are shared over those with freight aboard,
+// and the empty ones take their routed miles, out of the deadhead entered when
+// it is enough to hold them. Miles not entered are the routed ones, else
+// estimated from the straight line.
 function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
   const stops = row.stops.filter((s) => s.skippedAt === null);
   const at = (i: number) => ctx.coords.get(stops[i]?.place.id ?? "");
   const straight = stops.map((_, i) => (i === 0 ? between(from, at(0)) : between(at(i - 1), at(i))));
   const loaded = row.loadedMiles === null ? null : Number(row.loadedMiles);
+  const deadhead = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
+  const routes = ctx.routes.get(row.id) ?? [];
+  const road = stops.map((_, i) => routes[i]?.miles ?? null);
+  const begins = routes[0]?.from ?? undefined;
+  const away = between(from, begins);
+  if (away === null || away > NEAR_START) road[0] = null;
+  const freight = road.map((_, i) => i > 0 && !!routes[i]?.loaded);
+  const freightMiles = road.reduce((sum: number, m, i) => sum + (freight[i] ? (m ?? 0) : 0), 0);
+  if (loaded !== null && freightMiles > 0 && road.slice(1).every((m) => m !== null)) {
+    const empty = road.reduce((sum: number, m, i) => sum + (i > 0 && !freight[i] ? (m as number) : 0), 0);
+    const d = straight[0] ?? null;
+    const first =
+      deadhead !== null
+        ? deadhead >= empty
+          ? deadhead - empty
+          : deadhead
+        : (road[0] ?? (d === null ? null : d * ROAD_FACTOR));
+    return {
+      stops,
+      straight,
+      miles: road.map((m, i) =>
+        i === 0 ? first : freight[i] ? (loaded * (m as number)) / freightMiles : (m as number),
+      ),
+      estimated: deadhead === null && (road[0] ?? null) === null && d !== null,
+    };
+  }
   const legs = straight.slice(1);
   const sum = legs.every((d) => d !== null) ? legs.reduce((a: number, d) => a + (d as number), 0) : 0;
   let estimated = false;
   const miles: Array<number | null> = straight.map((d, i) => {
     if (i === 0) {
-      if (row.deadheadMiles !== null) return Number(row.deadheadMiles);
+      if (deadhead !== null) return deadhead;
+      if (road[0] != null) return road[0];
       if (d !== null) estimated = true;
       return d === null ? null : d * ROAD_FACTOR;
     }
     if (loaded !== null) return sum > 0 ? (loaded * (d as number)) / sum : loaded / legs.length;
+    const known = road[i] ?? null;
+    if (known !== null) return known;
     if (d !== null) estimated = true;
     return d === null ? null : d * ROAD_FACTOR;
   });
@@ -501,7 +542,7 @@ function stopsLeft(
   if (estimated && !(measured && remaining.length === 1)) {
     ctx.warn({
       code: "miles_estimated",
-      message: `${row.tripNumber}: miles not entered are estimated from the distance between places`,
+      message: `${row.tripNumber}: miles not entered or routed are estimated from the distance between places`,
     });
   }
   const missing = legs.slice(1).some((m) => m === null) || (legs[0] === null && left !== null);
@@ -740,6 +781,7 @@ export async function planTrip(
     throw facilityUnavailable("No facility has one of these facilityId values");
   }
   const coords: Coords = new Map([...places].flatMap(([id, p]) => (p.at ? [[id, p.at] as const] : [])));
+  const routes = await routesOf(db, all);
   const mph = options.mph ?? tunables.hosAverageSpeedMph;
   const usual = await usualService(db, places, now);
   const service = tunables.hosServiceMinutes * MINUTE;
@@ -859,6 +901,7 @@ export async function planTrip(
       service,
       coords,
       usual,
+      routes,
       warn: (w) => warn(own ? w : { ...w, about: row }),
     };
     let part: ReturnType<typeof stopsLeft> | null = null;

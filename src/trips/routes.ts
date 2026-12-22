@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -48,6 +48,9 @@ import { classifyRoute } from "../policy/credentials.js";
 import { readsAllHours } from "../policy/hos.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
+import { queueRouting } from "../routing/job.js";
+import { LEG_ISSUES, type Suggestion, suggestionOf } from "../routing/legs.js";
+import { routesOf } from "../routing/store.js";
 import {
   cancelTrip,
   completeTrip,
@@ -220,6 +223,35 @@ const DriverPay = z
   })
   .openapi("TripDriverPay");
 
+const SuggestedMiles = z
+  .object({
+    loaded: z.number().nullable().openapi({
+      description: "With freight aboard. Null while a leg that counts toward it is not known",
+    }),
+    deadhead: z
+      .number()
+      .nullable()
+      .openapi({
+        description:
+          "With none: from where the trip before ended to the first stop, and between or after loads. Null while " +
+          "one of those legs is not known",
+      }),
+    status: z.enum(["ready", "pending", "incomplete"]).openapi({
+      description:
+        "ready: both are known. pending: the routing service has yet to answer for a leg; read the trip again " +
+        "shortly. incomplete: a leg can't be routed (issues)",
+    }),
+    issues: z.array(z.enum(LEG_ISSUES)).openapi({
+      description:
+        "no_previous_trip: where the truck comes from is not known, so neither is deadhead; name the trip this " +
+        "one follows. no_coordinates: a facility has none. no_route: no truck route joins two stops",
+    }),
+    legs: z
+      .array(z.object({ stopId: z.string(), miles: z.number().nullable(), loaded: z.boolean() }))
+      .openapi({ description: "The drive to each stop not skipped, in order" }),
+  })
+  .openapi("TripSuggestedMiles");
+
 const Trip = z
   .object({
     id: z.string(),
@@ -236,8 +268,18 @@ const Trip = z
       .string()
       .nullable()
       .openapi({ description: "The trip this one follows in the truck's run" }),
-    loadedMiles: z.number().nullable().openapi({ description: "As entered; nothing recomputes it" }),
-    deadheadMiles: z.number().nullable(),
+    loadedMiles: z.number().nullable().openapi({
+      description: "As entered; nothing recomputes it. Pay and reports count these miles only",
+    }),
+    deadheadMiles: z.number().nullable().openapi({ description: "As entered, like loadedMiles" }),
+    suggestedMiles: SuggestedMiles.nullable()
+      .optional()
+      .openapi({
+        description:
+          "Truck-route miles from the server's routing service, worked out from the stops each time the trip is " +
+          "read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers " +
+          "shown. Null with fewer than two stops, or when the server has no routing service. With trips:read only.",
+      }),
     notes: z.string().nullable().openapi({ description: "For the driver" }),
     internalNotes: z
       .string()
@@ -760,12 +802,38 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         if (!row) throw noSuchTrip();
         // Dispatch alone may add warnings (compliance dates before the last appointment).
         const warnings = (row as TripRecord & { warnings?: string[] }).warnings;
-        return { status: 200, body: { ...presentTrip(current, row), ...(warnings ? { warnings } : {}) } };
+        const shown = presentTrip(current, row, await afterWrite(tx, current, row));
+        return { status: 200, body: { ...shown, ...(warnings ? { warnings } : {}) } };
       },
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return body as TripBody;
+  };
+  // The miles suggested for these trips, by id, for a caller shown them.
+  const suggestions = async (
+    db: Pick<Tx, "select" | "execute">,
+    p: SignedIn,
+    rows: TripRecord[],
+  ): Promise<Map<string, Suggestion | null>> => {
+    if (!hasScope(p.scopes, SCOPE.tripsRead)) return new Map();
+    return new Map(
+      [...(await routesOf(db, rows))].map(([id, legs]) => {
+        const s = suggestionOf(legs);
+        // With no service to ask, only what is already known is shown.
+        return [id, s?.status === "pending" && !deps.config.routing ? null : s];
+      }),
+    );
+  };
+  // After a write to a trip: its answer's suggestion, and a leg nobody has
+  // asked about yet is asked for as soon as this commits.
+  const afterWrite = async (tx: Tx, p: SignedIn, row: TripRecord) => {
+    if (deps.config.routing && row.completedAt === null && row.cancelledAt === null) {
+      const legs = (await routesOf(tx, [row])).get(row.id) ?? [];
+      if (legs.some((l) => l.why === "waiting")) await queueRouting(tx);
+    }
+    return { suggested: (await suggestions(tx, p, [row])).get(row.id) ?? null };
   };
   const tripPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/trips/${id}${suffix}`;
@@ -796,7 +864,16 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
-    return c.json({ items: items.map((row) => presentTrip(p, row) as TripBody), nextCursor }, 200);
+    const suggested = await suggestions(deps.db, p, items);
+    return c.json(
+      {
+        items: items.map(
+          (row) => presentTrip(p, row, { suggested: suggested.get(row.id) ?? null }) as TripBody,
+        ),
+        nextCursor,
+      },
+      200,
+    );
   });
 
   app.openapi(getRoute, async (c) => {
@@ -805,7 +882,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const row = id ? await findTrip(deps.db, id) : undefined;
     if (!row || !canReadTrip(p, row)) throw noSuchTrip();
     const expenses = await expensesOf(deps.db, p, { tripId: row.id });
-    return c.json({ ...(presentTrip(p, row) as TripBody), ...expenses }, 200);
+    const suggested = (await suggestions(deps.db, p, [row])).get(row.id) ?? null;
+    return c.json({ ...(presentTrip(p, row, { suggested }) as TripBody), ...expenses }, 200);
   });
 
   app.openapi(stopsRoute, async (c) => {
@@ -831,11 +909,12 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         if (input.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
         if (input.payRates) assertStillHolds(current, SCOPE.payWrite, prefix(c));
         const row = await createTrip(tx, current, input);
-        return { status: 201, body: presentTrip(current, row) };
+        return { status: 201, body: presentTrip(current, row, await afterWrite(tx, current, row)) };
       },
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return c.json(body as TripBody, status as 201);
   });
 

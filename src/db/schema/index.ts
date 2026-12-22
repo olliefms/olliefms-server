@@ -29,6 +29,7 @@ export * from "./payRates.js";
 export * from "./position.js";
 export * from "./principal.js";
 export * from "./receivable.js";
+export * from "./routeLeg.js";
 export * from "./scaleTicket.js";
 export * from "./settings.js";
 export * from "./settlement.js";

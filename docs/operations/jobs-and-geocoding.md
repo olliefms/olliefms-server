@@ -7,14 +7,15 @@ the code rules are in `AGENTS.md`.
 ## What runs
 
 Each server instance runs one background job runner. It takes due jobs from the
-`job` table in Postgres and runs them in three lanes, each with its own loops,
+`job` table in Postgres and runs them in four lanes, each with its own loops,
 so a slow job in one lane never holds up another:
 
 | Lane | Kinds | Jobs at once per instance |
 | --- | --- | --- |
 | `geocode` | `facility.geocode` | 1, which keeps the public Nominatim's one request a second |
+| `routing` | `miles.route` ([computed-miles.md](computed-miles.md)) | 1 |
 | `delivery` | outbound delivery (push, webhooks, email). At most two at once per webhook and three per owner (or per customer, for tracking webhooks; all tracking page sign-ups count as one customer, and those of one load as one webhook), on all instances together, so one slow receiver never takes every place | `JOBS_DELIVERY_CONCURRENCY`, default 8 |
-| `default` | everything else: `trip.geofence`, `positions.prune`, `documents.access-prune` | 1 |
+| `default` | everything else: `trip.geofence`, `positions.prune`, `documents.access-prune`, `miles.tick` | 1 |
 
 `facility.geocode` looks up the coordinates of a facility that has
 none. A facility's time zone is then looked up from its coordinates, inside the

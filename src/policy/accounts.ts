@@ -35,7 +35,8 @@ export function assertCanChangeAccount(
 // caller must cover every scope the account has, or is to have, so a token a
 // client narrowed cannot make or take over one wider than itself. A scope
 // marked service-account-only, which no person holds, needs only the route's
-// system:admin. Applies to creating one and to every change of one (disable,
+// system:admin; an operator scope is asked of the caller like any other, so a
+// tenant's owner cannot take over an operator's account. Applies to creating one and to every change of one (disable,
 // enable, a new secret, delete). The first scope missing is named.
 export function assertCanManageServiceAccount(p: SignedIn, scopes: readonly Scope[], prefix: string): void {
   if (p.kind === "device") throw forbidden("A device credential cannot manage service accounts");
@@ -57,7 +58,7 @@ export function assertCanRegisterFirstParty(
     scopes ??
     allScopes().filter((scope) => {
       const def = scopeDef(scope);
-      return !def.backlog && !def.retired && !def.heldByNone && !def.serviceAccountsOnly;
+      return !def.backlog && !def.retired && !def.heldByNone && !def.serviceAccountsOnly && !def.operatorOnly;
     });
   assertCoversAll(p, asked, prefix);
 }

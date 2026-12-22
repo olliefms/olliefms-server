@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, gt } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
 import { runInTenant } from "./context.js";
@@ -14,6 +14,19 @@ export async function listTenants(db: Pick<Db, "select">): Promise<TenantRow[]> 
   return db.select().from(tenant).orderBy(asc(tenant.createdAt), asc(tenant.id));
 }
 
+// One page of the list, in id order, one more than limit when there is more.
+export async function pageTenants(
+  db: Pick<Db, "select">,
+  { limit, after }: { limit: number; after?: string },
+): Promise<TenantRow[]> {
+  return db
+    .select()
+    .from(tenant)
+    .where(after === undefined ? undefined : gt(tenant.id, after))
+    .orderBy(asc(tenant.id))
+    .limit(limit + 1);
+}
+
 export async function activeTenants(db: Pick<Db, "select">): Promise<TenantRow[]> {
   return (await listTenants(db)).filter((t) => t.status === "active");
 }
@@ -25,6 +38,11 @@ export async function findTenant(db: Pick<Db, "select">, id: string): Promise<Te
 
 export async function findTenantBySlug(db: Pick<Db, "select">, slug: string): Promise<TenantRow | undefined> {
   const [row] = await db.select().from(tenant).where(eq(tenant.slug, slug));
+  return row;
+}
+
+export async function lockTenantBySlug(tx: Tx, slug: string): Promise<TenantRow | undefined> {
+  const [row] = await tx.select().from(tenant).where(eq(tenant.slug, slug)).for("no key update");
   return row;
 }
 

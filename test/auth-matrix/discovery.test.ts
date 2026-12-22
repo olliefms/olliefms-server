@@ -136,7 +136,10 @@ describe("the protected-resource metadata", () => {
         scopes: Array<{ name: string; status: string }>;
       };
       const metadata = (await (await own.request(METADATA_PATH)).json()) as { scopes_supported: string[] };
-      const expected = version.scopes.filter((s) => s.status !== "backlog").map((s) => s.name);
+      // Nor the server operator's (src/system/scopeList.ts).
+      const expected = version.scopes
+        .filter((s) => s.status !== "backlog" && !s.name.startsWith(`${prefix}instance:`))
+        .map((s) => s.name);
       expect(metadata.scopes_supported).toEqual(expected);
       expect(metadata.scopes_supported).toContain(`${prefix}events:read`);
       expect(metadata.scopes_supported).toContain(`${prefix}trips:read:self`);

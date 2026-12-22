@@ -172,7 +172,8 @@ describe("role bundles", () => {
 
   // A scope added to the catalog and not to the owner list fails here.
   it("owner holds every scope a person can hold, :self forms included", () => {
-    const withheld: Scope[] = ["positions:write"];
+    // The server operator's are no company role's (docs/operations/operator-access.md).
+    const withheld: Scope[] = ["positions:write", "instance:read", "instance:write"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
     expect(roleScopes("owner")).toHaveLength(85);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
@@ -250,7 +251,7 @@ describe("role bundles", () => {
     const held = new Set(bundles.flatMap(([, scopes]) => [...scopes]));
     const ungrantable = ALL_SCOPES.filter((s) => {
       const def = SCOPE_CATALOG[s];
-      return def.backlog || def.heldByNone || def.serviceAccountsOnly;
+      return def.backlog || def.heldByNone || def.serviceAccountsOnly || def.operatorOnly;
     });
     expect(ungrantable.filter((s) => held.has(s))).toEqual([]);
     expect(sorted(ALL_SCOPES.filter((s) => !held.has(s)))).toEqual(sorted(ungrantable));

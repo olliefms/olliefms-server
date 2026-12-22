@@ -179,7 +179,7 @@ signing anyone in or out.
 Scopes are the names in `docs/scopes.md`, alone or with the configured
 `OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
 `users:write` needs `--allow-privileged`. Scopes marked backlog, held by
-nobody, or for service accounts only cannot be granted.
+nobody, for service accounts only or for the operator only cannot be granted.
 
 ### Roles
 
@@ -189,7 +189,7 @@ in `docs/scopes.md`.
 
 | Role | For | Holds |
 |---|---|---|
-| `owner` | The account that owns the instance | Everything a person can hold, including `system:admin` |
+| `owner` | The person who administers the company | Everything a person can hold, including `system:admin` |
 | `fleet_manager` | Running the fleet | The owner's bundle without `system:admin` |
 | `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment, expenses and their review; no delete, pay, user or settlement scope |
 | `billing` | Accounts receivable and driver pay | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers, reading expenses to bill them back, and driver settlements; no driver, equipment or pay-rate changes |
@@ -201,6 +201,13 @@ dedicated biller `billing` instead of `dispatcher`. Owners and fleet managers
 hold every scope the other roles do, so either can create and change billing
 and safety accounts. With an external identity provider, create the same roles
 there and map their scopes as `docs/identity-providers.md` shows.
+
+`system:admin` administers one company: its settings, email, brand, modules,
+clients and owners. What reaches the whole server (adding or suspending
+tenants) is the operator's: the CLI on the host, or the separate
+`instance:read` and `instance:write` scopes, which no role holds.
+[docs/operations/operator-access.md](docs/operations/operator-access.md) lists
+who controls what.
 
 ### Principals
 
@@ -751,7 +758,8 @@ only. Settings, with their defaults:
 | `POSITION_HOURLY_LIMIT` | `20000` | Points stored per hour from one truck device or driver's app, then 429; `0` for no limit. Service accounts are not limited |
 
 The three geofence settings are the instance's values; a tenant may set its own
-(`olliefms tenant settings set`, docs/operations/tenancy.md).
+(`PATCH /v1/settings/fleet` or `olliefms tenant settings set`,
+docs/operations/tenancy.md).
 
 The geofence and pruning are background jobs, so some instance needs
 `JOBS=on`. Migration 0041 marks every actual time already recorded as
@@ -1347,7 +1355,9 @@ olliefms idp service-account delete <client>
 
 `--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
 no OpenID Connect scope, and no deferred (backlog) or retired scope.
-`system:admin` and `users:write` need `--allow-privileged`. The secret is
+`system:admin`, `users:write` and the operator's `instance:read` and
+`instance:write` ([operator access](docs/operations/operator-access.md)) need
+`--allow-privileged`. The secret is
 printed once and only its hash is stored; the audit row holds neither the
 secret nor the description. The account gets a token with
 `POST {IDP_ISSUER}/oauth2/token`, `grant_type=client_credentials`,
@@ -1374,7 +1384,8 @@ account cannot disable or delete itself over HTTP.
 Over HTTP, `POST /v1/idp/clients` with `"kind": "service"` does the same
 (`system:admin`), and the caller must hold every scope it gives the account
 except a service-account-only one such as `positions:write`, so a narrowed
-token cannot make an account wider than itself. The same rule applies to
+token cannot make an account wider than itself. The operator's `instance:*`
+scopes are never given over HTTP (422 `operator-scope`). The same rule applies to
 disabling, enabling, rotating and deleting one over HTTP, and to
 `/v1/principals/{id}/disable|enable` on its principal.
 
@@ -1398,8 +1409,8 @@ included, is our error page, and sign-out goes to its post-logout address only
 with its own ID token as `id_token_hint`. It may ask
 for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
 `system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
-or outbound effects that would outlive the grant), a deferred or a
-service-account-only scope (boot fails otherwise). Other metadata (logos,
+or outbound effects that would outlive the grant), a deferred, a
+service-account-only or a server operator's scope (`instance:*`) (boot fails otherwise). Other metadata (logos,
 `jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
 holding invisible or format characters (ZWNJ, ZWJ and variation selectors
 excepted, for Persian and emoji), reading as an admin's client's name, or
@@ -1518,7 +1529,7 @@ never both modes at once.
 | `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
 | `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
 | `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
-| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)) |
+| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)). Must be `off` with a tenancy module |
 | `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)). Blank, or with leading or trailing whitespace, is a boot error |
 | `OIDC_USERINFO` | `auto` | `auto` calls the userinfo endpoint only when provisioning needs an email or a display name; `off` never calls it |
 
@@ -1677,7 +1688,8 @@ for 5 minutes) says where to get a token:
 
 `resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, or
 `IDP_ISSUER` in built-in mode, and `scopes_supported` lists every scope in
-`GET /v1/system/version` that is not `backlog` (shortened here). Every
+`GET /v1/system/version` that is not `backlog`, less the server
+operator's `instance:*` (shortened here). Every
 `WWW-Authenticate` challenge names the document in `resource_metadata`.
 
 `GET /v1/system/version` lists the capabilities `auth.oidc` and
@@ -2009,6 +2021,12 @@ several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
 list|create|suspend|resume` manages tenants.
+
+Since the split of administration (#78) `system:admin` is documented as what it
+is, one company's administrator, and `instance:read` and `instance:write` are
+new scopes for the server's operator. No migration, and nobody gains or loses
+access:
+[docs/operations/operator-access.md](docs/operations/operator-access.md#upgrading).
 
 ## Development
 

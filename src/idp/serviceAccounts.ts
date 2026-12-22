@@ -5,6 +5,7 @@ import {
   BUILTIN_ISSUER,
   createServicePrincipal,
   findPrincipalBySubject,
+  inDefaultTenant,
   type PrincipalRecord,
   retireServicePrincipal,
   SCOPE,
@@ -43,18 +44,32 @@ import { newClientSecret } from "./secrets.js";
 
 // What a service account may never be given: a scope no route uses and no
 // bundle holds yet (backlog), one being removed (retired), or one no role
-// holds and none may be given (heldByNone), as for a user.
-export function assertServiceScopes(scopes: readonly Scope[], allowPrivileged: boolean): void {
+// holds and none may be given (heldByNone), as for a user. An operator scope
+// (instance:*) is given only by the host's CLI (operator: true), in the default
+// tenant, the one tenant it counts in.
+export function assertServiceScopes(
+  scopes: readonly Scope[],
+  { allowPrivileged, operator = false }: { allowPrivileged: boolean; operator?: boolean },
+): void {
   if (!scopes.length) throw refused("no-scope", "a service account needs at least one scope");
   for (const scope of scopes) {
     const def = scopeDef(scope);
     if (def.backlog || def.retired || def.heldByNone) {
       throw refused("unavailable-scope", `${scope} cannot be given to a service account`);
     }
+    if (def.operatorOnly && !operator) {
+      throw refused(
+        "operator-scope",
+        `${scope} is the server operator's: give it on the server's host, with olliefms idp service-account create`,
+      );
+    }
+    if (def.operatorOnly && !inDefaultTenant()) {
+      throw refused("operator-scope", `${scope} counts only in the default tenant; leave --tenant out`);
+    }
   }
   if (allowPrivileged) return;
-  for (const scope of PRIVILEGED_SCOPES) {
-    if (scopes.includes(scope)) {
+  for (const scope of scopes) {
+    if (PRIVILEGED_SCOPES.includes(scope) || scopeDef(scope).operatorOnly) {
       throw refused(
         "privileged-scope",
         `${scope} is privileged; allow it explicitly (--allow-privileged, or allowPrivileged)`,
@@ -69,6 +84,8 @@ export type ServiceAccountInput = {
   name: string;
   scopes: Scope[];
   allowPrivileged: boolean;
+  // Made by the host's CLI, which alone may give an operator scope.
+  operator?: boolean;
   authMethod: "client_secret_basic" | "client_secret_post";
   description: string | null;
 };
@@ -91,7 +108,7 @@ export async function createServiceAccount(
   input: ServiceAccountInput,
 ): Promise<CreatedServiceAccount> {
   const scopes = [...new Set(input.scopes)];
-  assertServiceScopes(scopes, input.allowPrivileged);
+  assertServiceScopes(scopes, input);
   const wire = scopes.map((scope) => toWire(scope, config.scopePrefix));
   const secret = newClientSecret();
   await lockOwners(tx);

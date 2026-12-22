@@ -39,12 +39,17 @@ that swap the backend behind a route, never the route.
 | Built-in accounting | Decisions AC1 to AC16, AP1 to AP5 and BK1 to BK6 (2026-12-21). First the general ledger: every money record posts by itself on the accrual and cash bases, months close with accruals for work not billed and pay not settled, financial reports with profit per truck, driver and mile, checks against the records, and journal CSV for books kept elsewhere. Then vendors, bills, payables aging and 1099 totals. Then bank and card accounts, statement CSV, suggested matches and reconciliations that stand when a record changes. All of it is open core. Live QuickBooks Online and Xero connections, vendor file formats and bank feeds are premium; the module contract for them waits for the first such module, settled with the owner then | #104, #105, #106 |
 | Fixes for reported security problems | Ten problems a vulnerability scanner reported in December (#54 to #85), each checked against the code and fixed here. First, five in who may see and change what: alerts after a role is removed, archived documents, a driver's expense day, the consent page's Deny, papers behind an invoice. Then limits on floods of writes, positions and test pings. Then a proxy that proves itself before it names a client's address | #107, #108, #109 |
 | Facility details | Decisions FD1 to FD11 (2026-12-22, review D7). Hours of operation with shipping and receiving apart, night shifts and dated exceptions; an appointment-only flag; and a drawn geofence in place of the circle, which works without coordinates. Stops booked for when a facility is closed are flagged on loads, trips and at dispatch; hours of service plans wait for a facility to open and stop learning a night at the gate as its usual time; a truck even a few minutes late for a gate that shuts is reported at once with when it opens. Everything warns, nothing refuses. Filling hours in from a places service is a premium module later | #110 |
+| Company and operator administration | Decisions OP1 to OP9 (2026-12-22, #78, following R26's B19). `system:admin` keeps its name and is one company's administrator; `instance:read` and `instance:write` are the server operator's, held by no role, given only by the CLI to a service account of the default tenant, and with no reach into a company's records. The tenant list over the API (add, suspend, resume), and a company's fleet settings changed by its own owner. A tenancy provider from a module now loads (the definition check refused it), needs `OIDC_PROVISIONING=off`, and no two tenants share a host name. Record: https://claude.ai/artifact/5r91VXAug7pC1NyMLXJJ9q | #112 |
 
 ## Next
 
-Nothing is slotted. What is left is listed below: small open-core items that
-can be picked at any time, and work that needs the owner's direction first
-(the later phases of ADR 0002, the first premium modules, #78's operator role).
+Nothing is slotted. What is left, besides the later work noted below:
+
+- Small open-core items that can be picked at any time: place names on the
+  tracking page (#81), the container image leftovers (#26), split sleeper
+  planning and hours in a check call, computed miles.
+- Work that needs the owner's direction first: the later phases of ADR 0002 and
+  the first premium modules.
 
 The previous version's backlog is all built: settlements #396, IFTA #397,
 tolls #398 (an expense category), permits #399, insurance #400, hours of
@@ -168,5 +173,5 @@ they landed with R22 rather than waiting for a release.
     subject and `Message-ID` so two-way email can be added later (B1).
   - *Who sets what* (B19). A tenant's administrator sets its own SMTP server,
     brand and tracking defaults; the operator keeps the default relay and can
-    stop tenants bringing their own SMTP. `system:admin` is to be split into
-    a tenant admin scope and an instance operator role (#78).
+    stop tenants bringing their own SMTP. Built further in #78:
+    `system:admin` is the tenant's administrator, `instance:*` the operator's.

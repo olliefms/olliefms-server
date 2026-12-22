@@ -54,6 +54,10 @@ export function requireTenantId(): string {
   return id;
 }
 
+// Whether the code runs in the default tenant, the only one an operator scope
+// counts in (scopesHere, src/core/auth/scopes.ts).
+export const inDefaultTenant = (): boolean => currentTenantId() === DEFAULT_TENANT_ID;
+
 // Runs fn in the scope. A lazy thenable fn returns (a drizzle query is one: it
 // runs when awaited) is awaited inside the scope, or it would run outside it.
 function within<T>(scope: TenantScope, fn: () => T): T {

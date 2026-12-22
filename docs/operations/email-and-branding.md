@@ -27,7 +27,8 @@ Who does what (decision B19): the tenant's own administrator (anyone holding
 sets the tenant's SMTP server, brand and logo through the API. The server's
 operator sets the default transport in the environment, can stop tenants
 using their own SMTP (`EMAIL_TENANT_SMTP=off`), and has the `olliefms email`
-commands for support.
+commands for support. Every other setting is split the same way:
+[operator access](operator-access.md).
 
 ## Settings
 

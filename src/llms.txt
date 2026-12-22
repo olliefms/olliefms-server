@@ -39,7 +39,8 @@ Disable writes the user's and the principal's status and signs out with consents
 token is in the URL's fragment. /v1/idp/clients needs `system:admin` on every route; a client secret is answered
 once. POST /v1/idp/clients with `kind: "service"` registers a service account (a client_credentials client and its
 principal) for an explicit scope list, every one of which the caller must hold (a service-account-only scope
-excepted); `allowPrivileged` is needed for system:admin and users:write. The list filters by `kind` (interactive,
+excepted); `allowPrivileged` is needed for system:admin and users:write; the operator's `instance:*` scopes are 422
+`operator-scope` (only the server's CLI gives them, and never to a person). The list filters by `kind` (interactive,
 service, dynamic) and pages with `cursor`. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
 account's authority now: its scopes cut down to what the account holds at the time of the change, the account
 active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
@@ -230,6 +231,23 @@ GET /v1/system/brand `{name, displayName, replyTo, logo: {url, mediaType, width,
 `{displayName?, replyTo?}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
 (`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
+
+## Fleet settings
+
+A company's own values for the fleet settings (`system:admin`): GET /v1/settings/fleet `{settings: [{name, summary,
+own, server, effective}]}`, values as strings, `own` null while it follows the server's. PATCH with an object of
+name to value (`{"GEOFENCE_RADIUS_METERS": "800", "GEOFENCE": null}`; null follows the server's again) changes the
+ones named, all or none (400 `validation` naming the setting), and answers the list. In use everywhere within ten
+seconds.
+
+## Server operator
+
+`system:admin` reaches one company. The tenants a server serves are its operator's: GET /v1/instance/tenants (cursor
+pages) and /v1/instance/tenants/{slug} need `instance:read`; POST `{slug, name, baseUrl?}` (201; 409
+`tenant-exists`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
+`instance:write`. A tenant: `{id, slug, name, status: active|suspended, baseUrl, createdAt}`. Only a service account
+of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
+them.
 
 ## Broker tracking
 

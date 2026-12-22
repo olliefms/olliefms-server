@@ -17,12 +17,13 @@ import {
   userinfoUnavailable,
 } from "../../http/problems.js";
 import { routeAuthFor } from "../../policy/credentials.js";
+import { inDefaultTenant } from "../../tenancy/context.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
 import type { TokenVerifier } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
-import { covers, type Scope } from "./scopes.js";
+import { covers, type Scope, scopesHere } from "./scopes.js";
 
 // An access token from the one trusted issuer. principalId is the directory row
 // found by (issuer, subject). label is service when sub equals the client id
@@ -185,7 +186,9 @@ async function resolveIssuerToken(
           : invalidToken(result.reason),
     };
   }
-  const { token } = result;
+  // Before anything reads them: a scope that does not count here provisions
+  // nobody either.
+  const token = { ...result.token, scopes: scopesHere(result.token.scopes, inDefaultTenant()) };
   // By the configured issuer, which is a URL, so never the builtin sentinel or
   // a device issuer. A device row is refused even so.
   let row = await findPrincipalBySubject(deps.db, verifier.issuer, token.subject);
@@ -264,7 +267,7 @@ async function resolveBuiltinToken(
       subject: token.subject,
       clientId: token.clientId,
       displayName: row.displayName,
-      scopes: token.scopes,
+      scopes: scopesHere(token.scopes, inDefaultTenant()),
       ...(driverProfileId ? { driverProfileId } : {}),
       expiresAt: token.expiresAt,
     },

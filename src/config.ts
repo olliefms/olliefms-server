@@ -326,7 +326,7 @@ function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
     if (DCR_NEVER.has(name)) {
       return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
     }
-    if (def.backlog || def.retired || def.serviceAccountsOnly) {
+    if (def.backlog || def.retired || def.serviceAccountsOnly || def.operatorOnly) {
       return fail("IDP_DCR_SCOPES", `${name} is not a scope a person can grant`);
     }
     return `${prefix}${name}`;

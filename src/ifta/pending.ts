@@ -15,12 +15,20 @@ export const BOUNDARIES_KEY = "ifta.distance.boundaries";
 // Where a redo has got to.
 export const REDO_KEY = "ifta.distance.redo";
 
+// How long after it was queued a recompute or a slice of work that failed is
+// still tried again (by the hourly plan) and waited for.
+export const RETRY_FAILED_MS = 86_400_000;
+
 export type Redo = {
+  // Tells one redo from another at the same place.
+  id: string;
   version: string;
   // The quarters left, the one being done first.
   quarters: string[];
   // The last truck done in it, trucks going in id order.
   after: string | null;
+  // The truck after it, when it keeps failing, and how often it did.
+  failing?: { truckId: string; times: number };
 };
 
 // The redo under way for the bundled boundaries, if one is.
@@ -43,7 +51,10 @@ export async function recomputing(tx: Tx | Db, q: Quarter): Promise<boolean> {
   const { from, to } = quarterDays(q);
   const found = await tx.execute(sql`
     select 1 from ${job}
-    where kind = ${IFTA_DISTANCE_JOB} and status in ('queued', 'running') and (
+    where kind = ${IFTA_DISTANCE_JOB}
+      and (status in ('queued', 'running')
+        or (status = 'failed' and created_at > ${new Date(Date.now() - RETRY_FAILED_MS).toISOString()}::timestamptz))
+      and (
       (payload->>'from' <= ${to} and payload->>'to' >= ${from})
       or exists (
         select 1 from jsonb_array_elements(coalesce(payload->'work', '[]'::jsonb)) w

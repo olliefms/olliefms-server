@@ -262,13 +262,15 @@ done its return says `recomputing` and can't be filed here.
 It runs in turns of about 20 seconds in the shared `default` job lane.
 Expect a few seconds a truck and quarter with a position a minute, more with
 denser ones, so hours for a fleet of a thousand trucks: upgrade in a quiet
-hour. A failed or lost run is taken up again where it stopped.
+hour. A failed or lost run is taken up again where it stopped. A truck that
+fails five times is left as it was, with a line in the server log
+(`gave up redoing truck`): recompute that quarter for it by hand.
 
 Stop every old instance before starting the new release: an old one still
 running works out miles with the old lines. After going back to an older
-release and upgrading again, delete the `tenant_setting` row
-`ifta.distance.boundaries`, so that the days worked out in between are done
-again.
+release and upgrading again, delete the `tenant_setting` rows
+`ifta.distance.boundaries` and `ifta.distance.redo`, so that the days worked
+out in between are done again.
 
 **The release of 2026-12-22 is one.** Before it, points within a few
 kilometres of the Mexican or Canadian border, on some river borders between
@@ -322,10 +324,16 @@ to build and block position writes meanwhile: run it in a quiet hour.
 ## Inspecting and fixing
 
 - `job` rows of kind `ifta.distance` show the hourly runs (empty payload),
-  recomputes (`from`, `to`) and slices of work still to do (`work`);
+  recomputes (`from`, `to`), slices of work still to do (`work`) and the
+  work after the state lines changed (`redo`). Each is tried five times; a
+  recompute or slice that still failed is tried again every hour for a day
+  (its quarters say `recomputing` meanwhile), then left `failed`: read its
+  `last_error`, then recompute those days;
   `tenant_setting` key `ifta.distance.cursor` is the last hourly run, and
-  `ifta.distance.boundaries` the version of the state lines all is done with
-  (delete it to have the unfiled quarters worked out again).
+  `ifta.distance.boundaries` the version of the state lines all is done with, and
+  `ifta.distance.redo` how far that work has got while it goes on (the
+  quarters left and the last truck done). Delete both to have the unfiled
+  quarters worked out again.
 - A day with more miles than expected: look at its crossings and gaps
   (`/v1/ifta/trucks/{id}/days`), and enter a trip sheet for it if GPS was
   wrong.

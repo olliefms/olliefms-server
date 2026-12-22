@@ -1,6 +1,6 @@
 import { inflateRawSync } from "node:zlib";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   getTenantSetting,
   iftaCrossing,
@@ -317,6 +317,7 @@ describe("the return", () => {
         .map((r) => r.code)
         .sort();
     const [FILED, OPEN] = ["2026-08-20", "2026-11-20"];
+    const PLACE: Redo = { id: "test", version: BOUNDARIES_VERSION, quarters: ["2026-Q4"], after: null };
     const queued = () => t.db.select().from(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
 
     beforeAll(async () => {
@@ -388,10 +389,68 @@ describe("the return", () => {
       await spoil();
       await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
       const quarters = ["2026-Q3", "2026-Q4"];
-      await setTenantSetting(t.db, REDO_KEY, { version: BOUNDARIES_VERSION, quarters, after: null });
+      await setTenantSetting(t.db, REDO_KEY, { ...PLACE, quarters });
       await runDistance(t.db, { redo: true }, now, true);
       expect(await states(FILED)).toEqual(["AR", "MS"]);
       expect(await states(OPEN)).toEqual(["AR", "TN"]);
+    });
+
+    it("skips a truck that keeps failing, and finishes", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      await setTenantSetting(t.db, REDO_KEY, PLACE);
+      await t.db.execute(sql`create function ifta_test_fail() returns trigger language plpgsql as
+        $$ begin raise exception 'no room'; end $$`);
+      await t.db.execute(sql`create trigger ifta_test_fail before insert on ifta_gps_miles
+        for each row when (new.truck_id = ${sql.raw(`'${id}'`)}) execute function ifta_test_fail()`);
+      const redo = () => runDistance(t.db, { redo: true }, now, true);
+      try {
+        for (let times = 1; times <= 5; times++) {
+          await expect(redo()).rejects.toThrow();
+          expect((await currentRedo(t.db))?.failing).toEqual({ truckId: id, times });
+        }
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        await redo();
+        expect(log.mock.calls.flat().join()).toContain(id);
+        log.mockRestore();
+      } finally {
+        await t.db.execute(sql`drop trigger ifta_test_fail on ifta_gps_miles`);
+        await t.db.execute(sql`drop function ifta_test_fail`);
+      }
+      expect(await states(OPEN)).toEqual(["AR", "MS"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+    });
+
+    it("does the work once when two instances run it, and leaves no place behind", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      await setTenantSetting(t.db, REDO_KEY, PLACE);
+      await Promise.all([1, 2, 3].map(() => runDistance(t.db, { redo: true }, now, true)));
+      await runDistance(t.db, { redo: true }, now, true);
+      expect(await states(OPEN)).toEqual(["AR", "TN"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+      expect(await getTenantSetting(t.db, REDO_KEY)).toBeNull();
+    });
+
+    it("tries a failed slice of work again, and waits for it", async () => {
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+      const work = [{ truckId: id, from: "2026-05-01", to: "2026-05-02" }];
+      await t.db
+        .insert(job)
+        .values({
+          kind: IFTA_DISTANCE_JOB,
+          payload: { work },
+          status: "failed",
+          attempts: 5,
+          maxAttempts: 5,
+        });
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: true });
+      await runDistance(t.db, {}, new Date());
+      const [again] = (await queued()).filter(
+        (j) => (j.payload.work as { from: string }[])?.[0]?.from === "2026-05-01",
+      );
+      expect(again).toMatchObject({ status: "queued", attempts: 0 });
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
     });
 
     it("says a quarter is waiting for a recompute", async () => {

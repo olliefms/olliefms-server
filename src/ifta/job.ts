@@ -1,11 +1,11 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { getTenantSetting, iftaProfile, job, setTenantSetting } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { localDay } from "./distance.js";
-import { CURSOR_KEY, IFTA_DISTANCE_JOB } from "./pending.js";
+import { CURSOR_KEY, IFTA_DISTANCE_JOB, RETRY_FAILED_MS } from "./pending.js";
 import { runRedo, startRedo } from "./redo.js";
 import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from "./store.js";
 
@@ -120,6 +120,23 @@ async function slice(db: Db, zone: string, work: Work[]): Promise<{ written: num
   return { written, left };
 }
 
+// Puts recomputes and slices of work that were given up on back in the queue,
+// for a day after they were queued: the cursor has moved past their days, so
+// nothing else would work them out.
+async function retryFailed(tx: Tx, now: Date) {
+  await tx
+    .update(job)
+    .set({ status: "queued", attempts: 0, runAfter: now })
+    .where(
+      and(
+        eq(job.kind, IFTA_DISTANCE_JOB),
+        eq(job.status, "failed"),
+        gt(job.createdAt, new Date(now.getTime() - RETRY_FAILED_MS)),
+        sql`(${job.payload} ? 'from' or ${job.payload} ? 'work')`,
+      ),
+    );
+}
+
 // Runs one job. With `all`, keeps going until the work is done instead of
 // queueing the rest (for tests and scripts). Returns the days written.
 export async function runDistance(
@@ -142,6 +159,7 @@ export async function runDistance(
       // The cursor and the planned work commit together.
       const planned = work;
       const redo = await db.transaction(async (tx) => {
+        await retryFailed(tx, now);
         // Before the cursor is set: without one there is nothing to redo.
         const redo = await startRedo(tx, zone, now);
         if (redo && !all) await queueIftaDistance(tx, { redo: true });
@@ -175,7 +193,11 @@ export function iftaDistanceHandler(db: Db): JobHandler {
       } catch (err) {
         // Every payload is safe to repeat, and giving up at once would leave
         // days worked out half: a dropped connection is worth another try.
-        throw new RetryableJobError(err instanceof Error ? err.message : String(err));
+        // The runner logs only what it gives up on at once, and the driver's
+        // error, which says why, is the cause of the query's.
+        console.error("ifta.distance:", err);
+        const cause = err instanceof Error && err.cause instanceof Error ? `${err.cause.message}: ` : "";
+        throw new RetryableJobError(`${cause}${err instanceof Error ? err.message : String(err)}`);
       }
     },
   };

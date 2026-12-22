@@ -24,7 +24,7 @@ export const optionalLine = (max: number) =>
   z
     .string()
     .max(max)
-    .refine((v) => !/\p{Cc}/u.test(v), "must not contain control characters")
+    .refine((v) => !/[\p{Cc}\p{Cs}]/u.test(v), "must not contain control characters")
     .transform((v) => (v.trim() === "" ? null : v.trim()))
     .nullable();
 

@@ -2,7 +2,8 @@
 
 The admin and deployer guide to the built-in books: a general ledger that
 follows what the server already records. The decisions are AC1 to AC16 in the
-accounting decisions record, AP1 to AP4 for vendors and bills.
+accounting decisions record, AP1 to AP4 for vendors and bills, and
+BK1 to BK4 for bank reconciliation.
 
 **What it does.** Once the books are open, every issued invoice, payment,
 short pay, write-off, refund, reviewed expense, driver statement, advance,
@@ -11,8 +12,7 @@ accounts made for trucking. Change or void the record and the books follow. A
 person writes entries only for what no record says: loans, depreciation,
 owner's draws, opening balances.
 
-**What it does not do yet.** Bank reconciliation, payroll taxes and tax
-returns. Costs the company paid sit in *Cards and unpaid purchases* (2050)
+**What it does not do.** Live bank feeds, payroll taxes and tax returns. Costs the company paid sit in *Cards and unpaid purchases* (2050)
 until a bill takes them or someone writes the card payment. Have an accountant look
 at the chart and the first month before relying on it.
 
@@ -29,6 +29,9 @@ Migration 0069 (`0069_payables`) adds five tables for vendors, bills and their
 payments, and a vendor column on ledger lines. Books already open get the
 account *Accounts payable* (2000, or `2000-` and a few letters when the fleet
 has a 2000 of its own; renumber it freely). No settings.
+
+Migration 0070 (`0070_bank_reconciliation`) adds six tables for bank accounts
+and their statements. No settings and no outside services.
 
 Two new scopes, `accounting:read` and `accounting:write`:
 
@@ -137,13 +140,78 @@ taxpayer number is never stored, and the forms are filed elsewhere. Have an
 accountant decide who gets one: payments to a lawyer, for example, follow
 other rules.
 
+## Bank and card accounts
+
+Prove an account of the books to the bank's own statement. All under
+`/v1/accounting`; nothing connects to a bank, and no login or full account
+number is kept.
+
+**Set up once.** `POST bank-accounts {accountId, kind: bank|card}` for each
+bank and card account of the ledger: usually 1000, and 2050 for the card the
+company's expenses are on. With more than one card, give each an account and a
+bank account of its own. Then tell it what the bank had before the first file:
+`POST bank-accounts/{id}/clear {clearedOn, all: true, except: [...]}`, leaving
+out checks not cashed yet, and reconcile to that day's statement.
+
+**Each week or month:**
+
+1. Download the account's CSV from the bank and send its text to `POST
+   bank-accounts/{id}/imports {csv, name}`. `…/imports/preview` shows how it
+   would be read and keeps nothing. The usual headings are found by themselves.
+   For others say which columns to use, by heading or by number when the file
+   has no headings: `format: {columns: {date: 1, amount: 2, description: 5},
+   dates: mdy|dmy|ymd, flip}`. `flip: true` is for card files that show charges
+   above zero, and `direction` names a column that says debit or credit beside
+   amounts without a sign (the usual ones are found). The account remembers it for the next file.
+   Files may overlap: a line loaded before is `known` and not added. Lines
+   marked pending, or with no date yet, are left out. A wrong file comes back
+   out with `POST bank-imports/{id}/undo`; when a later file held some of the
+   same lines, load that one again.
+2. `GET bank-accounts/{id}/suggestions` lists the open lines with what each
+   most likely is, and `because` says why. One deposit of several checks is
+   proposed as such. Confirm one page before asking for the next.
+3. Confirm the ones that are right with `POST bank-accounts/{id}/matches
+   {matches: [{lineId, items: [{item}]}]}`. Nothing is matched by itself. For
+   what the books don't have, such as a fee, interest or a transfer, give
+   `difference: {accountId}`: an entry is written on the bank's day. A line
+   like it is offered the same account next time. Record a customer's payment
+   or a vendor's as such first, not as a difference.
+4. `GET bank-accounts/{id}/worksheet?through=&statementBalance=` shows what is
+   still open and the difference. When it is zero, `POST
+   bank-accounts/{id}/reconciliations {through, statementBalance}` keeps the
+   proof. What is owed on a card is below zero.
+
+**When something changes later.** A match is to the record, not to the entry.
+When a payment or expense is corrected after it was reconciled, the
+reconciliation stands and the bank's balance in it stays proved; what the
+correction is worth shows as outstanding with `changedBy`, and `GET
+bank-reconciliations/{id}` lists it under `changed`. Match it when the bank
+corrects its side, or put the record right.
+
+A payment voided before the bank ever had it leaves two items, the payment and
+its void, that come to nothing. Tick both off together: `POST
+bank-accounts/{id}/clear {clearedOn, items: [{item}, {item}]}`. The same goes
+for an expense on the card's account that was put on a bill.
+
+A transfer between two accounts here is one entry, matched once on each side.
+To take it back, undo the side that did not write the entry first.
+
+`POST bank-reconciliations/{id}/reopen {reason}` takes back the latest one. It
+stays on record. A bank line whose month is closed in the books still matches:
+an entry written for it is dated the first open day.
+
+If a bank gives transactions no id, two files that cut the same day in two can
+make alike lines of that day look known. Download whole days. If a file is read
+with other columns than the last time, its lines look new: undo it.
+
 ## Closing a month
 
 1. `GET /v1/accounting/close` is the checklist for the next month: records
    that could not be posted (these stop the close), expenses to review, draft
    statements, loads delivered and not billed, trips delivered and on no
    statement, trips
-   whose pay can't be worked out, and the checks below.
+   whose pay can't be worked out, bank accounts not reconciled through that
+   day, and the checks below. Only records that could not be posted stop it.
 2. `POST /v1/accounting/close {through?, note?}` closes through the last day of
    a month. It books revenue delivered and not billed (to *Delivered, not
    billed*, 1150) and driver pay earned and on no statement (*Accrued driver

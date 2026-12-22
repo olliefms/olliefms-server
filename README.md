@@ -1130,15 +1130,18 @@ name expenses recorded before, so a shop invoice or fuel card statement is
 counted once. Payables age as of any day, and a year's payments are totalled
 for Form 1099, owner-operators included.
 
-Bank reconciliation and payroll taxes are not part of it yet.
+Bank and card accounts are proved to their statements: load the bank's CSV,
+confirm the suggested matches, and close at a difference of zero. A record
+corrected later shows as a change, and the reconciliation stands. There is no
+live bank feed, and payroll taxes are not part of it.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
 | Read the books (`accounting:read`) | yes | yes | no | yes | no | no |
 | Keep the books (`accounting:write`) | yes | yes | no | yes | no | no |
 
-Migration 0068 adds nine tables and triggers on the money tables, and 0069 five
-tables for payables; nothing posts until the books are opened, and there are no
+Migration 0068 adds nine tables and triggers on the money tables, 0069 five
+tables for payables, and 0070 six for bank accounts; nothing posts until the books are opened, and there are no
 settings. An external identity
 provider needs the two scopes added. The admin guide:
 [docs/operations/accounting.md](docs/operations/accounting.md).

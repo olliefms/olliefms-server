@@ -2,10 +2,11 @@ import { z } from "@hono/zod-openapi";
 
 // Field shapes the domain routes share.
 
-// Control characters, a NUL among them (Postgres text cannot hold one).
-const CONTROL = /\p{Cc}/u;
+// Control characters, a NUL among them (Postgres text cannot hold one), and
+// halves of a surrogate pair (jsonb cannot).
+const CONTROL = /[\p{Cc}\p{Cs}]/u;
 // Multi-line text keeps tabs and line breaks.
-const CONTROL_BUT_BREAKS = /[^\P{Cc}\t\n\r]/u;
+const CONTROL_BUT_BREAKS = /[^\P{Cc}\t\n\r]|\p{Cs}/u;
 
 // One line of text, trimmed, with no control characters.
 export const singleLine = (max: number) =>

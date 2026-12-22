@@ -949,9 +949,22 @@ GET /v1/accounting/payables/expenses: company expenses on no bill. GET|POST /v1/
 method check|ach|wire|card|cash|other|vendor_credit, accountId?, reference?, applications: [{billId, amount? (what is left)}]}`,
 GET /bill-payments/{id}, POST /bill-payments/{id}/void. GET /v1/accounting/payables/aging?asOf=&basis=due|invoice&detail=true.
 GET /v1/accounting/reports/1099?year=.
+Bank, same scopes: GET|POST /v1/accounting/bank-accounts `{accountId, kind bank|card, institution?, last4?}`, GET|PATCH /{id}.
+POST /bank-accounts/{id}/imports (or /imports/preview, which keeps nothing) `{name?, csv, format?: {columns?: {date, amount |
+moneyIn + moneyOut, description?, reference?, id?, direction?} (headings, or numbers from 1), dates? mdy|dmy|ymd, flip?}}` or `{lines:
+[{postedOn, amount (money in > 0), description, reference?, id?}]}`; answers `{added, known, reconciled}`; POST
+/v1/accounting/bank-imports/{id}/undo. GET /{id}/lines?status=open|matched|ignored&from=&to=&q=; PATCH
+/v1/accounting/bank-lines/{id} `{ignoreReason | null}`. GET /{id}/suggestions `{line, items: [{item, on, memo, source?, booked,
+cleared, left, changedBy}], because, difference?}`; confirm with POST /{id}/matches `{matches: [{lineId, items: [{item,
+amount?}], difference?: {accountId, memo?, vendorId?, ...}}]}` (all or none; difference writes an entry for the rest); POST
+/v1/accounting/bank-matches/{id}/undo. POST /{id}/clear `{clearedOn, items | all: true, except?}` ticks off by hand. GET
+/{id}/worksheet?through=&statementBalance= `{bookBalance, clearedBalance, openLines, difference, outstanding}`. GET|POST
+/{id}/reconciliations `{through, statementBalance, note?}` (difference 0 only), GET /v1/accounting/bank-reconciliations/{id}
+(`changed`: records changed since), POST /{id}/reopen `{reason}` (latest only).
 Events `accounting_book.opened|updated|closed|reopened|rule_changed|exported`, `ledger_account.created|updated`,
 `ledger_entry.created|reversed` (manual ones only), `vendor.created|updated`, `bill.created|updated|voided`,
-`bill_payment.created|voided`, shown to `accounting:read`.
+`bill_payment.created|voided`, `bank_account.created|updated|imported|import_undone|matched|unmatched|cleared|line_ignored|
+line_restored`, `bank_reconciliation.closed|reopened`, shown to `accounting:read`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

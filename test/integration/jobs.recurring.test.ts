@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { queueAccountingTick } from "../../src/accounting/job.js";
 import { jobHandlers } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
+import { createDb, surviveDrops } from "../../src/db/client.js";
 import { driver, iftaProfile, job, principal, terminal } from "../../src/db/schema/index.js";
 import { queueAccessPrune } from "../../src/documents/prune.js";
 import { queueEmailPrune } from "../../src/email/send.js";
@@ -142,4 +143,29 @@ describe("the hourly scan", () => {
       [DEFAULT_TENANT_ID, good.id].sort(),
     );
   });
+});
+
+it("outlives the database dropping its connections, in use and idle", async () => {
+  const { db, pool } = createDb(t.url);
+  const dropped: string[] = [];
+  surviveDrops(pool, (err) => dropped.push(err.message));
+  const kill = (pid: number) => t.pool.query("select pg_terminate_backend($1)", [pid]);
+  const pidOf = async (q: Pick<typeof db, "execute">) =>
+    Number((await q.execute(sql`select pg_backend_pid() as pid`)).rows[0]?.pid);
+  try {
+    await expect(
+      db.transaction(async (tx) => {
+        await kill(await pidOf(tx));
+        await tx.execute(sql`select 1`);
+      }),
+    ).rejects.toThrow();
+    expect(await pidOf(db)).toBeGreaterThan(0);
+    const before = dropped.length;
+    await kill(await pidOf(db));
+    await vi.waitFor(() => expect(dropped.length).toBeGreaterThan(before));
+    expect(before).toBeGreaterThan(0);
+    expect(await pidOf(db)).toBeGreaterThan(0);
+  } finally {
+    await pool.end();
+  }
 });

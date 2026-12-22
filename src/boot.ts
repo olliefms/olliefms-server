@@ -5,7 +5,7 @@ import type { BuiltinAccounts } from "./core/auth/builtin.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { limitWarnings } from "./core/http/clientAddress.js";
 import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
-import { createDb, type Db } from "./db/client.js";
+import { createDb, type Db, surviveDrops } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
 import { blobStoreFor } from "./documents/blobStore.js";
@@ -147,6 +147,7 @@ export async function boot(
   // Fleet tunables: the instance's values, which a tenant may override.
   setInstanceTunablesFrom(config);
   const { db, pool } = createDb(config.databaseUrl);
+  surviveDrops(pool, (err) => console.warn(`a database connection dropped: ${err.message}`));
   const tenancy = provider ? moduleTenancy(db, provider) : singleTenant;
   let wake = () => {};
   const host = createModuleHost({

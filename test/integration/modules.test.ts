@@ -6,6 +6,7 @@ import { jobHandlers } from "../../src/boot.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import { adminAudit, job, moduleState, user as userTable } from "../../src/db/schema/index.js";
 import type { EventRow } from "../../src/events/journal.js";
+import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { defineModule, RetryLater } from "../../src/module-api/index.js";
 import { EVENTS_JOB } from "../../src/modules/host.js";
@@ -330,6 +331,21 @@ describe("module host", () => {
     expect(await resumed.json()).toMatchObject({ enabled: true, events: { error: null } });
     await drain();
     expect(flaky.seen).toEqual([a, b, c]);
+  });
+
+  it("retries a module's job when its state cannot be read", async () => {
+    await call(owner, "PATCH", "/v1/modules/hello", { enabled: true });
+    await drain();
+    await enqueue(t.db, { kind: "hello.greet", dedupeKey: "unread", maxAttempts: 3 });
+    await t.pool.query("alter table module_state rename to module_state_away");
+    try {
+      await drain();
+    } finally {
+      await t.pool.query("alter table module_state_away rename to module_state");
+    }
+    const [waiting] = await t.db.select().from(job).where(eq(job.dedupeKey, "unread"));
+    expect(waiting).toMatchObject({ status: "queued", attempts: 1 });
+    await t.db.delete(job).where(eq(job.dedupeKey, "unread"));
   });
 
   it("waits and goes on when the server's own work fails, not the module's", async () => {

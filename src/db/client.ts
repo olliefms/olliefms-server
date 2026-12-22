@@ -74,6 +74,15 @@ export function tenantAwarePool(pool: pg.Pool): pg.Pool {
   return pool;
 }
 
+// A dropped connection (a database restart or failover) fails the query that is
+// using it, and that caller deals with it. The connection also emits an error
+// event, on the client while it is checked out and on the pool while it is idle,
+// and one nobody listens for ends the process.
+export function surviveDrops(pool: pg.Pool, onDrop: (err: Error) => void = () => {}): void {
+  pool.on("error", onDrop);
+  pool.on("connect", (client) => client.on("error", onDrop));
+}
+
 export function createDb(url: string, options: pg.PoolConfig = {}) {
   const pool = tenantAwarePool(new pg.Pool({ connectionString: url, max: 10, ...options }));
   const db = withCommitHooks(drizzle(pool, { schema }));

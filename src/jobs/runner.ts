@@ -131,6 +131,7 @@ export function createJobRunner(opts: {
     }
     const retryable = error instanceof RetryableJobError;
     const retryAfterMs = retryable ? (error.retryAfterMs ?? 0) : 0;
+    if (!retryable) log.error(`job ${job.kind} ${job.id} failed:`, error);
     // A newer job for the same key was queued while this one ran: it answers
     // instead, so this one is neither retried nor given up on.
     if (await superseded(db, job)) {
@@ -138,7 +139,6 @@ export function createJobRunner(opts: {
       log.warn(`job ${job.kind} ${job.id}: attempt ${job.attempts} failed, superseded by a newer job`);
       return;
     }
-    if (!retryable) log.error(`job ${job.kind} ${job.id} failed:`, error);
     if (handler.recurring || (retryable && job.attempts < job.maxAttempts)) {
       const wait = Math.max(
         backoffMs(job.attempts, handler.backoff),

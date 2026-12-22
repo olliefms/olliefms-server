@@ -412,7 +412,11 @@ export function createModuleHost(opts: {
           maxAttempts: j.maxAttempts ?? DEFAULT_ATTEMPTS,
           backoff: j.backoff ?? DEFAULT_BACKOFF,
           async run(payload) {
-            const row = await stateOf(m);
+            // The core's own read: failing, it is not the module's job that did.
+            const row = await stateOf(m).catch((err: unknown) => {
+              log.error(`module ${m.def.name}: could not read its state:`, err);
+              throw new RetryableJobError(err instanceof Error ? err.message : String(err));
+            });
             if (!row.enabled) throw new HeldJobError(`module ${m.def.name} is disabled`, HOLD_MS);
             try {
               await j.run(payload, contextFor(m));

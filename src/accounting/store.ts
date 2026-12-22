@@ -21,6 +21,7 @@ import {
   type AccountType,
   accountingBook,
   type BookBasis,
+  bankAccount,
   bill,
   billPayment,
   customer,
@@ -309,12 +310,20 @@ export async function updateAccount(
       .from(postingRule)
       .where(eq(postingRule.accountId, id))
       .limit(1);
-    if (before.control || used || ruled) {
-      throw accountingState("An account that has entries or a posting rule keeps its type; make a new one");
+    const [bank] = await tx.select({ one: sql`1` }).from(bankAccount).where(eq(bankAccount.accountId, id));
+    if (before.control || used || ruled || bank) {
+      throw accountingState(
+        "An account that has entries, a posting rule or a bank account keeps its type; make a new one",
+      );
     }
   }
   if (input.archived && !before.archivedAt) {
     if (before.control) throw accountingState("The server posts to this account; it can't be archived");
+    const [bank] = await tx
+      .select({ one: sql`1` })
+      .from(bankAccount)
+      .where(and(eq(bankAccount.accountId, id), isNull(bankAccount.archivedAt)));
+    if (bank) throw accountingState("It is a bank account here; archive that first");
     const rules = await tx.select().from(postingRule).orderBy(asc(postingRule.effectiveFrom));
     const inUse = rules.filter(
       (r) =>

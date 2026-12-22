@@ -1878,3 +1878,30 @@ Invariants:
 - **AP-2.** A vendor has one live bill of a number, and an expense is on one live bill (unique indexes). Voiding a bill frees both. While it is live, the expense refuses changes and voiding (`assertNotBilled`, src/accounting/billed.ts).
 - **AP-3.** A line has an account, or follows an expense (`account_id` null) and then posts to `company_paid`, on the account the rule named on the expense's day, where that expense's cost was credited. No cost is counted twice. What a payment paid of each line (`shares`) is worked out once, when it is made.
 - **AP-4.** These stores never write the ledger. Accounts payable is a control account, and `checks` works it out from bills and payments.
+
+## 50. Bank lines, matches and reconciliations
+
+Since migration 0070 (decisions BK1 to BK4; operations: docs/operations/accounting.md). The code is `src/accounting/bank.ts`; files are read by `bankCsv.ts`, and `bankSuggest.ts` proposes matches. None of it posts to the ledger, except the entry a person asks for with a match.
+
+A statement line (`bank_line`; its state is worked out, never stored):
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | an import that does not know it | open |
+| open | `POST /v1/accounting/bank-accounts/{id}/matches` | matched |
+| matched | `POST /v1/accounting/bank-matches/{id}/undo` | open; an entry written for its difference is reversed (refused while that entry is matched elsewhere) |
+| open | `PATCH /v1/accounting/bank-lines/{id}` with a reason | ignored |
+| ignored | the same with null | open |
+| open, ignored | its import is undone | (gone) |
+
+A reconciliation: closed, then reopened (*terminal*), latest first. Closing fixes the matches up to its day (`reconciliation_id`); reopening frees them.
+
+Invariants:
+
+- **BK-1.** An amount is debits less credits: money in is above zero, a charge on a card below.
+- **BK-2.** An *item* is what the books have on the account from one movement of a record with all its corrections (`kind:id:movement`), or from a manual entry with its reversal (`entry:id`). What is left of it is its lines on the account less its amounts in matches. On any day, the account's ledger balance is what is matched plus what is left of every item.
+- **BK-3.** A line is in at most one match, and a match with a line comes to the line's amount to the cent. A match with no line was ticked off by hand. An item may be in several matches, each for a part.
+- **BK-4.** A reconciliation closes only with every line up to its day matched or ignored, and the statement's balance equal to what is matched. No line, match or ignoring dated on or before `reconciled_through` is added or changed.
+- **BK-5.** A match never follows a record's change. `booked` on its items is what the books had then; when that differs now from the first match of the item, the difference is shown (`changedBy`) and left over as outstanding.
+- **BK-6.** A line's fingerprint is the bank's id, or else its day, amount, description and reference; either way with its number among alike lines of the file. The account holds each once.
+- **BK-7.** Every write takes the ledger lock, then the bank account's row.

@@ -219,6 +219,11 @@ const Checklist = z
           .openapi({ description: "Trips whose pay can't be worked out, which are not accrued" }),
       })
       .openapi({ description: "Driver pay earned and on no statement by then: accrued by the close" }),
+    notReconciled: z
+      .array(
+        z.object({ bankAccountId: z.string(), name: z.string(), reconciledThrough: z.string().nullable() }),
+      )
+      .openapi({ description: "Bank and card accounts not reconciled through that day" }),
     checks: z.array(CheckRow),
   })
   .openapi("AccountingCloseChecklist");

@@ -23,6 +23,7 @@ import { payOf } from "../policy/trips.js";
 import { dayIn } from "../settlements/compute.js";
 import { deliveredAtOf } from "../trips/coverage.js";
 import { findTrips } from "../trips/store.js";
+import { notReconciled } from "./bank.js";
 import type { RuleKey } from "./chart.js";
 import { type Movement, type MovementLine, negated } from "./movements.js";
 import {
@@ -268,6 +269,8 @@ export type Checklist = {
   draftStatements: number;
   unbilled: { loads: number; amount: number };
   unsettled: { trips: number; amount: number; unknown: Array<{ tripId: string; tripNumber: string }> };
+  // Bank and card accounts not proved to a statement up to that day.
+  notReconciled: Awaited<ReturnType<typeof notReconciled>>;
   checks: Check[];
 };
 
@@ -311,6 +314,7 @@ export async function checklist(db: Read, book: BookRow, through: string, today:
       amount: sum(unpaid),
       unknown: [...unknown].map(([tripId, tripNumber]) => ({ tripId, tripNumber })),
     },
+    notReconciled: await notReconciled(db, through),
     checks: await checks(db, through),
   };
 }

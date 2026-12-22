@@ -2,6 +2,7 @@ export * from "./accounting.js";
 export * from "./adminAudit.js";
 export * from "./asset.js";
 export * from "./auth.js";
+export * from "./bank.js";
 export * from "./checkCall.js";
 export * from "./compliance.js";
 export * from "./customer.js";

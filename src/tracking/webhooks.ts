@@ -16,6 +16,7 @@ import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { findLoad } from "../loads/store.js";
+import { retryWait } from "../webhooks/deliver.js";
 import { sendWebhook, type WebhookSender } from "../webhooks/send.js";
 import { newSecret, signatureHeader } from "../webhooks/sign.js";
 import { type Resolver, resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
@@ -257,6 +258,14 @@ async function hooksOfLoad(db: Pick<Db, "select">, loadId: string) {
     );
 }
 
+// A customer's webhooks share their places in the delivery lane, and so do all
+// that strangers signed up on tracking pages. Those of one load's pages count
+// as one webhook, so whoever holds one link can't take every sign-up's place.
+export const trackingPlaces = (hook: Pick<TrackingWebhookRow, "id" | "customerId" | "loadId">) =>
+  hook.customerId
+    ? { group: `tracking:${hook.customerId}`, key: hook.id }
+    : { group: "tracking:sign-up", key: hook.loadId ?? hook.id };
+
 async function queueDelivery(
   tx: Tx,
   hook: TrackingWebhookRow,
@@ -283,6 +292,7 @@ async function queueDelivery(
     kind: TRACKING_WEBHOOK_JOB,
     payload: { deliveryId: d.id },
     dedupeKey: `${TRACKING_WEBHOOK_JOB}:${d.id}`,
+    concurrency: trackingPlaces(hook),
     maxAttempts: TRACKING_WEBHOOK_MAX_ATTEMPTS,
   });
 }
@@ -506,7 +516,7 @@ export async function deliverTrackingWebhook(db: Db, deps: DeliverDeps, delivery
   const wait = RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1] ?? 0;
   throw new RetryableJobError(
     error ?? `the receiver answered ${outcome?.status}`,
-    Math.max(wait, outcome?.retryAfterMs ?? 0),
+    retryWait(wait, outcome?.retryAfterMs),
   );
 }
 

@@ -32,6 +32,9 @@ export const job = pgTable(
     // work. Otherwise the tenant whose work it is, which its handler runs as.
     tenantId: optionalTenantId(),
     dedupeKey: text("dedupe_key"),
+    // `group|key` (a webhook's owner, and the webhook): how many of each run at
+    // a time is capped in src/jobs/queue.ts. Null: no such cap.
+    concurrencyKey: text("concurrency_key"),
     status: text("status", { enum: ["queued", "running", "failed"] })
       .notNull()
       .default("queued"),

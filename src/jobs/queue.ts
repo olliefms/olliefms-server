@@ -20,9 +20,18 @@ export type NewJob = {
   // At most one queued job per key. Queueing again for a key that has one
   // waiting moves it to now, resets its attempts and takes the new payload.
   dedupeKey?: string;
+  // Whose places the job runs in: of the tenant's jobs, at most
+  // MAX_RUNNING_PER_KEY of one group and key, and MAX_RUNNING_PER_GROUP of one
+  // group, run at a time on all instances together. The rest wait.
+  concurrency?: { group: string; key: string };
   maxAttempts: number;
   runAfter?: Date;
 };
+
+// So one slow receiver never holds up its owner's others, nor one owner's
+// receivers everyone else's.
+export const MAX_RUNNING_PER_KEY = 2;
+export const MAX_RUNNING_PER_GROUP = 3;
 
 // The job's tenant is the caller's (the column's default reads the
 // connection's tenant, src/db/client.ts); queued as system work (asSystem), it
@@ -40,13 +49,15 @@ export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
   // Raw SQL: the conflict target is the job_queued_dedupe index, whose first
   // part is an expression drizzle's target cannot name.
   await tx.execute(sql`
-    insert into ${job} (id, kind, payload, dedupe_key, max_attempts, run_after)
-    values (${uuidv7()}, ${j.kind}, ${payload}::jsonb, ${j.dedupeKey ?? null}, ${j.maxAttempts}, ${runAfter.toISOString()}::timestamptz)
+    insert into ${job} (id, kind, payload, dedupe_key, concurrency_key, max_attempts, run_after)
+    values (${uuidv7()}, ${j.kind}, ${payload}::jsonb, ${j.dedupeKey ?? null},
+      ${j.concurrency ? `${j.concurrency.group}|${j.concurrency.key}` : null}, ${j.maxAttempts}, ${runAfter.toISOString()}::timestamptz)
     on conflict (coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), dedupe_key)
       where status = 'queued'
     do update set
       kind = excluded.kind,
       payload = excluded.payload,
+      concurrency_key = excluded.concurrency_key,
       max_attempts = excluded.max_attempts,
       attempts = 0,
       run_after = excluded.run_after,
@@ -72,7 +83,26 @@ export async function claim(
   // System work: the claim looks at every tenant's jobs. A suspended tenant's
   // jobs wait until it is resumed.
   const result = await asSystem(() =>
-    db.execute(sql`
+    db.transaction(async (tx) => {
+      // Held while it counts what runs, so two claims never both take a last
+      // place. One per lane (a lane is its kinds), and a statement of its own:
+      // the claim below must see what the last one committed.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`job.claim:${[...kinds].sort().join()}`}, 0))`,
+      );
+      return tx.execute(sql`
+    with live as materialized (
+      select tenant_id, kind, concurrency_key as key, split_part(concurrency_key, '|', 1) as grp
+      from ${job} where status = 'running' and locked_until >= now()
+    ), full_keys as materialized (
+      select tenant_id, key from live where key is not null
+      group by tenant_id, key having count(*) >= ${MAX_RUNNING_PER_KEY}
+    ), full_groups as materialized (
+      select tenant_id, grp from live where key is not null
+      group by tenant_id, grp having count(*) >= ${MAX_RUNNING_PER_GROUP}
+    ), busy as materialized (
+      select tenant_id, count(*) as n from live where kind in (${kindList}) group by tenant_id
+    )
     update ${job} set
       status = 'running',
       attempts = ${job.attempts} + 1,
@@ -86,18 +116,20 @@ export async function claim(
           or (status = 'running' and locked_until < now()))
         and (c.tenant_id is null
           or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active'))
+        and (c.concurrency_key is null or (
+          not exists (select 1 from full_keys f
+            where f.key = c.concurrency_key and f.tenant_id is not distinct from c.tenant_id)
+          and not exists (select 1 from full_groups g
+            where g.grp = split_part(c.concurrency_key, '|', 1) and g.tenant_id is not distinct from c.tenant_id)))
       -- Fairness between tenants: a tenant with fewer jobs of these kinds
       -- running now goes first, so one busy tenant cannot starve the rest.
-      order by (
-          select count(*) from ${job} r
-          where r.status = 'running' and r.locked_until >= now() and r.kind in (${kindList})
-            and r.tenant_id is not distinct from c.tenant_id
-        ),
+      order by coalesce((select b.n from busy b where b.tenant_id is not distinct from c.tenant_id), 0),
         coalesce(case when status = 'running' then locked_until end, run_after), id
       for update skip locked
       limit 1
     )
-    returning *`),
+    returning *`);
+    }),
   );
   const raw = result.rows[0] as Record<string, unknown> | undefined;
   return raw ? rowOf(raw) : undefined;
@@ -113,6 +145,7 @@ function rowOf(r: Record<string, unknown>): JobRow {
     tenantId: (r.tenant_id as string | null) ?? null,
     payload: r.payload as Record<string, unknown>,
     dedupeKey: (r.dedupe_key as string | null) ?? null,
+    concurrencyKey: (r.concurrency_key as string | null) ?? null,
     status: r.status as JobRow["status"],
     attempts: Number(r.attempts),
     maxAttempts: Number(r.max_attempts),

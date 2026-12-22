@@ -1,3 +1,10 @@
+{
+	# Caddy's admin API has no sign-in and would listen on the host's loopback,
+	# where any program could read TRUSTED_PROXY_SECRET or change the routes.
+	# Without it `caddy reload` does nothing: restart the container instead.
+	admin off
+}
+
 # bind chooses the interfaces. The site address only matches the Host header.
 :3000 {
 	bind 0.0.0.0 ::
@@ -8,5 +15,9 @@
 		output stdout
 		format json
 	}
-	reverse_proxy 127.0.0.1:13000
+	reverse_proxy 127.0.0.1:13000 {
+		# Proves to the API that this proxy, not another program on the host,
+		# names the client. Replaces whatever a client sent under this name.
+		header_up X-OllieFMS-Proxy-Secret "{env.TRUSTED_PROXY_SECRET}"
+	}
 }

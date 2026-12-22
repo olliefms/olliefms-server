@@ -94,18 +94,22 @@ const sendRoute = classifyRoute(
       "positions:write:self sends the caller's own: a truck device's truck, or a driver's own position (with the " +
       "truck they were seated in then). positions:write (telematics service accounts) names truckId or driverId " +
       "on every point. A point the same sender already sent for the same recordedAt is ignored, so a batch can be " +
-      "sent again safely; older points than ones already held are kept. Points inside a trip's current stop's " +
+      "sent again safely; so is one within POSITION_MIN_INTERVAL_SECONDS (default 5) of another the sender has for " +
+      "that truck or driver, and both count as duplicates. Older points than ones already held are kept. Points inside a trip's current stop's " +
       "geofence can record its arrival and departure a moment later (GEOFENCE).",
     middleware: [requireScope(SCOPE.positionsWrite, SCOPE.positionsWriteSelf)],
     request: { body: { content: json(Batch), required: true } },
     responses: {
       200: {
-        description: "How many were stored, and how many were repeats",
+        description: "How many were stored, and how many were repeats or too close to another",
         content: json(z.object({ accepted: z.number().int(), duplicates: z.number().int() })),
       },
       400: problemResponse("An invalid point (validation)"),
       403: problemResponse("insufficient_scope"),
       409: problemResponse("No truck or driver has an id given (asset-unavailable, driver-unavailable)"),
+      429: problemResponse(
+        "A :self caller had POSITION_HOURLY_LIMIT points stored in the last hour, or too many writes (too-many-requests); wait Retry-After seconds and send the batch again",
+      ),
       ...keyResponses,
       422: problemResponse(
         "A :self caller named a truck or driver, a caller with no driver profile or device, or a positions:write point naming neither (position-subject); or idempotency-mismatch",
@@ -218,6 +222,7 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
             truckId: as.source === "integration" ? (x.truckId ?? null) : as.truckId,
             driverId: as.source === "integration" ? (x.driverId ?? null) : as.driverId,
           })),
+          deps.config.positions,
         );
         queued = await queueGeofenceChecks(tx, deps.config.positions, recorded);
         return { status: 200, body: { accepted: recorded.accepted, duplicates: recorded.duplicates } };

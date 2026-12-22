@@ -107,8 +107,8 @@ server register accounts on first use; the token then needs at least one scope w
 `principal_ambiguous` when it could not tell which existing account is yours, and a disabled one 403
 `principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider (its
 keys, or its userinfo endpoint while registering a new account): keep the token and retry after `Retry-After`
-seconds. 429 means the client's network sent too many requests of one kind: wait `Retry-After` seconds and
-retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
+seconds. 429 means the client's network sent too many requests of one kind, or you wrote too fast (over 300 writes
+a minute, 1,200 for a service account; reads are free): wait `Retry-After` seconds and retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
 network's recent `invalid_client` and `invalid_grant` answers used up their own allowance), the browser pages as an
 HTML page, and device unlock as problem+json `too-many-requests`. Cache an access token until its `exp` rather than
 fetching one per call. An event stream opened with an access token ends when the token expires, and opening one with a token
@@ -198,7 +198,7 @@ own notifications (types that go by webhook, among those the caller gets; `types
 `secret` (`whsec_…`) once. URLs on private, loopback, link-local or reserved addresses are refused (400). At most 10
 a caller. GET /v1/webhooks and GET, PATCH (`url`, `description`, `types`, `enabled`), DELETE /v1/webhooks/{id}
 manage them; POST /v1/webhooks/{id}/rotate-secret answers a new secret (the old one signs too for 24 hours); POST
-/v1/webhooks/{id}/ping sends a `webhook.ping`; GET /v1/webhooks/{id}/deliveries is the delivery log (`status`
+/v1/webhooks/{id}/ping sends a `webhook.ping` (while one is pending, that one again); GET /v1/webhooks/{id}/deliveries is the delivery log (`status`
 pending|succeeded|failed|skipped, attempts, last status code, error, first 1 KB of the answer) and POST
 …/deliveries/{deliveryId}/retry sends one again. Create and rotate refuse Idempotency-Key.
 
@@ -542,7 +542,9 @@ the caller's own: a truck device's truck, or a driver's driver profile (the serv
 at each point); naming `truckId` or `driverId` then is 422 `position-subject`, as is a caller with no driver profile.
 `positions:write` (service accounts only) names `truckId` or `driverId` on every point (409 `asset-unavailable` or
 `driver-unavailable` for an unknown one). A point the same sender already sent for the same `recordedAt` is a duplicate
-and ignored; older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
+and ignored, as is one within POSITION_MIN_INTERVAL_SECONDS (default 5) of another it sent for that truck or driver;
+a truck device or driver over POSITION_HOURLY_LIMIT points in an hour gets 429 `too-many-requests`: keep the batch and
+send it after `Retry-After`. Older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
 /v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
 
@@ -561,7 +563,8 @@ a dispatched or moving trip (409 `trip-state`). `status` is en_route, at_stop, d
 (traffic, weather, breakdown, shipper_receiver, driver, hours_of_service, other) only with delayed. `driverId` must be
 one of the trip's drivers (a driver's own call is theirs when left out). `tripStopId` defaults to the first stop not
 departed or skipped; an `eta` (stop-local or with an offset) is written to that stop too. `temperature` is `{unit F|C,
-setpoint, return}`. A device's call carries `onBehalfOf`, the drivers seated at `recordedAt`. Check calls never change.
+setpoint, return}`. A device's call carries `onBehalfOf`, the drivers seated at `recordedAt`. Check calls never change. One caller makes at most 10 on a trip in 10 minutes, then 429
+`too-many-requests`.
 GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET /v1/check-calls/{id} need
 `check-calls:read`, or `check-calls:read:self` for the caller's own trips. Each writes `check_call.created` with
 `tripId`, `status`, `delayReason`, `tripStopId`, `eta` and `owners`, shown to whoever reaches the trip's check calls.
@@ -1002,7 +1005,8 @@ the browser) and DELETE /v1/modules/{name}/connect.
 
 Defects: POST /v1/me/defects (`maintenance:write:self`) `{truckId | trailerId, category, description, unsafe?, odometer?,
 documentIds? (type photo)}` on own equipment (any unit with `maintenance:write`; 422 `link-unavailable` otherwise);
-unsafe puts the unit out of service. GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and POST
+unsafe puts the unit out of service (at most 30 an hour from a `:self` caller, then 429; the same for its scale
+tickets). GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and POST
 /v1/me/defects/{id}/acknowledge (once per person). Office: GET /v1/maintenance/defects (filters `status`
 open|scheduled|resolved, `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`), GET
 /v1/maintenance/defects/{id}, POST /v1/maintenance/defects/{id}/close `{note}` (no repair needed; 409 `defect-state`

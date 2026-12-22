@@ -146,6 +146,9 @@ const recordRoute = classifyRoute(
       400: problemResponse("An invalid field, time, driver or stop (validation)"),
       404: problemResponse("No such trip, or not the caller's (not-found)"),
       409: problemResponse("A trip not dispatched or moving (trip-state), or idempotency-in-progress"),
+      429: problemResponse(
+        "The caller made 10 check calls on this trip in the last 10 minutes, or too many writes (too-many-requests); wait Retry-After seconds",
+      ),
       ...keyResponses,
     },
   }),

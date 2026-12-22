@@ -18,6 +18,10 @@ import type { DeliveryRow, WebhookRow } from "./store.js";
 // The wait after each failed try (decision N10's schedule): about 5 s, 5 min,
 // 30 min, 2 h, 5 h, 10 h and 10 h, eight tries over a little more than a day.
 export const RETRY_SCHEDULE_MS = [5_000, 300_000, 1_800_000, 7_200_000, 18_000_000, 36_000_000, 36_000_000];
+// The wait before the next try: the schedule's, or longer when the receiver
+// asked for it, up to the schedule's longest.
+export const retryWait = (scheduled: number, askedMs = 0) =>
+  Math.max(scheduled, Math.min(askedMs, Math.max(...RETRY_SCHEDULE_MS)));
 // Switched off after this many deliveries given up on in a row, with no
 // success for AUTO_DISABLE_MS.
 export const AUTO_DISABLE_FAILURES = 10;
@@ -162,7 +166,7 @@ export async function deliverWebhook(
   const wait = RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1] ?? 0;
   throw new RetryableJobError(
     error ?? `the receiver answered ${outcome?.status}`,
-    Math.max(wait, outcome?.retryAfterMs ?? 0),
+    retryWait(wait, outcome?.retryAfterMs),
   );
 }
 

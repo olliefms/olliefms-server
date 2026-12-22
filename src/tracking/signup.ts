@@ -17,7 +17,7 @@ import { sendWebhook, type WebhookSender } from "../webhooks/send.js";
 import { newSecret, signatureHeader } from "../webhooks/sign.js";
 import { type Resolver, resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
 import { addSignupLink, confirmSignup, type LinkRow, renewConfirmation, signupsOf } from "./store.js";
-import { createSignupWebhook, type TrackingWebhookRow } from "./webhooks.js";
+import { createSignupWebhook, type TrackingWebhookRow, trackingPlaces } from "./webhooks.js";
 
 // Sign-up on a tracking link's page (R26 PR 3, Jim 2026-12-18): whoever holds
 // an active link may ask for that load's updates by email or webhook, without
@@ -141,6 +141,7 @@ export async function signUpWebhook(
       kind: TRACKING_VERIFY_JOB,
       payload: { webhookId: row.id },
       dedupeKey: `${TRACKING_VERIFY_JOB}:${row.id}`,
+      concurrency: trackingPlaces(row),
       maxAttempts: VERIFY_ATTEMPTS,
     });
     return row;

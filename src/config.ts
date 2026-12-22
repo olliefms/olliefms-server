@@ -497,6 +497,19 @@ function deviceCredentialMinutes(env: NodeJS.ProcessEnv): number {
   return n;
 }
 
+// TRUSTED_PROXY_SECRET: what a trusted proxy sends in X-OllieFMS-Proxy-Secret.
+// Letters, digits and symbols a header and a proxy's config take unquoted.
+function trustedProxySecret(value: string | undefined): string | null {
+  if (value === undefined || value === "") return null;
+  if (!/^[A-Za-z0-9+/=_.~-]{32,512}$/.test(value)) {
+    fail(
+      "TRUSTED_PROXY_SECRET",
+      "must be 32 to 512 letters, digits or + / = _ . ~ -; generate one with `openssl rand -hex 32`",
+    );
+  }
+  return value;
+}
+
 // TRUSTED_PROXIES: a comma list of CIDR blocks (or single addresses). Only a
 // request whose socket peer is in one of them has its X-Forwarded-For read.
 function trustedProxies(value: string | undefined): string[] {
@@ -596,6 +609,9 @@ function positionsConfig(env: NodeJS.ProcessEnv) {
     geofenceRadiusMeters: wholeIn("GEOFENCE_RADIUS_METERS", env.GEOFENCE_RADIUS_METERS, 50, 5000, 400),
     geofenceDwellSeconds: wholeIn("GEOFENCE_DWELL_SECONDS", env.GEOFENCE_DWELL_SECONDS, 0, 3600, 120),
     retentionDays: wholeIn("POSITION_RETENTION_DAYS", env.POSITION_RETENTION_DAYS, 0, 36500, 180),
+    // 0: every point is stored; no limit.
+    minIntervalSeconds: wholeIn("POSITION_MIN_INTERVAL_SECONDS", env.POSITION_MIN_INTERVAL_SECONDS, 0, 60, 5),
+    hourlyLimit: wholeIn("POSITION_HOURLY_LIMIT", env.POSITION_HOURLY_LIMIT, 0, 1_000_000, 20_000),
   };
 }
 export type PositionsConfig = ReturnType<typeof positionsConfig>;
@@ -930,6 +946,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // The proxies whose X-Forwarded-For is believed (src/core/http/clientAddress.ts).
     // Empty: the socket peer is the client.
     trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
+    // What those proxies send to prove themselves, or null.
+    trustedProxySecret: trustedProxySecret(env.TRUSTED_PROXY_SECRET),
     // Both modes. In external mode it governs device unlock alone.
     rateLimit: rateLimit(env.RATE_LIMIT),
     rateLimitStore: rateLimitStore(env.RATE_LIMIT_STORE),

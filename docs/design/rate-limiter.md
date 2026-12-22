@@ -38,6 +38,12 @@ exactly as it matches the handler, HEAD through GET.
   `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted entry is
   the client. A malformed entry stops the walk at the last trusted hop.
 - `X-Forwarded-For` from an untrusted peer is ignored.
+- `TRUSTED_PROXY_SECRET` (optional): an address says which host a request came from, not
+  which program. With it set, a trusted peer's `X-Forwarded-For` is read only when the
+  request also carries the secret in `X-OllieFMS-Proxy-Secret` (compared in constant
+  time); otherwise the peer itself is the client, as for an untrusted one, and the server
+  warns once. The shipped Caddyfile sends it and replaces a client's own copy. Unset, the
+  address alone is trusted, and boot says so.
 - Key: the client network, the IPv4 /24 or the IPv6 /56, the same unit as the sign-in
   limiter's. One key function serves every limiter.
 - No usable address (no socket, so an in-process request, or a loopback client): every
@@ -90,6 +96,24 @@ stay cross-instance.
 | reset | POST /idp/account/reset/account and /idp/account/enrol/options (same bucket) | | | page JSON |
 | unlock | POST /v1/devices/{id}/unlock (core, both modes) | 60/min | 30 | problem+json |
 | register | POST /idp/oauth2/register (`IDP_DCR=on` only) | 5/h | 2 | OAuth JSON |
+
+Per signed-in caller, not per network (`mountWriteLimit` in `src/app.ts`):
+
+| Class | Routes | Rate | Burst | Refusal |
+|---|---|---|---|---|
+| write | every `/v1` request but GET, HEAD and OPTIONS, by a person or a truck device | 300/min | 150 | problem+json |
+| write-service | the same by a service account | 1200/min | 600 | problem+json |
+
+The key is the tenant and the principal id. These run after the resolver, which says who
+the caller is, and before the handler or the caller's authority check takes a lock: most writes wait on the fleet's one
+write lock (`FLEET_WRITE_LOCK`), and one caller sending them without end would make every
+other writer queue behind them. A replay under an Idempotency-Key spends too. What a
+caller may do inside that budget is bounded where it costs others: check calls (10 on a
+trip every 10 minutes), positions (`POSITION_MIN_INTERVAL_SECONDS`,
+`POSITION_HOURLY_LIMIT`), defects and scale tickets by a driver or device
+(30 an hour each), a stop's late notice (repeated at most hourly), test deliveries (one
+waiting per webhook) and the delivery lane (two jobs at a time per webhook, three per
+owner). Those hold with `RATE_LIMIT=off`.
 
 Not limited: discovery, JWKS, userinfo, end-session and its confirmation, `/idp/denied`,
 `/idp/error`, the link pages' GETs, `/idp/account/done` and the assets: cheap, cacheable,

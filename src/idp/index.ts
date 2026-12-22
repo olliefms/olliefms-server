@@ -40,7 +40,7 @@ export function createBuiltinAccounts(options: {
   // One authorization server per tenant address, made on first use in that
   // tenant (decision T18). A test's own server stands for every tenant.
   const authServer = options.authServer ?? perTenantAuthServer(db, config);
-  const proxies = trustedProxySet(config.trustedProxies);
+  const proxies = trustedProxySet(config.trustedProxies, config.trustedProxySecret);
   const deps = { db, config, proxies };
   // Read now, so a bad logo fails boot.
   const logo = loadLogo(idp);

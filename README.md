@@ -734,6 +734,8 @@ only. Settings, with their defaults:
 | `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
 | `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them. A fleet with an IFTA profile keeps its own trucks' positions 52 months |
+| `POSITION_MIN_INTERVAL_SECONDS` | `5` | Of a sender's points for one truck or driver closer together than this (0 to 60), one is kept; `0` keeps them all |
+| `POSITION_HOURLY_LIMIT` | `20000` | Points stored per hour from one truck device or driver's app, then 429; `0` for no limit. Service accounts are not limited |
 
 The three geofence settings are the instance's values; a tenant may set its own
 (`olliefms tenant settings set`, docs/operations/tenancy.md).
@@ -1791,7 +1793,28 @@ Docker's port proxy as the gateway. Upgrading from a compose file without the
 pinned network, or changing either value, needs the network recreated:
 `docker compose down`, then `docker compose up -d` (the database volume is
 kept). The server warns once if a loopback or private-range peer it does not
-trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
+trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read.
+
+Set `TRUSTED_PROXY_SECRET` too (`openssl rand -hex 32`, 32 characters or more).
+Any program on the host, or a container on the host network, reaches the API
+from the same address as Caddy, and without a secret it could name any client
+address: fresh limits for itself, or another network's used up. With the secret
+set, `X-Forwarded-For` is believed only when the request also carries it in
+`X-OllieFMS-Proxy-Secret`. The compose file hands the value in `.env` to both
+the API and Caddy, and the shipped Caddyfile sends it, replacing any copy a
+client sent; `nginx.conf.example` shows the same for nginx. To turn it on or
+change it, edit `.env` and run `docker compose up -d`, which restarts both. If
+the proxy lacks the secret (an older Caddyfile, say) the API still answers, but
+every client then shares one bucket per limit; the server warns once. Every
+program that can read the proxy's or the server's environment can read it.
+
+The shipped Caddyfile also turns off Caddy's admin API (`admin off`). It has no
+sign-in and listens on the host's `127.0.0.1:2019`, so any program on the host
+could have read the secret or changed the routes through it. Keep that line in
+a Caddyfile of your own. `caddy reload` needs the admin API, so apply an edited
+Caddyfile with `docker compose restart proxy`.
+
+The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56), so failures from one
 network never lock the account for another. The ceiling is one attempt per 2
 seconds per identifier, from every network together: the username and the
@@ -1861,7 +1884,15 @@ minute, burst 10). Each class's first refusal is logged once per process.
 Clients should cache access tokens until `exp` (a token per API call reaches
 the token limit) and honour `Retry-After`.
 
-The limits are only as good as `TRUSTED_PROXIES`:
+Writes to `/v1` have a limit of their own, keyed by the signed-in caller and
+not by network: 300 a minute (burst 150) for a person or a truck device, 1,200
+a minute (burst 600) for a service account, then 429 `too-many-requests` with
+`Retry-After`. Reads are not counted. Most writes wait on their fleet's one
+write lock, so this keeps one stuck client from holding everyone up. A bulk
+import that goes faster should run as a service account and honour
+`Retry-After`.
+
+The per-network limits are only as good as `TRUSTED_PROXIES`:
 
 - Every request with no usable client network (no socket, or a loopback
   address) shares one bucket per class. With the shipped compose file that is
@@ -1884,8 +1915,8 @@ the database (an unlogged table, `rate_limit_bucket`, one statement per limited
 request) so every instance spends from the same one. Either way a bucket
 belongs to one tenant and one network, so one fleet's failed sign-ins never
 lock out another's users behind the same network. `RATE_LIMIT=off` turns every per-network
-class off (registration's included), for a proxy or balancer that limits every
-listed route; it does not touch the sign-in limiter, the registration caps or
+class off (registration's included) and the per-caller write limit with them,
+for a proxy or balancer that limits every listed route; it does not touch the sign-in limiter, the registration caps or
 the body limits. Anything but `on`, `off` or empty fails boot.
 
 The `caddy:2` image has no rate limit module.

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import {
@@ -11,7 +11,7 @@ import {
   truckSeat,
 } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
-import { assetUnavailable, driverUnavailable } from "../http/problems.js";
+import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -57,17 +57,93 @@ async function seatsOf(db: Pick<Tx, "select">, driverId: string, times: Date[]):
   return times.map((t) => seats.find((s) => s.from <= t && (s.to === null || s.to > t))?.truckId ?? null);
 }
 
+export type PositionLimits = { minIntervalSeconds: number; hourlyLimit: number };
+
+// Refuses a driver's app or a truck's device once it had hourlyLimit points
+// stored in the last hour; it sends the rest later. By arrival, not by when
+// they were taken, so a backlog is only slowed down.
+async function assertHourly(tx: Tx, principalId: string, limit: number) {
+  const [r] = await tx
+    .select({
+      wait: sql<number>`ceil(3600 - extract(epoch from clock_timestamp() - ${position.receivedAt}))::int`,
+    })
+    .from(position)
+    .where(
+      and(
+        eq(position.reportedBy, principalId),
+        sql`${position.receivedAt} > clock_timestamp() - interval '1 hour'`,
+      ),
+    )
+    .orderBy(desc(position.receivedAt))
+    .offset(limit - 1)
+    .limit(1);
+  if (r) throw tooManyRequests(`At most ${limit} positions an hour from one sender`, Math.max(1, r.wait));
+}
+
+// The points at least seconds apart: those too near one the sender already has
+// stored for the same truck or driver are dropped, then those too near the
+// last one kept. A point that read the odometer is never dropped for one that
+// didn't (IFTA wants the reading).
+async function spaced(
+  tx: Tx,
+  principalId: string,
+  points: PositionPoint[],
+  seconds: number,
+): Promise<PositionPoint[]> {
+  const rows = points.map((p, i) => ({
+    i,
+    at: p.recordedAt.toISOString(),
+    truck: p.truckId,
+    driver: p.driverId,
+    read: p.odometerMiles != null,
+  }));
+  const near = await tx.execute<{ i: number }>(sql`
+    select g.i from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+      as g(i int, at timestamptz, truck uuid, driver uuid, read boolean)
+    where exists (
+      select 1 from ${position} p
+      where p.reported_by = ${principalId}
+        and p.recorded_at > g.at - make_interval(secs => ${seconds})
+        and p.recorded_at < g.at + make_interval(secs => ${seconds})
+        and p.truck_id is not distinct from g.truck and p.driver_id is not distinct from g.driver
+        and (p.odometer_miles is not null or not g.read))`);
+  const taken = new Set(near.rows.map((r) => Number(r.i)));
+  const kept = new Map<string, PositionPoint[]>();
+  const inOrder = points
+    .filter((_, i) => !taken.has(i))
+    .sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  for (const p of inOrder) {
+    const key = `${p.truckId}:${p.driverId}`;
+    const track = kept.get(key) ?? [];
+    kept.set(key, track);
+    const last = track.at(-1);
+    if (!last || p.recordedAt.getTime() - last.recordedAt.getTime() >= seconds * 1000) track.push(p);
+    else if (last.odometerMiles == null && p.odometerMiles != null) track[track.length - 1] = p;
+  }
+  return [...kept.values()].flat();
+}
+
 // Stores the points. A point the same sender already sent for the same moment
 // is a duplicate and ignored, so a batch sent again adds nothing. Points older
 // than ones already held are stored too: a device that was offline sends its
-// backlog late. A driver's own points name the truck they sat in then.
+// backlog late. A driver's own points name the truck they sat in then. Points
+// closer together than minIntervalSeconds are thinned out, and count as
+// duplicates.
 export async function recordPositions(
   tx: Tx,
   actor: SignedIn,
   source: PositionSource,
   given: PositionPoint[],
+  limits: PositionLimits,
 ): Promise<RecordedPositions> {
   if (!given.length) return { accepted: 0, duplicates: 0, points: [] };
+  // One batch at a time per sender, so neither limit is passed by sending many at once.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`position:${actor.principalId}`}, 0))`,
+  );
+  if (source !== "integration" && limits.hourlyLimit > 0) {
+    await assertHourly(tx, actor.principalId, limits.hourlyLimit);
+  }
   let points = given;
   if (source === DRIVER_KIND) {
     const driverId = given[0]?.driverId as string;
@@ -92,6 +168,10 @@ export async function recordPositions(
         throw driverUnavailable("No driver has one of these driverId values");
     }
   }
+  if (limits.minIntervalSeconds > 0) {
+    points = await spaced(tx, actor.principalId, points, limits.minIntervalSeconds);
+  }
+  if (!points.length) return { accepted: 0, duplicates: given.length, points: [] };
   const rows = await tx
     .insert(position)
     .values(
@@ -109,7 +189,9 @@ export async function recordPositions(
         reportedBy: actor.principalId,
       })),
     )
-    .onConflictDoNothing({ target: [position.reportedBy, position.recordedAt] })
+    .onConflictDoNothing({
+      target: [position.reportedBy, position.recordedAt, position.truckId, position.driverId],
+    })
     .returning({
       truckId: position.truckId,
       driverId: position.driverId,
@@ -118,7 +200,7 @@ export async function recordPositions(
       lat: position.lat,
       lng: position.lng,
     });
-  return { accepted: rows.length, duplicates: points.length - rows.length, points: rows };
+  return { accepted: rows.length, duplicates: given.length - rows.length, points: rows };
 }
 
 export type PositionQuery = {

@@ -9,6 +9,7 @@ import {
   notificationAudience,
   principal,
   pushSubscription,
+  tripStop,
   trip as tripTable,
   webhookDelivery,
   webhook as webhookTable,
@@ -299,7 +300,7 @@ describe("raising and fanout", () => {
     await cancel(dispatched.id);
   });
 
-  it("raises running late once per stop until it is back under or rebooked", async () => {
+  it("raises running late once per stop, and again when late anew at most an hour apart", async () => {
     const dispatched = await trip();
     const stop = (dispatched.stops as Rec[])[1] as Rec;
     const late = (minutes: number) =>
@@ -320,6 +321,15 @@ describe("raising and fanout", () => {
     expect(await count()).toBe(1);
     await late(5);
     await late(60);
+    await drain();
+    expect(await count()).toBe(1);
+    // It stayed late: the first news of it after the hour says so.
+    await t.db
+      .update(tripStop)
+      .set({ lateNotifiedAt: new Date(Date.now() - 3600_000) })
+      .where(eq(tripStop.id, stop.id));
+    await late(60);
+    await late(61);
     await drain();
     expect(await count()).toBe(2);
     await cancel(dispatched.id);
@@ -522,6 +532,20 @@ describe("webhooks", () => {
       .orderBy(desc(webhookDelivery.createdAt))
       .limit(1);
     expect(row).toMatchObject({ status: "pending", attempts: 1, lastStatusCode: 503 });
+    // Asked again, the waiting test is sent now: no second one, whatever the wait asked for.
+    hookAnswer = { status: 429, snippet: "", latencyMs: 5, retryAfterMs: 365 * 86_400_000 };
+    for (let i = 0; i < 3; i++) {
+      const again = await ok(send(dispatcher, "POST", `/v1/webhooks/${hook.id}/ping`), 202);
+      expect(again.id).toBe(row?.id);
+    }
+    await drain();
+    expect(hooked).toHaveLength(2);
+    const [queued] = await t.db
+      .select()
+      .from(job)
+      .where(eq(job.dedupeKey, `webhook.deliver:${row?.id}`));
+    expect(queued?.concurrencyKey).toMatch(/^webhook:/);
+    expect((queued?.runAfter.getTime() ?? 0) - Date.now()).toBeLessThanOrEqual(10 * 3600_000);
     hook = { ...hook, secret: rotated.secret };
   });
 

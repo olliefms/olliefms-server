@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { crewOf } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -17,6 +17,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { defectState, Problem } from "../http/problems.js";
+import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { holdOutOfService, releaseOutOfService, type Unit } from "./store.js";
 
@@ -198,6 +199,9 @@ export type DefectWriter = {
 // A driver or device reports a defect on its truck or a trailer hooked to it
 // now (the office, holding maintenance:write, on any unit). Unsafe: the unit
 // goes out of service at once. maintenance.defect_reported tells the office.
+// Room for a bad inspection of a truck and its trailers.
+export const DEFECTS_PER_HOUR = 30;
+
 export async function reportDefect(
   tx: Tx,
   w: DefectWriter,
@@ -205,6 +209,17 @@ export async function reportDefect(
   anyUnit: boolean,
   now = new Date(),
 ): Promise<DefectRecord> {
+  // Each tells the whole shop.
+  if (!anyUnit) {
+    await limitRecent(tx, {
+      key: `defect:${w.actor.principalId}`,
+      what: "defects from one reporter",
+      max: DEFECTS_PER_HOUR,
+      seconds: 3600,
+      made: sql`select created_at as at from ${maintenanceDefect}
+        where reported_by = ${w.actor.principalId}`,
+    });
+  }
   await lockFleet(tx);
   if ((input.truckId === undefined) === (input.trailerId === undefined)) {
     throw new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {

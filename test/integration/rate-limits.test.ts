@@ -18,6 +18,7 @@ import { from, type TestApp, testApp } from "../helpers/app.js";
 import { seedDevice, unlockRequest } from "../helpers/devices.js";
 import { externalApp } from "../helpers/external.js";
 import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // The per-network limiter as the app mounts it (docs/design/rate-limiter.md):
 // the core's own class (device unlock) and dynamic registration, the refusal
@@ -91,6 +92,28 @@ beforeAll(async () => {
 afterAll(async () => {
   setRefusalWarner(undefined);
   await t?.stop();
+});
+
+describe("writes by one signed-in caller", () => {
+  it("are limited per caller, whatever their network; reads are not", async () => {
+    await createUser(t, { username: "ops-2", password: "correct horse battery", roles: ["owner"] });
+    const [ops, other] = [
+      (await accessTokenFor(t, "ops")).headers,
+      (await accessTokenFor(t, "ops-2")).headers,
+    ];
+    const write = (h: Record<string, string>) =>
+      t.app.request("/v1/terminals", { method: "POST", headers: h, body: "{}" }, from(freshPeer()));
+    const statuses: number[] = [];
+    for (let i = 0; i < LIMITS.write.burst; i++) statuses.push((await write(ops)).status);
+    expect(statuses).not.toContain(429);
+    const refusal = await write(ops);
+    expect(refusal.status).toBe(429);
+    expect(refusal.headers.get("retry-after")).toBe("1");
+    expect((await t.app.request("/v1/me", { headers: ops })).status).toBe(200);
+    expect((await write(other)).status).not.toBe(429);
+    now += 1000;
+    expect((await write(ops)).status).not.toBe(429);
+  });
 });
 
 describe("device unlock", () => {

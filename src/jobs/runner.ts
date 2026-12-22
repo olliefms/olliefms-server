@@ -21,8 +21,12 @@ export type JobLane = (typeof JOB_LANES)[number];
 export type LaneConcurrency = Record<JobLane, number>;
 export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = { default: 1, geocode: 1, delivery: 8 };
 
+// The longest a service's own Retry-After may put a job off.
+export const MAX_RETRY_AFTER_MS = 12 * 3600_000;
+
 // A failure worth trying again later: a service that was down, slow or busy.
-// retryAfterMs, when the service said how long to wait, sets the least wait.
+// retryAfterMs, when the service said how long to wait, sets the least wait,
+// up to MAX_RETRY_AFTER_MS.
 export class RetryableJobError extends Error {
   constructor(
     message: string,
@@ -128,7 +132,10 @@ export function createJobRunner(opts: {
       return;
     }
     if (retryable && job.attempts < job.maxAttempts) {
-      const wait = Math.max(backoffMs(job.attempts, handler.backoff), error.retryAfterMs ?? 0);
+      const wait = Math.max(
+        backoffMs(job.attempts, handler.backoff),
+        Math.min(error.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS),
+      );
       await retryLater(db, job, new Date(now().getTime() + wait), message);
       log.warn(
         `job ${job.kind} ${job.id}: attempt ${job.attempts} failed, retrying in ${Math.round(wait / 1000)}s`,

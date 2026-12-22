@@ -241,7 +241,9 @@ const pingRoute = def(
     operationId: "webhooks.ping",
     summary: "Send a test delivery",
     middleware: [requireScope(SCOPE.webhooksWrite)] as const,
-    description: "A webhook.ping delivery, signed like any other. Accepts Idempotency-Key.",
+    description:
+      "A webhook.ping delivery, signed like any other. While one is pending, that one is sent again now " +
+      "instead of another. Accepts Idempotency-Key.",
     request: { params: Id },
     responses: {
       202: json(Delivery, "Queued"),

@@ -12,7 +12,6 @@ import {
   tripStop,
 } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
-import { ticketsOfTrips } from "../scaleTickets/reach.js";
 import type { LinkRef } from "./store.js";
 
 // Which papers a load has, and what keeps those behind a live invoice (DOC8).
@@ -41,46 +40,98 @@ export async function documentsOfLoad(
   db: Pick<Tx, "select">,
   loadId: string,
 ): Promise<Array<{ id: string; type: DocumentType }>> {
-  const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
-  // Trip stops serving this load's stops, not skipped, on trips not cancelled.
+  return (await documentsOfLoads(db, [loadId])).get(loadId) ?? [];
+}
+
+// The same for many loads at once, by load; one with no documents is left out.
+export async function documentsOfLoads(
+  db: Pick<Tx, "select">,
+  loadIds: string[],
+): Promise<Map<string, Array<{ id: string; type: DocumentType }>>> {
+  const out = new Map<string, Array<{ id: string; type: DocumentType }>>();
+  if (!loadIds.length) return out;
+  // The stops of these loads.
+  const stops = db
+    .select({ id: loadStop.id, loadId: loadStop.loadId })
+    .from(loadStop)
+    .where(inArray(loadStop.loadId, loadIds))
+    .as("stops");
+  // Trip stops serving them, not skipped, on trips not cancelled.
   const tripStops = db
-    .select({ id: tripStop.id })
+    .select({ id: tripStop.id, loadId: sql<string>`${stops.loadId}`.as("served_load_id") })
     .from(tripStop)
+    .innerJoin(stops, eq(stops.id, tripStop.loadStopId))
     .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .where(and(inArray(tripStop.loadStopId, stops), isNull(tripStop.skippedAt), isNull(trip.cancelledAt)));
+    .where(and(isNull(tripStop.skippedAt), isNull(trip.cancelledAt)))
+    .as("trip_stops");
   // A document linked to a whole trip counts only when that trip carries no
   // other load: on a two-load trip a POD must name its stop or load.
-  const trips = db
+  const carrying = db
     .select({ id: tripStop.tripId })
+    .from(tripStop)
+    .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+    .where(inArray(loadStop.loadId, loadIds));
+  const trips = db
+    .select({
+      id: tripStop.tripId,
+      loadId: sql<string>`min(${loadStop.loadId}::text)::uuid`.as("only_load_id"),
+    })
     .from(tripStop)
     .innerJoin(trip, eq(trip.id, tripStop.tripId))
     .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
-    .where(isNull(trip.cancelledAt))
+    .where(and(isNull(trip.cancelledAt), inArray(tripStop.tripId, carrying)))
     .groupBy(tripStop.tripId)
     .having(
       and(
-        sql`bool_or(${loadStop.loadId} = ${loadId} and ${tripStop.skippedAt} is null)`,
+        sql`bool_or(${loadStop.loadId} is not null and ${tripStop.skippedAt} is null)`,
         sql`count(distinct ${loadStop.loadId}) = 1`,
       ),
-    );
-  return db
-    .select({ id: document.id, type: document.type, createdAt: document.createdAt })
-    .from(document)
-    .innerJoin(documentLink, eq(documentLink.documentId, document.id))
-    .where(
-      and(
-        isNull(document.archivedAt),
-        or(
-          eq(documentLink.loadId, loadId),
-          inArray(documentLink.loadStopId, stops),
-          inArray(documentLink.tripStopId, tripStops),
-          inArray(documentLink.tripId, trips),
-          inArray(documentLink.scaleTicketId, ticketsOfTrips(db, trips)),
-        ),
-      ),
     )
-    .groupBy(document.id)
+    .as("trips");
+  // A document reaches a load by each of its links apart, so that each looks
+  // its own index up.
+  const links = [
+    db
+      .select({ documentId: documentLink.documentId, loadId: documentLink.loadId })
+      .from(documentLink)
+      .where(inArray(documentLink.loadId, loadIds)),
+    db
+      .select({ documentId: documentLink.documentId, loadId: stops.loadId })
+      .from(documentLink)
+      .innerJoin(stops, eq(stops.id, documentLink.loadStopId)),
+    db
+      .select({ documentId: documentLink.documentId, loadId: tripStops.loadId })
+      .from(documentLink)
+      .innerJoin(tripStops, eq(tripStops.id, documentLink.tripStopId)),
+    db
+      .select({ documentId: documentLink.documentId, loadId: trips.loadId })
+      .from(documentLink)
+      .innerJoin(trips, eq(trips.id, documentLink.tripId)),
+    db
+      .select({ documentId: documentLink.documentId, loadId: trips.loadId })
+      .from(documentLink)
+      .innerJoin(scaleTicket, eq(scaleTicket.id, documentLink.scaleTicketId))
+      .innerJoin(trips, eq(trips.id, scaleTicket.tripId))
+      .where(isNull(scaleTicket.voidedAt)),
+  ];
+  const reached = new Map<string, Set<string>>();
+  for (const query of links) {
+    for (const r of await query) {
+      if (!r.loadId) continue;
+      const loads = reached.get(r.documentId) ?? new Set();
+      reached.set(r.documentId, loads.add(r.loadId));
+    }
+  }
+  if (!reached.size) return out;
+  const rows = await db
+    .select({ id: document.id, type: document.type })
+    .from(document)
+    .where(and(isNull(document.archivedAt), inArray(document.id, [...reached.keys()])))
     .orderBy(asc(document.createdAt), asc(document.id));
+  for (const row of rows) {
+    for (const loadId of reached.get(row.id) ?? []) out.set(loadId, [...(out.get(loadId) ?? []), row]);
+  }
+  return out;
 }
 
 // The required types a load lacks. podFromBol: a BOL counts as the POD when
@@ -92,11 +143,11 @@ export async function missingDocuments(
   podFromBol: boolean,
 ): Promise<string[]> {
   if (required.length === 0) return [];
-  const have = await documentTypesOfLoad(db, loadId);
-  return required.filter(
-    (t) => !(have.has(t as DocumentType) || (t === "pod" && podFromBol && have.has("bol"))),
-  );
+  return lacking(await documentTypesOfLoad(db, loadId), required, podFromBol);
 }
+
+export const lacking = (have: ReadonlySet<DocumentType>, required: readonly string[], podFromBol: boolean) =>
+  required.filter((t) => !(have.has(t as DocumentType) || (t === "pod" && podFromBol && have.has("bol"))));
 
 const inUse = (detail: string) => new Problem(409, "document-in-use", "Conflict", detail);
 

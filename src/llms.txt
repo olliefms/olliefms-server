@@ -1039,3 +1039,9 @@ tickets). GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and P
 open|scheduled|resolved, `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`), GET
 /v1/maintenance/defects/{id}, POST /v1/maintenance/defects/{id}/close `{note}` (no repair needed; 409 `defect-state`
 when a record repairs it). A record's `defectIds` schedules them; completing it resolves them.
+
+What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance, `kind`,
+`urgency` now|today|soon) lists the work that needs this caller, most urgent first; start here when asked "what should
+I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
+operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
+only what they could act on. GET /v1/attention/counts gives the same per section as numbers.

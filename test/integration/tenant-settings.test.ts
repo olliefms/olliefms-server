@@ -60,6 +60,9 @@ describe("tenant settings", () => {
       "HOS_SERVICE_MINUTES",
       "HOS_PRE_TRIP_MINUTES",
       "HOS_SPLIT_SLEEPER",
+      "ATTENTION_SILENT_MINUTES",
+      "ATTENTION_FREE_MINUTES",
+      "ATTENTION_PICKUP_HOURS",
     ]);
     expect(rows.find((r) => r.name === "GEOFENCE_RADIUS_METERS")).toMatchObject({
       value: null,

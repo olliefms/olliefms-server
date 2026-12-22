@@ -1,7 +1,8 @@
 # Hours of service planning
 
 The admin and deployer guide to hours available and the trip planner. The
-decisions are HS1 to HS13 in the hours of service decisions record.
+decisions are HS1 to HS13 in the hours of service decisions record, and SP1 to
+SP12 for split rests and hours in a check call.
 
 **A planning aid, not a log.** Nothing here is a record of duty status, an
 ELD or proof of compliance, and every plan says so. The driver's own log
@@ -25,6 +26,12 @@ are now in use; `hos:write:self` is new.
   Whoever enrols one needs the hos scopes too, as an owner or fleet manager
   has.
 
+Migration 0074 (`0074_hos_split_and_check_call_hours`) adds five empty columns
+to `driver_hours` (the first part of a split rest), `hours_id` to `check_call`
+and `sleeper_berth` to `truck`. No new scope. Trucks start with
+`sleeperBerth: null` (not known), which allows a split to be suggested: set it
+to `false` on day cabs (`PATCH /v1/trucks/{id}`).
+
 ## Settings
 
 | Variable | Default | What it does |
@@ -32,7 +39,8 @@ are now in use; `hos:write:self` is new.
 | `HOS_CYCLE` | `70_8` | The on-duty limit: `70_8` (70 hours in 8 days) or `60_7` (60 in 7, for a carrier that does not run every day). |
 | `HOS_AVERAGE_SPEED_MPH` | `50` | The speed plans drive at, stops for fuel and traffic included (20 to 75). A request may give its own. |
 | `HOS_SERVICE_MINUTES` | `120` | On duty at a pickup or delivery (0 to 1440), until the facility has a usual time of its own. |
-| `HOS_PRE_TRIP_MINUTES` | `15` | On duty before the truck first moves in a plan, and before driving after each 10-hour rest (0 to 120). |
+| `HOS_PRE_TRIP_MINUTES` | `15` | On duty before the truck first moves in a plan, and before driving after each 10-hour rest or the long part of a split one (0 to 120). |
+| `HOS_SPLIT_SLEEPER` | `suggest` | `suggest`: a plan that is late with full rests says when a split sleeper berth would make every appointment, and so does the dispatch warning. `off`: no suggestions, for a carrier that does not run splits. A split asked for in a request, or entered with a driver's hours, is planned either way. |
 
 Each tenant may set its own ([tenancy.md](tenancy.md)). Nothing here calls an
 outside service, runs a job or differs between one instance and several.
@@ -45,6 +53,23 @@ outside service, runs a job or differs between one instance and several.
 A driver enters their own, a truck device those of a driver seated in it, the
 office anyone's. A mistake is corrected by entering the hours again, with the
 same or a later `asOf`: the latest `asOf` counts.
+
+A driver splitting their rest adds `split`: the last rest of 2 hours or more
+before the one under way, with when it ended (`endedAt`), its length
+(`minutes`), whether 7 hours of it in a row were in the berth (`sleeper`) and
+the driving since (`drivenMinutes`, taken at its most when left out). Set
+`countedInWindow: true` when `windowMinutes` still runs through that rest. Many
+logs show it that way until the second part is taken, or until the driver
+switches on the split clocks (a setting per driver in Motive and Samsara). Left
+out, the window is taken as already leaving the rest out, the safe reading.
+
+**In a check call.** `POST /v1/trips/{id}/check-calls` takes the same fields as
+`hours` (without `asOf`: the call's `recordedAt` counts). They are kept with all
+the other hours and used by plans from then on; the call shows them to whoever
+may read that driver's hours. It needs `hos:write`, or `hos:write:self` for the
+caller's own, beside the scope for check calls. On a team's trip the office or a
+tablet with both drivers seated names the driver (`driverId`). If the hours are
+refused, so is the whole call.
 
 `GET /v1/hos/available` shows what is left now:
 
@@ -83,6 +108,34 @@ and nothing guessed; `unknown` is not a yes. `leaveBy` is a late start, to a
 quarter of an hour, that still makes every appointment. Now and then a later
 one exists, but the one given works.
 
+### Split sleeper berth
+
+The rule (49 CFR 395.1(g)(1)(ii) and (iii)): two rests of at least 2 hours, one
+of them at least 7 hours in a row in the sleeper berth, together 10 hours or
+more, stand in for 10 hours off. The 11 and the 14 hours are then counted from
+the end of the first rest, and the 14 leaves the rests out. A full 10-hour rest
+may be the first of the two (FMCSA's question 22, July 2026). The 60 and 70
+hours are not changed by a split.
+
+- **Asked for:** `splitSleeper=true` on either plan takes every rest in the
+  berth and splits one where that is less late, or done sooner. Time spent off
+  duty waiting at a dock counts as a part when it is long enough. The plan tries
+  the points where a split could go in turn, not every combination: what it
+  gives is within the rule, but now and then a better one exists.
+- **Suggested:** left out, a plan rests 10 hours at a time. When that is late and
+  a split would make every appointment, `splitSuggestion` gives the rests it
+  takes and when it ends. Never on hours nobody entered.
+- **Under way:** a driver whose hours were entered with a `split` is planned with
+  one, unless `splitSleeper=false` asks for full rests from here.
+- **Not wanted:** `splitSleeper=false` for one plan, `HOS_SPLIT_SLEEPER=off` for
+  the suggestions, `sleeperBerth: false` for a truck without a berth
+  (`no_sleeper_berth` when a split was asked for).
+
+A `split_rest` event is one part of a split. `split_unfinished` warns that the
+driving in a plan counts on a second part after the plan ends: without it that
+driving would be over the limit. FMCSA's pilot of 6/4 and 5/5 splits is for its
+own participants and not planned.
+
 ### Facility hours
 
 Where a facility has hours ([facilities.md](facilities.md)), a truck that finds
@@ -104,7 +157,7 @@ time. That needs `facilities:read`, which drivers don't have.
 A driver on a team sees both drivers' hours in the plan of their trip. A trip
 finished first that the caller can't read shows only when it ends.
 
-Not worked out: split sleeper berth, adverse driving conditions, the 16-hour
+Not worked out: adverse driving conditions, the 16-hour
 and short-haul exceptions, personal conveyance, and the rules of Canada,
 Mexico, Alaska or Hawaii (`outside_rules`).
 

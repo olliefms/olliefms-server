@@ -4,7 +4,8 @@ import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, SCOPE } from "../core/auth/scopes.js";
 import type { CheckCallStatus, DelayReason } from "../db/schema/index.js";
 import { registerEventVisibility } from "../events/policy.js";
-import { fields, internal, present } from "./present.js";
+import { type HoursView, mayReadHours, presentHours } from "./hos.js";
+import { fields, internal, type Public, present } from "./present.js";
 import { ownersOfTrip } from "./trips.js";
 
 // Who may record and read check calls. check-calls:write records one on any
@@ -32,6 +33,7 @@ export type CheckCallView = {
   location: string | null;
   notes: string | null;
   eta: string | null;
+  hours: Public<HoursView> | null;
   temperature: { unit: "F" | "C"; setpoint: number | null; return: number | null } | null;
   createdBy: string;
   onBehalfOf: string[] | null;
@@ -56,11 +58,13 @@ const SHOWN = fields<CheckCallView>()(
   "onBehalfOf",
   "createdAt",
 );
+// With the hours told, for whoever may read that driver's hours.
+const WITH_HOURS = fields<CheckCallView>()(...SHOWN, "hours");
 const NOTHING = fields<CheckCallView>()();
 
 const num = (v: string | null) => (v === null ? null : Number(v));
 
-function viewOf(row: CheckCallRecord): CheckCallView {
+function viewOf(p: SignedIn, row: CheckCallRecord, own: readonly string[], wrote: boolean): CheckCallView {
   return {
     id: row.id,
     tripId: row.tripId,
@@ -74,6 +78,7 @@ function viewOf(row: CheckCallRecord): CheckCallView {
     location: row.location,
     notes: row.notes,
     eta: row.eta?.toISOString() ?? null,
+    hours: row.hours && presentHours(p, row.hours, own, wrote),
     temperature: row.temperatureUnit
       ? {
           unit: row.temperatureUnit,
@@ -87,16 +92,22 @@ function viewOf(row: CheckCallRecord): CheckCallView {
   };
 }
 
-// A writer is answered with what it wrote, whether or not it may read check calls.
-export const presentCheckCall = (p: SignedIn, row: CheckCallRecord, wrote = false) =>
-  present(
-    internal(viewOf(row)),
+// A writer is answered with what it wrote, whether or not it may read check
+// calls. own: the drivers the caller speaks for (src/hos/store.ts ownDriverIds).
+export const presentCheckCall = (
+  p: SignedIn,
+  row: CheckCallRecord,
+  own: readonly string[],
+  wrote = false,
+) => {
+  const shown =
     wrote ||
-      covers(p.scopes, SCOPE.checkCallsReadSelf) ||
-      inReach(checkCallReadReach(p), ownersOfTrip(row.owners))
-      ? SHOWN
-      : NOTHING,
-  );
+    covers(p.scopes, SCOPE.checkCallsReadSelf) ||
+    inReach(checkCallReadReach(p), ownersOfTrip(row.owners));
+  const hours = wrote || (row.hours ? mayReadHours(p, row.hours.driverId, own) : readsHours(p));
+  return present(internal(viewOf(p, row, own, wrote)), shown ? (hours ? WITH_HOURS : SHOWN) : NOTHING);
+};
+const readsHours = (p: SignedIn) => covers(p.scopes, SCOPE.hosReadSelf);
 
 // A check call's events go to whoever reaches its trip's check calls; they
 // name the trip's drivers and truck.

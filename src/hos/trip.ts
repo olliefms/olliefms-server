@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray, lte, or, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { facility, position, SERVICE_STOP_KINDS, trip } from "../db/schema/index.js";
+import { facility, position, SERVICE_STOP_KINDS, trip, truck } from "../db/schema/index.js";
+import { currentTruckOf } from "../drivers/store.js";
 import {
   dayAndTime,
   facilityIssues,
@@ -21,7 +22,17 @@ import { latestTruckPositions } from "../positions/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { findTrip, findTrips, type TripRecord } from "../trips/store.js";
 import { leaveBy, type PlanInput, type PlanResult, type PlanStop, PlanTooLong, plan } from "./plan.js";
-import { Clocks, CYCLES, HOUR, MINUTE, project, type Statement } from "./rules.js";
+import {
+  Clocks,
+  CYCLES,
+  DAILY_REST,
+  HOUR,
+  MINUTE,
+  project,
+  SPLIT_BERTH,
+  SPLIT_PART,
+  type Statement,
+} from "./rules.js";
 import { type DriverHours, hoursNow, MAX_PLAN, planDays } from "./store.js";
 
 // Plans a trip against its drivers' hours: turns the trip, where its truck is
@@ -67,6 +78,8 @@ export const PLAN_WARNINGS = [
   "outside_hours",
   "closes_before_done",
   "rebook",
+  "no_sleeper_berth",
+  "split_unfinished",
 ] as const;
 // about: the other trip it speaks of, which not every caller may know of
 // (src/policy/hos.ts presentWarning).
@@ -93,6 +106,14 @@ export type Member = {
   assumed: boolean;
 };
 
+// A split sleeper berth that makes every appointment of a plan that is late
+// without one. rests: those shorter than 10 hours it rests on, off duty.
+export type SplitSuggestion = {
+  verdict: PlanVerdict;
+  finishAt: number;
+  rests: Array<{ from: number; to: number; berth: boolean }>;
+};
+
 export type Planned = {
   now: number;
   zone: string;
@@ -103,6 +124,9 @@ export type Planned = {
   result: PlanResult;
   leave: PlanResult | null;
   verdict: PlanVerdict;
+  // Planned with rests in the berth that may be split.
+  split: boolean;
+  suggestion: SplitSuggestion | null;
   warnings: PlanWarning[];
 };
 
@@ -355,6 +379,29 @@ function noteHours(spoken: Spoken[], result: PlanResult, prefix: string, warn: (
   });
 }
 
+// The rests of 2 hours and more that are not a full one, waits included.
+function shortRests(r: PlanResult): SplitSuggestion["rests"] {
+  const rests: Array<{ from: number; to: number }> = [];
+  for (const e of r.events) {
+    if (e.driver !== null) continue;
+    const last = rests.at(-1);
+    if (last?.to === e.from) last.to = e.to;
+    else rests.push({ from: e.from, to: e.to });
+  }
+  return rests
+    .filter((x) => x.to - x.from >= SPLIT_PART && x.to - x.from < DAILY_REST)
+    .map((x) => ({ ...x, berth: x.to - x.from >= SPLIT_BERTH }));
+}
+
+async function sleeperBerths(db: Pick<Tx, "select">, ids: string[]): Promise<Map<string, boolean | null>> {
+  if (!ids.length) return new Map();
+  const rows = await db
+    .select({ id: truck.id, berth: truck.sleeperBerth })
+    .from(truck)
+    .where(inArray(truck.id, [...new Set(ids)]));
+  return new Map(rows.map((r) => [r.id, r.berth]));
+}
+
 type Ctx = {
   now: number;
   horizon: number;
@@ -594,6 +641,9 @@ export type PlanOptions = {
   now?: Date;
   startAt?: Date | undefined;
   mph?: number | undefined;
+  // Whether rests may be split: left out, only for a driver whose hours say
+  // they are doing it, and otherwise suggested where it makes a late plan on time.
+  split?: boolean | undefined;
   // Without the latest start, for a caller that has no use for it.
   leave?: boolean;
 };
@@ -687,10 +737,21 @@ export async function planTrip(
     const last = clocks.get(m) ?? { at: now, c: m.clocks };
     if (at <= last.at) return last.c;
     const c = last.c.copy();
-    c.rest(last.at, at);
+    c.rest(last.at, at, c.inBerth);
     return c;
   };
-  const runPlan = (who: Member[], stops: PlanStop[], startAt: number, rolling: boolean) => {
+  // Whether these drivers' rests are split in this truck.
+  const splits = (who: Member[], berth: boolean | null, about?: TripRecord) => {
+    const wanted = options.split ?? who.some((m) => m.clocks.split);
+    if (!wanted || berth !== false) return wanted;
+    warn({
+      code: "no_sleeper_berth",
+      message: `${about ? `${about.tripNumber}: ` : ""}the truck has no sleeper berth; planned with full rests`,
+      ...(about ? { about } : {}),
+    });
+    return false;
+  };
+  const runPlan = (who: Member[], stops: PlanStop[], startAt: number, rolling: boolean, split: boolean) => {
     const input: PlanInput = {
       startAt,
       crew: who.map((m) => readyAt(m, startAt)),
@@ -698,6 +759,7 @@ export async function planTrip(
       mph,
       preTrip,
       rolling,
+      split,
     };
     try {
       const result = plan(input, horizon);
@@ -710,6 +772,12 @@ export async function planTrip(
       throw err;
     }
   };
+
+  const loner = !target && driverIds[0] !== undefined ? await currentTruckOf(db, driverIds[0]) : null;
+  const berths = await sleeperBerths(
+    db,
+    [...all.map((t) => t.truckId), loner].filter((x): x is string => x !== null),
+  );
 
   const after: Planned["after"] = [];
   let at = options.startAt ? Math.max(now, options.startAt.getTime()) : now;
@@ -805,7 +873,8 @@ export async function planTrip(
       rolling = goesOn;
     } else {
       if (part?.left.length) {
-        const { result } = runPlan(who, part.left, at, goesOn);
+        const berth = row.truckId === null ? null : (berths.get(row.truckId) ?? null);
+        const { result } = runPlan(who, part.left, at, goesOn, splits(who, berth, row));
         noteHours(part.spoken, result, `${row.tripNumber}: `, (w) => warn({ ...w, about: row }));
         at = result.finishAt;
         before = { who, inspect: result.inspect };
@@ -824,15 +893,45 @@ export async function planTrip(
     );
   }
 
-  const { input, result } = runPlan(crew, stops, at, rolling);
+  const truckId = target ? target.truckId : loner;
+  const berth = truckId === null ? null : (berths.get(truckId) ?? null);
+  const split = splits(crew, berth);
+  const { input, result } = runPlan(crew, stops, at, rolling, split);
   noteHours(spoken, result, "", warn);
-  const verdict: PlanVerdict = result.stops.some((s) => s.lateBy > 0)
-    ? "late"
-    : warnings.some((w) => UNSURE.has(w.code)) ||
-        crew.some((m) => m.assumed) ||
-        stops.every((s) => s.due === null)
-      ? "unknown"
-      : "on_time";
+  crew.forEach((m, i) => {
+    const owes = result.crew[i]?.owes;
+    if (!owes) return;
+    const hours = Math.ceil((owes.length / HOUR) * 10) / 10;
+    warn({
+      code: "split_unfinished",
+      message:
+        `${m.driver?.name ?? "The driver"}: this counts on a split rest whose second part is still to come: ` +
+        `at least ${hours} h ${owes.berth ? "in the sleeper berth" : "off duty or in the sleeper berth"}`,
+    });
+  });
+  const verdictOf = (r: PlanResult): PlanVerdict =>
+    r.stops.some((s) => s.lateBy > 0)
+      ? "late"
+      : warnings.some((w) => UNSURE.has(w.code)) ||
+          crew.some((m) => m.assumed) ||
+          stops.every((s) => s.due === null)
+        ? "unknown"
+        : "on_time";
+  const verdict = verdictOf(result);
+  let suggestion: SplitSuggestion | null = null;
+  if (
+    verdict === "late" &&
+    !split &&
+    options.split === undefined &&
+    tunables.hosSplitSleeper === "suggest" &&
+    berth !== false &&
+    !crew.some((m) => m.assumed)
+  ) {
+    const found = plan({ ...input, split: true }, horizon);
+    if (verdictOf(found) !== "late") {
+      suggestion = { verdict: verdictOf(found), finishAt: found.finishAt, rests: shortRests(found) };
+    }
+  }
   const free = !started && !after.length && !warnings.some((w) => w.code === "miles_unknown");
   return {
     now,
@@ -841,8 +940,13 @@ export async function planTrip(
     mph,
     after,
     result,
-    leave: options.leave !== false && free && verdict !== "late" ? leaveBy(input, horizon) : null,
+    leave:
+      options.leave !== false && free && verdict !== "late"
+        ? leaveBy({ ...input, ...(result.choices ? { choices: result.choices } : {}) }, horizon)
+        : null,
     verdict,
+    split,
+    suggestion,
     warnings,
     refs,
     places: loose.map((s) => ({
@@ -872,8 +976,9 @@ export async function hoursWarnings(
     const lateBy = Math.ceil((own[first]?.lateBy ?? 0) / MINUTE);
     if (!stop) return [];
     const by = lateBy < 60 ? `${lateBy} min` : `${Math.floor(lateBy / 60)} h ${lateBy % 60} min`;
+    const but = planned.suggestion ? "; splitting the rest in a sleeper berth would make it" : "";
     return [
-      `Hours of service: with the hours entered, stop ${stop.position} (${stop.place.name}) would be reached about ${by} late`,
+      `Hours of service: with the hours entered, stop ${stop.position} (${stop.place.name}) would be reached about ${by} late${but}`,
     ];
   } catch (err) {
     if (err instanceof Problem) return [];

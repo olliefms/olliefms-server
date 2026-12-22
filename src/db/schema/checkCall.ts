@@ -3,6 +3,7 @@ import { check, doublePrecision, index, numeric, pgTable, text, timestamp, uuid 
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
+import { driverHours } from "./hos.js";
 import { principal } from "./principal.js";
 import { trip, tripStop } from "./trip.js";
 
@@ -61,6 +62,8 @@ export const checkCall = pgTable(
     temperatureUnit: text("temperature_unit", { enum: TEMPERATURE_UNITS }),
     setpointTemperature: numeric("setpoint_temperature", { precision: 5, scale: 1 }),
     returnTemperature: numeric("return_temperature", { precision: 5, scale: 1 }),
+    // The driver's hours of service told with it, kept with all hours entered.
+    hoursId: uuid("hours_id").references(() => driverHours.id),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => principal.id),

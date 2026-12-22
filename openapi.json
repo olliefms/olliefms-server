@@ -1285,7 +1285,8 @@
               "HOS_CYCLE",
               "HOS_AVERAGE_SPEED_MPH",
               "HOS_SERVICE_MINUTES",
-              "HOS_PRE_TRIP_MINUTES"
+              "HOS_PRE_TRIP_MINUTES",
+              "HOS_SPLIT_SLEEPER"
             ]
           },
           "summary": {
@@ -1378,6 +1379,11 @@
             "type": ["string", "null"],
             "maxLength": 200,
             "description": "on-duty minutes a plan allows before driving after a 10-hour rest. null follows the server's value again"
+          },
+          "HOS_SPLIT_SLEEPER": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "suggest a split sleeper berth where it makes a plan on time that is late without: suggest or off. null follows the server's value again"
           }
         },
         "additionalProperties": false
@@ -4536,6 +4542,10 @@
             "type": ["integer", "null"],
             "description": "Registered gross (combined) weight in pounds"
           },
+          "sleeperBerth": {
+            "type": ["boolean", "null"],
+            "description": "Whether it has a sleeper berth; null when not known. Hours of service plans split no rest in a truck without one."
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -4577,6 +4587,7 @@
           "iftaCoverage",
           "axles",
           "registeredWeightLbs",
+          "sleeperBerth",
           "driverIds",
           "trailerIds"
         ]
@@ -4617,6 +4628,10 @@
             "type": ["integer", "null"],
             "minimum": 1,
             "maximum": 200000
+          },
+          "sleeperBerth": {
+            "type": ["boolean", "null"],
+            "description": "Whether it has a sleeper berth; null when not known. Hours of service plans split no rest in a truck without one."
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -4710,6 +4725,10 @@
             "type": ["integer", "null"],
             "minimum": 1,
             "maximum": 200000
+          },
+          "sleeperBerth": {
+            "type": ["boolean", "null"],
+            "description": "Whether it has a sleeper berth; null when not known. Hours of service plans split no rest in a truck without one."
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -13624,6 +13643,29 @@
               "type": "integer"
             }
           },
+          "split": {
+            "type": ["object", "null"],
+            "properties": {
+              "endedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "minutes": {
+                "type": "integer"
+              },
+              "sleeper": {
+                "type": "boolean"
+              },
+              "drivenMinutes": {
+                "type": ["integer", "null"]
+              },
+              "countedInWindow": {
+                "type": "boolean"
+              }
+            },
+            "required": ["endedAt", "minutes", "sleeper", "drivenMinutes", "countedInWindow"],
+            "description": "The first part of a split rest, as entered"
+          },
           "source": {
             "type": "string",
             "enum": ["driver", "device", "office"],
@@ -13651,6 +13693,7 @@
           "breakMinutes",
           "restingSince",
           "recapMinutes",
+          "split",
           "source",
           "notes",
           "createdBy",
@@ -13702,7 +13745,7 @@
           "restingSince": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out"
+            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out. With sleeper, all of it is taken to be in the berth"
           },
           "recapMinutes": {
             "type": "array",
@@ -13713,6 +13756,39 @@
             },
             "maxItems": 8,
             "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+          },
+          "split": {
+            "type": ["object", "null"],
+            "properties": {
+              "endedAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "At most 48 hours before asOf"
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 120,
+                "maximum": 2880,
+                "description": "How long it was"
+              },
+              "sleeper": {
+                "type": "boolean",
+                "description": "At least 7 hours of it in a row were in the sleeper berth; false when left out"
+              },
+              "drivenMinutes": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "maximum": 660,
+                "description": "Driving since it ended; taken at its most when left out"
+              },
+              "countedInWindow": {
+                "type": "boolean",
+                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+              }
+            },
+            "required": ["endedAt", "minutes"],
+            "additionalProperties": false,
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
           },
           "notes": {
             "type": ["string", "null"],
@@ -13869,6 +13945,43 @@
             "type": ["string", "null"],
             "description": "A late start, to a quarter of an hour, that still makes every appointment, resting until then; a later one may exist, but this one works. Null when late, under way, after another trip, with nothing due, or with the miles to the first stop unknown"
           },
+          "splitSleeper": {
+            "type": "boolean",
+            "description": "Whether rests were taken in a sleeper berth and could be split (49 CFR 395.1(g)): asked for, or a driver's hours say they are doing it. True does not mean a rest was split"
+          },
+          "splitSuggestion": {
+            "type": ["object", "null"],
+            "properties": {
+              "verdict": {
+                "type": "string",
+                "enum": ["on_time", "late", "unknown"]
+              },
+              "finishAt": {
+                "type": "string"
+              },
+              "rests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "sleeper": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["from", "to", "sleeper"]
+                },
+                "description": "The rests shorter than 10 hours it takes; sleeper: in the berth"
+              }
+            },
+            "required": ["verdict", "finishAt", "rests"],
+            "description": "For a plan that is late with full rests: a split sleeper berth makes every appointment. Ask again with splitSleeper true for the whole plan. Null otherwise, with HOS_SPLIT_SLEEPER off, without usable hours, or in a truck recorded without a berth"
+          },
           "stops": {
             "type": "array",
             "items": {
@@ -13903,7 +14016,9 @@
                     "closed_on_arrival",
                     "outside_hours",
                     "closes_before_done",
-                    "rebook"
+                    "rebook",
+                    "no_sleeper_berth",
+                    "split_unfinished"
                   ]
                 },
                 "message": {
@@ -13928,6 +14043,8 @@
           "drivingMinutes",
           "cycleStrategy",
           "leaveBy",
+          "splitSleeper",
+          "splitSuggestion",
           "stops",
           "events",
           "warnings"
@@ -13987,8 +14104,18 @@
         "properties": {
           "type": {
             "type": "string",
-            "enum": ["drive", "pre_trip", "service", "wait", "break", "rest", "recap", "restart"],
-            "description": "drive; pre_trip and service (on duty, not driving); wait (early for a stop, or it is closed; off duty); break (30 minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)"
+            "enum": [
+              "drive",
+              "pre_trip",
+              "service",
+              "wait",
+              "break",
+              "rest",
+              "split_rest",
+              "recap",
+              "restart"
+            ],
+            "description": "drive; pre_trip and service (on duty, not driving); wait (early for a stop, or it is closed; off duty); break (30 minutes); rest (10 hours); split_rest (one part of a split rest, in the sleeper berth); recap (waiting for hours to come back at midnight); restart (34 hours)"
           },
           "from": {
             "type": "string",
@@ -14035,6 +14162,10 @@
             "type": "number",
             "minimum": 20,
             "maximum": 75
+          },
+          "splitSleeper": {
+            "type": "boolean",
+            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it"
           },
           "stops": {
             "type": "array",
@@ -14126,7 +14257,7 @@
           "restingSince": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out"
+            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out. With sleeper, all of it is taken to be in the berth"
           },
           "recapMinutes": {
             "type": "array",
@@ -14137,6 +14268,39 @@
             },
             "maxItems": 8,
             "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+          },
+          "split": {
+            "type": ["object", "null"],
+            "properties": {
+              "endedAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "At most 48 hours before asOf"
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 120,
+                "maximum": 2880,
+                "description": "How long it was"
+              },
+              "sleeper": {
+                "type": "boolean",
+                "description": "At least 7 hours of it in a row were in the sleeper berth; false when left out"
+              },
+              "drivenMinutes": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "maximum": 660,
+                "description": "Driving since it ended; taken at its most when left out"
+              },
+              "countedInWindow": {
+                "type": "boolean",
+                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+              }
+            },
+            "required": ["endedAt", "minutes"],
+            "additionalProperties": false,
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
           }
         },
         "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
@@ -19246,6 +19410,103 @@
           "temperature": {
             "$ref": "#/components/schemas/CheckCallTemperature"
           },
+          "hours": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "driverId": {
+                "type": "string"
+              },
+              "asOf": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["off_duty", "sleeper", "driving", "on_duty"]
+              },
+              "driveMinutes": {
+                "type": "integer"
+              },
+              "windowMinutes": {
+                "type": "integer"
+              },
+              "cycleMinutes": {
+                "type": "integer"
+              },
+              "breakMinutes": {
+                "type": ["integer", "null"]
+              },
+              "restingSince": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "recapMinutes": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "split": {
+                "type": ["object", "null"],
+                "properties": {
+                  "endedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "minutes": {
+                    "type": "integer"
+                  },
+                  "sleeper": {
+                    "type": "boolean"
+                  },
+                  "drivenMinutes": {
+                    "type": ["integer", "null"]
+                  },
+                  "countedInWindow": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["endedAt", "minutes", "sleeper", "drivenMinutes", "countedInWindow"],
+                "description": "The first part of a split rest, as entered"
+              },
+              "source": {
+                "type": "string",
+                "enum": ["driver", "device", "office"],
+                "description": "Who entered it"
+              },
+              "notes": {
+                "type": ["string", "null"]
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "driverId",
+              "asOf",
+              "status",
+              "driveMinutes",
+              "windowMinutes",
+              "cycleMinutes",
+              "breakMinutes",
+              "restingSince",
+              "recapMinutes",
+              "split",
+              "source",
+              "notes",
+              "createdBy",
+              "createdAt"
+            ],
+            "description": "The driver's hours of service told with it; left out for a caller who may not read them"
+          },
           "createdBy": {
             "type": "string",
             "description": "The principal that recorded it"
@@ -19363,6 +19624,91 @@
           },
           "temperature": {
             "$ref": "#/components/schemas/CheckCallTemperature"
+          },
+          "hours": {
+            "type": ["object", "null"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["off_duty", "sleeper", "driving", "on_duty"],
+                "description": "The duty status at asOf"
+              },
+              "driveMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 660,
+                "description": "Driving time left of the 11 hours"
+              },
+              "windowMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 840,
+                "description": "Time left in the 14-hour window"
+              },
+              "cycleMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4200,
+                "description": "On-duty time left of the 70 hours in 8 days, or 60 in 7"
+              },
+              "breakMinutes": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "maximum": 480,
+                "description": "Driving time left before a 30-minute break is due; worked out at its least when left out"
+              },
+              "restingSince": {
+                "type": ["string", "null"],
+                "format": "date-time",
+                "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out. With sleeper, all of it is taken to be in the berth"
+              },
+              "recapMinutes": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440
+                },
+                "maxItems": 8,
+                "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+              },
+              "split": {
+                "type": ["object", "null"],
+                "properties": {
+                  "endedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "At most 48 hours before asOf"
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 120,
+                    "maximum": 2880,
+                    "description": "How long it was"
+                  },
+                  "sleeper": {
+                    "type": "boolean",
+                    "description": "At least 7 hours of it in a row were in the sleeper berth; false when left out"
+                  },
+                  "drivenMinutes": {
+                    "type": ["integer", "null"],
+                    "minimum": 0,
+                    "maximum": 660,
+                    "description": "Driving since it ended; taken at its most when left out"
+                  },
+                  "countedInWindow": {
+                    "type": "boolean",
+                    "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+                  }
+                },
+                "required": ["endedAt", "minutes"],
+                "additionalProperties": false,
+                "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+              }
+            },
+            "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
+            "additionalProperties": false,
+            "description": "The hours of service the driver has left at recordedAt, kept as POST /v1/hos/hours keeps them and used by plans from then on. Needs hos:write, or hos:write:self for the caller's own. They are the driver's named, else the caller's, else the trip's only driver's; the call is then theirs too"
           }
         },
         "required": ["status"],
@@ -76925,6 +77271,17 @@
             "required": false,
             "name": "averageSpeedMph",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it"
+            },
+            "required": false,
+            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it",
+            "name": "splitSleeper",
+            "in": "query"
           }
         ],
         "responses": {
@@ -93662,15 +94019,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "hours without a scope to enter them (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -93687,15 +94036,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -93729,7 +94069,7 @@
             }
           },
           "409": {
-            "description": "A trip not dispatched or moving (trip-state), or idempotency-in-progress",
+            "description": "A trip not dispatched or moving (trip-state), hours of a driver the caller does not enter them for (driver-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

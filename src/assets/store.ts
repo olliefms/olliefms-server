@@ -72,6 +72,7 @@ const TRUCK_ONLY = [
   "iftaCoverage",
   "axles",
   "registeredWeightLbs",
+  "sleeperBerth",
 ] as const;
 const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName", "needsReview"] as const;
 
@@ -97,6 +98,7 @@ export type TruckInput = AssetInput & {
   iftaCoverage?: string | undefined;
   axles?: number | null | undefined;
   registeredWeightLbs?: number | null | undefined;
+  sleeperBerth?: boolean | null | undefined;
 };
 export type TrailerInput = AssetInput & {
   type: string;

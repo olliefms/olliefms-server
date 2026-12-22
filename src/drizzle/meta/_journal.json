@@ -512,6 +512,13 @@
       "when": 1797913651051,
       "tag": "0072_facility_details",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797921083817,
+      "tag": "0073_hos_split_and_check_call_hours",
+      "breakpoints": true
     }
   ]
 }

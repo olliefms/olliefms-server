@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { inReach, reachFilter } from "../core/auth/reach.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { CHECK_CALL_STATUSES, DELAY_REASONS, TEMPERATURE_UNITS } from "../db/schema/index.js";
 import {
@@ -13,10 +13,12 @@ import {
   keyResponses,
   optionalLine,
 } from "../fleet/http.js";
+import { Hours, hoursFields, toInput } from "../hos/fields.js";
+import { ownDriverIds } from "../hos/store.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { insufficientScope, notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import {
   canReadCheckCall,
@@ -62,6 +64,9 @@ const CheckCall = z
     temperature: Temperature.nullable().openapi({
       description: "A reefer's set-point and return temperature",
     }),
+    hours: Hours.nullable().optional().openapi({
+      description: "The driver's hours of service told with it; left out for a caller who may not read them",
+    }),
     createdBy: z.string().openapi({ description: "The principal that recorded it" }),
     onBehalfOf: z
       .array(z.string())
@@ -71,6 +76,7 @@ const CheckCall = z
   })
   .openapi("CheckCall");
 
+const { asOf: _asOf, ...toldFields } = hoursFields;
 const CreateBody = z
   .object({
     status: z.enum(CHECK_CALL_STATUSES).openapi({
@@ -104,6 +110,17 @@ const CreateBody = z
         description: `The ETA at the stop, also written to it: local time in the stop's zone, or with an offset (${APPOINTMENT_FORMAT})`,
       }),
     temperature: Temperature.nullable().optional(),
+    hours: z
+      .object(toldFields)
+      .strict()
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The hours of service the driver has left at recordedAt, kept as POST /v1/hos/hours keeps them and " +
+          "used by plans from then on. Needs hos:write, or hos:write:self for the caller's own. They are the " +
+          "driver's named, else the caller's, else the trip's only driver's; the call is then theirs too",
+      }),
   })
   .strict()
   .refine((b) => (b.lat == null) === (b.lng == null), { message: "lat and lng go together", path: ["lat"] })
@@ -144,8 +161,12 @@ const recordRoute = classifyRoute(
     responses: {
       201: { description: "The check call", content: json(CheckCall) },
       400: problemResponse("An invalid field, time, driver or stop (validation)"),
+      403: problemResponse("hours without a scope to enter them (insufficient_scope)"),
       404: problemResponse("No such trip, or not the caller's (not-found)"),
-      409: problemResponse("A trip not dispatched or moving (trip-state), or idempotency-in-progress"),
+      409: problemResponse(
+        "A trip not dispatched or moving (trip-state), hours of a driver the caller does not enter them for " +
+          "(driver-unavailable), or idempotency-in-progress",
+      ),
       429: problemResponse(
         "The caller made 10 check calls on this trip in the last 10 minutes, or too many writes (too-many-requests); wait Retry-After seconds",
       ),
@@ -200,6 +221,9 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
     const input = c.req.valid("json");
+    if (input.hours && !covers(p.scopes, SCOPE.hosWriteSelf)) {
+      throw insufficientScope(SCOPE.hosWrite, c.get("scopePrefix"), [SCOPE.hosWriteSelf]);
+    }
     const authority = authorityFor(deps, c, p, SCOPE.checkCallsWriteSelf);
     const { body } = await replayOrRun(
       deps.db,
@@ -216,13 +240,17 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
                 tx,
                 current,
                 id,
-                { ...input, recordedAt: input.recordedAt ? new Date(input.recordedAt) : undefined },
+                {
+                  ...input,
+                  recordedAt: input.recordedAt ? new Date(input.recordedAt) : undefined,
+                  hours: input.hours ? toInput(input.hours) : null,
+                },
                 (t) => inReach(reach, ownersOfTrip(t)),
               );
         if (!row) throw notFound("Trip not found");
         const record = await findCheckCall(tx, row.id);
         if (!record) throw new Error("check call vanished");
-        return { status: 201, body: presentCheckCall(current, record, true) };
+        return { status: 201, body: presentCheckCall(current, record, [], true) };
       },
       authority.config,
       authority.current,
@@ -250,7 +278,11 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentCheckCall(p, row) as CheckCallBody), nextCursor }, 200);
+    const own = await ownDriverIds(deps.db, p);
+    return c.json(
+      { items: items.map((row) => presentCheckCall(p, row, own) as CheckCallBody), nextCursor },
+      200,
+    );
   });
 
   app.openapi(getRoute, async (c) => {
@@ -258,6 +290,6 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
     const id = idOf(c.req.valid("param").id);
     const row = id ? await findCheckCall(deps.db, id) : undefined;
     if (!row || !canReadCheckCall(p, row)) throw notFound("Check call not found");
-    return c.json(presentCheckCall(p, row) as CheckCallBody, 200);
+    return c.json(presentCheckCall(p, row, await ownDriverIds(deps.db, p)) as CheckCallBody, 200);
   });
 }

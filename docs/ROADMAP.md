@@ -43,14 +43,14 @@ that swap the backend behind a route, never the route.
 | Split sleeper planning and hours in a check call | Decisions SP1 to SP12 (2026-12-22), the last open-core parts of hours of service. A trip plan that full 10-hour rests make late says when a split sleeper berth would make every appointment, plans one when asked or when the driver is already splitting, and names the rest still owed; the dispatch warning says so too. The first rest of a split is entered with the hours, a truck says whether it has a berth, and `HOS_SPLIT_SLEEPER` turns suggestions off. A check call carries the driver's hours, kept with all the others. Record: https://claude.ai/artifact/DmTCVJmxGGuQPXrnJYXYH1 | #114 |
 | What needs attention | Decisions NA1 to NA12 (2026-12-22), for the main app. One list of the work that needs a person now, for trips, loads, billing, maintenance and compliance, and its counts for a menu: worked out from the records at each call, shown by what the person's scopes let them put right, each item with the operations that do. Dismissing and snoozing an item, and items on loads for drivers, can come later. Record: https://claude.ai/artifact/RkSx6cBbCTmqLdaZKpmz7M | #116 |
 | Computed miles | Decisions CM1 to CM12 (2026-12-22). Suggested loaded and deadhead miles by truck route from a Valhalla server the deployer runs (`VALHALLA_URL`, off unless set), split leg by leg by whether freight is aboard and routed as hazmat while it is, shown beside the miles people enter and never written over or paid until entered; hours of service plans use them. Suggested miles on loads, and per-trailer dimensions, can come later; a commercial mileage service is the owner's decision. Record: docs/design/computed-miles.md | #118 |
+| Place names on the tracking page | Decisions PN1 to PN8 (2026-12-22, #81), in [design/place-names.md](design/place-names.md). The tracking page, its JSON, webhooks and emails say the town a truck is near, from public domain data shipped with the server and worked out from the coordinates shown, so it reveals no more than they do | #117 |
 
 ## Next
 
 Nothing is slotted. What is left, besides the later work noted below:
 
-- Small open-core items that can be picked at any time: place names on the
-  tracking page (#81), the container image leftovers (#26), suggested
-  miles on loads.
+- Small open-core items that can be picked at any time: the container
+  image leftovers (#26), suggested miles on loads.
 - Work that needs the owner's direction first: the later phases of ADR 0002 and
   the first premium modules.
 
@@ -151,8 +151,8 @@ they landed with R22 rather than waiting for a release.
     copy the URL at any time, a per-load precise switch shows the exact
     position, the position window runs from dispatch until the final
     delivery is departed, and opens are limited per client network. An
-    estimated ETA on the page is later work, and so is a place name ("near
-    Jackson, TN") beside a coarse position (#81).
+    estimated ETA on the page is later work. A place name ("Near Jackson,
+    TN") stands above the position since #81.
   - *Pushed updates.* Tracking contacts on the customer, with a per-load
     override (the broker's agent or a different tracking desk). Webhooks
     reuse R25's sender (signing, retries as jobs, SSRF guard, delivery log,

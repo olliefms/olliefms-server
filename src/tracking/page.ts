@@ -1,5 +1,5 @@
 import { type Colors, DEFAULT_COLORS, html, Markup } from "../email/render.js";
-import type { PausedView, TrackingStatus, TrackingStop, TrackingView } from "./view.js";
+import type { PausedView, TrackingPosition, TrackingStatus, TrackingStop, TrackingView } from "./view.js";
 
 // The public tracking page (decision B10): server-rendered HTML with no
 // script, refreshed by a meta tag every minute, styled with CSS variables from
@@ -86,6 +86,9 @@ ${s.departedAt ? html`<dt>Departed</dt><dd>${when(s.departedAt, s.timezone)}</dd
 const zoneOf = (v: TrackingView) =>
   v.position?.timezone ?? (v.stops.find((s) => !s.departedAt) ?? v.stops.at(-1))?.timezone ?? "UTC";
 
+const pointOf = (p: TrackingPosition) =>
+  `${p.lat.toFixed(p.precise ? 5 : 2)}, ${p.lng.toFixed(p.precise ? 5 : 2)}`;
+
 export function trackingPage(v: TrackingView, updatesPath: string | null = null): string {
   const title = `Load ${v.load.number}`;
   const pos = v.position;
@@ -95,7 +98,12 @@ ${v.load.customerRef ? html`<div class="muted">Reference ${v.load.customerRef}</
 ${
   pos
     ? html`<section><div class="kind">Last known position</div>
-<div>${pos.precise ? "" : "Near "}${pos.lat.toFixed(pos.precise ? 5 : 2)}, ${pos.lng.toFixed(pos.precise ? 5 : 2)}</div>
+${
+  pos.near
+    ? html`<div>Near ${pos.near}</div>
+<div class="muted">${pos.precise ? "" : "About "}${pointOf(pos)}</div>`
+    : html`<div>${pos.precise ? "" : "Near "}${pointOf(pos)}</div>`
+}
 <div class="muted">As of ${when(pos.recordedAt, pos.timezone ?? "UTC")}</div></section>`
     : ""
 }

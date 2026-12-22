@@ -833,7 +833,9 @@ A load can be shared with the customer (a broker or shipper) through tracking
 links: a public page and its JSON on the company's own address, showing the
 carrier's name and logo, the load and reference numbers, a status, each stop's
 appointment, ETA, arrival and departure, and where the truck is while the load
-is under way (rounded to about 1 km unless the load's precise switch is on).
+is under way (the town it is near, "Near Jackson, TN", and a point rounded to
+about 1 km unless the load's precise switch is on). Town names ship with the
+server, so no outside service learns where a truck is.
 Never the driver, the truck, rates, documents or notes. A customer's defaults
 (share or not, precise or not, and who gets a link) are copied onto each new
 load; the office turns a load's tracking off and on (off pauses every link),
@@ -848,6 +850,11 @@ updates into at most one every 10 minutes and stopping on unsubscribe.
 Whoever holds a shared link can also sign up on the page for that load's
 updates by email (confirmed by the address's owner first) or webhook (which
 must pass a signed check first); revoking the link ends those sign-ups.
+
+The town names are public domain data: the U.S. Census Bureau's places (2025
+TIGER/Line® shapefiles and the 2020 census) as published by the U.S. Geological
+Survey, a few island towns from the USGS Geographic Names Information System,
+and Natural Earth for Canada and Mexico. None of them endorses OllieFMS.
 
 | | Owner, dispatcher | Others |
 |---|---|---|

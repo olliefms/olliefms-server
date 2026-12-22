@@ -2069,6 +2069,11 @@
               "precise": {
                 "type": "boolean"
               },
+              "near": {
+                "type": ["string", "null"],
+                "description": "The town the point shown is near, such as Jackson, TN: worked out from this lat and lng, never from a finer point. Null when no town in the bundled data is near",
+                "example": "Jackson, TN"
+              },
               "recordedAt": {
                 "type": "string",
                 "format": "date-time"
@@ -2078,7 +2083,7 @@
                 "description": "The IANA time zone the point lies in"
               }
             },
-            "required": ["lat", "lng", "precise", "recordedAt", "timezone"],
+            "required": ["lat", "lng", "precise", "near", "recordedAt", "timezone"],
             "description": "Only from dispatch until the final delivery is departed, and only a point under two hours old. Rounded to 0.01 degree unless the load's precise switch is on"
           },
           "generatedAt": {

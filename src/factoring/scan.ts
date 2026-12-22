@@ -9,7 +9,9 @@ import {
   invoice,
   setTenantSetting,
 } from "../db/schema/index.js";
-import { fleetToday } from "../fleet/common.js";
+import { fleetZone } from "../fleet/common.js";
+import { hourIn } from "../fleet/days.js";
+import { localDay } from "../ifta/distance.js";
 import { enqueue } from "../jobs/queue.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { REPORT_JOB, SCHEDULE_KIND } from "./store.js";
@@ -24,12 +26,9 @@ const SCAN_KEY = "factoring_scan";
 export const RECOURSE_WARNING_DAYS = 15;
 
 export async function scanFactoring(db: Db, now = new Date(), fromHour = 6): Promise<number> {
-  const today = await fleetToday(db, now);
-  const zoneHour = await db.execute(sql`
-    select extract(hour from (${now.toISOString()}::timestamptz at time zone coalesce(
-      (select timezone from terminal where is_default limit 1), 'UTC')))::int as h`);
-  const hour = Number((zoneHour.rows[0] as { h?: number } | undefined)?.h ?? 0);
-  if (hour < fromHour) return 0;
+  const zone = await fleetZone(db);
+  if (hourIn(now, zone) < fromHour) return 0;
+  const today = localDay(now, zone);
   if ((await getTenantSetting<string>(db, SCAN_KEY)) === today) return 0;
   const res = await db.execute(sql`
     select i.id as invoice_id, i.invoice_number, i.balance::text as balance, c.name as customer_name,

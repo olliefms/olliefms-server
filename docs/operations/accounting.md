@@ -235,6 +235,15 @@ Moving that terminal to another zone moves nothing by itself, but a void near
 midnight may move by a day when its record next changes, and `checks` counts
 it in the new zone at once.
 
+A terminal's time zone may be an older name (`US/Central`) or an offset
+(`-05:00`); both work, though a name such as `America/Chicago` is better,
+because an offset does not follow daylight saving. Before the fix of
+2026-12-22, with such a default terminal the reports with miles, the checks and
+the month close failed (500) or, with an offset, counted evening work and voids
+on the wrong day. Nothing needs changing after the upgrade. If you closed a
+month with an offset, compare `GET /v1/accounting/checks?asOf=` that month's
+end, and reopen and close it again if its accruals missed a trip.
+
 ## Reports
 
 All under `/v1/accounting/reports`, on either basis (`basis=accrual|cash`):

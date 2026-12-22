@@ -2,6 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import type { Form1099Box } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
+import { dayEnd } from "../fleet/days.js";
 import { cents } from "../loads/store.js";
 import {
   AGING_BUCKETS,
@@ -22,9 +23,8 @@ export async function payablesAging(
   db: Db,
   q: { asOf: string; basis: AgingBasis; vendorId?: string | undefined; detail?: boolean | undefined },
 ) {
-  const zone = await fleetZone(db);
-  const stands = (col: string): SQL =>
-    sql`(${sql.raw(col)} is null or (${sql.raw(col)} at time zone ${zone})::date > ${q.asOf}::date)`;
+  const over = dayEnd(q.asOf, await fleetZone(db));
+  const stands = (col: string): SQL => sql`(${sql.raw(col)} is null or ${sql.raw(col)} >= ${over})`;
   const res = await db.execute(sql`
     select * from (
       select b.id, b.bill_number, b.vendor_id, v.name, b.billed_on::text as billed_on, b.due_on::text as due_on,

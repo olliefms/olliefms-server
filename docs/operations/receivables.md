@@ -12,7 +12,9 @@ None. Receivables add no environment variable or tenant setting. Statements
 are emailed through the email sender already set up for invoices (see
 [email and branding](email-and-branding.md)); without one, statements can
 still be made and downloaded. The daily collections reminder rides the
-hourly `compliance.scan` job, from 06:00 in the default terminal's time zone,
+hourly `compliance.scan` job, from 06:00 in the default terminal's time zone
+(any name or offset the terminal was given; before the fix of 2026-12-22, older
+names such as `US/Central` stopped this notice, the recourse notice and aging),
 like the settlements notices; it keeps the day it last ran in the tenant
 setting `receivables_scan` (written by the server; do not edit it).
 

@@ -15,7 +15,9 @@ import {
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
 import { fleetZone } from "../fleet/common.js";
+import { dayEnd, dayStart } from "../fleet/days.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { localDay } from "../ifta/distance.js";
 import { cents } from "../loads/store.js";
 import type { RuleKey } from "./chart.js";
 import { prorate } from "./movements.js";
@@ -218,19 +220,19 @@ async function milesBy(
   to: string,
 ): Promise<Map<string | null, number>> {
   const zone = await fleetZone(db);
-  const ended = sql`(coalesce(t.cancelled_at, t.delivered_at, t.completed_at) at time zone ${zone})::date`;
+  const ended = sql`coalesce(t.cancelled_at, t.delivered_at, t.completed_at)`;
   const res = await db.execute(sql`
-    select t.truck_id, t.driver_id, t.co_driver_id, to_char(${ended}, 'YYYY-MM') as month,
+    select t.truck_id, t.driver_id, t.co_driver_id, extract(epoch from ${ended})::float8 as ended,
       (case when t.cancelled_at is null then coalesce(t.loaded_miles, 0) else 0 end + coalesce(t.deadhead_miles, 0))::text as miles
     from ${trip} t
     where (t.completed_at is not null or t.delivered_at is not null or (t.cancelled_at is not null and t.dispatched_at is not null))
-      and ${ended} between ${from}::date and ${to}::date`);
+      and ${ended} >= ${dayStart(from, zone)} and ${ended} < ${dayEnd(to, zone)}`);
   const out = new Map<string | null, number>();
   const add = (k: string | null, n: number) => out.set(k, (out.get(k) ?? 0) + n);
-  for (const r of res.rows as Array<Record<string, string | null>>) {
+  for (const r of res.rows as Array<Record<string, string | null> & { ended: number }>) {
     const miles = Number(r.miles ?? 0);
     if (group === "none") add(null, miles);
-    else if (group === "month") add(r.month as string, miles);
+    else if (group === "month") add(localDay(new Date(r.ended * 1000), zone).slice(0, 7), miles);
     else if (group === "truck") add(r.truck_id ?? null, miles);
     else if (group === DRIVER_KIND) {
       const crew = [r.driver_id, r.co_driver_id].filter((d): d is string => !!d);
@@ -472,11 +474,10 @@ export type Check = {
 };
 
 export async function checks(db: Db, asOf: string): Promise<Check[]> {
-  const zone = await fleetZone(db);
-  const day = (col: SQL) => sql`(${col} at time zone ${zone})::date`;
+  const over = dayEnd(asOf, await fleetZone(db));
   const one = async (q: SQL) =>
     cents(((await db.execute(q)).rows[0] as { n: string | null } | undefined)?.n ?? 0);
-  const standsThen = (col: SQL) => sql`(${col} is null or ${day(col)} > ${asOf}::date)`;
+  const standsThen = (col: SQL) => sql`(${col} is null or ${col} >= ${over})`;
 
   // Money taken off is counted by its own day, even before its invoice's or
   // payment's, so these can go below zero where aging shows none.

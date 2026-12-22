@@ -1,17 +1,25 @@
 import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { type FacilityContact, facility, type GeocodeStatus, terminal } from "../db/schema/index.js";
+import {
+  type FacilityContact,
+  type FacilityHours,
+  facility,
+  type GeocodeStatus,
+  type LatLng,
+  terminal,
+} from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { AddressQuery, GeocodeMatch } from "../geocoding/geocoder.js";
 import { stateTimeZone } from "../geocoding/stateZones.js";
 import { timeZoneAt } from "../geocoding/timezone.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
-import { facilityInUse } from "../http/problems.js";
+import { facilityInUse, Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
 import { lockTerminals } from "../terminals/store.js";
+import { metersOutside } from "./polygon.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
 // queues its events, which are written at commit.
@@ -25,6 +33,9 @@ export type FacilityInput = {
   lng?: number | null | undefined;
   timezone?: string | null | undefined;
   geofenceRadiusMeters?: number | null | undefined;
+  geofencePolygon?: LatLng[] | null | undefined;
+  hours?: FacilityHours | null | undefined;
+  appointmentRequired?: boolean | null | undefined;
   notes?: string | null | undefined;
   tags?: string[] | undefined;
   contacts?: FacilityContact[] | undefined;
@@ -112,6 +123,21 @@ const sameQuery = (a: AddressQuery, b: AddressQuery) =>
   a.postalCode === b.postalCode &&
   a.country === b.country;
 
+// A geofence this far from the coordinates is of some other place.
+const POLYGON_FROM_COORDINATES_M = 5_000;
+
+function assertPolygonNear(polygon: LatLng[] | null, at: { lat: number | null; lng: number | null }) {
+  if (!polygon || at.lat === null || at.lng === null) return;
+  if (metersOutside(polygon, { lat: at.lat, lng: at.lng }) > POLYGON_FROM_COORDINATES_M) {
+    throw new Problem(
+      400,
+      "validation",
+      "Bad Request",
+      "geofencePolygon: more than 5 km from the facility's coordinates; correct one or the other",
+    );
+  }
+}
+
 const event = (
   tx: Tx,
   actor: SignedIn | { kind: "system" },
@@ -128,6 +154,7 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
     input.lat != null && input.lng != null
       ? located.manual(input.lat, input.lng)
       : located.awaiting("pending");
+  assertPolygonNear(input.geofencePolygon ?? null, where);
   const [row] = await tx
     .insert(facility)
     .values({
@@ -136,6 +163,9 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
       ...where,
       ...zoneFor(input.timezone ?? null, where, input.address),
       geofenceRadiusMeters: input.geofenceRadiusMeters ?? null,
+      geofencePolygon: input.geofencePolygon ?? null,
+      hours: input.hours ?? null,
+      appointmentRequired: input.appointmentRequired ?? null,
       notes: input.notes ?? null,
       tags: input.tags ?? [],
       contacts: input.contacts ?? [],
@@ -250,6 +280,16 @@ export async function updateFacility(
   Object.assign(next, changedColumns(before, zoneFor(manualZone, coords, place)));
   if (patch.geofenceRadiusMeters !== undefined && patch.geofenceRadiusMeters !== before.geofenceRadiusMeters)
     next.geofenceRadiusMeters = patch.geofenceRadiusMeters;
+  // A polygon was drawn around the old address: a move clears it, as it does
+  // the coordinates, unless a new one comes with it.
+  const relocated = patch.address !== undefined && !sameQuery(addressQueryOf(before), patch.address);
+  const polygon =
+    patch.geofencePolygon !== undefined ? patch.geofencePolygon : relocated ? null : before.geofencePolygon;
+  if (!sameJson(polygon, before.geofencePolygon)) next.geofencePolygon = polygon;
+  if (patch.geofencePolygon !== undefined || patch.lat != null) assertPolygonNear(polygon, coords);
+  if (patch.hours !== undefined && !sameJson(patch.hours, before.hours)) next.hours = patch.hours;
+  if (patch.appointmentRequired !== undefined && patch.appointmentRequired !== before.appointmentRequired)
+    next.appointmentRequired = patch.appointmentRequired;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (patch.tags !== undefined && !sameJson(patch.tags, before.tags)) next.tags = patch.tags;
   if (patch.contacts !== undefined && !sameJson(patch.contacts, before.contacts))

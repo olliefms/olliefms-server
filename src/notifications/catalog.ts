@@ -46,7 +46,9 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) => `${str(d.tripNumber, "A trip")} is running late`,
     body: (d) =>
-      `${str(d.stopName, "A stop")}: about ${Number(d.lateMinutes) || 0} minutes past the appointment`,
+      `${str(d.stopName, "A stop")}: about ${Number(d.lateMinutes) || 0} minutes past the appointment` +
+      (d.opensAt ? `. Closed by then; opens ${str(d.opensAt).slice(0, 16).replace("T", " ")}` : "") +
+      (d.appointmentRequired ? ". Takes trucks by appointment only" : ""),
     path: tripPath,
   },
   "check_call.delayed": {

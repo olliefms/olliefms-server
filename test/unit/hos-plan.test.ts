@@ -295,3 +295,37 @@ it("never plans past a limit, whatever the stops", () => {
     expect(r.finishAt).toBe(at);
   }
 });
+
+describe("a place that closes", () => {
+  // Open 8 to 16 hours into the plan, and the same hours each day after.
+  const hours = (at: number) => {
+    const day = Math.max(0, Math.floor((at - h(16)) / (24 * HOUR)) + 1);
+    return { start: h(8 + 24 * day), end: h(16 + 24 * day) };
+  };
+
+  it("waits for it to open with nothing booked, and the wait rests the driver", () => {
+    const r = plan(input({ stops: [stop(900, { hours, service: HOUR }), stop(100)] }), HORIZON);
+    // 8 h, break, 3 h, 10 h rest, 7 h: there at 28.5 h, open at 32 h.
+    expect(r.stops[0]).toMatchObject({ arrive: h(28.5), begin: h(32), depart: h(33) });
+    const late = plan(input({ stops: [stop(100, { hours, service: HOUR })], startAt: T0 }), HORIZON);
+    expect(shape(late)).toEqual(["drive 2", "wait 6", "service 1"]);
+  });
+
+  it("serves a set time made as booked, and one missed after closing the next day", () => {
+    const booked = { hours, opens: h(4), due: h(4), service: HOUR };
+    expect(plan(input({ stops: [stop(100, booked)] }), HORIZON).stops[0]).toMatchObject({
+      begin: h(4),
+      lateBy: 0,
+    });
+    const missed = { ...booked, opens: h(15), due: h(15) };
+    expect(plan(input({ stops: [stop(750, missed)] }), HORIZON).stops[0]).toMatchObject({
+      lateBy: 10.5 * HOUR,
+    });
+    const gate = plan(input({ startAt: h(15), crew: [fresh()], stops: [stop(100, missed)] }), HORIZON);
+    expect(gate.stops[0]).toMatchObject({ arrive: h(17), begin: h(32), lateBy: 2 * HOUR });
+  });
+
+  it("is too long when it never opens again", () => {
+    expect(() => plan(input({ stops: [stop(100, { hours: () => null })] }), HORIZON)).toThrow(PlanTooLong);
+  });
+});

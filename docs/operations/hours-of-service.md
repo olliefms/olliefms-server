@@ -70,8 +70,9 @@ booked yet. Where a plan's figures come from:
 - **Trips before it:** the trips it follows and the one its driver is on are
   planned first, each with its own drivers. When a co-driver or the truck is on
   some other trip, the plan says so (`busy_elsewhere`) and is `unknown`.
-- **Time at a stop:** the middle of the facility's stops in the last year once
-  it has three, else `HOS_SERVICE_MINUTES`. It counts as on duty.
+- **Time at a stop:** the middle of the facility's latest stops (up to 200) in
+  the last year once it has three, else `HOS_SERVICE_MINUTES`. It counts as on
+  duty. Time spent waiting for the facility to open is left out.
 - **Days:** midnight in the driver's home terminal's time zone, else the
   fleet's.
 - **The cycle:** when the 60 or 70 hours run out, hours back at midnight or a
@@ -81,6 +82,24 @@ booked yet. Where a plan's figures come from:
 and nothing guessed; `unknown` is not a yes. `leaveBy` is a late start, to a
 quarter of an hour, that still makes every appointment. Now and then a later
 one exists, but the one given works.
+
+### Facility hours
+
+Where a facility has hours ([facilities.md](facilities.md)), a truck that finds
+it closed waits, off duty, until it opens; a long wait counts as rest. A set
+appointment made on time is served as booked whatever the hours. Warnings, none
+of which changes the verdict:
+
+| Code | Meaning |
+| --- | --- |
+| `closed_on_arrival` | The truck gets there while it is closed, and waits |
+| `outside_hours` | The appointment itself is for when it is closed: check it |
+| `closes_before_done` | It closes before the work there is likely done |
+| `rebook` | Late at a facility that takes trucks by appointment only |
+
+`POST /v1/hos/plan` takes a `facilityId` and `type` (`pickup` or `delivery`) on
+each stop, to plan a load not booked yet with that facility's hours and usual
+time. That needs `facilities:read`, which drivers don't have.
 
 A driver on a team sees both drivers' hours in the plan of their trip. A trip
 finished first that the caller can't read shows only when it ends.

@@ -1,3 +1,4 @@
+import { servedFrom } from "../facilities/hours.js";
 import { BREAK, type Clocks, DAILY_REST, HOUR, type HoursLeft, hoursLeft, MINUTE, RESTART } from "./rules.js";
 
 // Runs a truck and its driver, or team, through a list of stops under the
@@ -13,6 +14,10 @@ export type PlanStop = {
   opens: number | null;
   // Late after this.
   due: number | null;
+  // The first time the place is open that ends after a moment; null: never
+  // again. Left out when its hours are not known. What a booked time counts for
+  // against them is servedFrom's to say (src/facilities/hours.ts).
+  hours?: (at: number) => { start: number; end: number } | null;
 };
 
 export type PlanInput = {
@@ -28,7 +33,7 @@ export type PlanInput = {
 };
 
 // drive: driving. pre_trip and service: on duty, not driving. wait: early for
-// a stop, off duty. break: 30 minutes. rest: 10 hours. recap: waiting for
+// a stop, or it is closed, off duty. break: 30 minutes. rest: 10 hours. recap: waiting for
 // hours to come back at midnight. restart: 34 hours.
 export const PLAN_EVENTS = [
   "drive",
@@ -56,6 +61,8 @@ export type PlanEvent = {
 
 export type StopResult = {
   arrive: number;
+  // When work there began.
+  begin: number;
   depart: number;
   lateBy: number;
   // Each crew member's hours on arrival.
@@ -187,13 +194,15 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
     const arrive = t;
     if (arrive > horizon) throw new PlanTooLong();
     const left = crew.map((c) => hoursLeft(c, arrive));
-    if (stop.opens !== null && stop.opens > t) {
-      if (stop.opens > horizon) throw new PlanTooLong();
-      pass("wait", stop.opens, null, index);
-    }
+    const begin = stop.hours
+      ? servedFrom(stop.hours, { start: stop.opens, due: stop.due }, arrive)
+      : Math.max(arrive, stop.opens ?? arrive);
+    if (begin === null || begin > horizon) throw new PlanTooLong();
+    if (begin > t) pass("wait", begin, null, index);
     pass("service", t + stop.service, active, index);
     results.push({
       arrive,
+      begin,
       depart: t,
       lateBy: stop.due === null ? 0 : Math.max(0, arrive - stop.due),
       left,

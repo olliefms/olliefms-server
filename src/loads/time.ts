@@ -30,7 +30,7 @@ function formatterFor(timeZone: string) {
 }
 
 // The wall-clock fields at an instant in a zone, as if they were UTC.
-function wallClockMs(ms: number, timeZone: string): number {
+export function wallClockMs(ms: number, timeZone: string): number {
   const parts: Record<string, number> = {};
   for (const p of formatterFor(timeZone).formatToParts(new Date(ms))) {
     if (p.type !== "literal") parts[p.type] = Number(p.value);
@@ -49,6 +49,18 @@ function wallClockMs(ms: number, timeZone: string): number {
 function offsetAt(ms: number, timeZone: string): number {
   const whole = Math.floor(ms / 1000) * 1000;
   return wallClockMs(whole, timeZone) - whole;
+}
+
+// The instant a zone's clocks show a wall-clock time (its fields as if they
+// were UTC). Where they show it twice, the first; where they skip it, as long
+// after the skip as the time was into it. For hours that repeat every week,
+// where parseAppointment's refusal would help no one.
+export function instantOf(wall: number, timeZone: string): number {
+  const before = wall - offsetAt(wall - 86_400_000, timeZone);
+  const after = wall - offsetAt(wall + 86_400_000, timeZone);
+  if (before === after) return before;
+  const fits = [before, after].filter((ms) => wallClockMs(ms, timeZone) === wall);
+  return fits.length ? Math.min(...fits) : before;
 }
 
 export type ParsedTime = { ok: true; at: Date } | { ok: false; reason: string };

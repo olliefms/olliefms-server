@@ -15,6 +15,8 @@ import {
   TRIP_STOP_KINDS,
 } from "../db/schema/index.js";
 import { ExpenseSummary, expensesOf } from "../expenses/summary.js";
+import { FACILITY_ISSUES, FACILITY_ISSUES_ARE } from "../facilities/hours.js";
+import { ShownHours } from "../facilities/routes.js";
 import {
   authorityFor,
   caller,
@@ -125,6 +127,18 @@ const TripStop = z
       description:
         "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise",
     }),
+    etaOpensAt: at.openapi({
+      description:
+        "Not reached yet, and the facility's hours have it closed at the ETA: when it next opens. Null when it is " +
+        "open then, the ETA makes the appointment, or its hours are not known",
+    }),
+    facilityHours: ShownHours.nullable().openapi({
+      description: "When the facility is open, in its own time zone; null: not known",
+    }),
+    appointmentRequired: z.boolean().nullable().openapi({
+      description: "The facility takes trucks by appointment only; null: not known",
+    }),
+    facilityIssues: z.array(z.enum(FACILITY_ISSUES)).openapi({ description: FACILITY_ISSUES_ARE }),
   })
   .openapi("TripStop");
 

@@ -1,9 +1,12 @@
 import { eq } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { tripStop } from "../db/schema/index.js";
+import { dayAndTime } from "../facilities/hours.js";
 import { uuidv7 } from "../ids.js";
+import { formatInZone } from "../loads/time.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { tenantTunables } from "../tenancy/settings.js";
+import { closedAtEta, stopIssues } from "./site.js";
 import type { TripRecord, TripStopRecord } from "./store.js";
 
 // The notifications a trip write raises (R25): trip.dispatched and
@@ -43,6 +46,23 @@ export function runningLateMinutes(s: TripStopRecord): number | null {
   return Math.round((s.eta.getTime() - due.getTime()) / 60_000);
 }
 
+// What dispatch says of stops their facilities won't take as booked (FD10): a
+// warning, never a refusal.
+export function facilityWarnings(t: TripRecord): string[] {
+  return t.stops.flatMap((s) => {
+    const issues = stopIssues(s);
+    const where = `Stop ${s.position} (${stopName(s)})`;
+    const out: string[] = [];
+    if (issues.includes("closed") && s.plannedStart) {
+      out.push(`${where}: booked for ${dayAndTime(s.plannedStart.getTime(), s.zone)}, when it is closed`);
+    }
+    if (issues.includes("appointment_required")) {
+      out.push(`${where}: takes trucks by appointment only, and none is booked`);
+    }
+    return out;
+  });
+}
+
 export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: Date): Promise<void> {
   const base = { tripId: now.id, tripNumber: now.tripNumber };
   const entity = { kind: "trip", id: now.id };
@@ -80,7 +100,9 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
       ((before.plannedEnd ?? before.plannedStart)?.getTime() ?? null) !==
         ((s.plannedEnd ?? s.plannedStart)?.getTime() ?? null);
     const late = runningLateMinutes(s);
-    const isLate = late !== null && late >= threshold;
+    // A few minutes late is a night late when the gate closes first (FD9).
+    const opens = late !== null && late > 0 ? closedAtEta(s) : null;
+    const isLate = late !== null && (late >= threshold || opens !== null);
     let flagged = s.lateNotifiedAt;
     if (flagged && moved) {
       // A new appointment: the stop may notify again at once.
@@ -108,6 +130,8 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
         stopName: stopName(s),
         lateMinutes: late,
         eta: s.eta?.toISOString() ?? null,
+        opensAt: opens === null ? null : formatInZone(new Date(opens), s.zone),
+        appointmentRequired: s.site.appointmentRequired === true,
       },
       target: { kind: "trip", owners: ownersOf(now), who: "office" },
       key: `stop.running_late:${s.id}:${at.toISOString()}`,

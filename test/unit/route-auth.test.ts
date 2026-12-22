@@ -238,6 +238,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/ifta/returns/{quarter}": any(SCOPE.iftaRead),
   "POST /v1/ifta/returns/{quarter}/filings": any(SCOPE.iftaWrite),
   "GET /v1/ifta/returns/{quarter}/filings/{version}": any(SCOPE.iftaRead),
+  "PATCH /v1/ifta/returns/{quarter}/filings/{version}": any(SCOPE.iftaWrite),
   "GET /v1/ifta/carrier-check/{quarter}": any(SCOPE.iftaRead),
   "GET /v1/ifta/returns/{quarter}/csv": any(SCOPE.iftaRead),
   "GET /v1/ifta/returns/{quarter}/pdf": any(SCOPE.iftaRead),

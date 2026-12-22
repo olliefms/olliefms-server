@@ -159,10 +159,13 @@ describe("trucks", () => {
 
 describe("miles from positions", () => {
   let truckId: string;
+  let unitNumber: unknown;
   let straight: number;
 
   beforeAll(async () => {
-    truckId = (await newTruck()).id;
+    const made = await newTruck();
+    truckId = made.id;
+    unitNumber = made.unitNumber;
     straight = await drive(truckId, MEMPHIS, LITTLE_ROCK, new Date("2026-10-05T14:00:00Z"));
     await runDistance(t.db, {}, new Date(), true);
   });
@@ -177,6 +180,11 @@ describe("miles from positions", () => {
     const total = items.reduce((s, i) => s + (i.miles as number), 0);
     expect(total).toBeCloseTo(straight, 0);
     expect(byCode.AR).toMatchObject({ member: true, gpsMiles: byCode.AR?.miles, tripSheetMiles: 0 });
+    // Billing can't read trucks, so each line names its truck's unit.
+    const asBilling = await ok(
+      send(billing, "GET", `/v1/ifta/distance?from=2026-10-01&to=2026-12-31&truckId=${truckId}`),
+    );
+    expect((asBilling.items as Rec[]).map((i) => i.unitNumber)).toEqual([unitNumber, unitNumber]);
   });
 
   it("shows the day, its crossing, and where only with positions:read", async () => {

@@ -408,7 +408,7 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   },
   [SCOPE.iftaWrite]: {
     description:
-      "Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns",
+      "Set the IFTA profile, keep trip sheets, recompute miles from positions, and record and correct filed returns",
     reach: "all",
   },
   [SCOPE.accountingRead]: {

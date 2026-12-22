@@ -24,7 +24,7 @@ import type { FieldSet } from "./types.js";
 //   expense ids in a return's warnings, need expenses:read; totals are part
 //   of the return and the check.
 // - ifta:write sets the profile, keeps trip sheets, asks for a recompute and
-//   records filings.
+//   records and corrects filings.
 
 export const mayReadIfta = (p: SignedIn) => hasScope(p.scopes, SCOPE.iftaRead);
 
@@ -227,4 +227,12 @@ registerChangeView<ProfileView>(IFTA_PROFILE_KIND, {
 registerChangeView<SheetView>(IFTA_SHEET_KIND, {
   view: (row) => sheetViewOf(row) as unknown as Record<string, unknown>,
   mask: (p) => (visible(p) ? (SHEET_ALL as ReadonlySet<string>) : new Set()),
+});
+registerChangeView<FilingRow>(IFTA_RETURN_KIND, {
+  view: (row) => ({
+    confirmation: row.confirmation,
+    amountPaid: n(row.amountPaid),
+    notes: row.notes,
+  }),
+  mask: (p) => (visible(p) ? new Set(["confirmation", "amountPaid", "notes"]) : new Set()),
 });

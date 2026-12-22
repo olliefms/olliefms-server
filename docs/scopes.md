@@ -95,7 +95,7 @@ give it, to a service account (docs/operations/operator-access.md).
 | `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits, filings and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records |
 | `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check |
-| `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns |
+| `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions, and record and correct filed returns |
 | `accounting:read` | `olliefms:accounting:read` | all | O F B | in use | Read the books: accounts, journal, financial reports, driver pay and customer balances included |
 | `accounting:write` | `olliefms:accounting:write` | all | O F B | in use | Keep the books: open them, write entries, change accounts and posting rules, close and reopen months |
 | `hos:read` | `olliefms:hos:read` | all | O F D S | in use | Read drivers' hours available and plan trips against them |

@@ -74,7 +74,7 @@ for the return and IRP.
   add a little zig-zag; prefer one source per truck.
 
 `GET /v1/ifta/distance?from=&to=` gives miles per truck and jurisdiction,
-with each truck's `coverage` (only `own` trucks go on the fleet's return);
+with each truck's unit number and `coverage` (only `own` trucks go on the fleet's return);
 `GET /v1/ifta/trucks/{id}/days?from=&to=` the days behind them.
 
 ## Tax rates (instance operators)
@@ -141,7 +141,8 @@ or the days either side (a mistyped state, or a card used on the wrong
 truck); fuel on a truck with no miles; miles with no fuel; estimated miles
 and track jumps per truck; a missing rate; and an `own` truck of 2 axles and
 26,000 lb or less (not an IFTA qualified vehicle on its own). A warning
-names its fuel expense's id only to callers with `expenses:read`.
+names its fuel expense's id only to callers with `expenses:read`. A trip sheet
+clears the estimated miles and jumps of the days it covers.
 
 The draft is read in one snapshot (repeatable read), so miles and fuel are
 consistent with each other.
@@ -156,6 +157,14 @@ line by line once late positions, a trip sheet, a fuel expense or a rate
 changes it: what an amended return needs. Recording another filing of the
 same quarter freezes the next version (an amendment); earlier versions stay
 at `GET /v1/ifta/returns/{quarter}/filings/{version}`.
+
+A mistyped confirmation number, amount paid or note, or a payment made later,
+is corrected on the filing itself: `PATCH
+/v1/ifta/returns/{quarter}/filings/{version} {confirmation?, amountPaid?,
+notes?}` (`ifta:write`). Only the fields given change, and `null` clears one.
+The figures, the day filed and `keepUntil` never change. The event
+`ifta_return.updated` keeps the old and new values and who changed them. The
+PDF of that version prints the corrected confirmation number.
 
 A filing is refused (409 `ifta-state`) while a jurisdiction on the return
 has no rate loaded, while the return says `recomputing` (some of its miles
@@ -340,8 +349,9 @@ to build and block position writes meanwhile: run it in a quiet hour.
 - Multi-instance: the job takes a per-tenant advisory lock while it rewrites
   days, so two instances never rewrite the same tenant at once.
 - `ifta_return` rows are the filings, one per quarter and version, with the
-  figures as filed in `figures`; never edit or delete one (record an
-  amendment instead). `ifta_rate` holds the instance's rates.
+  figures as filed in `figures`; never edit or delete one by hand (record an
+  amendment, or correct its confirmation, amount paid or notes with the
+  `PATCH` above). `ifta_rate` holds the instance's rates.
 - A return that looks wrong: read its `warnings` first. Fuel totals come
   from expenses, so fix the expense (its state, quantity, truck or fuel
   type) rather than the return.

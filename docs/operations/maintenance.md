@@ -70,8 +70,9 @@ completed, else from when it was started or entered, whichever is earlier.
   readings it used in `current`, with the day each was read
   (`odometerReadOn`, `engineHoursReadOn`, in the fleet's time zone): the
   position's day, the expense's `incurredOn`, or for a record the day the
-  reading was entered or the day the work was done, whichever is earlier. What is left is as of that day, so an old
-  one means the truck has probably gone further since.
+  reading was entered or the day the work was done, whichever is earlier.
+  What is left is as of that day, so an old one means the truck has probably
+  gone further since.
 - **Costs over a period** (`GET /v1/maintenance/costs?from=&to=`): approved
   expenses naming a record, by unit (with a truck's miles over the period
   from its readings, and cost per mile) or by category. Needs `expenses:read`

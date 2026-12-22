@@ -56,8 +56,8 @@ describe("who is told", () => {
     expect(
       presentAttention(driver, { ...trip, owners: { driverProfileIds: ["d2"], truckId: null } }),
     ).toBeNull();
-    // No link matches nobody's trip.
-    expect(presentAttention(driver, { ...trip, owners: undefined } as Candidate)).toBeNull();
+    // An item that says nothing of whose it is belongs to nobody.
+    expect(presentAttention(driver, candidate("trip_late", ["trips.updateStop"]))).toBeNull();
   });
   it("keeps money from a caller who may not read rates", () => {
     const bill = candidate("invoice_overdue", ["invoices.send"], {

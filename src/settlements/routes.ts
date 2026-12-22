@@ -212,6 +212,8 @@ const HoldBody = z
 
 const ApproveBody = z
   .object({
+    earnings: seenAmount.optional().openapi({ description: "The draft's earnings as reviewed" }),
+    deductions: seenAmount.optional().openapi({ description: "The draft's deductions as reviewed" }),
     netPay: seenAmount.optional().openapi({ description: "The draft's netPay as reviewed" }),
     carriedOut: seenAmount.optional().openapi({ description: "The draft's carriedOut as reviewed" }),
   })
@@ -374,9 +376,10 @@ const EscrowEntry = z
   .openapi("EscrowEntry");
 
 const TARGET =
-  "Escrow deposits fill the account up to this and stop, starting again when a withdrawal takes it below. Null: no limit";
+  "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes " +
+  "it below. Null: no limit";
 const MINIMUM =
-  "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), until the driver's terminatedOn. " +
+  "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. " +
   "Null: none. Never more than targetAmount";
 const escrowAmounts = {
   targetAmount: money(1_000_000).nullable().optional().openapi({ description: TARGET }),
@@ -616,7 +619,7 @@ const approveRoute = classifyRoute(
     operationId: "settlements.approve",
     summary: "Approve a draft statement",
     description:
-      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the netPay and carriedOut reviewed: if the draft comes to something else by now, nothing is approved (409 settlement-changed, with the netPay and carriedOut it comes to). The driver is notified (settlement.approved). " +
+      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
       IDEMPOTENT,
     request: { params: Id, body: { content: json(ApproveBody), required: false } },
     responses: {

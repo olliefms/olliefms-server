@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { settlement, settlementLine } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
@@ -18,6 +18,30 @@ export async function settlementOf(
     .where(and(where, isNotNull(settlement.approvedAt)))
     .limit(1);
   return row;
+}
+
+// Refuses new loaded miles for a trip when an approved statement paid a
+// percentage of a load it shares with another trip (a relay): the share paid
+// there was worked out from these miles.
+export async function assertSharesNotSettled(tx: Pick<Tx, "select">, otherTripIds: string[], what: string) {
+  if (!otherTripIds.length) return;
+  const on = await settlementOf(
+    tx,
+    and(
+      inArray(settlementLine.tripId, otherTripIds),
+      eq(settlementLine.kind, "trip_pay"),
+      sql`${settlementLine.detail}->>'method' = 'percent'`,
+    ),
+  );
+  if (on) {
+    throw new Problem(
+      409,
+      "settled",
+      "Conflict",
+      `${what}: statement ${on.number} paid a percentage of a load this trip shares, by these miles. Reopen that statement first, or correct the pay with adjustments`,
+      { settlementId: on.id },
+    );
+  }
 }
 
 // Refuses a change to something an approved statement counts. Called by the

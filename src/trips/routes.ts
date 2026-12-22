@@ -648,9 +648,7 @@ const createTripRoute = classifyRoute(
     responses: {
       201: tripAnswer("The new trip"),
       400: problemResponse("An invalid field, time or stop (validation)"),
-      403: problemResponse(
-        "stops without stops:write, or payRates, driverRates or paidHours without pay:write (insufficient_scope)",
-      ),
+      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
       409: problemResponse(writeConflicts),
       ...keyResponses,
     },
@@ -699,7 +697,7 @@ const payRoute = classifyRoute(
       "carries each of those values as the caller read it: if one is different now, nothing is written (409 " +
       "trip-pay-changed, its fields naming which). A value already as asked is left alone, so the same correction " +
       "can be sent again. Miles and payRates count for every driver, so an approved statement counting any " +
-      "driver's pay for the trip refuses them; driverRates and paidHours are refused only when it counts that " +
+      "driver's pay for the trip refuses them, and so does one that paid a percentage of a load this trip shares when loadedMiles change; driverRates and paidHours are refused only when it counts that " +
       `driver's (409 settled). An open trip is changed with trips.update. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.payWrite)],
     request: { params: TripId, body: { content: json(PayBody), required: true } },

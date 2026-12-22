@@ -24439,6 +24439,14 @@
         "trip_driver_rates_pay_percent_range": {
           "name": "trip_driver_rates_pay_percent_range",
           "value": "\"trip_driver_rates\".\"revenue_percent\" <= 100 and \"trip_driver_rates\".\"fuel_surcharge_percent\" <= 100 and \"trip_driver_rates\".\"accessorial_percent\" <= 100"
+        },
+        "trip_driver_rates_free_dwell_range": {
+          "name": "trip_driver_rates_free_dwell_range",
+          "value": "\"trip_driver_rates\".\"free_dwell_minutes\" between 0 and 10080"
+        },
+        "trip_driver_rates_late_grace_range": {
+          "name": "trip_driver_rates_late_grace_range",
+          "value": "\"trip_driver_rates\".\"late_grace_minutes\" between 0 and 1440"
         }
       },
       "isRLSEnabled": false

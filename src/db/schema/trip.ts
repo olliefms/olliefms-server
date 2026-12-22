@@ -232,6 +232,8 @@ export const tripDriverRates = pgTable(
   },
   (table) => [
     ...payRateChecks("trip_driver_rates", table),
+    check("trip_driver_rates_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check("trip_driver_rates_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
     primaryKey({ columns: [table.tripId, table.driverId] }),
     index("trip_driver_rates_driver_idx").on(table.driverId),
   ],

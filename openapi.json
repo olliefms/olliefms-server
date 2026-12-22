@@ -10304,6 +10304,16 @@
       "SettlementApproval": {
         "type": "object",
         "properties": {
+          "earnings": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's earnings as reviewed"
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's deductions as reviewed"
+          },
           "netPay": {
             "type": "number",
             "minimum": 0,
@@ -10799,11 +10809,11 @@
           },
           "targetAmount": {
             "type": ["number", "null"],
-            "description": "Escrow deposits fill the account up to this and stop, starting again when a withdrawal takes it below. Null: no limit"
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
             "type": ["number", "null"],
-            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), until the driver's terminatedOn. Null: none. Never more than targetAmount"
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           },
           "balance": {
             "type": "number"
@@ -10879,13 +10889,13 @@
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "Escrow deposits fill the account up to this and stop, starting again when a withdrawal takes it below. Null: no limit"
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), until the driver's terminatedOn. Null: none. Never more than targetAmount"
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           }
         },
         "required": ["driverId", "name"],
@@ -10903,13 +10913,13 @@
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "Escrow deposits fill the account up to this and stop, starting again when a withdrawal takes it below. Null: no limit"
+            "description": "Escrow deposits fill the account up to this and stop, starting again on the statement after a withdrawal takes it below. Null: no limit"
           },
           "minimumAmount": {
             "type": ["number", "null"],
             "exclusiveMinimum": 0,
             "maximum": 1000000,
-            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), until the driver's terminatedOn. Null: none. Never more than targetAmount"
+            "description": "Approval refuses a withdrawal that leaves less than this (409 escrow-minimum), unless the driver's terminatedOn is by the period's end. Null: none. Never more than targetAmount"
           },
           "closedOn": {
             "type": ["string", "null"],
@@ -62060,7 +62070,7 @@
         "tags": ["settlements"],
         "operationId": "settlements.approve",
         "summary": "Approve a draft statement",
-        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the netPay and carriedOut reviewed: if the draft comes to something else by now, nothing is approved (409 settlement-changed, with the netPay and carriedOut it comes to). The driver is notified (settlement.approved). Accepts Idempotency-Key.",
+        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -92168,7 +92178,7 @@
             }
           },
           "403": {
-            "description": "stops without stops:write, or payRates, driverRates or paidHours without pay:write (insufficient_scope)",
+            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -93052,7 +93062,7 @@
         "tags": ["trips"],
         "operationId": "trips.correctPay",
         "summary": "Correct what a completed or cancelled trip pays",
-        "description": "Changes only the values named, and the trip stays closed, its completion or cancellation as it was. was carries each of those values as the caller read it: if one is different now, nothing is written (409 trip-pay-changed, its fields naming which). A value already as asked is left alone, so the same correction can be sent again. Miles and payRates count for every driver, so an approved statement counting any driver's pay for the trip refuses them; driverRates and paidHours are refused only when it counts that driver's (409 settled). An open trip is changed with trips.update. Accepts Idempotency-Key.",
+        "description": "Changes only the values named, and the trip stays closed, its completion or cancellation as it was. was carries each of those values as the caller read it: if one is different now, nothing is written (409 trip-pay-changed, its fields naming which). A value already as asked is left alone, so the same correction can be sent again. Miles and payRates count for every driver, so an approved statement counting any driver's pay for the trip refuses them, and so does one that paid a percentage of a load this trip shares when loadedMiles change; driverRates and paidHours are refused only when it counts that driver's (409 settled). An open trip is changed with trips.update. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

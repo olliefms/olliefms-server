@@ -18,7 +18,9 @@ CREATE TABLE "trip_driver_rates" (
 	"flat_per_trip" numeric(8, 4),
 	CONSTRAINT "trip_driver_rates_trip_id_driver_id_pk" PRIMARY KEY("trip_id","driver_id"),
 	CONSTRAINT "trip_driver_rates_pay_method_known" CHECK ("trip_driver_rates"."pay_method" in ('per_mile', 'percent', 'hourly', 'flat')),
-	CONSTRAINT "trip_driver_rates_pay_percent_range" CHECK ("trip_driver_rates"."revenue_percent" <= 100 and "trip_driver_rates"."fuel_surcharge_percent" <= 100 and "trip_driver_rates"."accessorial_percent" <= 100)
+	CONSTRAINT "trip_driver_rates_pay_percent_range" CHECK ("trip_driver_rates"."revenue_percent" <= 100 and "trip_driver_rates"."fuel_surcharge_percent" <= 100 and "trip_driver_rates"."accessorial_percent" <= 100),
+	CONSTRAINT "trip_driver_rates_free_dwell_range" CHECK ("trip_driver_rates"."free_dwell_minutes" between 0 and 10080),
+	CONSTRAINT "trip_driver_rates_late_grace_range" CHECK ("trip_driver_rates"."late_grace_minutes" between 0 and 1440)
 );
 --> statement-breakpoint
 ALTER TABLE "trip_driver_rates" ADD CONSTRAINT "trip_driver_rates_tenant_id_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenant"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

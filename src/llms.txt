@@ -576,7 +576,7 @@ and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the e
 PATCH /v1/trips/{id}/pay (`pay:write`) corrects a completed or cancelled trip's pay without reopening it: `{loadedMiles?,
 deadheadMiles?, payRates?, driverRates?, paidHours?, was}`, `was` repeating each value named as you read it (hours: null
 unless `hoursFrom` is entered). 409 `trip-pay-changed` (`fields`) when one changed since, nothing written; `settled` when an
-approved statement counts it (`driverRates` and `paidHours`: that driver's only); `trip-state` on an open trip. Safe to resend.
+approved statement counts it (`driverRates` and `paidHours`: that driver's only), or paid a percentage of a load shared by these `loadedMiles`; `trip-state` on an open trip. Safe to resend.
 
 ## Positions
 
@@ -812,8 +812,8 @@ through this one), `occurredOn`, `description`, signed `amount` (null: the trip'
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
 driverNotes?, internalNotes?}` starts a draft for the schedule's period holding periodEnd (or the latest ended; both
 dates: as given); POST /v1/settlements/run `{periodEnd?, terminalId?}` drafts every driver with something to settle;
-PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{netPay?, carriedOut?}`
-(send both as reviewed: 409 `settlement-changed` when the draft comes to something else now; number, stored lines,
+PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{earnings?, deductions?, netPay?, carriedOut?}`
+(send all four as reviewed: 409 `settlement-changed` when the draft comes to something else now; number, stored lines,
 escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`, `escrow-minimum`); POST …/reopen (same number;
 409 once paid or when a later statement is approved); POST …/payment `{paidOn, method ach|check|cash|card|other,
 reference?}`; DELETE (drafts only). A draft counts every trip completed or cancelled after dispatch, reviewed expense
@@ -830,7 +830,7 @@ POST /v1/pay-deductions `{driverId, kind insurance|eld|truck_lease|trailer_rent|
 amount, frequency every_statement|monthly, startsOn, endsOn?, totalAmount?, startingPaid?, leaseReference?,
 escrowAccountId?}`, PATCH /v1/pay-deductions/{id} (`archived`), GET /v1/drivers/{id}/pay-deductions (`taken`,
 `remaining`). POST /v1/escrow-accounts `{driverId, name, targetAmount? (deposits stop there), minimumAmount?
-(a withdrawal may not leave less until the driver's `terminatedOn`)}`, PATCH (`closedOn` at a zero balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
+(a withdrawal may not leave less, unless the driver's `terminatedOn` is by the period's end; no deposit is taken then)}`, PATCH (`closedOn` at a zero balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
 /v1/escrow-accounts/{id}/entries `{kind interest|opening, amount, occurredOn, note?}`. Pay schedule `{frequency
 weekly|biweekly|semimonthly|monthly, anchor (weekly, biweekly: a period's first day), payDayOffsetDays}`: a
 terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's

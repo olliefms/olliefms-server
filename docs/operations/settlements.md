@@ -101,8 +101,8 @@ forward.
 - **Approved** (`POST /v1/settlements/{id}/approve`): the statement gets its
   number (`ST-YYYY-NNNN`, unique for good), its lines and totals are stored,
   escrow deposits and withdrawals are posted, and the driver is notified
-  (`settlement.approved`). Send the `netPay` and `carriedOut` that were
-  reviewed: if the draft comes to something else by then, nothing is approved
+  (`settlement.approved`). Send the `earnings`, `deductions`, `netPay` and
+  `carriedOut` that were reviewed: if any is different by then, nothing is approved
   (409 `settlement-changed`, with the figures it comes to now). Without them
   it approves whatever the draft comes to. Approval waits until every trip's pay can be
   worked out (409 `pay-incomplete` names the trips: set the missing rate
@@ -172,13 +172,16 @@ closes (`closedOn`) only at a zero balance and once no escrow deposit
 deduction pays into it (409 `escrow-in-use`: end or archive the deduction).
 
 - **`targetAmount`**: deposits fill the account up to it and stop, the last one
-  taken in part. A withdrawal makes room, on the same statement too, and
-  deposits start again. Interest and opening balances may go past it. Null: no
+  taken in part. After a withdrawal, deposits start again on the
+  next statement. Interest and opening balances may go past it. Null: no
   limit.
 - **`minimumAmount`**: approval refuses a withdrawal that leaves less (409
-  `escrow-minimum`), until the driver's `terminatedOn` date, when the fund is
-  due back. To let one through before that, lower or clear the minimum
+  `escrow-minimum`), unless the driver's `terminatedOn` is by the period's end:
+  the fund is then due back. To let one through before that, lower or clear the minimum
   (`PATCH /v1/escrow-accounts/{id}`). It can't be more than the target.
+
+No deposit is taken from a driver whose `terminatedOn` is by the period's end,
+with or without a target.
 
 **Upgrade note.** Before 2026-12-22 both amounts were stored and did nothing.
 On an account already at its target, drafts stop showing the deposit, and a

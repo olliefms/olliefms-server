@@ -496,7 +496,8 @@ export async function setHold(
 }
 
 // What the approver saw the draft come to; one left out is not checked.
-export type SeenTotals = { netPay?: number | undefined; carriedOut?: number | undefined };
+const TOTALS = ["earnings", "deductions", "netPay", "carriedOut"] as const;
+export type SeenTotals = { [K in (typeof TOTALS)[number]]?: number | undefined };
 
 // Approves a draft (ST8): number, frozen lines, escrow moves, the lock.
 export async function approveSettlement(
@@ -537,12 +538,21 @@ export async function approveSettlement(
       .where(inArray(payAdjustment.id, adjustmentIds))
       .orderBy(asc(payAdjustment.id))
       .for("update");
-  // Escrow accounts too: how much a deposit takes depends on the balance.
+  // Escrow accounts too: how much a deposit takes depends on the balance. An
+  // adjustment may name one of a driver this one no longer settles through.
   const payeeIds = (await payeesOf(tx, before.driverId)).map((p) => p.id);
   await tx
     .select({ id: escrowAccount.id })
     .from(escrowAccount)
-    .where(inArray(escrowAccount.driverId, payeeIds))
+    .where(
+      or(
+        inArray(escrowAccount.driverId, payeeIds),
+        inArray(
+          escrowAccount.id,
+          first.lines.map((l) => l.detail?.escrowAccountId as string | null).filter((v) => !!v) as string[],
+        ),
+      ),
+    )
     .orderBy(asc(escrowAccount.id))
     .for("update");
   const worked = await workOut(tx, before);
@@ -564,16 +574,13 @@ export async function approveSettlement(
     );
   }
   // The approver's figures, against the ones about to be stored.
-  if (
-    (saw.netPay !== undefined && c(saw.netPay) !== c(worked.netPay)) ||
-    (saw.carriedOut !== undefined && c(saw.carriedOut) !== c(worked.carriedOut))
-  ) {
+  if (TOTALS.some((k) => saw[k] !== undefined && c(saw[k]) !== c(worked[k]))) {
     throw new Problem(
       409,
       "settlement-changed",
       "Conflict",
       "This statement comes to something else than when it was reviewed; review it and approve again",
-      { netPay: worked.netPay, carriedOut: worked.carriedOut },
+      Object.fromEntries(TOTALS.map((k) => [k, worked[k]])),
     );
   }
   if (worked.incomplete.length) {
@@ -586,7 +593,7 @@ export async function approveSettlement(
     );
   }
   // An escrow withdrawal can't take more than the account holds, nor leave
-  // less than its minimum while the driver is still with the fleet, and a
+  // less than its minimum unless the driver leaves by the period's end, and a
   // closed account takes nothing.
   const moves = worked.lines.flatMap((l) => {
     const account = l.detail?.escrowAccountId as string | null | undefined;
@@ -629,7 +636,7 @@ export async function approveSettlement(
       );
     }
     const a = accounts.find((x) => x.id === account);
-    const left = a?.terminatedOn && a.terminatedOn <= today;
+    const left = a?.terminatedOn && a.terminatedOn <= before.periodEnd;
     const withdrawn = moves.some((m) => m.account === account && m.cents > 0);
     if (a?.minimum && withdrawn && !left && balance - delta < c(a.minimum)) {
       throw new Problem(

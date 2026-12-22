@@ -344,6 +344,52 @@ describe("correcting a closed trip's pay", () => {
     await ok(fix(trip, miles));
   });
 
+  it("holds a relay leg's miles while the other leg's share is settled", async () => {
+    const percent = { payRates: { payMethod: "percent", revenuePercent: 50 } };
+    const [a, b] = [await newDriver(percent), await newDriver(percent)];
+    const load = await ok(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: pickup, appointmentStart: "2026-12-04T15:00" },
+          { type: "delivery", facilityId: delivery, appointmentStart: "2026-12-05T09:00" },
+        ],
+        rateItems: [{ type: "linehaul", amount: 1000 }],
+      }),
+      201,
+    );
+    const [first, last] = (load.stops as Rec[]).map((s) => ({ loadStopId: s.id }));
+    const relay = { kind: "relay", facilityId: delivery };
+    // Both legs exist before either pays, so each is half the load.
+    const legs: Rec[] = [];
+    for (const [who, stops] of [
+      [a, [first, relay]],
+      [b, [relay, last]],
+    ] as const) {
+      n += 1;
+      const truck = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `PC-${n}` }), 201);
+      const body = { truckId: truck.id, driverId: who.id, loadedMiles: 100, deadheadMiles: 0, stops };
+      legs.push(await ok(send(owner, "POST", "/v1/trips", body), 201));
+    }
+    for (const leg of legs) {
+      await ok(send(owner, "PUT", `/v1/trips/${leg.id}/dispatch`));
+      for (const s of leg.stops as Rec[]) {
+        const at = new Date().toISOString();
+        await ok(send(owner, "PATCH", `/v1/trips/${leg.id}/stops/${s.id}`, { actualArrival: at }));
+        await ok(send(owner, "PATCH", `/v1/trips/${leg.id}/stops/${s.id}`, { actualDeparture: at }));
+      }
+      await ok(send(owner, "PUT", `/v1/trips/${leg.id}/completion`));
+    }
+    const s = await draftFor(b.id);
+    expect(linesOf(s)).toEqual([["trip_pay", 250]]);
+    await ok(send(billing, "POST", `/v1/settlements/${s.id}/approve`));
+    const miles = { loadedMiles: 300, was: { loadedMiles: 100 } };
+    await refused(fix(legs[0] as Rec, miles), 409, "settled");
+    await ok(fix(legs[0] as Rec, { deadheadMiles: 5, was: { deadheadMiles: 0 } }));
+    await ok(send(billing, "POST", `/v1/settlements/${s.id}/reopen`));
+    expect(payOf(await ok(fix(legs[0] as Rec, miles))).total).toBe(375);
+  });
+
   it("takes a driver's own rates on an open trip too, and drops them with the driver", async () => {
     const a = await newDriver({ payRates: { loadedRatePerMile: 0.4 } });
     const b = await newDriver({ payRates: { loadedRatePerMile: 0.4 } });
@@ -369,7 +415,7 @@ describe("approving at the totals reviewed", () => {
     await ok(fix(trip, { loadedMiles: 200, was: { loadedMiles: 100 } }));
     const approve = (body?: unknown) => send(billing, "POST", `/v1/settlements/${s.id}/approve`, body);
     const said = await refused(approve({ netPay: 50 }), 409, "settlement-changed");
-    expect(said).toMatchObject({ netPay: 100, carriedOut: 0 });
+    expect(said).toMatchObject({ earnings: 100, deductions: 0, netPay: 100, carriedOut: 0 });
     await refused(approve({ netPay: 100, carriedOut: 5 }), 409, "settlement-changed");
     await refused(approve({ net: 100 }), 400, "validation");
     expect((await ok(send(billing, "GET", `/v1/settlements/${s.id}`))).status).toBe("draft");
@@ -377,6 +423,33 @@ describe("approving at the totals reviewed", () => {
       status: "approved",
       netPay: 100,
     });
+  });
+
+  it("sees more pay taken up by a loan", async () => {
+    const d = await newDriver({ payRates: { loadedRatePerMile: 5 } });
+    const trip = await completed([d.id]);
+    await ok(
+      send(billing, "POST", "/v1/pay-deductions", {
+        driverId: d.id,
+        kind: "loan",
+        amount: 1000,
+        startsOn: day(-30),
+      }),
+      201,
+    );
+    const { id, earnings, deductions, netPay, carriedOut } = await draftFor(d.id);
+    expect({ earnings, deductions, netPay, carriedOut }).toEqual({
+      earnings: 500,
+      deductions: 500,
+      netPay: 0,
+      carriedOut: 0,
+    });
+    await ok(fix(trip, { loadedMiles: 180, was: { loadedMiles: 100 } }));
+    await refused(
+      send(billing, "POST", `/v1/settlements/${id}/approve`, { earnings, deductions, netPay, carriedOut }),
+      409,
+      "settlement-changed",
+    );
   });
 
   it("sees a larger shortfall behind the same net pay of 0", async () => {
@@ -472,7 +545,7 @@ describe("escrow target and minimum", () => {
 
     s = await draftFor(d.id, 1);
     expect(linesOf(s)).toEqual([]);
-    // Money paid out on this very statement makes room again.
+    // Money paid out makes room, but isn't taken straight back.
     await ok(
       send(billing, "POST", "/v1/pay-adjustments", {
         driverId: d.id,
@@ -485,12 +558,10 @@ describe("escrow target and minimum", () => {
       201,
     );
     s = await ok(send(billing, "GET", `/v1/settlements/${s.id}`));
-    expect(linesOf(s)).toEqual([
-      ["adjustment", 60],
-      ["deduction", -60],
-    ]);
+    expect(linesOf(s)).toEqual([["adjustment", 60]]);
     await ok(approve(s));
-    expect(await balance()).toBe(250);
+    expect(await balance()).toBe(190);
+    expect(linesOf(await draftFor(d.id, 2))).toEqual([]);
   });
 
   it("refuses a withdrawal below the minimum until the driver has left", async () => {
@@ -501,9 +572,12 @@ describe("escrow target and minimum", () => {
     const s = await draftFor(d.id);
     const said = await refused(approve(s), 409, "escrow-minimum");
     expect(said).toMatchObject({ escrowAccountId: a.id, minimumAmount: 100, balance: 70 });
-    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { terminatedOn: day(1) }));
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { terminatedOn: day(3) }));
     await refused(approve(s), 409, "escrow-minimum");
+    // On the last statement the fund goes back, and no more is put in.
     await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { terminatedOn: day(0) }));
+    await deposit(d.id, a.id, 25);
+    expect(linesOf(await ok(send(billing, "GET", `/v1/settlements/${s.id}`)))).toEqual([["adjustment", 80]]);
     await ok(approve(s));
   });
 

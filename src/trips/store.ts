@@ -77,7 +77,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
-import { assertNotSettled } from "../settlements/lock.js";
+import { assertNotSettled, assertSharesNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
 import { inWindow, tripMatches } from "./search.js";
@@ -1735,6 +1735,11 @@ export async function correctTripPay(
       driverId === undefined ? { tripId: id } : { tripId: id, driverId },
       "This trip's pay can't change",
     );
+  }
+  // A cancelled trip takes no share of its loads by miles.
+  if (moving.includes("loadedMiles") && before.cancelledAt === null) {
+    const sharing = was.loads.flatMap((l) => l.carriers.map((x) => x.tripId)).filter((other) => other !== id);
+    await assertSharesNotSettled(tx, [...new Set(sharing)], "This trip's loaded miles can't change");
   }
   const next: Partial<TripRow> = {};
   const changed: string[] = [];

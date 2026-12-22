@@ -244,7 +244,8 @@ the values named. `was` carries each of them as it was read. Refusals:
 - 409 `settled`: an approved statement counts it. Reopen the statement, or
   once it is paid put an adjustment on the next one. On a team trip, miles and
   `payRates` are held by either driver's statement, `driverRates` and
-  `paidHours` only by that driver's.
+  `paidHours` only by that driver's. On a relay, `loadedMiles` are also held
+  by a statement that paid another leg a percentage of the shared load.
 - 409 `trip-state`: the trip is still open; change it with
   `PATCH /v1/trips/{id}`.
 

@@ -940,8 +940,18 @@ dated the next open day. POST /v1/accounting/reopen `{reason}` (latest close onl
 none|month|customer|truck|driver (income, expenses, net and per mile), /accounts/{id}/ledger?from=&to=&basis= (running
 balance), /checks?asOf= (control accounts against their records; difference 0 when they agree). POST /v1/accounting/exports
 `{through, basis?}` takes each entry once per basis; GET /exports and /exports/{id}/csv. 409 `accounting-state` says why not.
+Payables, same scopes: GET|POST /v1/accounting/vendors, GET|PATCH /vendors/{id} `{name, accountNumber?, email?, phone?, remitTo?,
+termsDays? (30), defaultAccountId?, form1099? nonemployee_compensation|rents|other_income, w9ReceivedOn?, notes?, archived?}`.
+GET|POST /v1/accounting/bills `{vendorId, billNumber, billedOn, dueOn?, memo?, documentId?, lines: [{amount, accountId?,
+description?, truckId?, trailerId?, tripId?, loadId?} | {expenseId, description?}]}` (an expense line is not counted twice);
+filters vendorId, status open|partial|paid|void, dueBy, from, to, q; GET|PATCH /bills/{id}; POST /bills/{id}/void `{reason}`.
+GET /v1/accounting/payables/expenses: company expenses on no bill. GET|POST /v1/accounting/bill-payments `{vendorId, paidOn,
+method check|ach|wire|card|cash|other|vendor_credit, accountId?, reference?, applications: [{billId, amount? (what is left)}]}`,
+GET /bill-payments/{id}, POST /bill-payments/{id}/void. GET /v1/accounting/payables/aging?asOf=&basis=due|invoice&detail=true.
+GET /v1/accounting/reports/1099?year=.
 Events `accounting_book.opened|updated|closed|reopened|rule_changed|exported`, `ledger_account.created|updated`,
-`ledger_entry.created|reversed` (manual ones only), shown to `accounting:read`.
+`ledger_entry.created|reversed` (manual ones only), `vendor.created|updated`, `bill.created|updated|voided`,
+`bill_payment.created|voided`, shown to `accounting:read`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

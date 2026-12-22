@@ -23,6 +23,7 @@ export * from "./load.js";
 export * from "./maintenance.js";
 export * from "./module.js";
 export * from "./notification.js";
+export * from "./payable.js";
 export * from "./payRates.js";
 export * from "./position.js";
 export * from "./principal.js";

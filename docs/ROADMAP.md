@@ -41,7 +41,7 @@ that swap the backend behind a route, never the route.
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| Built-in accounting | Decisions AC1 to AC16, AP1 to AP4 and BK1 to BK4 (2026-12-21). First (built, migration 0068), the general ledger: every money record posts by itself on the accrual and cash bases, months close with accruals for work not billed and pay not settled, financial reports with profit per truck, driver and mile, checks against the records, and journal CSV for books kept elsewhere. Then vendors, bills, payables aging and 1099 totals; then bank accounts, statement import and reconciliation. All of it is open core. Live QuickBooks Online and Xero connections, vendor file formats and bank feeds are premium; the module contract for them waits for the first such module, settled with the owner then | |
+| Built-in accounting | Decisions AC1 to AC16, AP1 to AP4 and BK1 to BK4 (2026-12-21). First (#104, migration 0068), the general ledger: every money record posts by itself on the accrual and cash bases, months close with accruals for work not billed and pay not settled, financial reports with profit per truck, driver and mile, checks against the records, and journal CSV for books kept elsewhere. Vendors, bills, payables aging and 1099 totals (built, migration 0069). Then bank accounts, statement import and reconciliation. All of it is open core. Live QuickBooks Online and Xero connections, vendor file formats and bank feeds are premium; the module contract for them waits for the first such module, settled with the owner then | |
 
 The previous version's backlog is all built: settlements #396, IFTA #397,
 tolls #398 (an expense category), permits #399, insurance #400, hours of

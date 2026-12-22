@@ -23,6 +23,7 @@ import { payOf } from "../policy/trips.js";
 import { dayIn } from "../settlements/compute.js";
 import { deliveredAtOf } from "../trips/coverage.js";
 import { findTrips } from "../trips/store.js";
+import type { RuleKey } from "./chart.js";
 import { type Movement, type MovementLine, negated } from "./movements.js";
 import {
   type BookRow,
@@ -222,7 +223,7 @@ function accruals(
         const dims = { driverId: u.driverId, tripId: u.tripId, truckId: u.truckId };
         return [
           {
-            rule: `driver_pay.${u.classification}` as MovementLine["rule"],
+            rule: `driver_pay.${u.classification}` as RuleKey,
             cents: u.cents,
             basis: "accrual",
             ...dims,

@@ -2,13 +2,21 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { accountingBook, ledgerDirty, ledgerEntry, ledgerLine, postingRule } from "../db/schema/index.js";
+import {
+  accountingBook,
+  type LineBasis,
+  ledgerDirty,
+  ledgerEntry,
+  ledgerLine,
+  postingRule,
+} from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { booksNotOpen } from "../http/problems.js";
 import { dayIn } from "../settlements/compute.js";
 import { isRuleKey, type RuleKey } from "./chart.js";
 import {
   atOpening,
+  type Dims,
   type Movement,
   type MovementLine,
   movementsOf,
@@ -82,7 +90,9 @@ export async function linesOf(db: Pick<Tx, "select">, entryIds: string[]): Promi
 
 // ---- writing entries ----
 
-export type NewLine = Omit<MovementLine, "rule"> & {
+export type NewLine = Dims & {
+  cents: number;
+  basis: LineBasis;
   accountId: string;
   ruleKey: string | null;
   description?: string | null;
@@ -165,7 +175,7 @@ export const standing = (entry: string) =>
 
 // A driver's pay rule carries their classification, which may change after a
 // statement is posted: the posted one stands, so it is left out of the hash.
-const hashedRule = (rule: string) => (rule.startsWith("driver_pay.") ? "driver_pay" : rule);
+const hashedRule = (rule: string | null) => (rule?.startsWith("driver_pay.") ? "driver_pay" : rule);
 
 export function signatureOf(lines: MovementLine[]): string {
   const parts = lines
@@ -182,6 +192,8 @@ export function signatureOf(lines: MovementLine[]): string {
         l.tripId ?? null,
         l.loadId ?? null,
         l.factorId ?? null,
+        ...(l.vendorId ? [l.vendorId] : []),
+        ...(l.accountId ? [l.accountId] : []),
       ]),
     );
   return createHash("sha256").update(parts.join("\n")).digest("hex");
@@ -248,7 +260,11 @@ async function reconcile(
           // Rules may have moved since; a closed day keeps the account it had.
           (closed(e.belongsOn) ||
             (lines.get(e.id) ?? []).every(
-              (l) => !l.ruleKey || !isRuleKey(l.ruleKey) || rules.accountFor(l.ruleKey, m.on) === l.accountId,
+              (l, i) =>
+                !l.ruleKey ||
+                !isRuleKey(l.ruleKey) ||
+                // The same lines in the same order: the signature says so.
+                rules.accountFor(l.ruleKey, mine[i]?.asOf ?? m.on) === l.accountId,
             )),
       );
       if (kept) {
@@ -264,10 +280,10 @@ async function reconcile(
         sourceId: ref.id,
         movement: m.key,
         signature,
-        lines: mine.map(({ rule, ...l }) => ({
+        lines: mine.map(({ rule, asOf, ...l }) => ({
           ...l,
           ruleKey: rule,
-          accountId: rules.accountFor(rule, m.on),
+          accountId: l.accountId ?? rules.accountFor(rule as RuleKey, asOf ?? m.on),
         })),
       });
     }

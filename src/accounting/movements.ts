@@ -1,6 +1,10 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
+  bill,
+  billLine,
+  billPayment,
+  billPaymentApplication,
   driver,
   escrowAccount,
   escrowEntry,
@@ -20,6 +24,7 @@ import {
   settlement,
   settlementLine,
   trip,
+  vendor,
 } from "../db/schema/index.js";
 import { cents } from "../loads/store.js";
 import { type RuleKey, ruleDef } from "./chart.js";
@@ -43,6 +48,8 @@ export const SOURCE_KINDS = [
   "pay_adjustment",
   "escrow_entry",
   "factor_entry",
+  "bill",
+  "bill_payment",
   // The accruals of a close (AC8): made by src/accounting/close.ts, not here.
   "accounting_close",
 ] as const;
@@ -56,12 +63,21 @@ export type Dims = {
   tripId?: string | null;
   loadId?: string | null;
   factorId?: string | null;
+  vendorId?: string | null;
 };
-export type MovementLine = Dims & { rule: RuleKey; cents: number; basis: LineBasis };
+// The account is the one the rule names, or accountId when a person chose it
+// on the record itself.
+// asOf: it undoes what another record posted on that day, so it goes to the
+// account the rule named then, and stays when that day is in the books and the
+// movement's own is before them.
+export type MovementLine = Dims & { cents: number; basis: LineBasis; asOf?: string | undefined } & (
+    | { rule: RuleKey; accountId?: undefined }
+    | { rule: null; accountId: string }
+  );
 export type Movement = { key: string; on: string; memo: string; lines: MovementLine[] };
 
 // Balance-sheet rules kept for what happened before the books start.
-const keptAtOpening = (rule: RuleKey) => ruleDef(rule).opening === true;
+const keptAtOpening = (rule: RuleKey | null) => rule !== null && ruleDef(rule).opening === true;
 
 export const negated = (lines: MovementLine[]): MovementLine[] =>
   lines.map((l) => ({ ...l, cents: -l.cents }));
@@ -94,7 +110,7 @@ export function atOpening(movements: Movement[], startsOn: string, dayBefore: st
   for (const m of movements) {
     if (m.on >= startsOn) continue;
     for (const l of m.lines) {
-      if (!keptAtOpening(l.rule)) continue;
+      if (!keptAtOpening(l.rule) && !(l.asOf && l.asOf >= startsOn)) continue;
       const { cents: n, ...rest } = l;
       const key = JSON.stringify([
         rest.rule,
@@ -106,6 +122,8 @@ export function atOpening(movements: Movement[], startsOn: string, dayBefore: st
         rest.tripId ?? null,
         rest.loadId ?? null,
         rest.factorId ?? null,
+        rest.vendorId ?? null,
+        rest.asOf ?? null,
       ]);
       const was = sums.get(key);
       if (was) was.cents += n;
@@ -632,6 +650,115 @@ const factorEntries: Loader = async (db, ids) => {
   return out;
 };
 
+// What each line of a bill was for: the account it names, or, for an expense
+// in the books already, the unpaid purchases that expense went to on its day.
+const costOf = (l: typeof billLine.$inferSelect, vendorId: string) => {
+  const dims = {
+    vendorId,
+    truckId: l.truckId,
+    trailerId: l.trailerId,
+    tripId: l.tripId,
+    loadId: l.loadId,
+  };
+  return l.accountId
+    ? { ...dims, rule: null, accountId: l.accountId }
+    : { ...dims, rule: "company_paid" as const, asOf: l.expenseOn ?? undefined };
+};
+
+// Billed: what it was for against what the vendor is owed, on the accrual
+// basis (AP2). Voided: the same, undone.
+const bills: Loader = async (db, ids, dayOf) => {
+  const rows = await db
+    .select({ b: bill, name: vendor.name })
+    .from(bill)
+    .innerJoin(vendor, eq(vendor.id, bill.vendorId))
+    .where(inArray(bill.id, ids));
+  const lines = await db
+    .select()
+    .from(billLine)
+    .where(inArray(billLine.billId, ids))
+    .orderBy(billLine.billId, billLine.position);
+  const out = new Map<string, Movement[]>();
+  for (const { b, name } of rows) {
+    const vendorId = b.vendorId;
+    const billed: MovementLine[] = [
+      ...lines
+        .filter((l) => l.billId === b.id)
+        .map((l) => ({ ...costOf(l, vendorId), cents: cents(l.amount), basis: "accrual" as const })),
+      { rule: "ap", cents: -cents(b.total), basis: "accrual", vendorId },
+    ];
+    const memo = `Bill ${b.billNumber}, ${name}`;
+    const movements: Movement[] = [{ key: "bill", on: b.billedOn, memo, lines: billed }];
+    if (b.voidedAt) {
+      movements.push({
+        key: "void",
+        on: later(dayOf(b.voidedAt), b.billedOn),
+        memo: `${memo}, voided`,
+        lines: negated(billed),
+      });
+    }
+    out.set(b.id, movements);
+  }
+  return out;
+};
+
+// Paid: less owed against the account it came from; on the cash basis, what
+// the bills were for in their own proportions, as revenue is (AC10). A
+// vendor's credit is the same with the account it takes back.
+const billPayments: Loader = async (db, ids, dayOf) => {
+  const rows = await db
+    .select({ p: billPayment, name: vendor.name })
+    .from(billPayment)
+    .innerJoin(vendor, eq(vendor.id, billPayment.vendorId))
+    .where(inArray(billPayment.id, ids));
+  const mine = await db
+    .select()
+    .from(billPaymentApplication)
+    .where(inArray(billPaymentApplication.paymentId, ids))
+    .orderBy(billPaymentApplication.id);
+  const billIds = [...new Set(mine.map((a) => a.billId))];
+  const lines = billIds.length
+    ? await db
+        .select()
+        .from(billLine)
+        .where(inArray(billLine.billId, billIds))
+        .orderBy(billLine.billId, billLine.position)
+    : [];
+  const out = new Map<string, Movement[]>();
+  for (const { p, name } of rows) {
+    const vendorId = p.vendorId;
+    const n = cents(p.amount);
+    const paid: MovementLine[] = [
+      { rule: "ap", cents: n, basis: "accrual", vendorId },
+      p.accountId
+        ? { rule: null, accountId: p.accountId, cents: -n, basis: "both", vendorId }
+        : { rule: "bank", cents: -n, basis: "both", vendorId },
+    ];
+    for (const a of mine.filter((x) => x.paymentId === p.id)) {
+      const billed = lines.filter((l) => l.billId === a.billId);
+      paid.push(
+        ...billed.map((l, i) => ({
+          ...costOf(l, vendorId),
+          cents: a.shares[i] ?? 0,
+          basis: "cash" as const,
+        })),
+      );
+    }
+    const memo = `${p.method === "vendor_credit" ? "Credit from" : "Paid"} ${name}${p.reference ? ` (${p.reference})` : ""}`;
+    const movements: Movement[] = [{ key: "pay", on: p.paidOn, memo, lines: paid }];
+    if (p.voidedAt) {
+      movements.push({
+        key: "void",
+        on: later(dayOf(p.voidedAt), p.paidOn),
+        memo: `${memo}, voided`,
+        lines: negated(paid),
+      });
+    }
+    out.set(p.id, movements);
+  }
+  return out;
+};
+
 const LOADERS: Record<Exclude<SourceKind, "accounting_close">, Loader> = {
   invoice: invoices,
   payment: payments,
@@ -641,6 +768,8 @@ const LOADERS: Record<Exclude<SourceKind, "accounting_close">, Loader> = {
   pay_adjustment: advances,
   escrow_entry: escrowEntries,
   factor_entry: factorEntries,
+  bill: bills,
+  bill_payment: billPayments,
 };
 
 // What these records of one kind should have posted. A record that is gone, or

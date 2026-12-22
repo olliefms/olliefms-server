@@ -1,4 +1,5 @@
 import { and, asc, between, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { assertNotBilled } from "../accounting/billed.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -520,6 +521,7 @@ export async function updateExpense(
   // Its notes and receipts may change on a settled expense; nothing else.
   if (changed.some((k) => k !== "notes"))
     await assertNotSettled(tx, { expenseId: id }, "This expense can't change");
+  if (changed.some((k) => !KEEPS_REVIEW.has(k))) await assertNotBilled(tx, id, "This expense can't change");
   const merged = { ...before, ...next } as ExpenseRow;
   const today = await dayOf(tx, now);
   if (merged.incurredOn > today) throw badInput("incurredOn", "an expense is not dated in the future");
@@ -679,6 +681,7 @@ export async function voidExpense(
   if (!was) return undefined;
   if (before.status === "voided") return was;
   await assertNotSettled(tx, { expenseId: id }, "This expense can't be voided");
+  await assertNotBilled(tx, id, "This expense can't be voided");
   await tx
     .update(expense)
     .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason, updatedAt: now })

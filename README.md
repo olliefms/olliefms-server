@@ -1125,15 +1125,21 @@ month, customer, truck or driver with figures per mile, an account's lines,
 and a check of the books against the records behind them. For books kept
 elsewhere, export each entry once as journal CSV.
 
-Vendor bills, bank reconciliation and payroll taxes are not part of it yet.
+Vendors, their bills and what is paid on them are kept there too. A bill can
+name expenses recorded before, so a shop invoice or fuel card statement is
+counted once. Payables age as of any day, and a year's payments are totalled
+for Form 1099, owner-operators included.
+
+Bank reconciliation and payroll taxes are not part of it yet.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
 | Read the books (`accounting:read`) | yes | yes | no | yes | no | no |
 | Keep the books (`accounting:write`) | yes | yes | no | yes | no | no |
 
-Migration 0068 adds nine tables and triggers on the money tables; nothing posts
-until the books are opened, and there are no settings. An external identity
+Migration 0068 adds nine tables and triggers on the money tables, and 0069 five
+tables for payables; nothing posts until the books are opened, and there are no
+settings. An external identity
 provider needs the two scopes added. The admin guide:
 [docs/operations/accounting.md](docs/operations/accounting.md).
 

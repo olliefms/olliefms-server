@@ -187,6 +187,7 @@ export const ledgerLine = pgTable(
     tripId: uuid("trip_id"),
     loadId: uuid("load_id"),
     factorId: uuid("factor_id"),
+    vendorId: uuid("vendor_id"),
   },
   (t) => [
     primaryKey({ columns: [t.entryId, t.position] }),

@@ -1,14 +1,11 @@
-import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import type { Context } from "hono";
-import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { PrincipalEnv } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { ACCOUNT_TYPES, BOOK_BASES, ENTRY_KINDS, LINE_BASES } from "../db/schema/index.js";
 import { fleetToday } from "../fleet/common.js";
-import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
+import { IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
-import { replayOrRun } from "../http/idempotency.js";
 import { decodeCursor, encodeCursor, listParamsSchema, page } from "../http/pagination.js";
 import { booksNotOpen, notFound, Problem } from "../http/problems.js";
 import { csv } from "../ifta/output.js";
@@ -20,9 +17,25 @@ import {
   presentExport,
   presentRule,
 } from "../policy/accounting.js";
-import { classifyRoute } from "../policy/credentials.js";
 import { RULE_KEYS } from "./chart.js";
 import { checklist, closeThrough, listCloses, nextClose, reopen } from "./close.js";
+import {
+  amount,
+  badLink,
+  badRequest,
+  bookTools,
+  day,
+  instant,
+  json,
+  missing,
+  money,
+  notOpen,
+  notPosted,
+  READ,
+  route,
+  state,
+  WRITE,
+} from "./http.js";
 import { SOURCE_KINDS } from "./movements.js";
 import { type BookRow, dayAfter, drain, failures, findBook, pendingCounts } from "./post.js";
 import {
@@ -59,11 +72,6 @@ import {
 // A read posts what is waiting first, so an answer always includes the change
 // made just before it.
 
-const day = z.iso.date().refine((v) => v >= "2000-01-01" && v <= "2199-12-31", "must be from 2000 to 2199");
-const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
-const amount = z.number().positive().max(999_999_999).refine(twoPlaces, "at most two decimal places");
-const money = z.number();
-const instant = z.string().datetime();
 const accountNumber = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,19}$/, "letters, digits, dots and dashes, at most 20")
@@ -130,6 +138,7 @@ const dims = {
   tripId: z.string().nullable(),
   loadId: z.string().nullable(),
   factorId: z.string().nullable(),
+  vendorId: z.string().nullable(),
 };
 const Source = z.object({ kind: z.string(), id: z.string() }).nullable();
 
@@ -188,14 +197,6 @@ const CheckRow = z
   })
   .openapi("AccountingCheck");
 
-const notPosted = z
-  .number()
-  .int()
-  .openapi({
-    description:
-      "Changed records this answer leaves out: waiting after a large import, or not possible to post. " +
-      "GET /v1/accounting/books says which",
-  });
 const Checklist = z
   .object({
     notPosted,
@@ -399,6 +400,7 @@ const ManualLineBody = z
     tripId: idField.nullable().optional(),
     loadId: idField.nullable().optional(),
     factorId: idField.nullable().optional(),
+    vendorId: idField.nullable().optional(),
   })
   .strict()
   .refine((l) => (l.debit === undefined) !== (l.credit === undefined), "give debit or credit, not both");
@@ -458,37 +460,13 @@ const EntryList = listParamsSchema.extend({
   sourceKind: z.enum(SOURCE_KINDS).optional(),
   sourceId: idField.optional(),
   accountId: idField.optional(),
-  q: z.string().trim().min(1).max(200).optional().openapi({ description: "Text in the memo" }),
+  q: singleLine(200).optional().openapi({ description: "Text in the memo" }),
   late: z
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional()
     .openapi({ description: "true: entries dated after the day they are about, whose month was closed" }),
 });
-
-const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
-const READ = SCOPE.accountingRead;
-const WRITE = SCOPE.accountingWrite;
-const route = <R extends Omit<Parameters<typeof createRoute>[0], "middleware" | "tags">>(
-  r: R,
-  scope: Scope,
-) =>
-  classifyRoute(createRoute({ tags: ["accounting"], ...r, middleware: [requireScope(scope)] }), {
-    kind: "scoped",
-    scopes: [scope],
-  });
-const NOT_OPEN = "The books are not open (books-not-open)";
-const notOpen = problemResponse(NOT_OPEN);
-const state = (what: string) => problemResponse(`${NOT_OPEN}, or ${what} (accounting-state)`);
-const badRequest = problemResponse("A field is invalid (validation)");
-const missing = (what: string) => problemResponse(`No such ${what} (not-found)`);
-const badLink = {
-  ...keyResponses,
-  422: problemResponse(
-    "An account or record that does not exist or is archived (link-unavailable), or the Idempotency-Key was used " +
-      "for another request (idempotency-mismatch)",
-  ),
-};
 
 const bookRoute = route(
   {
@@ -934,45 +912,7 @@ const outOfOrder = () =>
 
 export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const { db } = deps;
-  const run = async <T>(
-    c: Context<PrincipalEnv>,
-    status: 200 | 201,
-    fn: (tx: Tx, current: SignedIn) => Promise<T>,
-    scope: Scope = SCOPE.accountingWrite,
-  ): Promise<T> => {
-    const p = caller(c);
-    const authority = authorityFor(deps, c, p, scope);
-    const { body } = await replayOrRun(
-      db,
-      c.req.header("idempotency-key"),
-      p,
-      c.req.method,
-      c.req.path,
-      async (tx, current) => ({ status, body: await fn(tx, current) }),
-      authority.config,
-      authority.current,
-    );
-    deps.jobs?.wake();
-    return body as T;
-  };
-  // The books, once what is waiting is posted. A first posting too long for
-  // one request goes on in the background; `posting` says so.
-  const current = async (): Promise<BookRow> => {
-    const book = await findBook(db);
-    if (!book) throw booksNotOpen();
-    await drain(db, 10);
-    return (await findBook(db)) ?? book;
-  };
-  // A report reads the books at one moment, however many queries it takes.
-  const reading = <T extends object>(fn: (tx: Tx) => Promise<T>): Promise<T & { notPosted: number }> =>
-    db.transaction(
-      async (tx) => {
-        const { waiting, failed } = await pendingCounts(tx);
-        return { notPosted: waiting + failed, ...(await fn(tx)) };
-      },
-      { isolationLevel: "repeatable read", accessMode: "read only" },
-    );
-  const today = () => fleetToday(db, new Date());
+  const { run, current, reading, today } = bookTools(deps);
   const booksView = async (tx: Pick<Tx, "select">, book: BookRow) => ({
     ...presentBook(book),
     posting: {

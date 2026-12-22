@@ -435,15 +435,13 @@ describe("the return", () => {
     it("tries a failed slice of work again, and waits for it", async () => {
       await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
       const work = [{ truckId: id, from: "2026-05-01", to: "2026-05-02" }];
-      await t.db
-        .insert(job)
-        .values({
-          kind: IFTA_DISTANCE_JOB,
-          payload: { work },
-          status: "failed",
-          attempts: 5,
-          maxAttempts: 5,
-        });
+      await t.db.insert(job).values({
+        kind: IFTA_DISTANCE_JOB,
+        payload: { work },
+        status: "failed",
+        attempts: 5,
+        maxAttempts: 5,
+      });
       expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: true });
       await runDistance(t.db, {}, new Date());
       const [again] = (await queued()).filter(

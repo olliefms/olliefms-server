@@ -223,6 +223,34 @@ describe("the time window", () => {
     expect(await ids(loadsOnly, "loads", today)).toContain(l.id);
   });
 
+  it("shows a truck on its way to tomorrow's pickup on today's list", async () => {
+    const now = Date.now();
+    const tr = await tripFor(await newLoad(now + DAY, now + 2 * DAY));
+    const today = { from: at(now - 60 * MIN), to: at(now + 60 * MIN) };
+    expect(await ids(owner, "trips", today)).not.toContain(tr.id);
+    await dispatch(tr);
+    expect(await ids(owner, "trips", today)).toContain(tr.id);
+    expect(await ids(owner, "trips", { to: today.to })).toContain(tr.id);
+    expect(await ids(owner, "trips", { to: today.from })).not.toContain(tr.id);
+  });
+
+  it("lets a delivered load go from today's list, a stop skipped or not", async () => {
+    const now = Date.now();
+    const l = await newLoad(now - 5 * DAY, now - 4 * DAY);
+    const tr = await tripFor(l);
+    await dispatch(tr);
+    const [pickup, delivery] = stopIds(tr);
+    const stop = (id: string | undefined, body: unknown) =>
+      ok(send(owner, "PATCH", `/v1/trips/${tr.id}/stops/${id}`, body));
+    await stop(pickup, { skipped: true });
+    await stop(delivery, { actualArrival: at(now - 3 * DAY) });
+    const today = { from: at(now - 60 * MIN), to: at(now + 60 * MIN) };
+    expect(await ids(owner, "loads", today)).toContain(l.id);
+    await stop(delivery, { actualDeparture: at(now - 3 * DAY + 60 * MIN) });
+    expect(await ids(owner, "loads", today)).not.toContain(l.id);
+    expect(await ids(owner, "trips", today)).not.toContain(tr.id);
+  });
+
   it("finds what working out every span finds, near and far, on both lists", async () => {
     // A seeded generator, so a failure repeats.
     let seed = 20261222;
@@ -337,12 +365,12 @@ describe("the time window", () => {
             const live = all.find(
               (r) => r.ls.id === ls.id && r.status !== "cancelled" && r.ts.skippedAt === null,
             );
-            return timesOf({ ls, ts: live?.ts ?? null });
+            return { ...timesOf({ ls, ts: live?.ts ?? null }), delivery: ls.type === "delivery" };
           });
         return {
           id: x.id,
           span: spanOf(stops, etas),
-          underWay: stops.some((s) => s.arrival) && stops.some((s) => !s.departure),
+          underWay: stops.some((s) => s.arrival) && stops.some((s) => s.delivery && !s.departure),
         };
       });
     const expected = (
@@ -353,8 +381,9 @@ describe("the time window", () => {
       rows
         .filter(({ span, underWay }) => {
           if (!span) return false;
+          const start = underWay ? Math.min(span[0], now) : span[0];
           const end = underWay ? Math.max(span[1], now) : span[1];
-          return (to === undefined || span[0] < to) && (from === undefined || end >= from);
+          return (to === undefined || start < to) && (from === undefined || end >= from);
         })
         .map((r) => r.id);
 
@@ -385,11 +414,15 @@ describe("the time window", () => {
 
   it("refuses a window that ends before it starts, or a time with no offset", async () => {
     for (const path of ["trips", "loads"]) {
+      await ok(send(owner, "GET", `/v1/${path}?from=0001-01-01T00:00:00Z&to=9999-12-31T23:59:59Z`));
       for (const q of [
         "from=2026-12-02T00:00:00Z&to=2026-12-01T00:00:00Z",
         "from=2026-12-01T00:00:00Z&to=2026-12-01T00:00:00Z",
         "from=2026-12-01",
         "to=2026-12-01T00:00:00",
+        "from=0000-01-01T00:00:00Z",
+        "from=0001-01-01T00:00:00%2B14:00",
+        "to=9999-12-31T23:59:59-14:00",
       ]) {
         expect((await send(owner, "GET", `/v1/${path}?${q}`)).status, `${path} ${q}`).toBe(400);
       }

@@ -21,7 +21,7 @@ import { containing, instantSql, type TimeWindow, worthNarrowing } from "../http
 // served before it). Not reached: from the earlier of its ETA and appointment
 // to the later of them, so a late truck shows both on the day it was due and
 // on the day it will come. A skipped stop has none. A trip under way
-// (dispatched, not yet delivered) lasts at least until now.
+// (dispatched, not yet delivered) takes in now, however far off its stops are.
 //
 // ts is a trip stop, ls the load stop it serves, if any.
 export function inWindow({ from, to }: TimeWindow, now: Date): SQL {
@@ -32,11 +32,10 @@ export function inWindow({ from, to }: TimeWindow, now: Date): SQL {
     when ts.actual_departure is not null then ts.actual_departure
     when ts.actual_arrival is not null then greatest(ts.actual_arrival, ${planStart})
     else greatest(ts.eta, ${planEnd}, ${planStart}) end)`;
-  const having = [to ? sql`${start} < ${instantSql(to)}` : sql`${start} is not null`];
-  if (from) {
-    const underWay = from <= now ? sql`bool_or(t.status in ('dispatched', 'in_transit'))` : sql`false`;
-    having.push(sql`(${end} >= ${instantSql(from)} or ${underWay})`);
-  }
+  const underWay = sql`bool_or(t.status in ('dispatched', 'in_transit'))`;
+  const having = [sql`${start} is not null`];
+  if (to) having.push(sql`(${start} < ${instantSql(to)} or ${now < to ? underWay : sql`false`})`);
+  if (from) having.push(sql`(${end} >= ${instantSql(from)} or ${from <= now ? underWay : sql`false`})`);
   return sql`${trip}.id in (
     select ts.trip_id from ${tripStop} ts
       join ${trip} t on t.id = ts.trip_id

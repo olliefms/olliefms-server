@@ -236,8 +236,8 @@ a null total.
 - One day's trips: `GET /v1/trips?from=2026-12-22T00:00:00-06:00&to=2026-12-23T00:00:00-06:00`
   (write a `+` in an offset as `%2B`). Every trip whose time from first to last
   stop meets the day is there, the ones between stops included. A late stop
-  counts on the day it was due and the day of its ETA, a trip under way lasts
-  at least until now, and a trip with no times is never found. The caller needs
+  counts on the day it was due and the day of its ETA, a trip dispatched and
+  not yet delivered is always on today's list, and a trip with no times is never found. The caller needs
   `stops:read` (or `stops:read:self` with `trips:read:self`), as every built-in
   role that reads trips has; a service account without it gets 403
   `insufficient_scope`.

@@ -506,8 +506,8 @@ const listRoute = classifyRoute(
       "showing its id, load number and special instructions only. from and to keep the loads whose span meets " +
       "that window. The span runs from the earliest to the latest time of the load's stops: a stop reached on a " +
       "trip counts from its arrival to its departure, one not reached yet from its appointment's start to its " +
-      "end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). A " +
-      "load reached at a stop and not yet departed from all of them lasts at least until now, and a load with no " +
+      "end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). An " +
+      "open load reached at a stop and not yet delivered always takes in now, and a load with no " +
       "times never matches.",
     middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { query: ListQuery },

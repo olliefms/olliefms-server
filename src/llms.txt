@@ -499,7 +499,7 @@ A trip is one run of a truck and its driver (or a team) through stops. GET /v1/t
 `status` planned|assigned|dispatched|in_transit|delivered|completed|cancelled, several with commas; `driverId`; `truckId`;
 `loadId`, trips with a stop on that load; `from`/`to`, instants with an offset (`to` not included), trips whose span meets
 that window: a reached stop counts from arrival to departure, one not reached from the earlier to the later of its ETA and
-appointment, and a trip dispatched and not delivered lasts at least until now (403 `insufficient_scope` naming `stops:read`
+appointment, and a trip dispatched and not delivered always takes in now (403 `insufficient_scope` naming `stops:read`
 for a caller not shown the stops); `q` finds text in the trip number, truck or trailer unit, driver name and, for a caller
 shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`.

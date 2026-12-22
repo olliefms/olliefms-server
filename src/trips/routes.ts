@@ -491,8 +491,8 @@ const listRoute = classifyRoute(
       "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck). from and to " +
       "keep the trips whose span meets that window. The span runs from the earliest to the latest time of the " +
       "stops not skipped: a stop reached counts from its arrival to its departure, one not reached yet from the " +
-      "earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered lasts at least " +
-      "until now, and a trip with no times never matches.",
+      "earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered always " +
+      "takes in now, and a trip with no times never matches.",
     middleware: [requireScope(SCOPE.tripsRead, SCOPE.tripsReadSelf)],
     request: { query: ListQuery },
     responses: {

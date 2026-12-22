@@ -15,9 +15,9 @@ all of history.
 - **LF2. A late stop counts on both days.** A stop not reached yet spans from
   the earlier to the later of its ETA and its appointment. Using the ETA alone
   would drop a late truck off the list of the day it was due.
-- **LF3. Under way means until now.** A trip dispatched and not yet delivered
-  lasts at least until the present moment, so an overdue one never falls off
-  today's list. A trip with no times never matches a window.
+- **LF3. Under way means now.** A trip dispatched and not yet delivered always
+  takes in the present moment, so neither an overdue one nor a truck already
+  driving to tomorrow's pickup falls off today's list. A trip with no times never matches a window.
 - **LF4. Instants, `from` included and `to` not.** The caller decides whose
   midnight a day starts at (its user's, the terminal's), and days laid end to
   end share no edge.
@@ -40,14 +40,15 @@ all of history.
 - **LF8. Nothing derived is stored.** A trip's span depends on its load's
   appointments, so a stored copy would need triggers and new lock order. The
   window is worked out from the stops, helped by indexes on their times
-  (migration 0074). For a window that starts within 120 days, the trips that
+  (migration 0074). For a window that starts within 45 days, the trips that
   could reach it are found from the indexes first; an older one reads every
   stop once. The answer is the same either way (a test compares both with a
   plain calculation over random stops).
 
-Measured on 200,000 trips and loads (400,000 stops each, row-level security
-on, first page of 50): today or this week 20 to 60 ms, a week years back 0.4 to
-0.8 s, text search 0.2 to 0.5 s. Row-level security keeps Postgres from using
+Measured on 200,000 trips and 200,000 loads (400,000 stops of each, row-level security
+on, first page of 50): today or this week 30 to 40 ms, a week months or years
+back under 1 s, text search 0.2 to 0.5 s. With every load left open, as for a
+fleet that bills elsewhere, today's loads take 0.3 s. Row-level security keeps Postgres from using
 the trigram indexes for `ilike`, so search reads the tables.
 
 ## Compared with other products

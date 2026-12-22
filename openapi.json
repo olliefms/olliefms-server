@@ -44934,7 +44934,7 @@
         "tags": ["loads"],
         "operationId": "loads.list",
         "summary": "List loads, oldest first unless asked",
-        "description": "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each showing its id, load number and special instructions only. from and to keep the loads whose span meets that window. The span runs from the earliest to the latest time of the load's stops: a stop reached on a trip counts from its arrival to its departure, one not reached yet from its appointment's start to its end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). A load reached at a stop and not yet departed from all of them lasts at least until now, and a load with no times never matches.",
+        "description": "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each showing its id, load number and special instructions only. from and to keep the loads whose span meets that window. The span runs from the earliest to the latest time of the load's stops: a stop reached on a trip counts from its arrival to its departure, one not reached yet from its appointment's start to its end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). An open load reached at a stop and not yet delivered always takes in now, and a load with no times never matches.",
         "parameters": [
           {
             "schema": {
@@ -90783,7 +90783,7 @@
         "tags": ["trips"],
         "operationId": "trips.list",
         "summary": "List trips, oldest first unless asked",
-        "description": "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck). from and to keep the trips whose span meets that window. The span runs from the earliest to the latest time of the stops not skipped: a stop reached counts from its arrival to its departure, one not reached yet from the earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered lasts at least until now, and a trip with no times never matches.",
+        "description": "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck). from and to keep the trips whose span meets that window. The span runs from the earliest to the latest time of the stops not skipped: a stop reached counts from its arrival to its departure, one not reached yet from the earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered always takes in now, and a trip with no times never matches.",
         "parameters": [
           {
             "schema": {

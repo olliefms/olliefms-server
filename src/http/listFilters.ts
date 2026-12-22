@@ -28,7 +28,14 @@ export const statusesParam = <const S extends readonly [string, ...string[]]>(va
       description: "Only these statuses: one, or several separated by commas (or the parameter repeated)",
     });
 
-const instant = z.string().datetime({ offset: true });
+// Years 1 to 9999 in UTC, which is what an ISO string gives Postgres as it reads it.
+const instant = z
+  .string()
+  .datetime({ offset: true })
+  .refine((s) => {
+    const year = new Date(s).getUTCFullYear();
+    return year >= 1 && year <= 9999;
+  }, "must fall in the years 1 to 9999");
 
 export const windowParams = (what: string) => ({
   from: instant.optional().openapi({
@@ -94,4 +101,4 @@ export const instantSql = (d: Date): SQL => sql`${d.toISOString()}::timestamptz`
 // Whether a window's start is recent enough that finding what could end after
 // it, from indexes, beats reading every stop once. It decides only how the
 // answer is found, never what it is.
-export const worthNarrowing = (from: Date, now: Date) => now.getTime() - from.getTime() < 120 * 86_400_000;
+export const worthNarrowing = (from: Date, now: Date) => now.getTime() - from.getTime() < 45 * 86_400_000;

@@ -4,7 +4,7 @@
 // its user typed, path included, and the MCP server hands that token to /v1 as
 // it is. Both names mean this API: the built-in authorization server reads
 // this one as API_RESOURCE (RFC 8707 §2 lets it map a resource to a more
-// general identifier), so its tokens' aud is always API_RESOURCE; an external
+// general identifier), so its tokens' aud names API_RESOURCE and never this; an external
 // issuer may put either in aud (src/config.ts).
 export const MCP_PATH = "/mcp";
 

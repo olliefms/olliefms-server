@@ -249,6 +249,16 @@ describe("the authorization code flow", () => {
     expect((await me(second.body.access_token as string)).status).toBe(200);
     const third = await refresh(second.body.refresh_token as string, { resource: RESOURCE });
     expect(third.res.status).toBe(200);
+    // Both names at once are one resource; beside a foreign one, neither passes.
+    const url = authorizeUrl({ clientId: firstParty, scope: "olliefms:trips:read", resource: MCP });
+    const at = async (extra: string) =>
+      queryOf(
+        (
+          await t.app.request(`${url}&resource=${encodeURIComponent(extra)}`, { headers: { cookie } })
+        ).headers.get("location") ?? "",
+      );
+    expect((await at(RESOURCE)).get("code")).toBeTruthy();
+    expect((await at("https://other.example.com")).get("error")).toBe("invalid_target");
   });
 
   it("refuses a request without the API resource: no opaque token is ever made", async () => {

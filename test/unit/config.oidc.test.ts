@@ -191,6 +191,12 @@ describe("external mode", () => {
         ?.clientIds,
     ).toEqual([]);
   });
+  it("reads * with both names of the API as the audience", () => {
+    const both = "https://fleet.example.com,https://fleet.example.com/mcp";
+    expect(loadConfig({ ...external, OIDC_CLIENT_IDS: "*", OIDC_AUDIENCE: both }).oidc?.clientIds).toEqual(
+      [],
+    );
+  });
   it("refuses * when the audience is set to something other than API_RESOURCE", () => {
     fails({ ...external, OIDC_CLIENT_IDS: "*", OIDC_AUDIENCE: "fleet-web" }, /OIDC_CLIENT_IDS/);
     fails(

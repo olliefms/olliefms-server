@@ -1269,7 +1269,7 @@ the client's whole grant for that user), userinfo, RFC 7009 revocation of
 refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
 must name `resource=<API_RESOURCE>`: the server issues no other kind of access
 token. `<API_RESOURCE>/mcp`, the MCP server's address, is a second name for the
-same resource, and its tokens are the same (`aud` is `API_RESOURCE`;
+same resource, and its tokens are the same (`aud` names `API_RESOURCE`;
 [docs/operations/agents.md](docs/operations/agents.md)). A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
 `scp`, with the prefix); a request left with no API scope is refused with

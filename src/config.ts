@@ -170,7 +170,12 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
     if (clientIds.length !== 1) fail("OIDC_CLIENT_IDS", "* stands alone; it means any client");
     // An audience that is a client id is then the only client check left, and
     // any other client of that audience would pass.
-    if (audienceSet && !(named.length === 1 && named[0] === apiResource)) {
+    if (
+      audienceSet &&
+      !(
+        named.includes(apiResource) && named.every((n) => n === apiResource || n === mcpResource(apiResource))
+      )
+    ) {
       fail("OIDC_CLIENT_IDS", "* is allowed only when OIDC_AUDIENCE is API_RESOURCE");
     }
     clientIds = [];

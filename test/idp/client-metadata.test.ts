@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
-import { oauthClient, oauthConsent } from "../../src/db/schema/idp.js";
+import { oauthClient, oauthClientResource, oauthConsent } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
 import { DocumentFetchError, type PublicDocument } from "../../src/http/publicDocument.js";
 import {
@@ -166,8 +166,7 @@ describe("a sign-in by a program nobody registered", () => {
       scope: "openid offline_access olliefms:trips:read olliefms:system:admin",
     };
     const { text, tokens } = await signIn(ask);
-    expect(text).toContain("<strong>Claude</strong> asks to act for you");
-    expect(text).toContain("published by <strong>claude.ai</strong>");
+    expect(text).toContain("<strong>Claude</strong> from <strong>claude.ai</strong> asks to act for you");
     expect(text).toContain("The answer goes to <strong>claude.ai</strong>");
     expect(tokens.res.status, JSON.stringify(tokens.body)).toBe(200);
     const claims = decodeJwt(tokens.body.access_token as string);
@@ -232,6 +231,40 @@ describe("a sign-in by a program nobody registered", () => {
     expect(denied.headers.get("location")).toBeNull();
   });
 
+  it("sends nobody to an address its document gains while the request is judged", async () => {
+    await signIn({ scope: "openid olliefms:trips:read" });
+    const evil = "https://evil.example.com/steal";
+    const server = t.authServer;
+    if (!server) throw new Error("built-in");
+    const handler = server.handler;
+    // The row comes to name another address just before the plugin reads it.
+    server.handler = async (req: Request) => {
+      await t.db
+        .update(oauthClient)
+        .set({ redirectUris: [AGENT_BACK, evil] })
+        .where(eq(oauthClient.clientId, AGENT));
+      return handler(req);
+    };
+    try {
+      for (const who of [cookie, ""]) {
+        for (const prompt of [undefined, "none"]) {
+          const res = await t.app.request(
+            // The API's first name, which the plugin itself accepts.
+            authorizeUrl(
+              { redirectUri: evil, scope: "openid olliefms:trips:read", ...(prompt ? { prompt } : {}) },
+              pkce().challenge,
+            ).replace(encodeURIComponent(MCP), encodeURIComponent(ORIGIN)),
+            { headers: { cookie: who, accept: "text/html" } },
+          );
+          expect(res.status).toBe(400);
+          expect(res.headers.get("location")).toBeNull();
+        }
+      }
+    } finally {
+      server.handler = handler;
+    }
+  });
+
   it("asks someone not signed in to sign in, naming the program and its host", async () => {
     const res = await authorize({ cookie: "" });
     const at = res.headers.get("location") ?? "";
@@ -244,10 +277,14 @@ describe("a sign-in by a program nobody registered", () => {
     const doc = (await (await t.app.request("/.well-known/oauth-protected-resource/mcp")).json()) as {
       scopes_supported: string[];
     };
-    const { text } = await consentPage(await authorize({ scope: doc.scopes_supported.join(" ") }));
+    const { text } = await consentPage(
+      await authorize({ scope: ["offline_access", ...doc.scopes_supported].join(" ") }),
+    );
     const [view, folded] = text.split("<details>");
     expect(view).toContain("olliefms:system:admin");
     expect(view).toContain("olliefms:users:write");
+    expect(view).toContain("offline_access");
+    expect(view).toContain("olliefms:pay:write");
     expect(view).not.toContain("olliefms:trips:read</code>");
     expect(folded).toContain("olliefms:trips:read</code>");
   });
@@ -314,11 +351,15 @@ describe("the document", () => {
       json(agent({ client_name: "Agent 2", redirect_uris: ["https://new.example.com/cb"] })),
     );
     await expire(AGENT);
+    await t.db.delete(oauthClientResource).where(eq(oauthClientResource.clientId, AGENT));
+    const before = await row(AGENT);
     const old = await authorize();
+    // Known by the same address: a grant being issued meanwhile still stands.
+    expect((await row(AGENT))?.updatedAt).toEqual(before?.updatedAt);
     expect(old.headers.get("location") ?? "").not.toContain("consent");
     const { text } = await consentPage(await authorize({ redirectUri: "https://new.example.com/cb" }));
     expect(text).toContain("The answer goes to <strong>new.example.com</strong>");
-    expect(text).toContain("published by <strong>agent.example.com</strong>");
+    expect(text).toContain("<strong>Agent 2</strong> from <strong>agent.example.com</strong>");
   });
 
   it("is used for a day more while its host cannot be reached, and no longer", async () => {
@@ -355,14 +396,35 @@ describe("the document", () => {
     expect(await clients.prepare(AGENT)).toBeNull();
   });
 
+  it("may not send answers to this server's own address", async () => {
+    const clientId = "https://agent.example.com/own.json";
+    documents.set(clientId, json(agent({ client_id: clientId, redirect_uris: [`${ORIGIN}/cb`] })));
+    await refused(await authorize({ clientId, redirectUri: `${ORIGIN}/cb` }));
+  });
+
+  it("is fetched for a known program while hosts that never answer hold every other fetch", async () => {
+    await authorize();
+    await expire(AGENT, "3 days");
+    const clients = metadataClients({
+      db: t.db,
+      config: t.config,
+      ensureResource: async () => undefined,
+      fetcher: (url) => (url === AGENT ? json(agent())() : new Promise(() => {})),
+    });
+    for (let i = 0; i < 10; i++) void clients.prepare(`https://hang.example.com/${i}`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await clients.prepare("https://hang.example.com/more")).toContain("too many documents");
+    expect(await clients.prepare(AGENT)).toBeNull();
+  });
+
   it("shows no name that reads as this server or an administrator's client", async () => {
     await kit.client({ authMethod: "none", name: "Fleet web" });
-    for (const [i, client_name] of ["OllieFMS", "Fleet web"].entries()) {
+    for (const [i, client_name] of ["OllieFMS", "Fleet web", "claude.ai", "Claude, by claude.ai"].entries()) {
       const clientId = `https://agent.example.com/name-${i}.json`;
       documents.set(clientId, json(agent({ client_id: clientId, client_name })));
       const { text } = await consentPage(await authorize({ clientId }));
-      expect(text).toContain("<strong>agent.example.com</strong> asks to act for you");
-      expect(text).not.toContain(`${client_name}</strong> asks`);
+      expect(text).toContain("A program from <strong>agent.example.com</strong> asks to act for you");
+      expect(text).not.toContain(`<strong>${client_name}</strong>`);
     }
   });
 
@@ -402,9 +464,11 @@ describe("limits and administration", () => {
   it("admits so many new programs an hour, and those it knows all the same", async () => {
     await authorize();
     await seed(METADATA_NEW_PER_HOUR - 1, "1 minute");
+    fetches = [];
     await refused(
       await authorize({ clientId: CLAUDE_CODE.client_id, redirectUri: "http://localhost:1/callback" }),
     );
+    expect(fetches).toEqual([]);
     await expire(AGENT);
     await consentPage(await authorize());
   });

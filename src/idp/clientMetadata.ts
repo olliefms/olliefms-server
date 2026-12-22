@@ -4,7 +4,7 @@ import type { Config, IdpConfig } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
-import { oauthClient } from "../db/schema/idp.js";
+import { oauthClient, oauthClientResource } from "../db/schema/idp.js";
 import { DocumentFetchError, type DocumentFetcher, fetchPublicDocument } from "../http/publicDocument.js";
 import { ClientSpecProblem, checkRedirectUri, registerClient, specColumns } from "./clients.js";
 import { CLIENT_ID_RE } from "./clientsFile.js";
@@ -29,14 +29,17 @@ import { OIDC_SCOPES } from "./grant.js";
 // - only an https URL on port 443, with a named public host that is not this
 //   server's own and is on IDP_CIMD_HOSTS when that is set;
 // - fetched through src/http/publicDocument.ts: public addresses only, no
-//   redirect, 5 seconds, 10 KiB; at most FETCHES_AT_ONCE at a time, one per
-//   address, and an address that failed is left alone for 10 seconds;
+//   redirect, 5 seconds, 10 KiB; at most FETCHES_AT_ONCE at a time for programs
+//   not seen before and as many for those known, one per address, and an
+//   address that failed is left alone for 10 seconds;
 // - behind the authorize route's per-network limit;
 // - at most NEW_PER_HOUR new rows an hour and LIVE_MAX in all per tenant, with
-//   unused ones pruned as dynamic clients are.
+//   unused ones pruned as dynamic clients are; nothing is fetched for a new
+//   one once either is spent.
 // Accepted, as for dynamic registration: with any host allowed, a few networks
 // can spend the hourly budget and keep programs not seen before from
-// connecting. Those already known are not affected, and IDP_CIMD_HOSTS ends it.
+// connecting, or hold the fetches of new ones with hosts that never answer.
+// Those already known are not affected, and IDP_CIMD_HOSTS ends it.
 
 export const METADATA_MAX_BYTES = 10 * 1024;
 export const METADATA_NEW_PER_HOUR = 60;
@@ -94,6 +97,10 @@ export function metadataAllowed(idp: IdpConfig, clientId: string): boolean {
 
 export type ClientDocument = { name: string | null; redirectUris: string[] };
 
+// Something in a name that reads as a host ("claude.ai", "x by claude．ai"): on
+// the page it would pass for the one host that is known to be true.
+const HOST_LIKE = /[\p{L}\p{N}]\s*[.\u3002\u2024]\s*\p{L}{2,}|:\/\//u;
+
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
 
@@ -106,6 +113,9 @@ const isStringArray = (value: unknown): value is string[] =>
 export function parseClientDocument(
   clientId: string,
   body: string,
+  // This server's origins: an answer to one of them would borrow its name on
+  // the consent page.
+  own: readonly string[] = [],
 ): { ok: true; document: ClientDocument } | { ok: false; reason: string } {
   const bad = (reason: string) => ({ ok: false, reason }) as const;
   let json: unknown;
@@ -147,7 +157,7 @@ export function parseClientDocument(
   const redirectUris = m.redirect_uris.filter((uri) => {
     try {
       checkRedirectUri(uri);
-      return true;
+      return !own.includes(new URL(uri).origin);
     } catch (err) {
       if (err instanceof ClientSpecProblem) return false;
       throw err;
@@ -157,7 +167,12 @@ export function parseClientDocument(
   // A name that could mislead is left out rather than refused: the page then
   // shows the address alone.
   const given = typeof m.client_name === "string" ? m.client_name.trim() : "";
-  const usable = given && given.length <= NAME_MAX && !UNSAFE_NAME.test(given) && !refusedInvisible(given);
+  const usable =
+    given &&
+    given.length <= NAME_MAX &&
+    !UNSAFE_NAME.test(given) &&
+    !refusedInvisible(given) &&
+    !HOST_LIKE.test(given.normalize("NFKC"));
   return { ok: true, document: { name: usable ? given : null, redirectUris: [...new Set(redirectUris)] } };
 }
 
@@ -172,14 +187,16 @@ export function ttlSeconds(cacheControl: string): number {
 }
 
 type Fetched =
-  | { kind: "document"; document: ClientDocument; ttlS: number }
+  | { kind: "document"; body: string; ttlS: number }
   | { kind: "temporary"; reason: string }
   | { kind: "refused"; reason: string };
 
 // The documents, fetched. One per process: what is out there is the same for
 // every tenant.
 function documentSource(fetcher: DocumentFetcher, now: () => number) {
-  const running = new Map<string, Promise<Fetched>>();
+  // By address; known programs apart, so that hosts that never answer, which
+  // anyone can name, do not keep them waiting.
+  const pools = { known: new Map<string, Promise<Fetched>>(), new: new Map<string, Promise<Fetched>>() };
   const failed = new Map<string, { until: number; result: Fetched }>();
 
   const read = async (clientId: string): Promise<Fetched> => {
@@ -198,13 +215,11 @@ function documentSource(fetcher: DocumentFetcher, now: () => number) {
     if (type !== "application/json" && !/^application\/[a-z0-9.-]+\+json$/.test(type)) {
       return { kind: "refused", reason: "not served as JSON" };
     }
-    const parsed = parseClientDocument(clientId, res.body);
-    return parsed.ok
-      ? { kind: "document", document: parsed.document, ttlS: ttlSeconds(res.cacheControl) }
-      : { kind: "refused", reason: parsed.reason };
+    return { kind: "document", body: res.body, ttlS: ttlSeconds(res.cacheControl) };
   };
 
-  return (clientId: string): Promise<Fetched> => {
+  return (clientId: string, pool: keyof typeof pools): Promise<Fetched> => {
+    const running = pools[pool];
     const before = failed.get(clientId);
     if (before && before.until > now()) return Promise.resolve(before.result);
     failed.delete(clientId);
@@ -271,9 +286,15 @@ export function metadataClients(deps: {
     usable,
     prepare: async (clientId) => {
       if (clientId === null || !looksLikeMetadataId(clientId)) return null;
-      if (!usable(clientId)) return "metadata client: not allowed by IDP_CIMD and IDP_CIMD_HOSTS";
-      const own = [idp().issuer, config.apiResource, config.publicBaseUrl].map((u) => new URL(u).hostname);
-      if (own.includes(new URL(clientId).hostname)) return "metadata client: this server's own host";
+      if (!usable(clientId)) {
+        const host = metadataUrl(clientId)?.hostname;
+        return host
+          ? `metadata client: ${host} is not allowed by IDP_CIMD and IDP_CIMD_HOSTS`
+          : "metadata client: not a usable address";
+      }
+      const own = [idp().issuer, config.apiResource, config.publicBaseUrl].map((u) => new URL(u));
+      if (own.some((u) => u.hostname === new URL(clientId).hostname))
+        return "metadata client: this server's own host";
       const [row] = await db
         .select({ disabled: oauthClient.disabled, expiresAt: oauthClient.metadataExpiresAt })
         .from(oauthClient)
@@ -282,9 +303,24 @@ export function metadataClients(deps: {
       if (row?.disabled) return null;
       const expiresAt = row?.expiresAt?.getTime() ?? null;
       if (expiresAt !== null && expiresAt > now()) return null;
-      const result = await fetched(clientId);
+      const full = row ? null : await noRoom(db);
+      if (full !== null) return full;
+      let result: Fetched | { kind: "client"; document: ClientDocument; ttlS: number } = await fetched(
+        clientId,
+        row ? "known" : "new",
+      );
+      if (result.kind === "document") {
+        const parsed = parseClientDocument(
+          clientId,
+          result.body,
+          own.map((u) => u.origin),
+        );
+        result = parsed.ok
+          ? { kind: "client", document: parsed.document, ttlS: result.ttlS }
+          : { kind: "refused", reason: parsed.reason };
+      }
       if (result.kind === "temporary" && expiresAt !== null && expiresAt + STALE_MS > now()) return null;
-      if (result.kind !== "document") {
+      if (result.kind !== "client") {
         // A refusal by the address itself ends the day of grace: what was known
         // of the client is not used again until its document is good.
         if (result.kind === "refused" && row) {
@@ -302,10 +338,30 @@ export function metadataClients(deps: {
   };
 }
 
-// Writes what the document says. A row's updated_at moves only when what it
-// says changed: a grant being issued meanwhile is confirmed against it
-// (src/idp/issuance.ts). Grants survive a change: the program is the same one,
-// known by the same address, and its person sees the new one at the next sign-in.
+const count = async (db: Db | Tx, recent: boolean) => {
+  const [counted] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(oauthClient)
+    .where(
+      and(
+        eq(oauthClient.kind, "metadata"),
+        recent ? gte(oauthClient.createdAt, sql`now() - interval '1 hour'`) : undefined,
+      ),
+    );
+  return counted?.n ?? 0;
+};
+const HOUR_SPENT = "metadata client: too many new ones this hour";
+
+// Why no new client could be made now, before anything is fetched for one. The
+// live cap is judged when it is written, since pruning may make room.
+const noRoom = async (db: Db): Promise<string | null> =>
+  (await count(db, true)) >= METADATA_NEW_PER_HOUR ? HOUR_SPENT : null;
+
+// Writes what the document says. Grants survive a change: the program is the
+// same one, known by the same address, and its person sees the new one at the
+// next sign-in. So a change of the document leaves updated_at alone, which a
+// grant being issued meanwhile is confirmed against (src/idp/issuance.ts); only
+// a change of what the client may ask for moves it.
 async function store(
   db: Db,
   idp: IdpConfig,
@@ -330,34 +386,26 @@ async function store(
         .for("update");
       if (row) {
         const want = specColumns(spec);
-        const same =
-          row.name === want.name &&
-          row.applicationType === want.applicationType &&
-          sameList(row.redirectUris, want.redirectUris) &&
-          sameList(row.scopes, want.scopes);
         await tx
           .update(oauthClient)
-          .set({ metadataExpiresAt, ...(same ? {} : { ...want, updatedAt: new Date() }) })
+          .set({
+            metadataExpiresAt,
+            ...want,
+            ...(sameList(row.scopes, want.scopes) ? {} : { updatedAt: new Date() }),
+          })
           .where(eq(oauthClient.clientId, clientId));
+        // After a change of API_RESOURCE, or of the tenant's address.
+        await tx
+          .insert(oauthClientResource)
+          .values({ clientId, resourceId: apiResource, createdAt: new Date() })
+          .onConflictDoNothing();
         return null;
       }
       await prune(tx, "7 days");
-      const count = async (recent: boolean) => {
-        const [counted] = await tx
-          .select({ n: sql<number>`count(*)::int` })
-          .from(oauthClient)
-          .where(
-            and(
-              eq(oauthClient.kind, "metadata"),
-              recent ? gte(oauthClient.createdAt, sql`now() - interval '1 hour'`) : undefined,
-            ),
-          );
-        return counted?.n ?? 0;
-      };
-      if ((await count(true)) >= METADATA_NEW_PER_HOUR) return "metadata client: too many new ones this hour";
-      if ((await count(false)) >= METADATA_LIVE_MAX) {
+      if ((await count(tx, true)) >= METADATA_NEW_PER_HOUR) return HOUR_SPENT;
+      if ((await count(tx, false)) >= METADATA_LIVE_MAX) {
         await prune(tx, "24 hours");
-        if ((await count(false)) >= METADATA_LIVE_MAX) {
+        if ((await count(tx, false)) >= METADATA_LIVE_MAX) {
           return `metadata client: ${METADATA_LIVE_MAX} exist; remove some (olliefms idp client remove)`;
         }
       }

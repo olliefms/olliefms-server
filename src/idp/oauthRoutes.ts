@@ -19,7 +19,7 @@ import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.j
 import { foreignOrigin } from "../http/cors.js";
 import { canonicalResources, mcpResource } from "../http/mcpResource.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
-import type { MetadataClients } from "./clientMetadata.js";
+import { looksLikeMetadataId, type MetadataClients } from "./clientMetadata.js";
 import { isStranger } from "./clients.js";
 import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
@@ -537,6 +537,13 @@ export function mountAuthorizationServer(
     const unusable = await documents.prepare(params.get("client_id"));
     if (unusable !== null) return errorPage(branding, "client_unchecked", { detail: unusable });
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
+    // Judged by the id, not by the row: the document may change between this
+    // read and the plugin's own, so what is not trusted here never reaches it.
+    if (!trusted && looksLikeMetadataId(params.get("client_id") ?? "")) {
+      return errorPage(branding, "invalid_redirect", {
+        detail: "authorize: metadata client, disabled or not its address",
+      });
+    }
     // A client no administrator registered gets no redirect at all before its
     // user's consent; a metadata client's user is asked every time.
     let gated = false;

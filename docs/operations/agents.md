@@ -66,7 +66,8 @@ host the program is published at, the host the answer goes to, and what it asks
 for. A program on the person's own computer (Claude Code) is called that, since
 any program there could use the same address; the page says to allow it only
 after starting the sign-in oneself. A program's name is its own word: one that
-reads as this server or as a client you registered is not shown.
+reads as this server, as a client you registered or as a web address is not
+shown.
 
 **What a program gets.** A sign-in as its person: never more than the person
 holds at each moment, less whatever `IDP_CIMD_SCOPES` leaves out. It stays
@@ -106,12 +107,14 @@ refresh; boot writes one `idp cimd scopes` audit row when it changed any.
 - **When it is fetched:** at a program's first sign-in and once what is known has
   expired: as long as the document's `Cache-Control` says, between 5 minutes and
   a day, an hour when it says nothing. While its host does not answer, what is
-  known is used for one more day. Tokens are refreshed without fetching.
+  known is used until a day after it expired; a program nobody signed in with for
+  longer has to wait for its host. Tokens are refreshed without fetching.
 - **Limits, per tenant:** 60 programs not seen before an hour, 1000 in all. One
   that never got a token is forgotten after 7 days (a day when full), one unused
   after 90; a disabled one never is. With any host allowed, someone can use up
-  the hour's 60, which keeps out new programs but not known ones. A list of
-  hosts prevents that.
+  the hour's 60, or name hosts that never answer (10 documents are fetched at a
+  time), which keeps out new programs but not known ones. A list of hosts
+  prevents that.
 - **Several instances and tenants:** programs are kept in the database, per
   tenant: a program disabled in one is not in another. The settings hold for
   the whole server.
@@ -123,7 +126,7 @@ with a reference. The server's log has that reference and the reason:
 
 | Reason | What to do |
 | --- | --- |
-| `not allowed by IDP_CIMD and IDP_CIMD_HOSTS` | Add the host to the list, if you trust it |
+| `… is not allowed by IDP_CIMD and IDP_CIMD_HOSTS` | Add the host to the list, if you trust it |
 | `did not resolve`, `no answer within 5s`, a connection error | The server cannot reach the host: DNS or a filter on egress |
 | `answered 404`, `not served as JSON`, `client_id is not the document's address`, … | The program's own document is wrong; its publisher has to fix it |
 | `no supported token_endpoint_auth_method` | The program signs in with a key, which this server does not support |

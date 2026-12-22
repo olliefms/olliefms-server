@@ -740,17 +740,18 @@ Every redirect and post-logout URI of a dynamic client is on one host and port (
 | --- | --- | --- | --- |
 | (none) | authorize [address well formed, its host allowed and not this server's; the document fetched and good; fewer than 60 made in the last hour and 1000 in all] | Current | public, PKCE, never first-party, no end-session, scopes `IDP_CIMD_SCOPES` or null; under `METADATA_LOCK` |
 | Current | authorize | same | nothing is fetched |
-| Expired | authorize, the document good | Current | name and redirect URIs brought to the document's; `updated_at` moves only when one changed. Grants stay |
+| Expired | authorize, the document good | Current | name and redirect URIs brought to the document's, and its link to `API_RESOURCE` restored; `updated_at` stays unless the scopes changed. Grants stay |
 | Expired for less than a day | authorize, no answer, 408, 429 or 5xx | same | used as it is |
 | Expired | authorize, any other answer or a document refused | Expired since 1970 | our error page; the day of grace is over |
 | Expired for longer | authorize, no answer | same | our error page |
-| Disabled | authorize | same | refused; nothing is fetched |
+| Disabled | authorize | same | our error page; nothing is fetched |
+| any | authorize naming an address the document does not | same | our error page, decided here and never by the plugin, which reads the row again |
 | any | authorize, code or refresh, when `IDP_CIMD` is off or its host is not allowed | same | error page; `invalid_grant` |
 | Enabled | another is made, while it never got a token for 7 days (24 hours at the cap), or none for 90 days | (none) | up to 50; a disabled one never |
 | any | boot, or its tenant made ready | same | `scopes` as `IDP_CIMD_SCOPES` says |
 
 - **M1.** Its user is asked at every authorization (`consent` is added to `prompt`); `prompt=none` is an error page. No earlier consent sends anything to its addresses: only the user's Allow on the page that showed that address does. A denial, and every error, is our page.
-- **M2.** The document is fetched from a public address on port 443, with no redirect, proxy, cookie or credential, at most 10 KiB in 5 s, at most 10 at once per process and one per address; an address that failed is left alone for 10 s.
+- **M2.** The document is fetched from a public address on port 443, with no redirect, proxy, cookie or credential, at most 10 KiB in 5 s, at most 10 at once per process for programs with a row and 10 for others, one per address; an address that failed is left alone for 10 s.
 
 ### Refresh family
 

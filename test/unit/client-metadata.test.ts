@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DocumentFetchError, fetchPublicDocument } from "../../src/http/publicDocument.js";
 import { isClientId, metadataUrl, parseClientDocument, ttlSeconds } from "../../src/idp/clientMetadata.js";
 import { CLAUDE_CODE, CLAUDE_WEB } from "../helpers/clientDocuments.js";
@@ -146,5 +146,35 @@ describe("the fetch", () => {
       resolve: () => new Promise(() => {}),
     });
     await expect(slow).rejects.toMatchObject({ temporary: true });
+  });
+});
+
+describe("an answer that is an error", () => {
+  it("is its status, however large its page", async () => {
+    // A server on this machine, reached by a stand-in for the checked address.
+    const { createServer } = await import("node:http");
+    const https = (await import("node:https")).default;
+    const server = createServer((_req, res) => {
+      res.writeHead(503, { "content-type": "text/html" });
+      res.end("x".repeat(100_000));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as import("node:net").AddressInfo;
+    const http = await import("node:http");
+    const spy = vi
+      .spyOn(https, "request")
+      .mockImplementation(((_url: unknown, _options: unknown, answered: never) =>
+        http.request({ host: "127.0.0.1", port }, answered)) as never);
+    try {
+      const got = await fetchPublicDocument(ID, {
+        maxBytes: 1000,
+        resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      });
+      expect(got).toMatchObject({ status: 503, body: "" });
+    } finally {
+      spy.mockRestore();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

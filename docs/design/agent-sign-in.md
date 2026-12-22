@@ -43,7 +43,7 @@ without an administrator registering each program.
 
 Where the draft is not followed to the letter: up to 10 KiB is read, not the 5
 it recommends; and an address that failed is left alone for 10 seconds, so that
-a flood of sign-ins is not a flood of fetches.
+a flood of sign-ins to a dead address is not a flood of fetches.
 
 ## Compared with other products
 
@@ -62,7 +62,7 @@ be given. Each sign-in shows whose program it is and where the answer goes.
 ## Limits
 
 - With any host allowed, a stranger can use up the hourly allowance of new
-  programs. Listing hosts ends that.
+  programs, or tie up their fetches. Listing hosts ends that.
 - Any program on a person's computer can claim to be Claude Code, because its
   answers go to that computer. The page says so; it cannot be prevented.
 - Changes an agent makes are recorded as its person's. Recording the program

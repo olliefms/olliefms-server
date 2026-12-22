@@ -2,7 +2,8 @@
 -- address is the same for every tenant, so a client id is unique per tenant and
 -- no longer across them, and the tables that name a client refer to the pair.
 -- The foreign keys are written by hand: drizzle leaves tenant_id undeclared
--- (src/db/schema/tenant.ts). Looser than before, so existing rows always fit.
+-- (src/db/schema/tenant.ts). A token, consent or resource
+-- link and its client are always written in one tenant, so existing rows fit.
 ALTER TABLE "oauth_access_token" DROP CONSTRAINT "oauth_access_token_client_id_oauth_client_client_id_fk";--> statement-breakpoint
 ALTER TABLE "oauth_client_resource" DROP CONSTRAINT "oauth_client_resource_client_id_oauth_client_client_id_fk";--> statement-breakpoint
 ALTER TABLE "oauth_consent" DROP CONSTRAINT "oauth_consent_client_id_oauth_client_client_id_fk";--> statement-breakpoint

@@ -92,11 +92,18 @@ const OIDC_DESCRIPTIONS: Record<string, string> = {
 
 // A list longer than this is folded on the consent page, save for these.
 const SCOPES_IN_VIEW = 12;
-const FAR_REACHING: ReadonlySet<string> = new Set([
+// Lasting access, administration, credentials, and money.
+const ALWAYS_IN_VIEW: ReadonlySet<string> = new Set([
+  "offline_access",
   SCOPE.systemAdmin,
   SCOPE.usersWrite,
   SCOPE.devicesWrite,
   SCOPE.webhooksWrite,
+  SCOPE.ratesWrite,
+  SCOPE.payWrite,
+  SCOPE.driverSettlementsWrite,
+  SCOPE.revenueSettlementsWrite,
+  SCOPE.accountingWrite,
 ]);
 
 type JsonRedirect = { redirect?: unknown; url?: unknown };
@@ -422,9 +429,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   // computer has no address to check, so the user is told what to check instead.
   const metadataNotice = (client: ClientRow, host: string, redirectUri: string) => {
     const to = new URL(redirectUri);
-    return html`<p class="notice">This application is published by <strong>${host}</strong>. ${
-      client.name ? "Its name is its own word. " : ""
-    }${
+    return html`<p class="notice">${client.name ? html`Only ${host} is known to be true; the name is the program's own word. ` : ""}${
       isLoopback(to)
         ? html`The answer goes to <strong>a program on this computer</strong> (${to.host}). Allow it only if you just started this sign-in yourself, from a program you trust.`
         : html`The answer goes to <strong>${to.host}</strong>. Allow it only if you started this sign-in yourself.`
@@ -439,14 +444,12 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
 ${list.map(describeScope).map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}
 </ul>`;
     if (names.length <= SCOPES_IN_VIEW) return html`<p>It will be able to:</p>\n${items(names)}`;
-    const far = names.filter(
-      (name) => FAR_REACHING.has(name.slice(prefix.length)) && name.startsWith(prefix),
+    const far = names.filter((name) =>
+      ALWAYS_IN_VIEW.has(name.startsWith(prefix) ? name.slice(prefix.length) : name),
     );
     const rest = names.filter((name) => !far.includes(name));
     return html`${
-      far.length
-        ? html`<p>Of what it may do, these reach furthest:</p>\n${items(far)}\n`
-        : ""
+      far.length ? html`<p>It will be able to do these things, among others:</p>\n${items(far)}\n` : ""
     }<details>
 <summary>${far.length ? "And" : "It will have"} ${rest.length} ${far.length ? "other permissions" : "permissions"}, of those you hold</summary>
 ${items(rest)}
@@ -472,7 +475,7 @@ ${items(rest)}
     if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
-    const name = next.client.name ?? metadataHost ?? next.client.clientId;
+    const name = next.client.name ?? next.client.clientId;
     // A client that registered itself (IDP_DCR) chose its own name: say so, and
     // show what it cannot fake, its id and where the code will go.
     const unverified =
@@ -483,7 +486,12 @@ Client <code>${next.client.clientId}</code> will receive the answer at <strong>$
         : metadataHost !== null
           ? metadataNotice(next.client, metadataHost, next.redirectUri)
           : "";
-    const body = html`<p><strong>${name}</strong> asks to act for you.${
+    // A metadata client's host is known and its name is not: never one without
+    // the other.
+    const asking = metadataHost
+      ? html`${next.client.name ? html`<strong>${next.client.name}</strong>` : "A program"} from <strong>${metadataHost}</strong>`
+      : html`<strong>${name}</strong>`;
+    const body = html`<p>${asking} asks to act for you.${
       next.client.skipConsent ? html` It is an application of this server's operator.` : ""
     }</p>
 ${unverified}

@@ -74,13 +74,16 @@ const FactsBody = z
       description: "Past the appointment's end: so far, or as expected, whichever is more",
     }),
     rest: z
-      .enum(["break", "rest", "recap", "restart"])
+      .enum(["break", "split_rest", "rest", "recap", "restart"])
       .optional()
       .openapi({
         description:
-          "trip_hours_short: the longest stop the hours force before that stop: a 30-minute break, a 10-hour " +
+          "trip_hours_short: the longest stop the hours force before that stop: a 30-minute break, part of a split rest, a 10-hour " +
           "rest, waiting for cycle hours to come back at midnight, a 34-hour restart",
       }),
+    splitHelps: z.boolean().optional().openapi({
+      description: "trip_hours_short: resting in a split sleeper berth would make every appointment",
+    }),
     lastReportAt: z
       .string()
       .datetime()

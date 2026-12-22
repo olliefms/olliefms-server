@@ -729,7 +729,8 @@ truck, a driver's own app the driver (credited to the truck they sat in), a
 telematics integration any truck it names. Positions live in their own table
 and never in the event journal. Check calls (`/v1/trips/{id}/check-calls`)
 are status reports on a moving trip (en route, at a stop, delayed with a
-reason, issue), with a place, notes, a reefer reading and an ETA that is also
+reason, issue), with a place, notes, a reefer reading, the driver's hours of
+service and an ETA that is also
 written to the stop; they are a log and never change. When a truck stays
 inside its current stop's facility geofence, the stop records its arrival at
 the moment the truck entered, and its departure when it leaves; a time a
@@ -1089,12 +1090,15 @@ appointments are made. It counts from the truck's last position once under
 way, starts after the trip the driver is on, plans teams, and never says "on
 time" when hours or miles are missing. `POST /v1/hos/plan` does the same for a
 load not booked yet, at facilities on file or not, and a plan waits where a
-facility's hours have it closed. Dispatch warns when the hours entered can't make an
+facility's hours have it closed. A plan that full 10-hour rests make late says
+when a split sleeper berth would make every appointment, and plans one when
+asked or when the driver is already splitting. A check call can carry the
+driver's hours too. Dispatch warns when the hours entered can't make an
 appointment, and never refuses for it.
 
 This is a planning aid under the US property-carrier rules, **not a record of
-duty status and not an ELD**: the driver's log decides. Split sleeper berth,
-adverse conditions and short-haul exceptions are not worked out.
+duty status and not an ELD**: the driver's log decides. Adverse
+conditions and short-haul exceptions are not worked out.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
@@ -1104,8 +1108,9 @@ adverse conditions and short-haul exceptions are not worked out.
 Planning a trip needs to see the trip and its stops too, which safety does
 not; safety can still plan stops with `POST /v1/hos/plan`. Settings:
 `HOS_CYCLE` (`70_8`), `HOS_AVERAGE_SPEED_MPH` (50), `HOS_SERVICE_MINUTES`
-(120) and `HOS_PRE_TRIP_MINUTES` (15); a tenant may set its own. Migration
-0066 adds one table. Truck devices enrolled before this version must be
+(120), `HOS_PRE_TRIP_MINUTES` (15) and `HOS_SPLIT_SLEEPER` (`suggest`, or
+`off`); a tenant may set its own. Migration 0066 adds one table, and 0074 a few
+empty columns. Truck devices enrolled before this version must be
 enrolled again to enter hours, and an external identity provider needs the
 `hos:*` scopes added. The admin guide:
 [docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).
@@ -1124,7 +1129,7 @@ does. Scopes decide who gets it: an item reaches whoever may read it and could
 call an operation that puts it right, and names those operations. Settings:
 `ATTENTION_SILENT_MINUTES` (240), `ATTENTION_FREE_MINUTES` (120) and
 `ATTENTION_PICKUP_HOURS` (48); a tenant may set its own. Migration
-0074 adds one index. The admin guide:
+0075 adds one index. The admin guide:
 [docs/operations/attention.md](docs/operations/attention.md).
 
 ## Scale tickets

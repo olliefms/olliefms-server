@@ -73,7 +73,8 @@ export type Facts = {
   opensAt?: string | null;
   basis?: (typeof LATE_BASES)[number];
   minutesLate?: number;
-  rest?: "break" | "rest" | "recap" | "restart";
+  rest?: "break" | "split_rest" | "rest" | "recap" | "restart";
+  splitHelps?: boolean;
   lastReportAt?: string;
   minutesSilent?: number;
   missing?: Array<"truck" | typeof DRIVER_KIND>;

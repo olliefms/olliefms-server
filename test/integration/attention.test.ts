@@ -254,7 +254,7 @@ describe("trips", () => {
     const item = await one(as.dispatcher, trip.id, "trip_hours_short");
     expect(item).toMatchObject({
       urgency: "today",
-      facts: { basis: "plan", rest: "rest", stopType: "delivery" },
+      facts: { basis: "plan", rest: "rest", splitHelps: false, stopType: "delivery" },
       operations: ["trips.update", "hos.hours.create", "loads.updateStop"],
     });
     // Fresh hours change the answer at once: the plan kept is not reused.

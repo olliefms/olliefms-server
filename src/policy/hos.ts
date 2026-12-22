@@ -47,6 +47,13 @@ export type HoursView = {
   breakMinutes: number | null;
   restingSince: string | null;
   recapMinutes: number[];
+  split: {
+    endedAt: string;
+    minutes: number;
+    sleeper: boolean;
+    drivenMinutes: number | null;
+    countedInWindow: boolean;
+  } | null;
   source: string;
   notes: string | null;
   createdBy: string;
@@ -63,6 +70,7 @@ const SHOWN = fields<HoursView>()(
   "breakMinutes",
   "restingSince",
   "recapMinutes",
+  "split",
   "source",
   "notes",
   "createdBy",
@@ -84,6 +92,16 @@ export const presentHours = (p: SignedIn, row: HoursRow, own: readonly string[],
       breakMinutes: row.breakMinutes,
       restingSince: row.restingSince?.toISOString() ?? null,
       recapMinutes: row.recapMinutes,
+      split:
+        row.splitEndedAt === null || row.splitMinutes === null
+          ? null
+          : {
+              endedAt: row.splitEndedAt.toISOString(),
+              minutes: row.splitMinutes,
+              sleeper: row.splitSleeper === true,
+              drivenMinutes: row.splitDrivenMinutes,
+              countedInWindow: row.splitCounted === true,
+            },
       source: row.source,
       notes: row.notes,
       createdBy: row.createdBy,

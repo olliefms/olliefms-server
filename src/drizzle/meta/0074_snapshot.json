@@ -1,5 +1,5 @@
 {
-  "id": "65ee8700-6527-49ed-878f-0290982512fd",
+  "id": "54d80d92-be88-4e53-a9af-dd258d131b24",
   "prevId": "c10a1a77-5062-415d-8c6c-2f925518804a",
   "version": "7",
   "dialect": "postgresql",
@@ -1927,6 +1927,12 @@
         "registered_weight_lbs": {
           "name": "registered_weight_lbs",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sleeper_berth": {
+          "name": "sleeper_berth",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         }
@@ -4182,6 +4188,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "hours_id": {
+          "name": "hours_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -4273,6 +4285,19 @@
           "tableTo": "driver",
           "columnsFrom": [
             "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "check_call_hours_id_driver_hours_id_fk": {
+          "name": "check_call_hours_id_driver_hours_id_fk",
+          "tableFrom": "check_call",
+          "tableTo": "driver_hours",
+          "columnsFrom": [
+            "hours_id"
           ],
           "columnsTo": [
             "id"
@@ -10099,6 +10124,36 @@
           "notNull": true,
           "default": "'{}'::integer[]"
         },
+        "split_ended_at": {
+          "name": "split_ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "split_minutes": {
+          "name": "split_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "split_sleeper": {
+          "name": "split_sleeper",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "split_driven_minutes": {
+          "name": "split_driven_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "split_counted": {
+          "name": "split_counted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
         "source": {
           "name": "source",
           "type": "text",
@@ -10213,6 +10268,14 @@
         "driver_hours_resting": {
           "name": "driver_hours_resting",
           "value": "\"driver_hours\".\"resting_since\" is null or (\"driver_hours\".\"status\" in ('off_duty', 'sleeper') and \"driver_hours\".\"resting_since\" <= \"driver_hours\".\"as_of\")"
+        },
+        "driver_hours_split_whole": {
+          "name": "driver_hours_split_whole",
+          "value": "num_nonnulls(\"driver_hours\".\"split_ended_at\", \"driver_hours\".\"split_minutes\", \"driver_hours\".\"split_sleeper\", \"driver_hours\".\"split_counted\") in (0, 4)\n        and (\"driver_hours\".\"split_driven_minutes\" is null or \"driver_hours\".\"split_ended_at\" is not null)"
+        },
+        "driver_hours_split_range": {
+          "name": "driver_hours_split_range",
+          "value": "\"driver_hours\".\"split_minutes\" between 120 and 2880 and (not \"driver_hours\".\"split_sleeper\" or \"driver_hours\".\"split_minutes\" >= 420)\n        and \"driver_hours\".\"split_driven_minutes\" between 0 and 660 and \"driver_hours\".\"split_ended_at\" <= \"driver_hours\".\"as_of\""
         },
         "driver_hours_recap_size": {
           "name": "driver_hours_recap_size",
@@ -18161,28 +18224,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "position_odometer_idx": {
-          "name": "position_odometer_idx",
-          "columns": [
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "recorded_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"position\".\"odometer_miles\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

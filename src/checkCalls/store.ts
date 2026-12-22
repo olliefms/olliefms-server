@@ -2,12 +2,21 @@ import { and, asc, eq, gt, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } from "../db/schema/index.js";
+import {
+  type CheckCallStatus,
+  checkCall,
+  type DelayReason,
+  driverHours,
+  trip,
+  tripStop,
+} from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
-import { Problem, tripState } from "../http/problems.js";
+import { type HoursInput, type HoursRow, OLDEST_MS, ownDriverIds, recordHours } from "../hos/store.js";
+import { driverUnavailable, Problem, tripState } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
+import { mayEnterHours } from "../policy/hos.js";
 import { type TripRow, updateTripStop } from "../trips/store.js";
 
 // Every write to the check_call table, and its reads. A check call is a log
@@ -36,6 +45,8 @@ export type CheckCallInput = {
   notes?: string | null | undefined;
   // As the stop routes take it: local time in the stop's zone, or with an offset.
   eta?: string | null | undefined;
+  // The driver's hours of service left, as of recordedAt.
+  hours?: Omit<HoursInput, "asOf"> | null | undefined;
   temperature?: { unit: "F" | "C"; setpoint: number | null; return: number | null } | null | undefined;
 };
 
@@ -98,6 +109,7 @@ export async function recordCheckCall(
     const after = await updateTripStop(tx, actor, tripId, stopId, { eta: input.eta }, now, may);
     eta = after?.stops.find((s) => s.id === stopId)?.eta ?? null;
   }
+  const told = input.hours ? await tellHours(tx, actor, input.hours, recordedAt, driverId, crew, now) : null;
   const onBehalfOf = actor.kind === "device" ? await rosterAt(tx, actor.truckId, recordedAt) : null;
   const t = input.temperature ?? null;
   const [created] = await tx
@@ -105,7 +117,8 @@ export async function recordCheckCall(
     .values({
       tripId,
       tripStopId: stopId,
-      driverId,
+      driverId: told?.driverId ?? driverId,
+      hoursId: told?.id ?? null,
       recordedAt,
       status: input.status,
       delayReason: input.delayReason ?? null,
@@ -157,23 +170,52 @@ export async function recordCheckCall(
   return created;
 }
 
+// Records the hours told with a call, as POST /v1/hos/hours does and under the
+// same rule on who may: they are kept with all the others, not on the call.
+async function tellHours(
+  tx: Tx,
+  actor: SignedIn,
+  hours: Omit<HoursInput, "asOf">,
+  recordedAt: Date,
+  named: string | null,
+  crew: string[],
+  now: Date,
+): Promise<HoursRow> {
+  if (recordedAt.getTime() < now.getTime() - OLDEST_MS) {
+    throw badInput("recordedAt: must be within the last 30 days for a call with hours");
+  }
+  const own = await ownDriverIds(tx, actor, recordedAt);
+  const mine = crew.filter((d) => own.includes(d));
+  const driverId =
+    named ?? (mine.length === 1 ? mine[0] : mine.length === 0 && crew.length === 1 ? crew[0] : undefined);
+  if (!driverId) throw badInput("driverId: say whose hours these are");
+  if (!mayEnterHours(actor, driverId, own)) {
+    throw driverUnavailable("The caller does not enter this driver's hours");
+  }
+  return recordHours(tx, actor, driverId, { ...hours, asOf: recordedAt }, now, "hours.");
+}
+
 export type CheckCallRecord = CheckCallRow & {
+  hours: HoursRow | null;
   owners: { driverId: string | null; coDriverId: string | null; truckId: string | null };
 };
 
 const withOwners = {
   call: checkCall,
+  hours: driverHours,
   driverId: trip.driverId,
   coDriverId: trip.coDriverId,
   truckId: trip.truckId,
 };
 const recordOf = (r: {
   call: CheckCallRow;
+  hours: HoursRow | null;
   driverId: string | null;
   coDriverId: string | null;
   truckId: string | null;
 }): CheckCallRecord => ({
   ...r.call,
+  hours: r.hours,
   owners: { driverId: r.driverId, coDriverId: r.coDriverId, truckId: r.truckId },
 });
 
@@ -185,6 +227,7 @@ export async function findCheckCall(
     .select(withOwners)
     .from(checkCall)
     .innerJoin(trip, eq(trip.id, checkCall.tripId))
+    .leftJoin(driverHours, eq(driverHours.id, checkCall.hoursId))
     .where(eq(checkCall.id, id));
   return r ? recordOf(r) : undefined;
 }
@@ -212,6 +255,7 @@ export async function listCheckCalls(db: Pick<Tx, "select">, q: CheckCallQuery):
     .select(withOwners)
     .from(checkCall)
     .innerJoin(trip, eq(trip.id, checkCall.tripId))
+    .leftJoin(driverHours, eq(driverHours.id, checkCall.hoursId))
     .where(
       and(
         owner,

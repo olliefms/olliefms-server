@@ -1,5 +1,13 @@
 import { eq, like } from "drizzle-orm";
-import { type Config, GEOFENCE_MODES, type GeofenceMode, HOS_CYCLES, type HosCycle } from "../config.js";
+import {
+  type Config,
+  GEOFENCE_MODES,
+  type GeofenceMode,
+  HOS_CYCLES,
+  HOS_SPLIT_MODES,
+  type HosCycle,
+  type HosSplitMode,
+} from "../config.js";
 import type { Db } from "../db/client.js";
 import { tenantSetting } from "../db/schema/index.js";
 import { currentTenantId } from "./context.js";
@@ -26,6 +34,7 @@ export type Tunables = {
   hosAverageSpeedMph: number;
   hosServiceMinutes: number;
   hosPreTripMinutes: number;
+  hosSplitSleeper: HosSplitMode;
   attentionSilentMinutes: number;
   attentionFreeMinutes: number;
   attentionPickupHours: number;
@@ -150,6 +159,16 @@ export const TENANT_TUNABLES = {
     parse: whole(0, 120),
     show: String,
   },
+  HOS_SPLIT_SLEEPER: {
+    field: "hosSplitSleeper",
+    summary:
+      "suggest a split sleeper berth where it makes a plan on time that is late without: suggest or off",
+    parse: (raw) =>
+      (HOS_SPLIT_MODES as readonly string[]).includes(raw)
+        ? { value: raw as HosSplitMode }
+        : { error: "must be suggest or off" },
+    show: (v: HosSplitMode) => v,
+  },
   ATTENTION_SILENT_MINUTES: {
     field: "attentionSilentMinutes",
     summary: "minutes with no position, check call or stop time before a trip under way needs attention",
@@ -193,6 +212,7 @@ let instance: Tunables = {
   hosAverageSpeedMph: 50,
   hosServiceMinutes: 120,
   hosPreTripMinutes: 15,
+  hosSplitSleeper: "suggest",
   attentionSilentMinutes: 240,
   attentionFreeMinutes: 120,
   attentionPickupHours: 48,
@@ -231,6 +251,7 @@ export function setInstanceTunablesFrom(config: {
     hosAverageSpeedMph: h.averageSpeedMph ?? instance.hosAverageSpeedMph,
     hosServiceMinutes: h.serviceMinutes ?? instance.hosServiceMinutes,
     hosPreTripMinutes: h.preTripMinutes ?? instance.hosPreTripMinutes,
+    hosSplitSleeper: h.splitSleeper ?? instance.hosSplitSleeper,
     attentionSilentMinutes: a.silentMinutes ?? instance.attentionSilentMinutes,
     attentionFreeMinutes: a.freeMinutes ?? instance.attentionFreeMinutes,
     attentionPickupHours: a.pickupHours ?? instance.attentionPickupHours,

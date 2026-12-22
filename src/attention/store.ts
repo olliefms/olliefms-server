@@ -356,7 +356,9 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
             key: `${byHours ? "trip_hours_short" : "trip_late"}:${s.id}`,
             urgency: underWay(t) || byWhen(due.getTime(), ctx) === "now" ? "now" : "today",
             dueAt: due,
-            facts: short.rest ? { ...facts, rest: short.rest } : { ...facts, eta: null, opensAt: null },
+            facts: short.rest
+              ? { ...facts, rest: short.rest, splitHelps: short.splitHelps }
+              : { ...facts, eta: null, opensAt: null },
             fixes: ["trips.update", "hos.hours.create", ...rebook(s)],
           },
           s,

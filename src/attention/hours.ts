@@ -19,7 +19,9 @@ export type Shortfall = {
   lateBy: number;
   // The longest rest the plan needs before that stop; null: the miles alone
   // take too long.
-  rest: "break" | "rest" | "recap" | "restart" | null;
+  rest: "break" | "split_rest" | "rest" | "recap" | "restart" | null;
+  // Splitting the sleeper berth would make every appointment.
+  splitHelps: boolean;
 };
 export type HoursTrip = {
   id: string;
@@ -58,7 +60,7 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const RESTS = ["break", "rest", "recap", "restart"] as const;
+const RESTS = ["break", "split_rest", "rest", "recap", "restart"] as const;
 
 async function shortfallOf(
   db: Pick<Tx, "select" | "execute">,
@@ -82,6 +84,7 @@ async function shortfallOf(
     return {
       stopId: stop.id,
       lateBy,
+      splitHelps: planned.suggestion !== null,
       rest: rested < lateBy ? null : (RESTS.findLast((r) => rests.some((e) => e.type === r)) ?? null),
     };
   } catch (err) {

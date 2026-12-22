@@ -497,6 +497,18 @@ function deviceCredentialMinutes(env: NodeJS.ProcessEnv): number {
   return n;
 }
 
+const MAX_DATABASE_WAIT_SECONDS = 3600;
+
+// How long boot waits for a database that does not answer yet. 0 does not wait.
+function databaseWaitSeconds(env: NodeJS.ProcessEnv): number {
+  const raw = env.DATABASE_WAIT_SECONDS;
+  if (raw === undefined || raw === "") return 60;
+  if (!/^\d+$/.test(raw) || Number(raw) > MAX_DATABASE_WAIT_SECONDS) {
+    fail("DATABASE_WAIT_SECONDS", `must be a whole number of seconds, 0 to ${MAX_DATABASE_WAIT_SECONDS}`);
+  }
+  return Number(raw);
+}
+
 // TRUSTED_PROXY_SECRET: what a trusted proxy sends in X-OllieFMS-Proxy-Secret.
 // Letters, digits and symbols a header and a proxy's config take unquoted.
 function trustedProxySecret(value: string | undefined): string | null {
@@ -952,6 +964,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
   const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL, e.RP_ID, e.OIDC_SCOPE_PREFIX);
   return {
     databaseUrl: e.DATABASE_URL,
+    databaseWaitSeconds: databaseWaitSeconds(env),
     authSecret: e.AUTH_SECRET,
     publicBaseUrl: e.PUBLIC_BASE_URL,
     rpId: e.RP_ID,

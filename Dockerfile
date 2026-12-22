@@ -5,7 +5,9 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build
+# The same output as `npm run build`, without checking types, which CI does and
+# which needs more memory than some builders have (docs/design/macos-containers.md).
+RUN npm run build:image
 
 # Production install. npm ci --omit=dev still installs packages the lockfile
 # marks devOptional (drizzle-kit, vitest, esbuild and what they need), so

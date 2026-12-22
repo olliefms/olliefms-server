@@ -13,6 +13,9 @@ docker compose up -d
 docker compose exec server olliefms create-owner --username ops
 ```
 
+On a Mac without Docker, use Apple's `container`:
+[docs/operations/macos-containers.md](docs/operations/macos-containers.md).
+
 To pass the password without a prompt, pipe it to stdin. `-T` turns off the
 terminal, and `--password-file -` reads stdin:
 
@@ -1931,7 +1934,9 @@ seen a password sign-in skips that ceiling, passkeys never meet it, and
 `olliefms user unlock <user>` clears the rows (`src/idp/LIMITER.md`, which
 states the guess budget). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
 value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
-Windows will not show the proxy the real client address.
+Windows will not show the proxy the real client address. Apple's `container` has
+its own compose file and guide:
+[docs/operations/macos-containers.md](docs/operations/macos-containers.md).
 
 `npm run dev` and `docker run --env-file .env` have no proxy in front of the
 API. The old example hop count of 1 was wrong for those runs, because it
@@ -2090,6 +2095,10 @@ or the same address for both, means the proxy is not seeing the client.
 Until this check has been run, the client address the limiters key on is not verified.
 
 ### Database
+
+At startup the server waits up to `DATABASE_WAIT_SECONDS` (60 unless set, 0 to
+3600) for a database that does not answer yet, and says so in its log. 0 fails
+at once. A wrong password or a database that does not exist always does.
 
 The server needs PostgreSQL 13 or later. The compose file runs
 `pgvector/pgvector:pg17`. Migrations run at boot, as the user in

@@ -1,0 +1,96 @@
+# Running the server in macOS containers
+
+For whoever runs an olliefms server on a Mac with Apple's
+[`container`](https://github.com/apple/container) instead of Docker. It suits a
+trial, development or a small office. Why it is set up this way:
+[design/macos-containers.md](../design/macos-containers.md).
+
+You need a Mac with Apple silicon, `container`, and
+[`opossum`](https://github.com/suruseas/opossum), which reads compose files for
+it. Tested with container 1.7.1 and 1.8.0 and opossum 1.1.0 and 1.2.0.
+
+## Start
+
+```bash
+container system start
+cp .env.example .env
+# Set AUTH_SECRET in .env, e.g. to the output of: openssl rand -base64 32
+opossum -f compose.macos.yml up
+# Create the first owner. It asks for a password twice.
+opossum -f compose.macos.yml exec -it server olliefms create-owner --username ops
+```
+
+The server answers at `http://localhost:3000`, on this Mac only. `up` returns
+once the containers run; `opossum -f compose.macos.yml logs server` shows when
+the server listens.
+
+Where the README says `docker compose exec`, write
+`opossum -f compose.macos.yml exec`. There is no `-T`. Add `-it` for a command
+that asks something, and `-i` for one that reads standard input:
+
+```bash
+opossum -f compose.macos.yml exec -i server olliefms create-owner --username ops \
+  --password-file - < owner-password.txt
+```
+
+## Settings
+
+| Setting in `.env` | What it does |
+| --- | --- |
+| `OLLIEFMS_PORT` | The port on the Mac, 3000 unless set. Change `PUBLIC_BASE_URL` with it. |
+| `DATABASE_WAIT_SECONDS` | How long the server waits at startup for the database, 60 unless set. |
+
+Pick another port if a different program on this Mac has ever used 3000 in the
+browser. A web app can leave a copy of itself in the browser for its address,
+and that copy then answers instead of this server, even when the other program
+is not running.
+
+## Stop, restart, upgrade
+
+| When | Do |
+| --- | --- |
+| Stop it, keeping the data | `opossum -f compose.macos.yml stop` |
+| Start it again, after a restart of the Mac too | `opossum -f compose.macos.yml up` |
+| Install a new version of the server | `git pull`, then `opossum -f compose.macos.yml up --build` |
+| Before `brew upgrade` changes `container` | `opossum -f compose.macos.yml stop`, then `container system stop` |
+| After it | `container system start`, then `opossum -f compose.macos.yml up` |
+
+Nothing starts by itself after a restart of the Mac. Upgrading `container` while
+the server runs stops every container on the Mac. The data is kept.
+
+**`opossum -f compose.macos.yml down -v` deletes the database and the
+documents.** Without `-v` it keeps both.
+
+## Serving other machines
+
+The port is open to this Mac only. To serve others, run a reverse proxy on the
+Mac itself, not in a container, which would not see who connects. It holds the
+https certificate and passes requests to `127.0.0.1:3000`. Then set in `.env`:
+
+```bash
+PUBLIC_BASE_URL=https://fleet.example.com
+RP_ID=fleet.example.com
+TRUSTED_PROXIES=192.168.64.0/18
+# The output of: openssl rand -hex 32
+TRUSTED_PROXY_SECRET=
+```
+
+Have the proxy send that secret as `X-OllieFMS-Proxy-Secret`, and replace any
+`X-Forwarded-For` a client sent, as the shipped `Caddyfile` and
+`nginx.conf.example` do. In that Caddyfile, point `reverse_proxy` at
+`127.0.0.1:3000` and give the site your host name.
+
+The secret is not optional here. The server sees the Mac's side of the
+containers' network, which can change when the container service restarts, so
+the setting names the range those networks came from in our tests. Check yours
+with `container network ls`. Any program on the Mac, or another container, is in
+that range, and without the secret it could name any client address.
+
+## When something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| `container system start` hangs, or `opossum` says the runtime isn't running | A network that can't be made holds up all the others. We saw this with a network that had a fixed subnet, after an upgrade. Look for one in `container network ls` if it answers; networks made by `compose.macos.yml` have none |
+| The server stops answering, and its log or commands say `EAI_AGAIN` | The containers' network was lost. We saw it once, when an image build started. `opossum -f compose.macos.yml stop`, then `up` |
+| `waiting up to 60 seconds for the database` in the log | Normal after a restart: the database's name can lead to its old address for a moment |
+| `heap out of memory` while building | The builder has 2 GB unless changed, which this image fits in. Give it more: `container builder stop`, then `container builder start --memory 4g` |

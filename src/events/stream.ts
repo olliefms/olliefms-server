@@ -51,6 +51,31 @@ function frame(principal: SignedIn, e: EventRow) {
   return `id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
+// One journal row as GET /v1/events answers it. A stream frame's data holds the
+// envelope and the payload of the same row; its id and type are the frame's
+// own id and event fields.
+const Event = z
+  .object({
+    id: z.number().int().openapi({ description: "Also the stream's event id, and the list's order" }),
+    occurredAt: z.string().datetime(),
+    type: z.string().openapi({ description: "Such as trip.dispatched or load.updated" }),
+    entityKind: z.string(),
+    entityId: z.string(),
+    secondaryKind: z.string().nullable(),
+    secondaryId: z.string().nullable(),
+    actorKind: z
+      .string()
+      .openapi({ description: "system, anonymous, device, user or service; apikey on old rows" }),
+    actorId: z.string().nullable(),
+    onBehalfOfUserId: z.string().nullable(),
+    severity: z.string(),
+    payload: z.record(z.string(), z.unknown()).openapi({
+      description:
+        "What changed, cut down to the fields this caller sees on the record itself. A change carries changed, before and after.",
+    }),
+  })
+  .openapi("Event");
+
 const ListQuery = listParamsSchema.merge(Filter);
 
 const listEventsRoute = classifyRoute(
@@ -66,7 +91,7 @@ const listEventsRoute = classifyRoute(
         description: "Events",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(z.unknown()), nextCursor: z.string().nullable() }),
+            schema: z.object({ items: z.array(Event), nextCursor: z.string().nullable() }),
           },
         },
       },
@@ -85,7 +110,8 @@ const streamEventsRoute = classifyRoute(
     request: { query: Filter },
     responses: {
       200: {
-        description: "Server-sent event stream of events",
+        description:
+          "Server-sent events: id is the event's id, event its type, data the Event's other fields but actorId, onBehalfOfUserId and severity",
         content: { "text/event-stream": { schema: z.string() } },
       },
     },
@@ -115,8 +141,12 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const items = rows
       .slice(0, limit)
       .filter((e) => eventVisibleTo(principal, e))
-      .map((e) => ({ ...e, payload: presentEventPayload(principal, e.entityKind, e.payload) }));
-    return c.json({ items, nextCursor });
+      .map((e) => ({
+        ...e,
+        occurredAt: e.occurredAt.toISOString(),
+        payload: presentEventPayload(principal, e.entityKind, e.payload) as Record<string, unknown>,
+      }));
+    return c.json({ items, nextCursor }, 200);
   });
 
   app.openapi(streamEventsRoute, async (c) => {

@@ -261,7 +261,9 @@ describe("what callers see", () => {
     try {
       const res = await cors.app.request("/v1/system/version", { headers: { origin } });
       expect(res.headers.get("access-control-allow-origin")).toBe(origin);
-      expect(res.headers.get("access-control-expose-headers")).toBe("WWW-Authenticate,Retry-After,Location");
+      expect(res.headers.get("access-control-expose-headers")).toBe(
+        "WWW-Authenticate,Retry-After,Location,Content-Disposition",
+      );
     } finally {
       await cors.stop();
     }

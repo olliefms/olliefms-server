@@ -3,6 +3,7 @@ import { toWire } from "../core/auth/prefix.js";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { replayOrRun } from "../http/idempotency.js";
+import { IDEMPOTENT_SENTENCE } from "../http/openapiContract.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -46,6 +47,7 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         tags: [a.resource],
         operationId: capabilityName(a),
         summary: a.summary,
+        description: IDEMPOTENT_SENTENCE,
         middleware: [requireScope(a.scope)],
         request: {
           params: z.object({ id: z.string() }),

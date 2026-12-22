@@ -187,7 +187,9 @@ describe("CORS in built-in mode", () => {
     const res = await t.app.request("/v1/me", { headers: { ...owner, origin: ORIGIN } });
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
-    expect(res.headers.get("access-control-expose-headers")).toBe("WWW-Authenticate,Retry-After,Location");
+    expect(res.headers.get("access-control-expose-headers")).toBe(
+      "WWW-Authenticate,Retry-After,Location,Content-Disposition",
+    );
     expect(res.headers.get("access-control-allow-credentials")).toBeNull();
   });
 

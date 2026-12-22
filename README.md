@@ -106,6 +106,11 @@ device, the same truck. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
 section 6 of `docs/STATE_MACHINES.md`.
 
+In `/openapi.json`, every operation that takes an `Idempotency-Key` carries
+`x-idempotent: true` and declares the header, so client generators (such as
+[olliefms-sdk](https://github.com/olliefms/olliefms-sdk)) can send one on each write.
+An `operationId` is stable: the SDKs name their methods after it, so renaming one breaks them.
+
 Upgrading: idempotency keys recorded before keys were scoped to the principal
 (whatever credential it presents) are not matched, so a retry of such a request
 within its 24 hours runs again.
@@ -1783,7 +1788,8 @@ means no CORS headers at all.
 
 For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`
 answer with `Access-Control-Allow-Origin`, errors and event streams included,
-and expose `WWW-Authenticate`, `Retry-After` and `Location`. A preflight needs no token, allows `GET`,
+and expose `WWW-Authenticate`, `Retry-After`, `Location` and `Content-Disposition`
+(a download's file name). A preflight needs no token, allows `GET`,
 `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` with `Authorization`, `Content-Type`,
 `Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
 origin that is not listed gets no CORS header, so its browser blocks the

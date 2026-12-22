@@ -9431,6 +9431,28 @@
             },
             "required": ["reviewedAt", "reviewedBy", "note"]
           },
+          "resubmission": {
+            "type": ["object", "null"],
+            "properties": {
+              "resubmittedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "resubmittedBy": {
+                "type": "string"
+              },
+              "note": {
+                "type": ["string", "null"],
+                "description": "What they told the reviewer"
+              },
+              "rejectionNote": {
+                "type": ["string", "null"],
+                "description": "Why it had been rejected"
+              }
+            },
+            "required": ["resubmittedAt", "resubmittedBy", "note", "rejectionNote"],
+            "description": "The last time it was sent back for review after a rejection, by the resubmit call or by an edit. Stays through later reviews. Null: never resubmitted, or moved to another driver since"
+          },
           "documentsWaived": {
             "type": ["object", "null"],
             "properties": {
@@ -9503,6 +9525,7 @@
           "externalRef",
           "documentIds",
           "review",
+          "resubmission",
           "documentsWaived",
           "voided",
           "submittedBy",
@@ -9925,6 +9948,17 @@
           }
         },
         "required": ["decision"],
+        "additionalProperties": false
+      },
+      "ExpenseResubmit": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": ["string", "null"],
+            "maxLength": 1000,
+            "description": "For the reviewer: what was fixed, or why it should stand"
+          }
+        },
         "additionalProperties": false
       },
       "ExpenseVoid": {
@@ -59558,7 +59592,7 @@
         "tags": ["expenses"],
         "operationId": "expenses.update",
         "summary": "Change an expense",
-        "description": "Only the fields given change. Changing anything but notes or documentIds on an approved or rejected expense sends it back to submitted and clears the review: that is how a rejected expense is resubmitted. An approved one is changed that way only with expenses:review; a driver adds notes and receipts to it. A voided expense is not changed (409 expense-state). Accepts Idempotency-Key.",
+        "description": "Only the fields given change. Changing anything but notes or documentIds on an approved or rejected expense sends it back to submitted and clears the review. A rejected expense that needed only a note or a receipt is sent back with POST /v1/expenses/{id}/resubmit. An approved one is changed that way only with expenses:review; a driver adds notes and receipts to it. A voided expense is not changed (409 expense-state). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -59804,7 +59838,7 @@
         "tags": ["expenses"],
         "operationId": "expenses.delete",
         "summary": "Delete a submitted expense",
-        "description": "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is submitted. A reviewed expense is voided instead (409 expense-state). Its receipts stay as documents.",
+        "description": "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is submitted. A reviewed expense is voided instead, also once it was submitted again (409 expense-state). Its receipts stay as documents.",
         "parameters": [
           {
             "schema": {
@@ -60208,6 +60242,271 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:review"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/expenses/{id}/resubmit": {
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "expenses.resubmit",
+        "summary": "Send a rejected expense back for review",
+        "description": "For whoever may change the expense: a driver their own (expenses:write:self), the office any. It is submitted again as it stands and its review is cleared; `resubmission` keeps the note given here and why it was rejected, for the reviewer. Add the missing receipt first (documentIds on PATCH, or a document link). Only a rejected expense (409 expense-state). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseResubmit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The expense, submitted again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid note (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expense-state (not rejected), settled (an approved statement counts it), accounting-state (a bill names it), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:write"]
+          },
+          {
+            "oidc": ["olliefms:expenses:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"],
         "x-idempotent": true
       }
     },

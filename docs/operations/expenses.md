@@ -56,7 +56,7 @@ needs backfilling.
 submitted ── review: approve (all or part) ──▶ approved
     ▲    └── review: reject (note) ─────────▶ rejected
     │                                            │
-    └──── edited (anything but notes/receipts) ◀─┘
+    └── resubmitted, or edited (not notes/receipts) ◀┘
 any state ── void (reason) ──▶ voided
 submitted ── delete ──▶ gone
 ```
@@ -65,18 +65,32 @@ submitted ── delete ──▶ gone
   oldest first.
 - **Approve** takes `approvedAmount` (all of it when left out). Less than the
   amount is a partial approval (`disposition: "partial"`) and needs a note.
-- **Reject** needs a note. The driver fixes the expense and it is submitted
-  again by the edit itself.
+- **Reject** needs a note. Editing a rejected expense (anything but notes or
+  receipts) submits it again by itself.
+- **Resubmit** (`POST /v1/expenses/{id}/resubmit`, with an optional `note`)
+  sends a rejected expense back as it stands. Use it when the receipt was what
+  was missing: link the receipt, then resubmit. Adding the receipt alone does
+  not send it back, since a driver may have several pages to add. Whoever may
+  change the expense may resubmit it; anything not rejected answers 409
+  `expense-state`.
+- After either, `resubmission` on the expense shows the reviewer who sent it
+  back and when, their note, and why it had been rejected. Moving the expense
+  to another driver clears it.
+- A rejected company-paid cost is deducted from the driver. Resubmitting it
+  takes the deduction off an open draft statement until it is reviewed again,
+  so clear the review queue before approving statements.
 - An approved or rejected expense can be reviewed again. Editing an approved
   one (anything but notes or receipts) sends it back to submitted and needs
   `expenses:review`; a driver can still add notes and receipts to it.
 - **Void** keeps the expense, with a reason, and takes away its pay effect. Use
   it for duplicates and mistakes once reviewed. A voided expense is not
   changed again.
-- **Delete** only while submitted.
+- **Delete** only while submitted and never reviewed. Once it was reviewed, a
+  resubmitted or reopened expense is voided instead, so a refused cost can't be
+  sent back and withdrawn.
 - **Settled.** Once an approved settlement statement counts an expense, only
-  its notes and receipts change; editing anything else, reviewing it again or
-  voiding it answers 409 `settled` until the statement is reopened
+  its notes and receipts change; editing anything else, resubmitting it,
+  reviewing it again or voiding it answers 409 `settled` until the statement is reopened
   ([settlements](settlements.md#life-of-a-statement)).
 
 ## What it does to pay
@@ -126,7 +140,7 @@ them; this is that paper trail. A review with no pay effect needs no receipt.
   to a day they were not in the truck clears the truck, or asks the office.
 - A driver cannot set `driverId`, `chargeTo`, `billable`, `loadId` or
   `externalRef` (403 naming `expenses:write`), and cannot review.
-- Whoever submitted an expense may withdraw it while it is submitted.
+- Whoever submitted an expense may withdraw it until it is first reviewed.
 - Self-approval is allowed: in a small fleet one person does everything. The
   event journal records who reviewed.
 - Truck devices hold no expense scope. A device can still upload a receipt
@@ -166,6 +180,12 @@ rejected, with the note.
 -- The review queue, oldest first.
 select id, category, amount, incurred_on, driver_id, submitted_by
   from expense where status = 'submitted' order by id;
+
+-- Rejected expenses that got a document since: the driver may still have to resubmit.
+select e.id, e.category, e.amount, e.driver_id, e.review_note, max(l.created_at) as last_document
+  from expense e join document_link l on l.expense_id = e.id
+ where e.status = 'rejected' and l.created_at > e.reviewed_at
+ group by e.id order by e.id;
 
 -- Pay-affecting reviews done without a receipt, and why.
 select id, category, amount, approved_amount, documents_waived_reason, reviewed_by

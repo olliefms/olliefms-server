@@ -46,6 +46,7 @@ that swap the backend behind a route, never the route.
 | Place names on the tracking page | Decisions PN1 to PN8 (2026-12-22, #81), in [design/place-names.md](design/place-names.md). The tracking page, its JSON, webhooks and emails say the town a truck is near, from public domain data shipped with the server and worked out from the coordinates shown, so it reveals no more than they do | #117 |
 | State lines for IFTA miles | Decisions BL1 to BL8 (2026-12-22), in [design/ifta-border-lines.md](design/ifta-border-lines.md). IFTA miles are split by the Census Bureau's state lines instead of Natural Earth's, which put part of Laredo in Mexico. Unfiled quarters are worked out again after the upgrade, filed ones only on request; crossings that were missing from the log are found. Exact lines between Canadian provinces are later work (a licensing choice) | #120 |
 | Pay corrections | Decisions PC1 to PC9 (2026-12-22, `docs/design/pay-corrections.md`). A completed or cancelled trip's miles, rates and hours corrected in one call without reopening it, each checked against the value the caller read; rates for one driver of a team; statements approved at the totals reviewed; escrow deposits stop at the account's target and withdrawals keep its minimum | #125 |
+| Resubmitting expenses | Decisions RS1 to RS8 (2026-12-22, `docs/design/expense-resubmission.md`). A rejected expense goes back for review as it stands once its receipt is added, with a note; the reviewer sees the answer beside why it was rejected | #126 |
 
 ## Next
 

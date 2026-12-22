@@ -41,6 +41,7 @@ import {
   expenseTotals,
   findExpense,
   listExpenses,
+  resubmitExpense,
   reviewExpense,
   TOTAL_GROUPS,
   updateExpense,
@@ -48,7 +49,7 @@ import {
 } from "./store.js";
 
 // Expenses over HTTP (decisions E1-E13): record, list, total, edit, review,
-// void, delete. Receipts are R24 documents named by id.
+// resubmit, void, delete. Receipts are R24 documents named by id.
 
 const MAX_AMOUNT = 1_000_000;
 const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
@@ -106,6 +107,19 @@ const Expense = z
     review: z
       .object({ reviewedAt: z.string().datetime(), reviewedBy: z.string(), note: z.string().nullable() })
       .nullable(),
+    resubmission: z
+      .object({
+        resubmittedAt: z.string().datetime(),
+        resubmittedBy: z.string(),
+        note: z.string().nullable().openapi({ description: "What they told the reviewer" }),
+        rejectionNote: z.string().nullable().openapi({ description: "Why it had been rejected" }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          "The last time it was sent back for review after a rejection, by the resubmit call or by an edit. " +
+          "Stays through later reviews. Null: never resubmitted, or moved to another driver since",
+      }),
     documentsWaived: z
       .object({ reason: z.string() })
       .nullable()
@@ -231,6 +245,15 @@ const ReviewBody = z
   .object({ decision: z.enum(["approve", "reject"]), ...ReviewFields })
   .strict()
   .openapi("ExpenseReview");
+
+const ResubmitBody = z
+  .object({
+    note: optionalLine(1000)
+      .optional()
+      .openapi({ description: "For the reviewer: what was fixed, or why it should stand" }),
+  })
+  .strict()
+  .openapi("ExpenseResubmit");
 
 const VoidBody = z
   .object({ reason: optionalLine(500).pipe(z.string({ message: "a void needs a reason" })) })
@@ -392,9 +415,9 @@ const updateRoute = classifyRoute(
     summary: "Change an expense",
     description:
       "Only the fields given change. Changing anything but notes or documentIds on an approved or rejected " +
-      "expense sends it back to submitted and clears the review: that is how a rejected expense is " +
-      "resubmitted. An approved one is changed that way only with expenses:review; a driver adds notes and " +
-      "receipts to it. A voided expense is not changed (409 expense-state). " +
+      "expense sends it back to submitted and clears the review. A rejected expense that needed only a note " +
+      "or a receipt is sent back with POST /v1/expenses/{id}/resubmit. An approved one is changed that way " +
+      "only with expenses:review; a driver adds notes and receipts to it. A voided expense is not changed (409 expense-state). " +
       IDEMPOTENT,
     middleware: [requireScope(...writeScopes)],
     request: { params: ExpenseId, body: { content: json(PatchBody), required: true } },
@@ -439,6 +462,33 @@ const reviewRoute = classifyRoute(
   scoped(SCOPE.expensesReview),
 );
 
+const resubmitRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/expenses/{id}/resubmit",
+    tags: ["expenses"],
+    operationId: "expenses.resubmit",
+    summary: "Send a rejected expense back for review",
+    description:
+      "For whoever may change the expense: a driver their own (expenses:write:self), the office any. It is " +
+      "submitted again as it stands and its review is cleared; `resubmission` keeps the note given here and " +
+      "why it was rejected, for the reviewer. Add the missing receipt first (documentIds on PATCH, or a " +
+      `document link). Only a rejected expense (409 expense-state). ${IDEMPOTENT}`,
+    middleware: [requireScope(...writeScopes)],
+    request: { params: ExpenseId, body: { content: json(ResubmitBody), required: false } },
+    responses: {
+      200: answer("The expense, submitted again"),
+      400: problemResponse("An invalid note (validation)"),
+      404: missing,
+      409: problemResponse(
+        "expense-state (not rejected), settled (an approved statement counts it), accounting-state (a bill names it), or idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  scoped(...writeScopes),
+);
+
 const voidRoute = classifyRoute(
   createRoute({
     method: "post",
@@ -469,7 +519,7 @@ const deleteRoute = classifyRoute(
     summary: "Delete a submitted expense",
     description:
       "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is " +
-      "submitted. A reviewed expense is voided instead (409 expense-state). Its receipts stay as documents.",
+      "submitted. A reviewed expense is voided instead, also once it was submitted again (409 expense-state). Its receipts stay as documents.",
     middleware: [requireScope(...deleteScopes)],
     request: { params: ExpenseId },
     responses: {
@@ -690,6 +740,17 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
         (await reachable(tx, current, id, false)) && id !== null
           ? reviewExpense(tx, current, id, input)
           : undefined,
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(resubmitRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const { note } = c.req.valid("json") ?? {};
+    const body = await run(c, writeScopes, "POST", pathOf(c, id, "/resubmit"), 200, async (tx, current) =>
+      (await reachable(tx, current, id, true)) && id !== null
+        ? resubmitExpense(tx, current, id, note ?? null)
+        : undefined,
     );
     return c.json(body, 200);
   });

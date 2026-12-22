@@ -116,7 +116,7 @@ sent.
 - `GET bills?dueBy=` is what to pay next. `GET payables/aging?asOf=` is what
   was owed on any day, by age.
 
-An expense on a live bill is fixed: changing or voiding it is refused
+An expense on a live bill is fixed: changing, resubmitting or voiding it is refused
 (`accounting-state`) until the bill is void or no longer names it. Notes and
 receipts can still change. An expense from before the books start may be on a
 bill inside them; include it in the opening balance you enter for 2050, or

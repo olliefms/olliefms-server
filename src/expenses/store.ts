@@ -35,7 +35,8 @@ import { assertNotSettled } from "../settlements/lock.js";
 
 // Every write to expenses (docs/STATE_MACHINES.md section 33). An expense is
 // submitted, then approved (in full or in part) or rejected by a reviewer; a
-// rejected one is edited and so submitted again; any of them can be voided,
+// rejected one is submitted again by an edit or by resubmitExpense; any of
+// them can be voided,
 // and only a submitted one is deleted. What an expense means for a driver's
 // pay (payEffectOf) is worked out from it, never stored. Receipts are R24
 // documents linked to it. Each write locks the expense row and queues one
@@ -488,13 +489,42 @@ export async function createExpense(
 // Changes that never send a reviewed expense back for review.
 const KEEPS_REVIEW = new Set(["notes", "documentIds", "maintenanceId"]);
 
+// A review taken away, and with it the approved part and the waiver. That it
+// was reviewed stays known, so it is still never deleted.
+const NO_REVIEW = {
+  decision: null,
+  approvedAmount: null,
+  reviewedAt: null,
+  reviewedBy: null,
+  reviewNote: null,
+  documentsWaivedReason: null,
+  reviewedBefore: true,
+} as const;
+
+// What is kept when a rejected expense goes back for review: who sent it and
+// what they said, and why it was rejected, so the next reviewer sees both.
+const resubmission = (rejected: ExpenseRow, actor: SignedIn, note: string | null, now: Date) => ({
+  resubmittedAt: now,
+  resubmittedBy: actor.principalId,
+  resubmitNote: note,
+  rejectionNote: rejected.reviewNote,
+});
+
+// What was said about one driver's expense is not shown to another it is moved to.
+const NO_RESUBMISSION = {
+  resubmittedAt: null,
+  resubmittedBy: null,
+  resubmitNote: null,
+  rejectionNote: null,
+} as const;
+
 export type UpdateOutcome = { record: ExpenseRecord; reopened: boolean };
 
 // Change the fields named, and only those. A voided expense is not changed.
 // Changing anything but notes or receipts on an approved or rejected expense
 // sends it back to submitted, clearing the review: a rejected one is
-// resubmitted that way. The routes decide who may (an approved one needs
-// expenses:review).
+// resubmitted that way, or with resubmitExpense when nothing else needs
+// changing. The routes decide who may (an approved one needs expenses:review).
 export async function updateExpense(
   tx: Tx,
   w: ExpenseWriter,
@@ -540,17 +570,13 @@ export async function updateExpense(
     throw badInput("amount", "must be above zero");
   }
   const reopened = before.status !== "submitted" && changed.some((k) => !KEEPS_REVIEW.has(k));
+  const moved = changed.includes("driverId");
+  const resubmitted = reopened && before.status === "rejected" && !moved;
   const set: Record<string, unknown> = Object.fromEntries(changed.map((k) => [k, next[k]]));
   if (reopened) {
-    Object.assign(set, {
-      decision: null,
-      approvedAmount: null,
-      reviewedAt: null,
-      reviewedBy: null,
-      reviewNote: null,
-      documentsWaivedReason: null,
-    });
+    Object.assign(set, NO_REVIEW, resubmitted ? resubmission(before, w.actor, null, now) : {});
   }
+  if (moved) Object.assign(set, NO_RESUBMISSION);
   if (Object.keys(set).length) {
     set.updatedAt = now;
     await tx.update(expense).set(set).where(eq(expense.id, id));
@@ -561,9 +587,40 @@ export async function updateExpense(
     ...changed,
     ...(docsChanged ? ["documentIds"] : []),
     ...(reopened ? ["status", "review"] : []),
+    ...(resubmitted || (moved && before.resubmittedAt) ? ["resubmission"] : []),
   ];
   expenseEvent(tx, w.actor, "updated", id, changePayload(EXPENSE_KIND, was, record, names));
   return { record, reopened };
+}
+
+// Send a rejected expense back for review as it stands: its notes or receipts
+// were what was wrong, or the driver answers the rejection in a note. Only a
+// rejected one; a submitted one already waits, and an approved one is
+// reopened by a reviewer's edit.
+export async function resubmitExpense(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  note: string | null,
+  now = new Date(),
+): Promise<ExpenseRecord | undefined> {
+  const before = await lockExpense(tx, id);
+  if (!before) return undefined;
+  const was = await findExpense(tx, id);
+  if (!was) return undefined;
+  if (before.status !== "rejected") {
+    throw expenseState(`Only a rejected expense is resubmitted; this one is ${before.status}`);
+  }
+  await assertNotSettled(tx, { expenseId: id }, "This expense can't be resubmitted");
+  await assertNotBilled(tx, id, "This expense can't be resubmitted");
+  await tx
+    .update(expense)
+    .set({ ...NO_REVIEW, ...resubmission(before, actor, note, now), updatedAt: now })
+    .where(eq(expense.id, id));
+  const record = (await findExpense(tx, id)) as ExpenseRecord;
+  const names = ["status", "review", "resubmission"];
+  expenseEvent(tx, actor, "updated", id, changePayload(EXPENSE_KIND, was, record, names));
+  return record;
 }
 
 // Approve (all or part) or reject an expense not voided; a reviewed one can
@@ -693,13 +750,16 @@ export async function voidExpense(
   return record;
 }
 
-// Delete a submitted expense (its receipt links go with it; the documents
-// stay). Reviewed ones are voided instead. Undefined when there is none.
+// Delete a submitted expense never reviewed (its receipt links go with it; the
+// documents stay). Reviewed ones are voided instead, also once submitted again. Undefined when there is none.
 export async function deleteExpense(tx: Tx, actor: SignedIn, id: string): Promise<ExpenseRow | undefined> {
   const before = await lockExpense(tx, id);
   if (!before) return undefined;
   if (before.status !== "submitted") {
     throw expenseState("Only a submitted expense is deleted; void a reviewed one");
+  }
+  if (before.reviewedBefore) {
+    throw expenseState("This expense was reviewed before; it is voided, not deleted");
   }
   await tx.delete(expense).where(eq(expense.id, id));
   expenseEvent(tx, actor, "deleted", id, { category: before.category, driverId: before.driverId });

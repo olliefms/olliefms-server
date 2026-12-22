@@ -344,7 +344,101 @@ describe("review", () => {
       await t.db.select().from(events).where(eq(events.entityId, e.id)).orderBy(asc(events.id))
     ).slice(-1);
     expect(updated?.type).toBe("expense.updated");
-    expect(updated?.payload).toMatchObject({ changed: ["amount", "status", "review"] });
+    expect(updated?.payload).toMatchObject({ changed: ["amount", "status", "review", "resubmission"] });
+    expect(fixed.resubmission).toMatchObject({ note: null, rejectionNote: "Wrong amount" });
+  });
+
+  it("sends a rejected expense back for review once its receipt is added", async () => {
+    const e = await ok(submit(driverUser, { category: "parking", amount: 25, paidBy: "driver" }), 201);
+    expect(e.resubmission).toBeNull();
+    const resubmit = (h: H, body?: unknown) => send(h, "POST", `/v1/expenses/${e.id}/resubmit`, body);
+    await refused(resubmit(driverUser), 409, "expense-state");
+    await ok(review(owner, e.id, { decision: "reject", note: "No receipt" }));
+
+    const doc = await ok(
+      upload(driverUser, { type: "parking_receipt", links: [{ kind: "expense", id: e.id }] }),
+      201,
+    );
+    const added = await ok(send(driverUser, "PATCH", `/v1/expenses/${e.id}`, { notes: "Paid at the lot" }));
+    expect(added).toMatchObject({ status: "rejected", documentIds: [doc.id], resubmission: null });
+
+    // Another driver's is not there; reading it is not enough to send it back.
+    await refused(resubmit(otherDriverUser), 404, "not-found");
+    await refused(resubmit(billing), 403, "insufficient_scope");
+    await refused(resubmit(driverUser, { note: "x", amount: 1 }), 400, "validation");
+    const key = { ...driverUser, "idempotency-key": `resubmit-${e.id}` };
+    const back = await ok(resubmit(key, { note: "Receipt added" }));
+    expect(back).toMatchObject({
+      status: "submitted",
+      disposition: null,
+      review: null,
+      payEffect: null,
+      amount: 25,
+      documentIds: [doc.id],
+      resubmission: { note: "Receipt added", rejectionNote: "No receipt" },
+    });
+    // The same key answers again; without it there is nothing left to resubmit.
+    expect(await ok(resubmit(key, { note: "Receipt added" }))).toEqual(back);
+    await refused(resubmit(driverUser), 409, "expense-state");
+
+    const written = await t.db.select().from(events).where(eq(events.entityId, e.id)).orderBy(asc(events.id));
+    expect(written.at(-1)).toMatchObject({
+      type: "expense.updated",
+      payload: {
+        changed: ["status", "review", "resubmission"],
+        before: { status: "rejected", review: { review: { note: "No receipt" }, disposition: "rejected" } },
+        after: { status: "submitted", resubmission: { note: "Receipt added" } },
+      },
+    });
+
+    const approved = await ok(review(owner, e.id, { decision: "approve" }));
+    expect(approved).toMatchObject({
+      payEffect: { kind: "reimburse", amount: 25 },
+      resubmission: { note: "Receipt added" },
+    });
+    await refused(resubmit(driverUser), 409, "expense-state");
+    await ok(send(owner, "POST", `/v1/expenses/${e.id}/void`, { reason: "Test" }));
+  });
+
+  it("keeps a resubmitted expense from deletion, and its rejection from another driver", async () => {
+    const e = await ok(submit(driverUser, { category: "supplies", amount: 40 }), 201);
+    const path = `/v1/expenses/${e.id}`;
+    const reject = (note: string) =>
+      ok(review(owner, e.id, { decision: "reject", note, waiveDocuments: { reason: "Card record" } }));
+    await reject("Personal");
+    await ok(send(driverUser, "POST", `${path}/resubmit`, { note: "For the truck" }));
+    await refused(send(driverUser, "DELETE", path), 409, "expense-state");
+    await refused(send(owner, "DELETE", path), 409, "expense-state");
+    // The next resubmission replaces the last.
+    await reject("Still personal");
+    const again = await ok(send(driverUser, "POST", `${path}/resubmit`));
+    expect(again.resubmission).toMatchObject({ note: null, rejectionNote: "Still personal" });
+    // A reviewer's edit of an approved one is not a resubmission, nor a way to delete it.
+    await ok(review(owner, e.id, { decision: "approve" }));
+    const reopened = await ok(send(owner, "PATCH", path, { amount: 41 }));
+    expect(reopened).toMatchObject({ status: "submitted", resubmission: again.resubmission });
+
+    const moved = await ok(send(owner, "PATCH", path, { driverId: olga.id }));
+    expect(moved).toMatchObject({ driverId: olga.id, resubmission: null });
+    await refused(send(owner, "DELETE", path), 409, "expense-state");
+    await reject("Olga's now");
+    await ok(send(owner, "PATCH", path, { driverId: dan.id }));
+    const seen = await ok(send(driverUser, "GET", path));
+    expect(seen).toMatchObject({ status: "submitted", review: null, resubmission: null });
+    await ok(send(owner, "POST", `${path}/void`, { reason: "Test" }));
+  });
+
+  it("lets the office resubmit, with no body, and clears the waiver", async () => {
+    const e = await ok(submit(driverUser, { category: "supplies", amount: 30 }), 201);
+    await ok(review(owner, e.id, { decision: "reject", note: "Why?", waiveDocuments: { reason: "Lost" } }));
+    const back = await ok(send(dispatcher, "POST", `/v1/expenses/${e.id}/resubmit`));
+    expect(back).toMatchObject({
+      status: "submitted",
+      documentsWaived: null,
+      resubmission: { note: null, rejectionNote: "Why?" },
+    });
+    await ok(send(owner, "POST", `/v1/expenses/${e.id}/void`, { reason: "Duplicate" }));
+    await refused(send(owner, "POST", `/v1/expenses/${e.id}/resubmit`), 409, "expense-state");
   });
 
   it("sends an approved expense back for review only by a reviewer; notes and receipts keep it", async () => {

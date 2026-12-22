@@ -449,7 +449,10 @@ is unique per customer among loads not cancelled, ignoring case (409 `load-numbe
 number can be tendered again. `kind` is `freight` (the default) or `administrative` (billing with nothing to move,
 such as a weekly guarantee; it has no stops: 409 `load-has-stops`). The kind is fixed at creation (409
 `load-kind-fixed`). `equipmentType` is a trailer type. `miles` is
-kept as entered. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
+kept as entered; `suggestedMiles` `{miles, status ready|pending|incomplete, issues no_delivery|no_coordinates|no_route, legs:
+[{stopId, miles}]}` (null: no routing service, fewer than two stops, or a load cancelled, invoiced or 30 days over before
+they were known; not shown with only `loads:read:self`) is what a truck route takes from the first pickup to
+the last delivery, worked out in the background with or without a trip: to accept it, PATCH `miles`. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
 `{id, name}`.
 
 A PATCH changes only the fields it names: nothing else is recomputed or cleared. `stops` in a PATCH is the whole

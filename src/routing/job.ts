@@ -9,10 +9,10 @@ import { believable } from "./legs.js";
 import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
 import { RouterUnavailable, type TruckRouter } from "./valhalla.js";
 
-// Asks the routing service for the legs of open trips. A trip write that
+// Asks the routing service for the legs of open trips and loads. A write that
 // leaves a leg unanswered queues miles.route for its tenant at once; the
 // miles.tick job looks every minute for the rest: a facility geocoded or
-// moved, a load's stop changed, answers grown old, trips from before routing
+// moved, a trip's load changed, answers grown old, records from before routing
 // was turned on.
 
 export const ROUTE_JOB = "miles.route";
@@ -65,10 +65,11 @@ export function routeHandler(
       const until = now() + (opts.runMs ?? RUN_MS);
       const keyOf = (leg: Wanted) => `${tenantId}:${legKey(leg)}`;
       for (const [key, h] of held) if (h.until < now() - HOLD_CAP_MS) held.delete(key);
+      // Trips' legs first; in no order otherwise, so instances meet less.
       const legs = (await legsToAsk(db))
         .filter((leg) => (held.get(keyOf(leg))?.until ?? 0) <= now())
         .map((leg) => ({ leg, at: random() }))
-        .sort((a, b) => a.at - b.at)
+        .sort((a, b) => Number(b.leg.forTrip) - Number(a.leg.forTrip) || a.at - b.at)
         .map((x) => x.leg);
       let inARow = 0;
       for (const leg of legs) {

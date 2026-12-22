@@ -7,6 +7,7 @@ import { registerEventVisibility } from "../events/policy.js";
 import { type FacilityIssue, facilityIssues } from "../facilities/hours.js";
 import { LOAD_KIND, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
+import type { LoadSuggestion } from "../routing/legs.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 
@@ -59,6 +60,7 @@ export type LoadView = {
   pieceCount: number | null;
   equipmentType: string | null;
   miles: number | null;
+  suggestedMiles: LoadSuggestion | null;
   cargoValue: number | null;
   hazmat: boolean;
   specialInstructions: string | null;
@@ -88,6 +90,7 @@ const BASE = fields<LoadView>()(
   "pieceCount",
   "equipmentType",
   "miles",
+  "suggestedMiles",
   "cargoValue",
   "hazmat",
   "specialInstructions",
@@ -105,8 +108,12 @@ const RATES = fields<LoadView>()("rateItems", "rateTotal", "bookedRateItems");
 const DRIVER_FACING = fields<LoadView>()("id", "loadNumber", "hazmat", "specialInstructions");
 const NOTHING = fields<LoadView>()();
 
+// Whether the caller is shown the load itself, not just what a driver needs.
+export const showsWholeLoad = (p: SignedIn) =>
+  hasScope(p.scopes, SCOPE.loadsRead) || hasScope(p.scopes, SCOPE.loadsWrite);
+
 export const loadFieldMask = (p: SignedIn) =>
-  hasScope(p.scopes, SCOPE.loadsRead) || hasScope(p.scopes, SCOPE.loadsWrite)
+  showsWholeLoad(p)
     ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.ratesRead, fields: RATES }])
     : covers(p.scopes, SCOPE.loadsReadSelf)
       ? DRIVER_FACING
@@ -119,7 +126,7 @@ export const canReadLoad = (p: SignedIn, owners: readonly RecordOwners[]) => {
   return reach.kind === "all" || owners.some((o) => inReach(reach, o));
 };
 
-function viewOf(row: LoadRecord): LoadView {
+function viewOf(row: LoadRecord, suggested: LoadSuggestion | null = null): LoadView {
   const lineView = (r: LoadRecord["bookedRateItems"][number]) => ({
     id: r.id,
     type: r.type,
@@ -141,6 +148,7 @@ function viewOf(row: LoadRecord): LoadView {
     pieceCount: row.pieceCount,
     equipmentType: row.equipmentType,
     miles: row.miles === null ? null : Number(row.miles),
+    suggestedMiles: suggested,
     cargoValue: row.cargoValue === null ? null : Number(row.cargoValue),
     hazmat: row.hazmat,
     specialInstructions: row.specialInstructions,
@@ -197,14 +205,16 @@ function viewOf(row: LoadRecord): LoadView {
   };
 }
 
-export const presentLoad = (p: SignedIn, row: LoadRecord) => present(internal(viewOf(row)), loadFieldMask(p));
+// suggested: the miles worked out by the routing service (src/routing/).
+export const presentLoad = (p: SignedIn, row: LoadRecord, suggested: LoadSuggestion | null = null) =>
+  present(internal(viewOf(row, suggested)), loadFieldMask(p));
 
 // A load's events go to whoever may read every load. Their payloads carry
 // old and new values (src/events/changes.ts) masked like the load, so revenue
 // lines still need rates:read.
 registerEventVisibility(LOAD_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.loadsRead));
 registerChangeView<LoadRecord>(LOAD_KIND, {
-  view: viewOf,
+  view: (row) => viewOf(row),
   mask: (p) => loadFieldMask(p as SignedIn),
   names: { customerId: ["customer"] },
 });

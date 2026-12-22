@@ -1934,9 +1934,9 @@ Invariants:
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 
-## 52. Suggested trip miles
+## 52. Suggested trip and load miles
 
-`suggestedMiles` on a trip (operations: docs/operations/computed-miles.md; decisions CM1 to CM12: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`.
+`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`.
 
 A leg between two places, as `legsToAsk` sees it:
 
@@ -1948,8 +1948,8 @@ A leg between two places, as `legsToAsk` sees it:
 
 Invariants:
 
-- **CM-1.** `trip.loaded_miles` and `trip.deadhead_miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
-- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago.
+- **CM-1.** `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
+- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
 - **CM-4.** The routing service is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates and the hazmat flag are sent.
 - **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).

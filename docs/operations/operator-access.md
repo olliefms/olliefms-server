@@ -27,7 +27,8 @@ Nothing needs setting up for that: the operator scopes are optional.
 
 ## Upgrading
 
-Nothing to do, no migration, and nobody's access changes:
+Nothing to do for a server with one company, no migration, and nobody's access
+changes:
 
 - `system:admin` keeps its name, so roles, OAuth clients, service accounts,
   consents and an external provider's grants work as before. It has reached
@@ -35,10 +36,16 @@ Nothing to do, no migration, and nobody's access changes:
   and `docs/scopes.md` now say so.
 - `instance:read` and `instance:write` are new, and nobody holds them after the
   upgrade: not the owner role, not an account with `system:admin`, and not a
-  token issued earlier. Someone with a shell on the host grants them, below.
+  token issued earlier. Discovery (`scopes_supported`) leaves them out, so no
+  sign-in client starts asking for them. Someone with a shell on the host grants them, below.
 - An owner can now change the company's fleet settings over the API
   (`/v1/settings/fleet`). They are the settings `olliefms tenant settings` sets,
   for the owner's own company only.
+
+A multi-tenant server (a tenancy module) with an external provider now needs
+`OIDC_PROVISIONING=off`, or it does not start
+([why](tenancy.md#addresses-and-sign-in)). A server without such a module is not
+affected.
 
 With an external identity provider, check one thing: it must grant a scope by
 role, not hand any requested `olliefms:` scope to whoever asks
@@ -64,7 +71,7 @@ the default tenant's address, and call:
 | Call | Scope | What it does |
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status, base URL |
-| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. Make its first owner on the host: `olliefms --tenant <slug> create-owner ...` |
+| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Make its first owner on the host: `olliefms --tenant <slug> create-owner ...` |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |
 
@@ -87,7 +94,13 @@ What the server enforces:
 External identity provider: register the two scopes there and grant them to the
 control plane's machine client only. The server can't tell who holds a scope at
 an outside provider, so there a `users:write` holder of the default tenant can
-disable the operator's principal; `olliefms principal enable` undoes it.
+disable the operator's principal (`olliefms principal enable` undoes it), and can
+enable one you disabled on the host. To revoke a control plane there, remove the
+grant or the client at the provider first.
+
+With several tenants behind one external provider, `system:admin` there is not
+tied to a company by its token, only by where the user has a principal: see
+[Addresses and sign-in](tenancy.md#addresses-and-sign-in).
 
 ## Taking it away, and looking at it
 
@@ -99,7 +112,8 @@ olliefms idp service-account rotate-secret <client>
 
 Every change writes an `admin_audit` row under the CLI's command name. One made
 over the API has `os_user` `(api)`, the account's principal, and belongs to the
-default tenant; one made with the CLI belongs to no tenant. As a superuser:
+default tenant; a `tenant create`, `suspend` or `resume` made with the CLI belongs to no
+tenant, and the service-account commands above to the default tenant. As a superuser:
 
 ```sql
 select at, command, target, os_user, actor_principal_id, result, detail

@@ -5,7 +5,12 @@ import { APIError } from "better-auth/api";
 import { type JwtOptions, jwt } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import type { Config, IdpConfig } from "../config.js";
-import { isReservedEmail, supportedScopeNames, tenantAddressKey } from "../core/auth/public.js";
+import {
+  advertisedScopeNames,
+  isReservedEmail,
+  supportedScopeNames,
+  tenantAddressKey,
+} from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
 import { user as userTable } from "../db/schema/index.js";
@@ -377,7 +382,7 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
         resourceSeedMode: "overwrite",
         enforcePerClientResources: true,
         advertisedMetadata: {
-          scopes_supported: [...OIDC_SCOPES, ...catalog],
+          scopes_supported: [...OIDC_SCOPES, ...advertisedScopeNames(prefix)],
           claims_supported: [
             "sub",
             "iss",

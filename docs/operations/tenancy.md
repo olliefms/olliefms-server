@@ -113,7 +113,16 @@ With an external issuer (`OIDC_ISSUER`) there is one issuer and one API
 resource (`API_RESOURCE`, `OIDC_AUDIENCE`) for the whole server, whatever the
 tenant; principals are still per tenant, so the same outside user is a
 different principal in each tenant they are registered or provisioned in. A
-separate external issuer per tenant is not offered yet.
+separate external issuer per tenant is not offered yet. Its tokens don't say
+which tenant they are for: **a scope it grants counts in every tenant where that
+user has a principal**, `system:admin` included. So:
+
+- `OIDC_PROVISIONING` must be `off` with a tenancy module, or boot fails: `create`
+  and `link-verified-email` would each let one tenant's people into all the others.
+- Register each principal in its own tenant
+  (`olliefms --tenant <slug> principal add ...`).
+- Don't register one person in two tenants unless they should hold the same
+  scopes in both. Built-in accounts have no such limit: each tenant's are its own.
 
 Each instance learns a tenant's base URL when it first serves a request for it,
 runs one of its jobs, or runs a command in it. There is no command to change a
@@ -136,7 +145,7 @@ Managing tenants themselves:
 | Command | What it does |
 | --- | --- |
 | `tenant list [--json]` | Every tenant: slug, name, status, base URL. |
-| `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. |
+| `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
 | `tenant suspend <slug>` | Its requests answer 403 (on every instance within ten seconds) and its jobs wait. Nothing is deleted. `default` can't be suspended. |
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |

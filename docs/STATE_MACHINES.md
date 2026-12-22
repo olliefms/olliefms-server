@@ -701,7 +701,7 @@ Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE`
 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin` and `users:write` only with `--allow-privileged`; over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin`, `users:write` and `instance:*` only with `--allow-privileged`; `instance:*` from the CLI and in the default tenant only (else exit 4, over HTTP 422 `operator-scope`); over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
 | any | `disable` | client Disabled, principal Disabled | new tokens `invalid_client`; tokens already issued 403 `principal_disabled`; streams end at the next heartbeat |
 | any | `enable` | client Enabled, principal Active | whatever the principal's status was (`principalBefore` in the audit row) |
 | any | `rotate-secret` | same | the old secret refused at once; tokens already issued run out |

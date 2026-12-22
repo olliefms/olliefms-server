@@ -71,7 +71,7 @@ const create: Command = {
     "without one, use --tenant <slug> with other commands to work in it.",
   args: [1, 1],
   options: { name: { type: "string" }, "base-url": { type: "string" } },
-  prepare(input) {
+  prepare(input, { config }) {
     const slug = slugArg(input.positionals[0]);
     const name = input.string("name")?.trim();
     if (!name || name.length > TENANT_NAME_MAX)
@@ -82,7 +82,7 @@ const create: Command = {
       // System work: the audit row belongs to no tenant.
       const row = await asSystem(() =>
         audited(db, "tenant create", draft, async (tx) => {
-          const made = await addTenant(tx, { slug, name, baseUrl });
+          const made = await addTenant(tx, config, { slug, name, baseUrl });
           Object.assign(draft.detail, { tenantId: made.id });
           return made;
         }),

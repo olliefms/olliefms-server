@@ -161,6 +161,16 @@ describe("who can hold an operator scope", () => {
   });
 });
 
+describe("discovery", () => {
+  it("does not tell clients to ask for the operator's scopes", async () => {
+    for (const path of ["/.well-known/oauth-protected-resource", "/idp/.well-known/openid-configuration"]) {
+      const { body } = await call("GET", path, {});
+      expect(body.scopes_supported, path).toContain("olliefms:system:admin");
+      expect((body.scopes_supported as string[]).filter((s) => s.includes("instance:"))).toEqual([]);
+    }
+  });
+});
+
 describe("an owner cannot take over the operator's account", () => {
   it("is refused a new secret, disabling, enabling and deleting it", async () => {
     for (const [method, path] of [
@@ -231,6 +241,40 @@ describe("the tenant list", () => {
     expect(again.status).toBe(409);
     expect(slugOf(again)).toBe("tenant-exists");
 
+    // A host name is one tenant's, whatever the port or path, and never the server's.
+    for (const baseUrl of ["https://ACME.example.com:8443/x", "https://localhost"]) {
+      const taken = await call("POST", "/v1/instance/tenants", operator, {
+        slug: "copy",
+        name: "C",
+        baseUrl,
+      });
+      expect(taken.status, baseUrl).toBe(409);
+      expect(slugOf(taken)).toBe("base-url-taken");
+    }
+    const byCli = await cli(t, [
+      "tenant",
+      "create",
+      "copy",
+      "--name",
+      "C",
+      "--base-url",
+      "https://acme.example.com",
+      "--json",
+    ]);
+    expect(byCli.code).toBe(4);
+    expect(byCli.stdout + byCli.stderr).toContain('"reason":"base-url-taken"');
+    const race = await Promise.all(
+      ["one", "two"].map((slug) =>
+        call("POST", "/v1/instance/tenants", operator, {
+          slug,
+          name: slug,
+          baseUrl: "https://race.example.com",
+        }),
+      ),
+    );
+    expect(race.map((r) => r.status).sort()).toEqual([201, 409]);
+    await t.pool.query("delete from tenant where slug in ('one', 'two')");
+
     expect((await call("GET", "/v1/instance/tenants/acme", operator)).body).toEqual(made.body);
     for (const path of ["/v1/instance/tenants/nope", "/v1/instance/tenants/NOPE"])
       expect((await call("GET", path, operator)).status).toBe(404);
@@ -272,6 +316,8 @@ describe("the tenant list", () => {
       { slug: "ok", name: " " },
       { slug: "ok", name: "X", baseUrl: "http://plain.example.com" },
       { slug: "ok", name: "X", baseUrl: "https://u:p@example.com" },
+      { slug: "ok", name: "X", baseUrl: "https://ok.example.com/?" },
+      { slug: "ok", name: "X", baseUrl: "https://ok.example.com/#" },
       { slug: "ok", name: "X", status: "suspended" },
     ])
       expect((await call("POST", "/v1/instance/tenants", operator, body)).status).toBe(400);

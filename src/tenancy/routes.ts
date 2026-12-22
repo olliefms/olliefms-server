@@ -86,7 +86,8 @@ const TenantCreate = z
     }),
     name: singleLine(TENANT_NAME_MAX),
     baseUrl: z.string().max(2000).nullable().optional().openapi({
-      description: "An https URL with no credentials, query or fragment. Never changes",
+      description:
+        "An https URL with no credentials, query or fragment, on a host name no other tenant uses. Never changes",
     }),
   })
   .strict()
@@ -146,6 +147,7 @@ const listRoute = classifyRoute(
     request: { query: listParamsSchema },
     responses: {
       200: json(z.object({ items: z.array(Tenant), nextCursor: z.string().nullable() }), "In id order"),
+      400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
   scoped(SCOPE.instanceRead),
@@ -179,7 +181,9 @@ const createTenantRoute = classifyRoute(
     responses: {
       201: json(Tenant, "Added"),
       400: problemResponse("A bad slug, name or base URL (validation)"),
-      409: problemResponse("A tenant has that slug (tenant-exists)"),
+      409: problemResponse(
+        "A tenant has that slug (tenant-exists), or the server or a tenant uses that host name (base-url-taken)",
+      ),
     },
   }),
   scoped(SCOPE.instanceWrite),
@@ -349,7 +353,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       SCOPE.instanceWrite,
       [{ command: "tenant create", draft }],
       async (tx) => {
-        const made = await addTenant(tx, { slug, name, baseUrl });
+        const made = await addTenant(tx, deps.config, { slug, name, baseUrl });
         draft.detail.tenantId = made.id;
         return made;
       },

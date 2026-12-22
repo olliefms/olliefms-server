@@ -186,7 +186,9 @@ async function resolveIssuerToken(
           : invalidToken(result.reason),
     };
   }
-  const { token } = result;
+  // Before anything reads them: a scope that does not count here provisions
+  // nobody either.
+  const token = { ...result.token, scopes: scopesHere(result.token.scopes, inDefaultTenant()) };
   // By the configured issuer, which is a URL, so never the builtin sentinel or
   // a device issuer. A device row is refused even so.
   let row = await findPrincipalBySubject(deps.db, verifier.issuer, token.subject);
@@ -213,7 +215,7 @@ async function resolveIssuerToken(
       subject: token.subject,
       clientId: token.clientId,
       displayName: row.displayName,
-      scopes: scopesHere(token.scopes, inDefaultTenant()),
+      scopes: token.scopes,
       ...(driverProfileId ? { driverProfileId } : {}),
       expiresAt: token.expiresAt,
     },

@@ -1246,7 +1246,7 @@
           "baseUrl": {
             "type": ["string", "null"],
             "maxLength": 2000,
-            "description": "An https URL with no credentials, query or fragment. Never changes"
+            "description": "An https URL with no credentials, query or fragment, on a host name no other tenant uses. Never changes"
           }
         },
         "required": ["slug", "name"],
@@ -32468,6 +32468,31 @@
               }
             }
           },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
           "401": {
             "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
             "headers": {
@@ -32681,7 +32706,7 @@
             }
           },
           "409": {
-            "description": "A tenant has that slug (tenant-exists)",
+            "description": "A tenant has that slug (tenant-exists), or the server or a tenant uses that host name (base-url-taken)",
             "content": {
               "application/problem+json": {
                 "schema": {

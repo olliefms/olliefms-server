@@ -150,6 +150,36 @@ describe("the operator's scopes", () => {
   });
 });
 
+describe("a token with only the operator's scopes", () => {
+  it("provisions nobody at another tenant's address, as if it had none", async () => {
+    const provisioning = buildApp({
+      db: t.db,
+      config: loadConfig({
+        DATABASE_URL: t.url,
+        AUTH_SECRET: "t".repeat(40),
+        PUBLIC_BASE_URL: RESOURCE,
+        RP_ID: "localhost",
+        OIDC_ISSUER: local.issuer,
+        OIDC_PROVISIONING: "create",
+        RATE_LIMIT: "off",
+      }),
+      version: "test",
+      driverProfileIdFor: async () => null,
+      eventBus: bus,
+      notificationBus: bus.notifications,
+      tenancy,
+    });
+    const authorization = `Bearer ${await local.sign({
+      claims: { sub: "stranger", scope: "olliefms:instance:write" },
+    })}`;
+    const res = await provisioning.request("http://b.test/v1/me", { headers: { authorization } });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { type: string }).type).toContain("principal_not_provisioned");
+    const { rows } = await asSystem(() => t.pool.query("select 1 from principal where subject = 'stranger'"));
+    expect(rows).toEqual([]);
+  });
+});
+
 describe("requests", () => {
   it("answers an unknown host 404 with no body, and a suspended tenant 403", async () => {
     const unknown = await app.request("http://nowhere.test/v1/terminals", { headers: await headers() });

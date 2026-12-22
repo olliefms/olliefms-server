@@ -1404,8 +1404,8 @@ included, is our error page, and sign-out goes to its post-logout address only
 with its own ID token as `id_token_hint`. It may ask
 for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
 `system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
-or outbound effects that would outlive the grant), a deferred or a
-service-account-only scope (boot fails otherwise). Other metadata (logos,
+or outbound effects that would outlive the grant), a deferred, a
+service-account-only or a server operator's scope (`instance:*`) (boot fails otherwise). Other metadata (logos,
 `jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
 holding invisible or format characters (ZWNJ, ZWJ and variation selectors
 excepted, for Persian and emoji), reading as an admin's client's name, or
@@ -1524,7 +1524,7 @@ never both modes at once.
 | `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
 | `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
 | `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
-| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)) |
+| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)). Must be `off` with a tenancy module |
 | `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)). Blank, or with leading or trailing whitespace, is a boot error |
 | `OIDC_USERINFO` | `auto` | `auto` calls the userinfo endpoint only when provisioning needs an email or a display name; `off` never calls it |
 
@@ -1683,7 +1683,8 @@ for 5 minutes) says where to get a token:
 
 `resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, or
 `IDP_ISSUER` in built-in mode, and `scopes_supported` lists every scope in
-`GET /v1/system/version` that is not `backlog` (shortened here). Every
+`GET /v1/system/version` that is not `backlog`, less the server
+operator's `instance:*` (shortened here). Every
 `WWW-Authenticate` challenge names the document in `resource_metadata`.
 
 `GET /v1/system/version` lists the capabilities `auth.oidc` and

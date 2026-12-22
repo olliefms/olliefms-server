@@ -1,10 +1,13 @@
 import { notFound, refused } from "../cli/errors.js";
+import type { Config } from "../config.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { DEFAULT_TENANT_ID } from "./context.js";
 import {
   createTenant,
   findTenantBySlug,
+  listTenants,
   lockTenantBySlug,
   setTenantStatus,
   type TenantRow,
@@ -17,6 +20,10 @@ import {
 
 export const TENANT_NAME_MAX = 200;
 
+// Held while a tenant is added, so two at once cannot take one address. Only
+// the default tenant and system work add tenants, and both get the plain key.
+const TENANT_CREATE_LOCK = 0x6f6c6c7463;
+
 // An https URL with no credentials, query or fragment, without its trailing
 // slash; null for anything else.
 export function parseBaseUrl(value: string): string | null {
@@ -26,17 +33,36 @@ export function parseBaseUrl(value: string): string | null {
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+  // URL.search and URL.hash are empty for a bare ? or #, which stays in the URL.
+  if (url.protocol !== "https:" || url.username || url.password || /[?#]/.test(url.href)) return null;
   return url.toString().replace(/\/$/, "");
 }
 
 const slugTaken = () => refused("tenant-exists", "a tenant has that slug");
 
+// The host names the server itself answers on: a tenant given one of them would
+// take the default tenant's requests.
+const serverHosts = (config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp">): string[] =>
+  [config.publicBaseUrl, config.apiResource, config.idp?.issuer].flatMap((url) =>
+    url ? [new URL(url).hostname] : [],
+  );
+
+// A base URL's host name must be its tenant's alone: a tenancy provider finds
+// the tenant by host name (TenantDirectory.byHost), whatever the port or path.
 export async function addTenant(
   tx: Tx,
+  config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp">,
   input: { slug: string; name: string; baseUrl: string | null },
 ): Promise<TenantRow> {
+  await lockForTenant(tx, TENANT_CREATE_LOCK);
   if (await findTenantBySlug(tx, input.slug)) throw slugTaken();
+  if (input.baseUrl !== null) {
+    const host = new URL(input.baseUrl).hostname;
+    const others = (await listTenants(tx)).flatMap((t) => (t.baseUrl ? [new URL(t.baseUrl).hostname] : []));
+    if ([...serverHosts(config), ...others].includes(host)) {
+      throw refused("base-url-taken", "the server or another tenant already uses that host name");
+    }
+  }
   try {
     return await createTenant(tx, input);
   } catch (err) {

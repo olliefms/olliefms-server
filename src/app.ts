@@ -356,6 +356,7 @@ export function buildApp(given: AppDeps) {
   app.use("/v1/*", limitAuthenticatedBody());
   app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
+  mountWriteLimit(app, deps);
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
@@ -454,6 +455,26 @@ export function buildApp(given: AppDeps) {
 // given. A request spends at most one token in its class and, after a failure,
 // one in its failure class; a refused one spends nothing more and never reaches
 // the handler, so it changes no row.
+const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+// How fast one signed-in caller may write (docs/design/rate-limiter.md). Many
+// writes wait on their fleet's one write lock, so a script or a stuck client
+// must not take every turn. After the resolver, which says who the caller is;
+// before the handler takes any lock.
+function mountWriteLimit(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  if (deps.config.rateLimit === "off") return;
+  const limiter = deps.limiter ?? new RateLimiter();
+  app.use("/v1/*", async (c, next) => {
+    const p = c.get("principal");
+    if (READS.has(c.req.method) || p.kind === "anonymous") return next();
+    const limitClass = p.label === "service" ? "write-service" : "write";
+    const taken = await limiter.take(limitClass, bucketKey(currentTenantId(), p.principalId));
+    if (taken.ok) return next();
+    noteRefusal(limitClass);
+    throw tooManyRequests("Too many writes from this caller", taken.retryAfterSeconds);
+  });
+}
+
 function mountRateLimits(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, routes: readonly LimitedRoute[]) {
   if (deps.config.rateLimit === "off" || !routes.length) return;
   const limiter = deps.limiter ?? new RateLimiter();

@@ -26987,7 +26987,7 @@
         "tags": ["webhooks"],
         "operationId": "webhooks.ping",
         "summary": "Send a test delivery",
-        "description": "A webhook.ping delivery, signed like any other. Accepts Idempotency-Key.",
+        "description": "A webhook.ping delivery, signed like any other. While one is pending, that one is sent again now instead of another. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -65523,6 +65523,31 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "A driver or truck device made 30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
           }
         },
         "security": [
@@ -74056,6 +74081,31 @@
           },
           "422": {
             "description": "A truck, trailer, trip, driver, expense, document or ticket that does not exist or is not the caller's (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "A driver or truck device made 30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -90109,6 +90159,31 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "The caller made 10 check calls on this trip in the last 10 minutes, or too many writes (too-many-requests); wait Retry-After seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
           }
         },
         "security": [
@@ -90456,7 +90531,7 @@
         "tags": ["positions"],
         "operationId": "positions.send",
         "summary": "Send positions, up to 1,000 at a time",
-        "description": "positions:write:self sends the caller's own: a truck device's truck, or a driver's own position (with the truck they were seated in then). positions:write (telematics service accounts) names truckId or driverId on every point. A point the same sender already sent for the same recordedAt is ignored, so a batch can be sent again safely; older points than ones already held are kept. Points inside a trip's current stop's geofence can record its arrival and departure a moment later (GEOFENCE).",
+        "description": "positions:write:self sends the caller's own: a truck device's truck, or a driver's own position (with the truck they were seated in then). positions:write (telematics service accounts) names truckId or driverId on every point. A point the same sender already sent for the same recordedAt is ignored, so a batch can be sent again safely; so is one within POSITION_MIN_INTERVAL_SECONDS (default 5) of another the sender has for that truck or driver, and both count as duplicates. Older points than ones already held are kept. Points inside a trip's current stop's geofence can record its arrival and departure a moment later (GEOFENCE).",
         "requestBody": {
           "required": true,
           "content": {
@@ -90469,7 +90544,7 @@
         },
         "responses": {
           "200": {
-            "description": "How many were stored, and how many were repeats",
+            "description": "How many were stored, and how many were repeats or too close to another",
             "content": {
               "application/json": {
                 "schema": {
@@ -90624,6 +90699,31 @@
           },
           "422": {
             "description": "A :self caller named a truck or driver, a caller with no driver profile or device, or a positions:write point naming neither (position-subject); or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "A :self caller had POSITION_HOURLY_LIMIT points stored in the last hour, or too many writes (too-many-requests); wait Retry-After seconds and send the batch again",
             "content": {
               "application/problem+json": {
                 "schema": {

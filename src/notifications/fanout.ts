@@ -20,6 +20,11 @@ export const PUSH_JOB = "push.deliver";
 export const WEBHOOK_JOB = "webhook.deliver";
 export const PUSH_MAX_ATTEMPTS = 5;
 export const WEBHOOK_MAX_ATTEMPTS = 8;
+// One owner's webhooks share their places in the delivery lane.
+export const webhookPlaces = (hook: { id: string; principalId: string }) => ({
+  group: `webhook:${hook.principalId}`,
+  key: hook.id,
+});
 
 type Payload = Raised & { eventId: number | null };
 
@@ -136,6 +141,7 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
               kind: WEBHOOK_JOB,
               payload: { deliveryId: d.id },
               dedupeKey: `webhook.deliver:${d.id}`,
+              concurrency: webhookPlaces(h),
               maxAttempts: WEBHOOK_MAX_ATTEMPTS,
             });
           }

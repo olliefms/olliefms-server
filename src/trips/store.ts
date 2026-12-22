@@ -1557,6 +1557,10 @@ export async function updateTripStop(
   // so a reassignment can't slip in between the check and the write.
   may: (row: TripRow) => boolean = () => true,
 ): Promise<TripRecord | undefined> {
+  // Read without a lock first: a trip the caller may not reach, or that isn't
+  // there, never makes the fleet's other writers wait.
+  const [seen] = await tx.select().from(trip).where(eq(trip.id, tripId));
+  if (!seen || !may(seen)) return undefined;
   const before = await lockTrip(tx, tripId);
   if (!before || !may(before)) return undefined;
   const was = await lockedTrip(tx, tripId);

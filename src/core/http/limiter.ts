@@ -11,8 +11,9 @@
 // (src/core/http/pgLimiter.ts). Either way a bucket's key starts with the
 // tenant, so one fleet's limits never refuse another's users.
 //
-// Applied only by mountRateLimits (src/app.ts), to the routes the core and the
-// built-in identity provider declare. src/idp never imports this file.
+// Applied only by src/app.ts: mountRateLimits, to the routes the core and the
+// built-in identity provider declare, and mountWriteLimit, to every write a
+// signed-in caller makes, keyed by the caller. src/idp never imports this file.
 
 const MINUTE = 60_000;
 const HOUR = 3600_000;
@@ -41,6 +42,10 @@ export const LIMITS = {
   "tracking-signup": { tokens: 10, windowMs: HOUR, burst: 5 },
   // Dynamic client registration.
   register: { tokens: 5, windowMs: HOUR, burst: 2 },
+  // Every write to /v1 by a signed-in caller, keyed by who they are, not their
+  // network: a person or a truck device, and a service account.
+  write: { tokens: 300, windowMs: MINUTE, burst: 150 },
+  "write-service": { tokens: 1200, windowMs: MINUTE, burst: 600 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;
 
 export type LimitClass = keyof typeof LIMITS;
@@ -48,7 +53,8 @@ export type LimitClass = keyof typeof LIMITS;
 export const SHARED_KEY = "(no client network)";
 const DEFAULT_MAX_KEYS = 50_000;
 
-// A bucket's key: the tenant, then the client network (or SHARED_KEY).
+// A bucket's key: the tenant, then the client network (or SHARED_KEY), or for
+// the write classes the caller's principal id.
 export function bucketKey(tenant: string | undefined, network: string | null): string {
   return `${tenant ?? "-"} ${network ?? SHARED_KEY}`;
 }

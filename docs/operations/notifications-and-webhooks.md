@@ -13,7 +13,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
 
   | Type | Who gets it | When |
   | --- | --- | --- |
-  | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment; once, until it is back under, reached or rebooked |
+  | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment; once while it stays late, at most hourly when its ETA goes back and forth, afresh after a new appointment |
   | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
   | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched |
   | `trip.changed` | those who had the trip | a held trip is undispatched, cancelled, TONU'd, or its stops change |
@@ -173,6 +173,7 @@ on trip stops. It changes no existing rows. After upgrading:
   `/v1/webhooks/{id}/deliveries` (status, attempts, last status code, error,
   the first 1 KB of the answer) and can retry one
   (`POST …/deliveries/{deliveryId}/retry`) or send a test (`POST …/ping`).
+  One test waits at a time: asking again while it is pending sends that one now.
   An administrator (`system:admin`) lists every webhook at
   `GET /v1/admin/webhooks` and can turn one off with
   `PUT /v1/admin/webhooks/{id}/disabled`.

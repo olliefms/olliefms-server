@@ -596,6 +596,9 @@ function positionsConfig(env: NodeJS.ProcessEnv) {
     geofenceRadiusMeters: wholeIn("GEOFENCE_RADIUS_METERS", env.GEOFENCE_RADIUS_METERS, 50, 5000, 400),
     geofenceDwellSeconds: wholeIn("GEOFENCE_DWELL_SECONDS", env.GEOFENCE_DWELL_SECONDS, 0, 3600, 120),
     retentionDays: wholeIn("POSITION_RETENTION_DAYS", env.POSITION_RETENTION_DAYS, 0, 36500, 180),
+    // 0: every point is stored; no limit.
+    minIntervalSeconds: wholeIn("POSITION_MIN_INTERVAL_SECONDS", env.POSITION_MIN_INTERVAL_SECONDS, 0, 60, 5),
+    hourlyLimit: wholeIn("POSITION_HOURLY_LIMIT", env.POSITION_HOURLY_LIMIT, 0, 1_000_000, 20_000),
   };
 }
 export type PositionsConfig = ReturnType<typeof positionsConfig>;

@@ -9,7 +9,7 @@ import {
   real,
   text,
   timestamp,
-  uniqueIndex,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 import { DRIVER_KIND } from "../../fleet/kinds.js";
@@ -53,8 +53,11 @@ export const position = pgTable(
       .references(() => principal.id),
   },
   (table) => [
-    // A sender repeating a point (a retried batch) adds nothing.
-    uniqueIndex("position_reported_once").on(table.reportedBy, table.recordedAt),
+    // A sender repeating a point (a retried batch) adds nothing. An integration
+    // may report many trucks for the same moment.
+    unique("position_once")
+      .on(table.reportedBy, table.recordedAt, table.truckId, table.driverId)
+      .nullsNotDistinct(),
     index("position_truck_idx").on(table.truckId, table.recordedAt),
     index("position_driver_idx").on(table.driverId, table.recordedAt),
     // For pruning by age.
@@ -63,6 +66,8 @@ export const position = pgTable(
     index("position_untrucked_idx").on(table.recordedAt).where(sql`${table.truckId} is null`),
     // For the ifta.distance job's hourly cursor over arrivals.
     index("position_received_idx").on(table.receivedAt),
+    // For a sender's hourly limit.
+    index("position_sender_idx").on(table.reportedBy, table.receivedAt),
     check("position_subject", sql`${table.truckId} is not null or ${table.driverId} is not null`),
     check("position_lat_range", sql`${table.lat} between -90 and 90`),
     check("position_lng_range", sql`${table.lng} between -180 and 180`),

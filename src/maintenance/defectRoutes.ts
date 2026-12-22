@@ -142,6 +142,9 @@ const reportRoute = route(
       201: { description: "The defect", content: json(Defect) },
       400: problemResponse("Neither or both of truckId and trailerId, or an invalid field (validation)"),
       409: problemResponse("idempotency-in-progress"),
+      429: problemResponse(
+        "A driver or truck device made 30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
+      ),
       ...keyResponses,
       422: problemResponse(
         "A unit that is not yours or does not exist, or a document you may not read (link-unavailable), or " +

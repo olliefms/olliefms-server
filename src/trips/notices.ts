@@ -10,6 +10,9 @@ import type { TripRecord, TripStopRecord } from "./store.js";
 // trip.changed for the trip's crew, stop.running_late for the office. Called by
 // tripUpdated after the trip's event, with the trip before and after.
 
+// A stop late again says so again only this long after the last time.
+const LATE_AGAIN_MS = 3600_000;
+
 const HOLDING = ["dispatched", "in_transit"];
 
 const ownersOf = (t: TripRecord) => ({
@@ -77,14 +80,25 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
       ((before.plannedEnd ?? before.plannedStart)?.getTime() ?? null) !==
         ((s.plannedEnd ?? s.plannedStart)?.getTime() ?? null);
     const late = runningLateMinutes(s);
+    const isLate = late !== null && late >= threshold;
     let flagged = s.lateNotifiedAt;
-    if (flagged && (moved || late === null || late < threshold)) {
-      // Back under, reached, or a new appointment: the stop may notify again.
-      await tx.update(tripStop).set({ lateNotifiedAt: null }).where(eq(tripStop.id, s.id));
+    if (flagged && moved) {
+      // A new appointment: the stop may notify again at once.
+      await tx
+        .update(tripStop)
+        .set({ lateNotifiedAt: null, lateRecovered: false })
+        .where(eq(tripStop.id, s.id));
       flagged = null;
     }
-    if (flagged || late === null || late < threshold) continue;
-    await tx.update(tripStop).set({ lateNotifiedAt: at }).where(eq(tripStop.id, s.id));
+    if (!isLate) {
+      if (flagged && !s.lateRecovered)
+        await tx.update(tripStop).set({ lateRecovered: true }).where(eq(tripStop.id, s.id));
+      continue;
+    }
+    // Late again after being back under: said again, at most once an hour, so
+    // an ETA going back and forth doesn't call the office each time.
+    if (flagged && (!s.lateRecovered || at.getTime() - flagged.getTime() < LATE_AGAIN_MS)) continue;
+    await tx.update(tripStop).set({ lateNotifiedAt: at, lateRecovered: false }).where(eq(tripStop.id, s.id));
     raiseNotification(tx, {
       type: "stop.running_late",
       entity,

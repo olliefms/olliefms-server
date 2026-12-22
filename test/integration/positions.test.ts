@@ -1,8 +1,9 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SignedIn } from "../../src/core/auth/principal.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { events, position, principal, trip as tripTable } from "../../src/db/schema/index.js";
+import { events, job, position, principal, trip as tripTable } from "../../src/db/schema/index.js";
+import { lockFleet } from "../../src/fleet/common.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { geofenceHandler } from "../../src/positions/geofence.js";
 import { pruneHandler } from "../../src/positions/prune.js";
@@ -264,22 +265,32 @@ describe("positions", () => {
     } as unknown as SignedIn;
     const at = minutesAgo(2);
     const recorded = await t.db.transaction((tx) =>
-      recordPositions(tx, actor, "integration", [
-        { recordedAt: at, ...near(PICKUP, 9_000), truckId: truck.id, driverId: null },
-      ]),
+      recordPositions(
+        tx,
+        actor,
+        "integration",
+        [{ recordedAt: at, ...near(PICKUP, 9_000), truckId: truck.id, driverId: null }],
+        t.config.positions,
+      ),
     );
     expect(recorded.accepted).toBe(1);
     await expect(
       t.db.transaction((tx) =>
-        recordPositions(tx, actor, "integration", [
-          {
-            recordedAt: at,
-            lat: 35,
-            lng: -90,
-            truckId: "00000000-0000-7000-8000-000000000000",
-            driverId: null,
-          },
-        ]),
+        recordPositions(
+          tx,
+          actor,
+          "integration",
+          [
+            {
+              recordedAt: at,
+              lat: 35,
+              lng: -90,
+              truckId: "00000000-0000-7000-8000-000000000000",
+              driverId: null,
+            },
+          ],
+          t.config.positions,
+        ),
       ),
     ).rejects.toMatchObject({ status: 409 });
   });
@@ -391,6 +402,166 @@ describe("geofence", () => {
     await drain();
     now = await ok(send(dispatcher, "GET", `/v1/trips/${trip.id}`));
     expect(stopsOf(now)[0]).toMatchObject({ arrivalSource: "geofence", geofencePaused: false });
+  });
+});
+
+describe("floods", () => {
+  const base = Math.floor(Date.now() / 1000) * 1000 - 600_000;
+  const at = (seconds: number) => new Date(base + seconds * 1000);
+  const points = (...seconds: number[]) => seconds.map((s) => ({ at: at(s), ...near(PICKUP, 50_000 + s) }));
+
+  it("thins a sender's points to one every five seconds, in a batch and across batches", async () => {
+    const { device, truck } = await dispatchedTrip();
+    expect(await ok(sendPoints(device, points(0, 1, 2, 5, 7, 9, 10)))).toEqual({
+      accepted: 3,
+      duplicates: 4,
+    });
+    expect(await ok(sendPoints(device, points(3, 8, 14, 15)))).toEqual({ accepted: 1, duplicates: 3 });
+    // Late points still fill a gap, and another sender is judged alone.
+    expect(await ok(sendPoints(device, points(-20, -1)))).toEqual({ accepted: 1, duplicates: 1 });
+    const other = await dispatchedTrip();
+    expect(await ok(sendPoints(other.device, points(1)))).toEqual({ accepted: 1, duplicates: 0 });
+    const kept = await ok(send(dispatcher, "GET", `/v1/positions?truckId=${truck.id}`));
+    expect((kept.items as Rec[]).map((p) => new Date(p.recordedAt as string).getTime())).toEqual(
+      [-20, 0, 5, 10, 15].map((s) => at(s).getTime()),
+    );
+    // Batches sent at once don't slip past one another.
+    const { device: racer } = await dispatchedTrip();
+    const got = await Promise.all([0, 1, 2, 3].map((s) => ok(sendPoints(racer, points(s)))));
+    expect(got.reduce((sum, r) => sum + (r.accepted as unknown as number), 0)).toBe(1);
+  });
+
+  it("keeps every truck of an integration's batch, and the point that read the odometer", async () => {
+    const [a, b] = [await dispatchedTrip(), await dispatchedTrip()];
+    const [who] = await t.db.select().from(principal).where(eq(principal.username, "po-owner"));
+    const actor = { principalId: who?.id } as SignedIn;
+    const point = (truckId: string, s: number, odometerMiles?: number) => ({
+      recordedAt: at(s),
+      ...near(PICKUP, 9_000),
+      truckId,
+      driverId: null,
+      odometerMiles,
+    });
+    for (const start of [-120, -60, 0]) {
+      const batch = [
+        point(a.truck.id, start),
+        ...[0, 1, 2, 3, 4].map((s) => point(b.truck.id, start + s, s === 1 ? 100 : undefined)),
+      ];
+      const r = await t.db.transaction((tx) =>
+        recordPositions(tx, actor, "integration", batch, t.config.positions),
+      );
+      expect(r).toMatchObject({ accepted: 2, duplicates: 4 });
+      expect(r.points.map((p) => p.recordedAt.getTime()).sort()).toEqual(
+        [at(start), at(start + 1)].map((d) => d.getTime()),
+      );
+    }
+  });
+
+  it("keeps an odometer reading sent just after a stored point without one", async () => {
+    const { device } = await dispatchedTrip();
+    const post = (s: number, odometerMiles?: number) =>
+      ok(
+        send(device, "POST", "/v1/positions", {
+          positions: [{ recordedAt: at(s).toISOString(), lat: 35, lng: -90, odometerMiles }],
+        }),
+      );
+    expect(await post(0)).toMatchObject({ accepted: 1 });
+    expect(await post(1, 5000)).toMatchObject({ accepted: 1 });
+    expect(await post(2, 5000)).toMatchObject({ accepted: 0 });
+  });
+
+  it("tells the office of a late stop once an hour, however its ETA moves", async () => {
+    const { trip, device } = await dispatchedTrip();
+    const stop = stopsOf(trip)[0]?.id;
+    const set = (eta: Date) =>
+      ok(send(device, "PATCH", `/v1/trips/${trip.id}/stops/${stop}`, { eta: eta.toISOString() }));
+    const raised = async () =>
+      (await t.db.select().from(job).where(eq(job.kind, "notifications.fanout"))).filter((j) =>
+        JSON.stringify(j.payload).includes("stop.running_late"),
+      ).length;
+    const before = await raised();
+    const [late, early] = [new Date(Date.now() + 3600_000), new Date("2026-12-01T08:00:00Z")];
+    for (let i = 0; i < 3; i++) {
+      await set(late);
+      await set(early);
+    }
+    expect((await raised()) - before).toBe(1);
+    await t.db.execute(
+      sql`update trip_stop set late_notified_at = late_notified_at - interval '1 hour' where id = ${stop}`,
+    );
+    await set(late);
+    expect((await raised()) - before).toBe(2);
+  });
+
+  it("takes thirty defects an hour from one device", async () => {
+    const { truck, device } = await dispatchedTrip();
+    const report = () =>
+      send(device, "POST", "/v1/me/defects", { truckId: truck.id, category: "other", description: "Rattle" });
+    const statuses: number[] = [];
+    for (let i = 0; i < 31; i++) statuses.push((await report()).status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(30);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("refuses a device past its points an hour, and takes them later", async () => {
+    const { device } = await dispatchedTrip();
+    const before = t.config.positions.hourlyLimit;
+    t.config.positions.hourlyLimit = 3;
+    try {
+      await ok(sendPoints(device, points(0, 10, 20)));
+      const res = await sendPoints(device, points(30));
+      expect(res.status).toBe(429);
+      expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(3500);
+      await t.db.execute(sql`update position set received_at = received_at - interval '1 hour'`);
+      expect(await ok(sendPoints(device, points(30)))).toEqual({ accepted: 1, duplicates: 0 });
+    } finally {
+      t.config.positions.hourlyLimit = before;
+    }
+  });
+
+  it("takes ten check calls on a trip from one caller in ten minutes", async () => {
+    const { trip, device } = await dispatchedTrip();
+    const call = (h: H) => send(h, "POST", `/v1/trips/${trip.id}/check-calls`, { status: "issue" });
+    const statuses = (await Promise.all(Array.from({ length: 12 }, () => call(device)))).map((r) => r.status);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(10);
+    const refusedCall = await call(device);
+    expect(refusedCall.status).toBe(429);
+    expect(Number(refusedCall.headers.get("retry-after"))).toBeGreaterThan(500);
+    // The office still can.
+    await ok(call(dispatcher), 201);
+    await t.db.execute(sql`update check_call set created_at = created_at - interval '10 minutes'`);
+    await ok(call(device), 201);
+  });
+
+  it("a stop write on a trip out of reach never waits for the fleet's writers", async () => {
+    const { trip } = await dispatchedTrip();
+    const other = await dispatchedTrip();
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    let taken = () => {};
+    const locked = new Promise<void>((r) => {
+      taken = r;
+    });
+    const writer = t.db.transaction(async (tx) => {
+      await lockFleet(tx);
+      taken();
+      await held;
+    });
+    await locked;
+    const stop = stopsOf(trip)[0]?.id;
+    const eta = new Date(Date.now() + 3600_000).toISOString();
+    const [patch, call] = await Promise.race([
+      Promise.all([
+        send(other.device, "PATCH", `/v1/trips/${trip.id}/stops/${stop}`, { eta }),
+        send(other.device, "POST", `/v1/trips/${trip.id}/check-calls`, { status: "en_route", eta }),
+      ]),
+      new Promise<[undefined, undefined]>((r) => setTimeout(() => r([undefined, undefined]), 5000)),
+    ]);
+    release();
+    await writer;
+    expect([patch?.status, call?.status]).toEqual([404, 404]);
   });
 });
 

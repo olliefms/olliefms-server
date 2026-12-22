@@ -1,8 +1,19 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { job } from "../../src/db/schema/index.js";
-import { claim, enqueue } from "../../src/jobs/queue.js";
-import { createJobRunner, type JobHandler, RetryableJobError } from "../../src/jobs/runner.js";
+import {
+  claim,
+  complete,
+  enqueue,
+  MAX_RUNNING_PER_GROUP,
+  MAX_RUNNING_PER_KEY,
+} from "../../src/jobs/queue.js";
+import {
+  createJobRunner,
+  type JobHandler,
+  MAX_RETRY_AFTER_MS,
+  RetryableJobError,
+} from "../../src/jobs/runner.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 let t: TestDb;
@@ -60,6 +71,55 @@ describe("the job queue", () => {
     await t.db.delete(job).where(eq(job.status, "queued"));
     await enqueue(t.db, { kind: "test.job", dedupeKey: "k", maxAttempts: 3 });
     expect((await rows()).map((r) => r.status)).toEqual(["queued"]);
+  });
+
+  it("runs two jobs of a key and three of a group at a time, however many claim at once", async () => {
+    const add = (group: string, key: string, times: number) =>
+      Promise.all(
+        Array.from({ length: times }, () =>
+          enqueue(t.db, { kind: "test.job", concurrency: { group, key }, maxAttempts: 1 }),
+        ),
+      );
+    await add("a", "slow", 6);
+    await add("a", "fast", 6);
+    await add("b", "slow", 1);
+    await enqueue(t.db, { kind: "test.job", maxAttempts: 1 });
+    const claims = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => claim(t.db, ["test.job"], `r${i}`, 60_000)),
+    );
+    const got = claims.filter((c) => c !== undefined);
+    const of = (prefix: string) => got.filter((c) => c.concurrencyKey?.startsWith(prefix));
+    expect(of("a|")).toHaveLength(MAX_RUNNING_PER_GROUP);
+    expect(of("a|slow").length).toBeLessThanOrEqual(MAX_RUNNING_PER_KEY);
+    expect(of("a|fast").length).toBeLessThanOrEqual(MAX_RUNNING_PER_KEY);
+    expect(got).toHaveLength(MAX_RUNNING_PER_GROUP + 2);
+    // One done: the next of the group has its place.
+    expect(await claim(t.db, ["test.job"], "r9", 60_000)).toBeUndefined();
+    await complete(t.db, of("a|")[0] as (typeof got)[number]);
+    expect((await claim(t.db, ["test.job"], "r9", 60_000))?.concurrencyKey).toMatch(/^a\|/);
+    // A runner that died holds its place only until its claim lapses.
+    await t.db
+      .update(job)
+      .set({ lockedUntil: new Date(Date.now() - 1000) })
+      .where(eq(job.status, "running"));
+    expect(await claim(t.db, ["test.job"], "r9", 60_000)).toBeDefined();
+  });
+
+  it("puts a job off no longer than 12 hours, whatever the service asks", async () => {
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [
+        handler(async () => {
+          throw new RetryableJobError("busy", 400 * 86_400_000);
+        }),
+      ],
+      log: quiet,
+    });
+    await enqueue(t.db, { kind: "test.job", maxAttempts: 3 });
+    await runner.runOnce();
+    const wait = ((await rows())[0]?.runAfter.getTime() ?? 0) - Date.now();
+    expect(wait).toBeLessThanOrEqual(MAX_RETRY_AFTER_MS);
+    expect(wait).toBeGreaterThan(MAX_RETRY_AFTER_MS - 60_000);
   });
 
   it("claims only due jobs of the kinds asked, each once", async () => {
@@ -279,6 +339,8 @@ describe("the job runner", () => {
     runner.wake();
     for (let i = 0; i < 100 && delivered.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
     expect(delivered.sort()).toEqual([1, 2, 3]);
+    // A finished job's row goes just after its handler returns.
+    for (let i = 0; i < 100 && (await rows()).length > 1; i++) await new Promise((r) => setTimeout(r, 20));
     expect((await rows()).map((r) => r.kind)).toEqual(["slow.geocode"]);
     release();
     await runner.stop();

@@ -6,6 +6,7 @@ import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } fro
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { Problem, tripState } from "../http/problems.js";
+import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { type TripRow, updateTripStop } from "../trips/store.js";
 
@@ -16,6 +17,10 @@ import { type TripRow, updateTripStop } from "../trips/store.js";
 
 export const CHECK_CALL_KIND = "check_call" as const;
 const FUTURE_SLACK_MS = 15 * 60_000;
+// What one caller may record on one trip: a call every minute, with room for
+// an offline app's backlog. A delayed or issue call notifies the whole office.
+export const CHECK_CALLS_PER_WINDOW = 10;
+export const CHECK_CALL_WINDOW_SECONDS = 600;
 
 export type CheckCallRow = typeof checkCall.$inferSelect;
 
@@ -50,6 +55,17 @@ export async function recordCheckCall(
   const recordedAt = input.recordedAt ?? now;
   if (recordedAt.getTime() > now.getTime() + FUTURE_SLACK_MS)
     throw badInput("recordedAt: must not be in the future");
+  // Read without a lock first: a trip the caller may not reach waits for no fleet writer.
+  const [seen] = await tx.select().from(trip).where(eq(trip.id, tripId));
+  if (!seen || !may(seen)) return undefined;
+  await limitRecent(tx, {
+    key: `check_call:${actor.principalId}:${tripId}`,
+    what: "check calls on a trip",
+    max: CHECK_CALLS_PER_WINDOW,
+    seconds: CHECK_CALL_WINDOW_SECONDS,
+    made: sql`select created_at as at from ${checkCall}
+      where trip_id = ${tripId} and created_by = ${actor.principalId}`,
+  });
   // A call with an ETA writes the stop, so it takes the fleet lock before any
   // trip row, as every trip write does. Then a share lock: the trip keeps its
   // status and drivers until this commits.

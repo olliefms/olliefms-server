@@ -23,7 +23,9 @@ For whoever sets up and administers an olliefms server. The rules are in
   also written to the stop it is for (the trip's next stop unless one is
   named). Check calls are a log: they are never changed or deleted, and a
   mistake is put right by a later one. Each writes a `check_call.created`
-  event.
+  event. One caller can record 10 on a trip every 10 minutes, then gets 429
+  with `Retry-After`: a delayed or issue call notifies the whole office. Other
+  callers, and the same caller on other trips, are not held up.
 - **The geofence**: a circle around each facility's coordinates. When a truck
   on a dispatched trip stays inside its current stop's circle for the dwell
   time, the stop gets an arrival at the moment the truck entered; when it then
@@ -36,8 +38,9 @@ For whoever sets up and administers an olliefms server. The rules are in
 - **Running late**: a stop not yet reached whose ETA is past the end of its
   appointment window (or its set time) shows `runningLateMinutes`. It is
   worked out on every read. Once it passes `RUNNING_LATE_NOTIFY_MINUTES`,
-  the office gets a `stop.running_late` notification, once until the stop is
-  back under, reached or rebooked; a delayed or issue check call notifies
+  the office gets a `stop.running_late` notification, once while it stays late;
+  late again after being back under says so again at most hourly, and a new
+  appointment starts over; a delayed or issue check call notifies
   the office too ([notifications-and-webhooks.md](notifications-and-webhooks.md)).
 - **Provisional time zones**: a new facility without coordinates or a zone
   typed by hand takes its state's zone at once (`timezoneSource: state`), so
@@ -73,6 +76,8 @@ Create one with the admin CLI or `/v1/idp/clients` (see the README's
 | `GEOFENCE_RADIUS_METERS` | `400` | The radius, 50 to 5000 metres, for a facility that sets none. Set one per facility with `geofenceRadiusMeters` (50 to 5000; `null` goes back to this default). |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long a truck must stay inside before it has arrived, and outside before it has left, 0 to 3600. |
 | `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. A tenant with an IFTA profile keeps the positions of its trucks with `iftaCoverage` `own` for 52 months whatever this says: IFTA audits ask for the GPS records for 4 years after a return is due (docs/operations/ifta.md). |
+| `POSITION_MIN_INTERVAL_SECONDS` | `5` | Of one sender's points for one truck or driver closer together than this, one is kept and the rest count as `duplicates` in the answer. 0 to 60; `0` keeps every point. |
+| `POSITION_HOURLY_LIMIT` | `20000` | How many points one truck device or driver's app may have stored in an hour. Past it a batch gets 429 with `Retry-After`, and the app sends it again later. Counted by arrival, so a tablet that was offline for days catches up over a few hours. `0` sets no limit. Telematics service accounts are not limited. |
 
 The three geofence settings are the instance's values; a tenant may set its own
 with `olliefms tenant settings set` (docs/operations/tenancy.md, "Settings per
@@ -133,6 +138,16 @@ With `GEOFENCE=on` (the default), stop times start filling as soon as
 devices or an integration send positions. Set `GEOFENCE=arrival` or `off`
 first if drivers should keep recording departures themselves.
 
+## Upgrading to migration 0071
+
+Migration 0071 adds an index on `position` (`reported_by`, `received_at`) for
+the hourly limit, and rebuilds the one that spots repeats so that an
+integration can report many trucks for the same moment (before, only the first
+was kept). Position writes wait while they are built: seconds for a few
+million rows, longer for a very large table, so upgrade at a quiet hour then.
+From this version points closer together than 5 seconds are thinned out. Set
+`POSITION_MIN_INTERVAL_SECONDS=0` first if something reads denser tracks.
+
 ## Day to day
 
 - **A stop didn't arrive by itself.** Check that the facility has coordinates
@@ -167,6 +182,8 @@ where kind in ('trip.geofence', 'positions.prune') group by kind, status;
 ```
 
 Disk: one truck reporting every minute while it moves adds about 200,000
-rows a year (roughly 30 MB with indexes). A device that sends every few
-seconds adds many more; ask the integration to send no more than one point
-every 30 to 60 seconds while moving.
+rows a year (roughly 40 MB with indexes). A device that sends every second is
+thinned to one point every 5, which is still 12 times that; ask the
+integration to send no more than one point every 30 to 60 seconds while
+moving, many trucks in one batch (a request per point reaches the write limit
+of 1,200 a minute), or raise `POSITION_MIN_INTERVAL_SECONDS`.

@@ -30,6 +30,7 @@ import { createExpense, type ExpenseWriter, seatedNear, truckAt } from "../expen
 import { fleetZone } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem, scaleTicketExists, scaleTicketState } from "../http/problems.js";
+import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { type AxleGroup, checkWeights, type WeightVerdict } from "./weights.js";
 
@@ -458,12 +459,25 @@ async function notifyOver(tx: Tx, r: ScaleTicketRecord, now: Date) {
 // Enter a ticket. What is left out fills in from the moment it was weighed
 // (SC8): the trip the driver or truck was on, that trip's truck, driver and
 // trailers, else the truck the driver sat in and what was hooked to it.
+// A driver's or a truck device's.
+export const OWN_TICKETS_PER_HOUR = 30;
+
 export async function createScaleTicket(
   tx: Tx,
   w: TicketWriter,
   input: ScaleTicketInput,
   now = new Date(),
 ): Promise<ScaleTicketRecord> {
+  // One over a limit tells the office.
+  if (w.own !== null) {
+    await limitRecent(tx, {
+      key: `scale_ticket:${w.actor.principalId}`,
+      what: "scale tickets from one caller",
+      max: OWN_TICKETS_PER_HOUR,
+      seconds: 3600,
+      made: sql`select created_at as at from ${scaleTicket} where created_by = ${w.actor.principalId}`,
+    });
+  }
   const weighedAt = input.weighedAt ?? now;
   checkTime(weighedAt, now);
   const own = w.own;

@@ -275,6 +275,8 @@ export const tripStop = pgTable(
     // when the ETA falls back under the threshold or the appointment changes,
     // so the stop can notify again.
     lateNotifiedAt: timestamp("late_notified_at", { withTimezone: true }),
+    // Back under the threshold since then: late again may be said again.
+    lateRecovered: boolean("late_recovered").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()

@@ -342,6 +342,9 @@ const createTicketRoute = classifyRoute(
         "This ticket number is already entered (scale-ticket-exists), the ticket weighed again is voided or was " +
           "weighed again already (scale-ticket-state), or idempotency-in-progress",
       ),
+      429: problemResponse(
+        "A driver or truck device made 30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
+      ),
       ...keyResponses,
       422: badLink,
     },

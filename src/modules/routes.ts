@@ -282,7 +282,7 @@ const callbackRoute = classifyRoute(
     method: "get",
     path: "/v1/modules/{name}/connect/callback",
     tags: ["modules"],
-    operationId: "modules.connect.callback",
+    operationId: "modules.connectCallback",
     summary: "Where the outside system returns the browser",
     description:
       "Public: the single-use state is the credential. Redirects (303) to the returnTo given at the start, or " +

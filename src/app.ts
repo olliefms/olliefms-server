@@ -40,7 +40,12 @@ import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
 import { blobStoreFor } from "./documents/blobStore.js";
-import { DOCUMENT_UPLOAD_PATH, mountDocumentRoutes, UPLOAD_OVERHEAD_BYTES } from "./documents/routes.js";
+import {
+  DOCUMENT_UPLOAD_BODY,
+  DOCUMENT_UPLOAD_PATH,
+  mountDocumentRoutes,
+  UPLOAD_OVERHEAD_BYTES,
+} from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
@@ -49,6 +54,7 @@ import { mountFacilityRoutes } from "./facilities/routes.js";
 import { mountFactoringRoutes } from "./factoring/routes.js";
 import { mountHosRoutes } from "./hos/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
+import { annotateContract } from "./http/openapiContract.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
   forbidden,
@@ -257,7 +263,7 @@ const meRoute = classifyRoute(
     method: "get",
     path: "/v1/me",
     tags: ["auth"],
-    operationId: "me",
+    operationId: "me.get",
     description:
       "Who the caller is and what it may do, for any signed-in caller. A convenience for clients that " +
       "decide what to show, never a check: the server enforces every request.",
@@ -438,11 +444,14 @@ export function buildApp(given: AppDeps) {
   mountDocumentRoutes(app, bound, blobs);
   mountPermitBookRoutes(app, bound, blobs);
   // After every app.openapi call: the document is built once, from what is mounted.
-  const openApiDocument = annotateScopes(
-    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
-    routeAuthOf,
-    bound.config.scopePrefix,
-    discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+  const openApiDocument = annotateContract(
+    annotateScopes(
+      app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+      routeAuthOf,
+      bound.config.scopePrefix,
+      discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+    ),
+    { "documents.create": DOCUMENT_UPLOAD_BODY },
   );
   declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));

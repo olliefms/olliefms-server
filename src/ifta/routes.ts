@@ -328,7 +328,7 @@ const recompute = route(
   {
     method: "post",
     path: "/v1/ifta/distance/recompute",
-    operationId: "ifta.distance.recompute",
+    operationId: "ifta.recomputeDistance",
     summary: "Work out GPS days again for a range",
     description:
       "Queues the ifta.distance job for the range (and one truck, if named): after positions were imported late, " +

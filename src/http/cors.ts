@@ -8,8 +8,9 @@ export const CORS_PATHS = ["/v1/*", "/openapi.json", "/llms.txt", "/.well-known/
 const ALLOW_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 // The request headers a client sets.
 const ALLOW_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID"];
-// The response headers a client reads.
-export const EXPOSE_HEADERS = ["WWW-Authenticate", "Retry-After", "Location"];
+// The response headers a client reads. Content-Disposition names a downloaded
+// PDF, CSV or document page.
+export const EXPOSE_HEADERS = ["WWW-Authenticate", "Retry-After", "Location", "Content-Disposition"];
 const PREFLIGHT_MAX_AGE_SECONDS = 600;
 
 // CORS for the listed origins only, matched exactly against the Origin header.

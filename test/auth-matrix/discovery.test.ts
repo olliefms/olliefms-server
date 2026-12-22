@@ -430,7 +430,9 @@ describe("CORS", () => {
     expect(res.headers.get("access-control-allow-origin")).toBe(origin);
     expect(res.headers.get("vary")).toMatch(/\bOrigin\b/);
     expect(res.headers.get("access-control-allow-credentials")).toBeNull();
-    expect(res.headers.get("access-control-expose-headers")).toBe("WWW-Authenticate,Retry-After,Location");
+    expect(res.headers.get("access-control-expose-headers")).toBe(
+      "WWW-Authenticate,Retry-After,Location,Content-Disposition",
+    );
   };
 
   const corsHeaders = (res: Response) =>

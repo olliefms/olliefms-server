@@ -137,6 +137,9 @@ export const expense = pgTable(
     resubmittedBy: uuid("resubmitted_by").references(() => principal.id),
     resubmitNote: text("resubmit_note"),
     rejectionNote: text("rejection_note"),
+    // Submitted again after a review, by a resubmission or an edit: voided from
+    // then on, never deleted, whatever its status.
+    reviewedBefore: boolean("reviewed_before").notNull().default(false),
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidedBy: uuid("voided_by").references(() => principal.id),
     voidReason: text("void_reason"),

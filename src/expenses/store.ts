@@ -489,7 +489,8 @@ export async function createExpense(
 // Changes that never send a reviewed expense back for review.
 const KEEPS_REVIEW = new Set(["notes", "documentIds", "maintenanceId"]);
 
-// A review taken away, and with it the approved part and the waiver.
+// A review taken away, and with it the approved part and the waiver. That it
+// was reviewed stays known, so it is still never deleted.
 const NO_REVIEW = {
   decision: null,
   approvedAmount: null,
@@ -497,6 +498,7 @@ const NO_REVIEW = {
   reviewedBy: null,
   reviewNote: null,
   documentsWaivedReason: null,
+  reviewedBefore: true,
 } as const;
 
 // What is kept when a rejected expense goes back for review: who sent it and
@@ -507,6 +509,14 @@ const resubmission = (rejected: ExpenseRow, actor: SignedIn, note: string | null
   resubmitNote: note,
   rejectionNote: rejected.reviewNote,
 });
+
+// What was said about one driver's expense is not shown to another it is moved to.
+const NO_RESUBMISSION = {
+  resubmittedAt: null,
+  resubmittedBy: null,
+  resubmitNote: null,
+  rejectionNote: null,
+} as const;
 
 export type UpdateOutcome = { record: ExpenseRecord; reopened: boolean };
 
@@ -560,11 +570,13 @@ export async function updateExpense(
     throw badInput("amount", "must be above zero");
   }
   const reopened = before.status !== "submitted" && changed.some((k) => !KEEPS_REVIEW.has(k));
-  const resubmitted = reopened && before.status === "rejected";
+  const moved = changed.includes("driverId");
+  const resubmitted = reopened && before.status === "rejected" && !moved;
   const set: Record<string, unknown> = Object.fromEntries(changed.map((k) => [k, next[k]]));
   if (reopened) {
     Object.assign(set, NO_REVIEW, resubmitted ? resubmission(before, w.actor, null, now) : {});
   }
+  if (moved) Object.assign(set, NO_RESUBMISSION);
   if (Object.keys(set).length) {
     set.updatedAt = now;
     await tx.update(expense).set(set).where(eq(expense.id, id));
@@ -575,7 +587,7 @@ export async function updateExpense(
     ...changed,
     ...(docsChanged ? ["documentIds"] : []),
     ...(reopened ? ["status", "review"] : []),
-    ...(resubmitted ? ["resubmission"] : []),
+    ...(resubmitted || (moved && before.resubmittedAt) ? ["resubmission"] : []),
   ];
   expenseEvent(tx, w.actor, "updated", id, changePayload(EXPENSE_KIND, was, record, names));
   return { record, reopened };
@@ -738,13 +750,16 @@ export async function voidExpense(
   return record;
 }
 
-// Delete a submitted expense (its receipt links go with it; the documents
-// stay). Reviewed ones are voided instead. Undefined when there is none.
+// Delete a submitted expense never reviewed (its receipt links go with it; the
+// documents stay). Reviewed ones are voided instead, also once submitted again. Undefined when there is none.
 export async function deleteExpense(tx: Tx, actor: SignedIn, id: string): Promise<ExpenseRow | undefined> {
   const before = await lockExpense(tx, id);
   if (!before) return undefined;
   if (before.status !== "submitted") {
     throw expenseState("Only a submitted expense is deleted; void a reviewed one");
+  }
+  if (before.reviewedBefore) {
+    throw expenseState("This expense was reviewed before; it is voided, not deleted");
   }
   await tx.delete(expense).where(eq(expense.id, id));
   expenseEvent(tx, actor, "deleted", id, { category: before.category, driverId: before.driverId });

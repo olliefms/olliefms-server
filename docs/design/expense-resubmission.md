@@ -28,7 +28,14 @@ driver was not paid back unless somebody noticed.
 - **RS5. The locks are the ones an edit has.** An approved settlement
   statement that deducted a rejected company-paid cost refuses (409 `settled`),
   and so does a vendor bill that counts the expense (409 `accounting-state`).
-- **RS6. No receipt is demanded.** The driver may answer in the note instead,
+- **RS6. A reviewed expense is never deleted, even once submitted again.** A
+  submitter may withdraw a submitted expense, so a driver could have sent back
+  a refused company-paid cost and then deleted it, and its deduction with it.
+  That was already possible by an edit and is closed for both. Expenses
+  reopened before migration 0080 are not marked.
+- **RS7. Moving an expense to another driver clears `resubmission`.** The
+  rejection and the answer were about the first driver.
+- **RS8. No receipt is demanded.** The driver may answer in the note instead,
   and a review that changes pay already needs a receipt or a waiver.
 
 ## Compared with other products

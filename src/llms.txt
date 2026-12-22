@@ -786,7 +786,7 @@ approvedAmount?, note?, chargeTo?, billable?, waiveDocuments?: {reason}}` (`expe
 (less than the amount needs a note: `disposition` partial); reject needs a note. A review that reimburses or deducts
 needs a document linked (not archived) or `waiveDocuments`, else 409 `documents-missing`. POST
 /v1/expenses/{id}/void `{reason}` (`expenses:review`) keeps it, voided. DELETE /v1/expenses/{id} deletes a submitted
-expense (`expenses:delete`, or whoever submitted it; 409 `expense-state` once reviewed). `payEffect` `{kind:
+expense (`expenses:delete`, or whoever submitted it; 409 `expense-state` once reviewed, even if submitted again). `payEffect` `{kind:
 reimburse|deduct, amount}` or null, shown with `pay:read` or to the driver for their own: driver-paid and
 fleet-carried reimburses the approved part; company-paid and driver-carried deducts all of it once reviewed;
 company-paid and fleet-carried deducts the denied part; submitted and voided have none. GET

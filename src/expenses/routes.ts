@@ -118,7 +118,7 @@ const Expense = z
       .openapi({
         description:
           "The last time it was sent back for review after a rejection, by the resubmit call or by an edit. " +
-          "Stays through later reviews. Null: never resubmitted",
+          "Stays through later reviews. Null: never resubmitted, or moved to another driver since",
       }),
     documentsWaived: z
       .object({ reason: z.string() })
@@ -519,7 +519,7 @@ const deleteRoute = classifyRoute(
     summary: "Delete a submitted expense",
     description:
       "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is " +
-      "submitted. A reviewed expense is voided instead (409 expense-state). Its receipts stay as documents.",
+      "submitted. A reviewed expense is voided instead, also once it was submitted again (409 expense-state). Its receipts stay as documents.",
     middleware: [requireScope(...deleteScopes)],
     request: { params: ExpenseId },
     responses: {

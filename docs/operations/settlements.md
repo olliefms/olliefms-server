@@ -122,7 +122,7 @@ forward.
 
 **The lock (ST9).** While a statement is approved, what it counts can't
 change: reopening or reinstating its trips, correcting what they pay, changing the TONU of a cancelled
-one, changing, reviewing or voiding its expenses (notes and receipts still
+one, changing, resubmitting, reviewing or voiding its expenses (notes and receipts still
 change), and changing or voiding its adjustments all answer 409 `settled`
 naming the statement. Reopen the statement to change them, or, once it is
 paid, correct it with an adjustment on the next one.

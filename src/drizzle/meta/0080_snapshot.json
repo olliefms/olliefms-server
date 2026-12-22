@@ -1,5 +1,5 @@
 {
-  "id": "5b114dd0-fc97-4b8a-a74b-914a5eba0695",
+  "id": "86637d53-eb03-4a7c-b04c-03527533eed7",
   "prevId": "df58327a-3ee6-4356-bfe4-47e5f2469f66",
   "version": "7",
   "dialect": "postgresql",
@@ -8121,6 +8121,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "reviewed_before": {
+          "name": "reviewed_before",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "voided_at": {
           "name": "voided_at",

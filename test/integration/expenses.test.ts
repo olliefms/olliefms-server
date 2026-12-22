@@ -397,6 +397,35 @@ describe("review", () => {
       resubmission: { note: "Receipt added" },
     });
     await refused(resubmit(driverUser), 409, "expense-state");
+    await ok(send(owner, "POST", `/v1/expenses/${e.id}/void`, { reason: "Test" }));
+  });
+
+  it("keeps a resubmitted expense from deletion, and its rejection from another driver", async () => {
+    const e = await ok(submit(driverUser, { category: "supplies", amount: 40 }), 201);
+    const path = `/v1/expenses/${e.id}`;
+    const reject = (note: string) =>
+      ok(review(owner, e.id, { decision: "reject", note, waiveDocuments: { reason: "Card record" } }));
+    await reject("Personal");
+    await ok(send(driverUser, "POST", `${path}/resubmit`, { note: "For the truck" }));
+    await refused(send(driverUser, "DELETE", path), 409, "expense-state");
+    await refused(send(owner, "DELETE", path), 409, "expense-state");
+    // The next resubmission replaces the last.
+    await reject("Still personal");
+    const again = await ok(send(driverUser, "POST", `${path}/resubmit`));
+    expect(again.resubmission).toMatchObject({ note: null, rejectionNote: "Still personal" });
+    // A reviewer's edit of an approved one is not a resubmission, nor a way to delete it.
+    await ok(review(owner, e.id, { decision: "approve" }));
+    const reopened = await ok(send(owner, "PATCH", path, { amount: 41 }));
+    expect(reopened).toMatchObject({ status: "submitted", resubmission: again.resubmission });
+
+    const moved = await ok(send(owner, "PATCH", path, { driverId: olga.id }));
+    expect(moved).toMatchObject({ driverId: olga.id, resubmission: null });
+    await refused(send(owner, "DELETE", path), 409, "expense-state");
+    await reject("Olga's now");
+    await ok(send(owner, "PATCH", path, { driverId: dan.id }));
+    const seen = await ok(send(driverUser, "GET", path));
+    expect(seen).toMatchObject({ status: "submitted", review: null, resubmission: null });
+    await ok(send(owner, "POST", `${path}/void`, { reason: "Test" }));
   });
 
   it("lets the office resubmit, with no body, and clears the waiver", async () => {

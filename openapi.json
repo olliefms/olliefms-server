@@ -9451,7 +9451,7 @@
               }
             },
             "required": ["resubmittedAt", "resubmittedBy", "note", "rejectionNote"],
-            "description": "The last time it was sent back for review after a rejection, by the resubmit call or by an edit. Stays through later reviews. Null: never resubmitted"
+            "description": "The last time it was sent back for review after a rejection, by the resubmit call or by an edit. Stays through later reviews. Null: never resubmitted, or moved to another driver since"
           },
           "documentsWaived": {
             "type": ["object", "null"],
@@ -59838,7 +59838,7 @@
         "tags": ["expenses"],
         "operationId": "expenses.delete",
         "summary": "Delete a submitted expense",
-        "description": "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is submitted. A reviewed expense is voided instead (409 expense-state). Its receipts stay as documents.",
+        "description": "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is submitted. A reviewed expense is voided instead, also once it was submitted again (409 expense-state). Its receipts stay as documents.",
         "parameters": [
           {
             "schema": {

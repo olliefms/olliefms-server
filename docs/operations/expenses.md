@@ -74,14 +74,20 @@ submitted ── delete ──▶ gone
   change the expense may resubmit it; anything not rejected answers 409
   `expense-state`.
 - After either, `resubmission` on the expense shows the reviewer who sent it
-  back and when, their note, and why it had been rejected.
+  back and when, their note, and why it had been rejected. Moving the expense
+  to another driver clears it.
+- A rejected company-paid cost is deducted from the driver. Resubmitting it
+  takes the deduction off an open draft statement until it is reviewed again,
+  so clear the review queue before approving statements.
 - An approved or rejected expense can be reviewed again. Editing an approved
   one (anything but notes or receipts) sends it back to submitted and needs
   `expenses:review`; a driver can still add notes and receipts to it.
 - **Void** keeps the expense, with a reason, and takes away its pay effect. Use
   it for duplicates and mistakes once reviewed. A voided expense is not
   changed again.
-- **Delete** only while submitted.
+- **Delete** only while submitted and never reviewed. Once it was reviewed, a
+  resubmitted or reopened expense is voided instead, so a refused cost can't be
+  sent back and withdrawn.
 - **Settled.** Once an approved settlement statement counts an expense, only
   its notes and receipts change; editing anything else, resubmitting it,
   reviewing it again or voiding it answers 409 `settled` until the statement is reopened
@@ -134,7 +140,7 @@ them; this is that paper trail. A review with no pay effect needs no receipt.
   to a day they were not in the truck clears the truck, or asks the office.
 - A driver cannot set `driverId`, `chargeTo`, `billable`, `loadId` or
   `externalRef` (403 naming `expenses:write`), and cannot review.
-- Whoever submitted an expense may withdraw it while it is submitted.
+- Whoever submitted an expense may withdraw it until it is first reviewed.
 - Self-approval is allowed: in a small fleet one person does everything. The
   event journal records who reviewed.
 - Truck devices hold no expense scope. A device can still upload a receipt

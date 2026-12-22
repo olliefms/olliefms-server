@@ -6,11 +6,12 @@ import {
   numeric,
   pgTable,
   primaryKey,
+  text,
   timestamp,
 } from "drizzle-orm/pg-core";
 import { tenantId } from "./tenant.js";
 
-// How far a truck drives from one place to another, as the routing service
+// How a truck drives from one place to another and how far it is, as the routing service
 // answered (src/routing/). Kept by where the two places are, rounded to five
 // decimals (about a metre), so a facility that moves asks again by itself and
 // trips over the same road share one answer. A cache: deleting rows only has
@@ -27,6 +28,14 @@ export const routeLeg = pgTable(
     hazmat: boolean("hazmat").notNull(),
     // Null: the service answered that no truck route joins the two.
     miles: numeric("miles", { precision: 8, scale: 2 }),
+    // The way there, as an encoded polyline of five decimals, thinned for a map
+    // (src/routing/line.ts). Null with null miles, and on an answer kept from
+    // before migration 0082.
+    line: text("line"),
+    // Which service answered (src/routing/router.ts). An answer of another
+    // service than the server's, or of none named (before 0082), is asked for
+    // again and used until then.
+    provider: text("provider"),
     answeredAt: timestamp("answered_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

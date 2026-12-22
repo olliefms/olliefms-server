@@ -23,6 +23,7 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       logoFile: null,
       bootstrapOwner: null,
       dcr: null,
+      cimd: null,
     },
     trustedProxies: [],
     trustedProxySecret: null,

@@ -17,7 +17,10 @@ import type { Db } from "../db/client.js";
 import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.js";
 import { foreignOrigin } from "../http/cors.js";
+import { canonicalResources, mcpResource } from "../http/mcpResource.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
+import { looksLikeMetadataId, type MetadataClients } from "./clientMetadata.js";
+import { isStranger } from "./clients.js";
 import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
 import { errorCodeOf, errorPage } from "./errors.js";
@@ -174,6 +177,8 @@ export function filterDiscovery(doc: Record<string, unknown>, idp: IdpConfig): R
     request_uri_parameter_supported: false,
     // Only while IDP_DCR=on (src/idp/dcr.ts).
     ...(idp.dcr ? { registration_endpoint: `${idp.issuer}/oauth2/register` } : {}),
+    // Only while IDP_CIMD=on (src/idp/clientMetadata.ts).
+    ...(idp.cimd ? { client_id_metadata_document_supported: true } : {}),
   };
 }
 
@@ -240,6 +245,7 @@ export async function findClient(db: Db, clientId: string): Promise<ClientRow | 
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export const isLoopback = (url: URL): boolean => url.protocol === "http:" && LOOPBACK.has(url.hostname);
 
 // The plugin's redirect rule: an exact match, or for a native client an http
 // loopback address that differs only in its port (RFC 8252 §7.3).
@@ -278,14 +284,17 @@ export async function trustedRedirect(db: Db, clientId: string | null, redirectU
 // nothing is sent there, not even an error, until the signed-in user has
 // consented to that client; before that the user gets our error page instead.
 // Otherwise any anonymous registration would make this server an open
-// redirector. Every other client was registered by an admin.
+// redirector. A metadata client (IDP_CIMD) is the same, and may have addresses
+// on several hosts or change them, so an earlier consent counts for nothing:
+// only the answer its user just gave on the consent page (src/idp/pages.ts)
+// goes there. Every other client was registered by an admin.
 export async function mayRedirectTo(
   db: Db,
   client: { clientId: string; kind: string },
   userId: string | null,
 ): Promise<boolean> {
-  if (client.kind !== "dynamic") return true;
-  if (userId === null) return false;
+  if (!isStranger(client)) return true;
+  if (client.kind === "metadata" || userId === null) return false;
   const [row] = await db
     .select({ id: oauthConsent.id })
     .from(oauthConsent)
@@ -410,9 +419,9 @@ export const sessionLookup = (authServer: AuthServer) => (headers: Headers) =>
 
 export function mountAuthorizationServer(
   app: OpenAPIHono<PrincipalEnv>,
-  deps: { db: Db; config: Config; authServer: AuthServer; branding: Branding },
+  deps: { db: Db; config: Config; authServer: AuthServer; branding: Branding; documents: MetadataClients },
 ) {
-  const { db, config, authServer, branding } = deps;
+  const { db, config, authServer, branding, documents } = deps;
   if (!config.idp) throw new Error("the authorization server needs built-in mode");
   // Read per request: issuer and cookies follow the tenant's address
   // (src/tenancy/urls.ts).
@@ -420,6 +429,15 @@ export function mountAuthorizationServer(
   const cookies = () => idpCookieNames(live().issuer);
   const lookup = sessionLookup(authServer);
   const prefix = config.scopePrefix;
+  // The resources a request names, rewritten in place so that the plugin only
+  // ever sees API_RESOURCE for the API's second name (src/http/mcpResource.ts).
+  const readResources = (params: URLSearchParams): string[] => {
+    const resources = canonicalResources(params.getAll("resource"), config.apiResource);
+    params.delete("resource");
+    for (const name of resources) params.append("resource", name);
+    return resources;
+  };
+  const resourceRule = () => `resource must be ${config.apiResource} or ${mcpResource(config.apiResource)}`;
   // Built once per tenant address, on first use: the plugin's document depends
   // on nothing else that changes. Only the grant types follow the clients
   // registered.
@@ -481,8 +499,8 @@ export function mountAuthorizationServer(
   app.get(JWKS_PATH, async (c) => c.json({ keys: await keys().get() }, 200, { "cache-control": JWKS_CACHE }));
 
   // Authorize. With a client and a redirect URI the server can trust, the
-  // request must name exactly the API resource (else no token it buys would be
-  // a JWT for the API), and its scopes are reduced to those the client may ask
+  // request must name exactly the API resource, by either of its names (else no
+  // token it buys would be a JWT for the API), and its scopes are reduced to those the client may ask
   // for and the server offers; a request left with no API scope is refused.
   // The claims parameter and DPoP binding are not supported, so they are
   // dropped. Anything the plugin can judge without these is left to it: a
@@ -515,13 +533,24 @@ export function mountAuthorizationServer(
       current.state === "none" ? withoutCookie(c.req.raw.headers, cookies().session) : c.req.raw.headers;
     params.delete("claims");
     params.delete("dpop_jkt");
+    // A client known by the address of its document is made or refreshed first.
+    const unusable = await documents.prepare(params.get("client_id"));
+    if (unusable !== null) return errorPage(branding, "client_unchecked", { detail: unusable });
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
-    // A dynamic client before its user's consent gets no redirect at all.
+    // Judged by the id, not by the row: the document may change between this
+    // read and the plugin's own, so what is not trusted here never reaches it.
+    if (!trusted && looksLikeMetadataId(params.get("client_id") ?? "")) {
+      return errorPage(branding, "invalid_redirect", {
+        detail: "authorize: metadata client, disabled or not its address",
+      });
+    }
+    // A client no administrator registered gets no redirect at all before its
+    // user's consent; a metadata client's user is asked every time.
     let gated = false;
-    if (trusted && trusted.client.kind === "dynamic") {
+    if (trusted && isStranger(trusted.client)) {
       // Registration keeps a dynamic client's addresses on one host; a row
       // that does not is refused here too, since its consent is not per host.
-      if (!oneHost(trusted.client.redirectUris)) {
+      if (trusted.client.kind === "dynamic" && !oneHost(trusted.client.redirectUris)) {
         return errorPage(branding, "invalid_redirect", { detail: "dynamic client on more than one host" });
       }
       gated = !(await mayRedirectTo(
@@ -531,8 +560,12 @@ export function mountAuthorizationServer(
       ));
       if (gated && (params.get("prompt") ?? "").split(" ").includes("none")) {
         return errorPage(branding, "session_invalid", {
-          detail: "prompt=none for a dynamic client before consent",
+          detail: `prompt=none for a ${trusted.client.kind} client before consent`,
         });
+      }
+      if (trusted.client.kind === "metadata") {
+        const prompts = new Set((params.get("prompt") ?? "").split(" ").filter(Boolean));
+        params.set("prompt", [...prompts.add("consent")].join(" "));
       }
     }
     const refuse = (error: string, description: string, state: string | null) =>
@@ -541,9 +574,9 @@ export function mountAuthorizationServer(
         : errorPage(branding, errorCodeOf(error), { detail: `authorize: ${error}` });
     if (trusted) {
       const state = params.get("state");
-      const resources = params.getAll("resource");
+      const resources = readResources(params);
       if (resources.length !== 1 || resources[0] !== config.apiResource) {
-        return refuse("invalid_target", `resource must be ${config.apiResource}`, state);
+        return refuse("invalid_target", resourceRule(), state);
       }
       const allowed = trusted.client.scopes ? new Set(trusted.client.scopes) : offered;
       const kept = splitScope(params.get("scope")).filter((name) => offered.has(name) && allowed.has(name));
@@ -583,18 +616,18 @@ export function mountAuthorizationServer(
       }
     }
     params.delete("dpop_jkt");
-    const resources = params.getAll("resource");
+    const resources = readResources(params);
     const resourceOk = resources.length === 1 && resources[0] === config.apiResource;
     const grantType = params.get("grant_type");
     if (grantType === "client_credentials" && !resourceOk) {
-      return oauthError(400, "invalid_target", `resource must be ${config.apiResource}`);
+      return oauthError(400, "invalid_target", resourceRule());
     }
     if (
       (grantType === "authorization_code" || grantType === "refresh_token") &&
       resources.length > 0 &&
       !resourceOk
     ) {
-      return oauthError(400, "invalid_target", `resource must be ${config.apiResource}`);
+      return oauthError(400, "invalid_target", resourceRule());
     }
     // What a user grant stands on, read before the plugin runs, to confirm the
     // grant once it has been written (src/idp/issuance.ts).
@@ -609,6 +642,11 @@ export function mountAuthorizationServer(
       if (narrowed.refusal) return oauthError(400, "invalid_grant", narrowed.refusal);
       if (narrowed.scope !== undefined) params.set("scope", narrowed.scope);
       grant = narrowed.grant ?? null;
+    }
+    // Turning IDP_CIMD off, or taking a host off its list, ends what such a
+    // client holds as well as new sign-ins.
+    if (grant && !documents.usable(grant.client.clientId)) {
+      return oauthError(400, "invalid_grant", "the client is no longer allowed");
     }
     const res = await forward(authServer, c.req.raw, TOKEN_PATH, searchOf(c), params.toString());
     if (res.status !== 200) return res;
@@ -674,11 +712,13 @@ export function mountAuthorizationServer(
     const params = new URLSearchParams(query);
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
     if (!trusted) return errorPage(branding, "access_denied", { detail: "denied page: no trusted redirect" });
-    if (trusted.client.kind === "dynamic") {
+    if (isStranger(trusted.client)) {
       const current = await resolveIdpSession(db, lookup, c.req.raw.headers);
       const userId = current.state === "ok" || current.state === "inactive" ? current.session.userId : null;
       if (!(await mayRedirectTo(db, trusted.client, userId))) {
-        return errorPage(branding, "access_denied", { detail: "denied page: dynamic client before consent" });
+        return errorPage(branding, "access_denied", {
+          detail: "denied page: unregistered client before consent",
+        });
       }
     }
     return errorRedirect(

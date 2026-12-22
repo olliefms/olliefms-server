@@ -24,9 +24,9 @@ import { firstPartyClient } from "../helpers/tokens.js";
 // kind. A populated database keeps its IdP sessions, their refresh tokens,
 // passwords, passkeys and the username limiter rows.
 const TARGET = 29;
-const LATER_PRINCIPAL_COLUMNS = {
-  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text, add column signed_out_at timestamptz",
-  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language, drop column signed_out_at",
+const LATER_COLUMNS = {
+  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text, add column signed_out_at timestamptz; alter table oauth_client add column metadata_expires_at timestamptz",
+  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language, drop column signed_out_at; alter table oauth_client drop column metadata_expires_at",
 };
 
 let container: StartedPostgreSqlContainer;
@@ -114,9 +114,9 @@ beforeAll(async () => {
       )
     ).map((r) => r.c),
   ).toContain("scopes");
-  // Today's code writes principal columns added since (migration 0053): lend
-  // them for the seeding, and take them away before migrating on.
-  await pool.query(LATER_PRINCIPAL_COLUMNS.add);
+  // Today's code writes principal and client columns added since (migrations 0053
+  // and 0083): lend them for the seeding, and take them away before migrating on.
+  await pool.query(LATER_COLUMNS.add);
 
   // Today's code on yesterday's schema issues real grants, as the server did.
   const config = loadConfig(cliEnv(container.getConnectionUri(), { RATE_LIMIT: "off" }));
@@ -214,7 +214,7 @@ beforeAll(async () => {
     [seeded.userId],
   );
 
-  await pool.query(LATER_PRINCIPAL_COLUMNS.drop);
+  await pool.query(LATER_COLUMNS.drop);
   await runMigrations(pool);
 });
 

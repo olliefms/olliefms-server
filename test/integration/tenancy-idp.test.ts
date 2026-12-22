@@ -1,7 +1,9 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
+import { oauthClient } from "../../src/db/schema/idp.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { perTenantAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -46,10 +48,25 @@ beforeAll(async () => {
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
     RATE_LIMIT: "off",
+    IDP_CIMD: "on",
   });
   bus = await createEventBus(t.db, t.pool);
   authServer = perTenantAuthServer(t.db, tenantConfig(config));
-  const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
+  const builtin = createBuiltinAccounts({
+    db: t.db,
+    config,
+    authServer,
+    fetchDocument: async (url) => ({
+      status: 200,
+      contentType: "application/json",
+      cacheControl: "",
+      body: JSON.stringify({
+        client_id: url,
+        client_name: "Agent",
+        redirect_uris: ["https://agent.test/cb"],
+      }),
+    }),
+  });
   // What boot does for the default tenant; tenant B is prepared on its first request.
   await runInTenant(DEFAULT_TENANT_ID, () => builtin.prepare());
   app = buildApp({
@@ -76,7 +93,7 @@ const get = async (url: string) => {
   return (await res.json()) as Record<string, unknown>;
 };
 
-async function serviceToken(tenant: string, base: string) {
+async function serviceToken(tenant: string, base: string, resource = new URL(base).origin) {
   const made = await runInTenant(tenant, async () => {
     await authServer.$context;
     return t.db.transaction((tx) =>
@@ -97,10 +114,10 @@ async function serviceToken(tenant: string, base: string) {
     },
     body: new URLSearchParams({
       grant_type: "client_credentials",
-      resource: new URL(base).origin,
+      resource,
     }).toString(),
   });
-  expect(res.status, await res.clone().text()).toBe(200);
+  if (res.status !== 200) return JSON.stringify(await res.json());
   return ((await res.json()) as { access_token: string }).access_token;
 }
 
@@ -113,6 +130,10 @@ describe("the built-in identity provider per tenant", () => {
     expect(String(b.token_endpoint)).toMatch(/^https:\/\/b\.test\/idp\//);
     const meta = await get("http://b.test/.well-known/oauth-protected-resource");
     expect(meta).toMatchObject({ resource: "https://b.test", authorization_servers: ["https://b.test/idp"] });
+    expect(await get("http://b.test/.well-known/oauth-protected-resource/mcp")).toEqual({
+      ...meta,
+      resource: "https://b.test/mcp",
+    });
   });
 
   it("publishes and signs with each tenant's own keys", async () => {
@@ -123,6 +144,54 @@ describe("the built-in identity provider per tenant", () => {
     expect(a.length).toBeGreaterThan(0);
     expect(b.length).toBeGreaterThan(0);
     expect(b.filter((kid) => a.includes(kid))).toEqual([]);
+  });
+
+  it("takes a tenant's own MCP address as its API, and no other tenant's", async () => {
+    noteTenantBaseUrl(tenantB, "https://b.test");
+    const token = await serviceToken(tenantB, "https://b.test", "https://b.test/mcp");
+    const me = await app.request("http://b.test/v1/terminals", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(me.status).toBe(200);
+    expect(await serviceToken(tenantB, "https://b.test", "http://localhost:3000/mcp")).toContain(
+      "invalid_target",
+    );
+  });
+
+  it("keeps a program known by its address apart in each tenant", async () => {
+    noteTenantBaseUrl(tenantB, "https://b.test");
+    const clientId = "https://agent.test/client.json";
+    const authorize = (base: string) =>
+      app.request(
+        `${base}/idp/oauth2/authorize?${new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: "https://agent.test/cb",
+          scope: "openid olliefms:trips:read",
+          code_challenge: "x".repeat(43),
+          code_challenge_method: "S256",
+          resource: `${new URL(base).origin}/mcp`,
+        })}`,
+        { headers: { accept: "text/html" } },
+      );
+    const rows = (tenant: string) =>
+      runInTenant(tenant, () =>
+        t.db
+          .select({ disabled: oauthClient.disabled })
+          .from(oauthClient)
+          .where(eq(oauthClient.clientId, clientId)),
+      );
+    expect((await authorize("https://b.test")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
+    expect(await rows(DEFAULT_TENANT_ID)).toHaveLength(0);
+    expect((await authorize("http://localhost:3000")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
+    // The same id in both; disabling one leaves the other.
+    await runInTenant(tenantB, () =>
+      t.db.update(oauthClient).set({ disabled: true }).where(eq(oauthClient.clientId, clientId)),
+    );
+    expect(await rows(tenantB)).toEqual([{ disabled: true }]);
+    expect(await rows(DEFAULT_TENANT_ID)).toEqual([{ disabled: false }]);
+    expect((await authorize("https://b.test")).headers.get("location") ?? "").not.toMatch(/sign-in/);
+    expect((await authorize("http://localhost:3000")).headers.get("location")).toMatch(/\/idp\/sign-in\?/);
   });
 
   it("accepts a tenant's token at that tenant only", async () => {

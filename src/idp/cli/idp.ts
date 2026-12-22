@@ -5,6 +5,7 @@ import { list, table } from "../../cli/output.js";
 import type { Command } from "../../cli/runner.js";
 import type { Config } from "../../config.js";
 import { createAuthServer, keyGraceSeconds } from "../authServer.js";
+import { isClientId } from "../clientMetadata.js";
 import {
   type AuthMethod,
   ClientSpecProblem,
@@ -17,7 +18,7 @@ import {
   setClientDisabled,
   specColumns,
 } from "../clients.js";
-import { CLIENT_ID_RE, clientScope } from "../clientsFile.js";
+import { clientScope } from "../clientsFile.js";
 import { keySecret, rotateSigningKey } from "../keys.js";
 
 // The authorization server's own commands: its signing keys and its clients.
@@ -65,7 +66,7 @@ async function ensureResource(db: Parameters<typeof createAuthServer>[0], config
 // <client> is a client id. Anything else is a usage error and is not repeated
 // back: it may be a secret typed in the wrong place.
 function clientArg(value: string | undefined): string {
-  if (value === undefined || !CLIENT_ID_RE.test(value)) throw usage("<client> must be a client id");
+  if (value === undefined || !isClientId(value)) throw usage("<client> must be a client id");
   return value;
 }
 

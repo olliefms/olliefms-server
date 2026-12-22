@@ -1271,7 +1271,9 @@ It offers the authorization code flow with PKCE (S256 only), refresh tokens
 the client's whole grant for that user), userinfo, RFC 7009 revocation of
 refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
 must name `resource=<API_RESOURCE>`: the server issues no other kind of access
-token. A token carries the scopes requested, less any the user's roles and
+token. `<API_RESOURCE>/mcp`, the MCP server's address, is a second name for the
+same resource, and its tokens are the same (`aud` names `API_RESOURCE`;
+[docs/operations/agents.md](docs/operations/agents.md)). A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
 `scp`, with the prefix); a request left with no API scope is refused with
 `access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token.
@@ -1336,6 +1338,9 @@ page.
 | `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
 | `IDP_DCR` | `off` | `on` lets a public client register itself ([Dynamic registration](#dynamic-registration)) |
 | `IDP_DCR_SCOPES` | unset | Required with `IDP_DCR=on`, refused without it: the API scopes such a client may ask for, comma- or space-separated |
+| `IDP_CIMD` | `off` | `on` lets a program sign people in with an https address as its client id, as Claude does ([Programs known by an address](#programs-known-by-an-address)) |
+| `IDP_CIMD_HOSTS` | any | The hosts such an address may be on (`claude.ai`), comma- or space-separated; `*` for any |
+| `IDP_CIMD_SCOPES` | any | The most such a program may be given; unset or `*` is what its person holds |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -1496,6 +1501,18 @@ clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`
 off stops new registrations only: existing dynamic clients keep working until
 an admin disables or removes them.
 
+### Programs known by an address
+
+With `IDP_CIMD=on`, a client id may be an `https` address of a document that
+describes the program (OAuth Client ID Metadata Documents), which is how Claude
+and other agents connect without being registered. Such a client is public, uses
+PKCE, is asked about on the consent page every time, and is listed, disabled
+and removed as any other (kind `metadata`; its id is percent-encoded in a
+path). `IDP_CIMD_HOSTS` limits whose programs may connect and `IDP_CIMD_SCOPES`
+what they may be given. Settings, egress, limits, and what to do when an agent
+cannot connect: [docs/operations/agents.md](docs/operations/agents.md). Why it
+works this way: [docs/design/agent-sign-in.md](docs/design/agent-sign-in.md).
+
 ### Admin API
 
 Built-in mode only (`capabilities` lists `idp.builtin`); each route is
@@ -1575,7 +1592,7 @@ never both modes at once.
 | --- | --- | --- |
 | `OIDC_ISSUER` | unset | The provider's exact `iss`, compared character for character (a trailing slash matters). https, or http on a loopback host, written with a lowercase `https://` or `http://` and no whitespace or control characters. Setting it turns external mode on |
 | `API_RESOURCE` | `PUBLIC_BASE_URL` | This API's resource identifier: an origin, with no path and no trailing slash |
-| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. For a provider that sets `aud` to the client id, set the client id here |
+| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. `API_RESOURCE` here, or by default, accepts `<API_RESOURCE>/mcp` too ([agents](docs/operations/agents.md)). For a provider that sets `aud` to the client id, set the client id here |
 | `OIDC_CLIENT_IDS` | any | Comma list of accepted `client_id` (or `azp`) values. `*` means any, and is refused when `OIDC_AUDIENCE` is set to anything but `API_RESOURCE` |
 | `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512 and EdDSA. `none` and `HS*` are refused at boot |
 | `OIDC_JWKS_URI` | from discovery | The key set URL, when it is not the one `{issuer}/.well-known/openid-configuration` names. Written like `OIDC_ISSUER`. This and a discovered `jwks_uri` must be https when the issuer is |
@@ -1745,6 +1762,9 @@ for 5 minutes) says where to get a token:
 `GET /v1/system/version` that is not `backlog`, less the server
 operator's `instance:*` (shortened here). Every
 `WWW-Authenticate` challenge names the document in `resource_metadata`.
+`GET /.well-known/oauth-protected-resource/mcp` is the same document with
+`resource` set to `<API_RESOURCE>/mcp`, for the MCP server on that address
+([docs/operations/agents.md](docs/operations/agents.md)).
 
 `GET /v1/system/version` lists the capabilities `auth.oidc` and
 `auth.device-credentials` in both modes, and `idp.builtin` in built-in mode.
@@ -1873,7 +1893,8 @@ answer with `Access-Control-Allow-Origin`, errors and event streams included,
 and expose `WWW-Authenticate`, `Retry-After`, `Location` and `Content-Disposition`
 (a download's file name). A preflight needs no token, allows `GET`,
 `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` with `Authorization`, `Content-Type`,
-`Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
+`Idempotency-Key`, `Last-Event-ID` and `MCP-Protocol-Version`, and may be cached
+for 10 minutes. An
 origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
 cookie. CORS grants no access of its own; every request is still authorized.
@@ -1943,17 +1964,25 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-### Suggested trip and load miles
+### Truck routes and suggested miles
 
-Name a Valhalla routing server in `VALHALLA_URL` and every trip shows the
-loaded and deadhead miles a truck route takes (`suggestedMiles`), for the
-office to accept or not. A load shows them for its planned stops too, before any
-trip carries it, to enter as its `miles`. They are never entered by themselves: pay and reports
-count only miles a person entered, and entered miles are never changed. Hours
-of service plans use them where no miles are entered. Off unless set; the
-server is sent coordinates of trips' and loads' stops and whether the freight is
-hazardous, and nothing else. Running Valhalla, egress, upgrade notes and how to
-look into a trip or load without miles:
+Name a routing service and trips and loads get a route to draw on a map
+(`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`): the road a truck takes
+between stops, what is driven apart from what is ahead. Set one of
+`VALHALLA_URL` (your own Valhalla, recommended), `ORS_API_KEY` or `ORS_URL`
+(openrouteservice, hosted or your own) or `OSRM_URL` (your own OSRM, its map built
+with `deploy/osrm/truck.lua`). With none, the default, routes are straight lines
+and nothing is asked. The service is sent coordinates of trips' and loads' stops,
+the truck's size and whether the freight is hazardous, and nothing else.
+Comparing them, running one (on a Mac too), egress and upgrade notes:
+[docs/operations/routing.md](docs/operations/routing.md).
+
+The same service gives every trip the loaded and deadhead miles a truck route
+takes (`suggestedMiles`), for the office to accept or not. A load shows them for
+its planned stops too, before any trip carries it, to enter as its `miles`. They
+are never entered by themselves: pay and reports count only miles a person
+entered, and entered miles are never changed. Hours of service plans use them
+where no miles are entered. How to look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 
 ### Background jobs and geocoding

@@ -6,7 +6,7 @@ For whoever deploys and administers an olliefms server. The decisions are in
 
 ## What it does
 
-With a routing server named in `VALHALLA_URL`, each trip shows
+With a routing service set up ([routing.md](routing.md)), each trip shows
 `suggestedMiles` beside its own `loadedMiles` and `deadheadMiles`: what a
 tractor and 53-foot trailer drives by road between its stops. Each load shows
 `suggestedMiles` beside its own `miles` in the same way (below).
@@ -46,52 +46,17 @@ number and instructions only, do not.
 
 ## Setting
 
-| Setting | Default | What it does |
-| --- | --- | --- |
-| `VALHALLA_URL` | unset | The base URL of a [Valhalla](https://github.com/valhalla/valhalla) server, `http` or `https`, with no credentials, query or fragment. Unset: no routing service is asked. |
+Suggested miles come on with a routing service: `VALHALLA_URL`, `ORS_API_KEY` or
+`OSRM_URL`. Which to choose, how to run it and what is sent to it are in
+[routing.md](routing.md). With none set no service is asked. Turning it
+off again shows no more suggestions and asks for nothing; hours of service plans
+go on using the distances already kept until you delete them (below).
 
-It is the server operator's setting, for every company on the server. A value
-that is not valid fails boot. Turning it off again shows no more
-suggestions and asks for nothing; hours of service plans go on using the
-distances already kept until you delete them (below).
+With OSRM the miles of hazardous freight are those of any other: it can't route
+hazmat apart.
 
-## Running Valhalla
-
-Valhalla is free (MIT licence) and runs on OpenStreetMap data. The project
-publishes an image that downloads a map extract and builds its routing tiles
-on first start:
-
-```yaml
-services:
-  valhalla:
-    image: ghcr.io/valhalla/valhalla-scripted:latest
-    restart: unless-stopped
-    environment:
-      # The area your trucks drive, from https://download.geofabrik.de
-      tile_urls: https://download.geofabrik.de/north-america/us-latest.osm.pbf
-    volumes:
-      - valhalla:/custom_files
-volumes:
-  valhalla:
-```
-
-Then set `VALHALLA_URL=http://valhalla:8002` on the olliefms server. The first
-build takes a while and a good deal of memory and disk for a whole country; a
-regional extract is much lighter, and a trip that leaves it shows `no_route`.
-Give the container no published port: it has no sign-in. Rebuild the tiles now
-and then (the project's docker guide says how) to take in map changes.
-
-The OpenStreetMap community's public Valhalla server is a demonstration under a
-fair-use policy, and naming it would send your trips' and loads' stops to someone else:
-run your own. Miles come from OpenStreetMap data (ODbL), so credit
+Miles come from OpenStreetMap data (ODbL), so credit
 "© OpenStreetMap contributors" where you publish them.
-
-## What is sent
-
-`POST {VALHALLA_URL}/route`, one leg at a time: the coordinates of its two
-ends, the truck's size (13'6" high, 8'6" wide, 71' long, 80,000 lb, five
-axles) and whether it carries hazardous materials. Never a name, an address, a
-customer, a load or a time.
 
 ## Several instances, and when the service is down
 
@@ -105,7 +70,7 @@ later and then up to 15 apart, with a `miles.route` warning in the log.
 
 Each answer is kept in `route_leg` by place, so a lane driven every day is
 asked for once, whether trips or loads drive it. It is asked for again after 180 days, and after 7 when the
-answer was "no route". Completed and cancelled trips, and trips delivered more
+answer was "no route", and when another service gave the answer. Completed and cancelled trips, and trips delivered more
 than 30 days ago, ask for nothing; nor do cancelled and invoiced loads,
 loads delivered more than 30 days ago, and loads never delivered whose last
 appointment and last change are both that old. Trips' legs are asked for before
@@ -114,17 +79,17 @@ loads', so a backlog of loads holds up no trip.
 ## Upgrading
 
 Migration 0077 adds the empty `route_leg` table and changes no trip. With
-`VALHALLA_URL` unset nothing else changes.
+no routing service nothing else changes.
 
 Suggested miles on loads came after it, with no migration and no setting of
-their own: with `VALHALLA_URL` set, every open load's legs are asked for in the
+their own: with a routing service, every open load's legs are asked for in the
 background after the upgrade, those no trip has driven yet among them.
 
 ## A trip without suggested miles
 
 | `status`, `issues` | Meaning | What to do |
 | --- | --- | --- |
-| `suggestedMiles` null | No routing service, fewer than two stops, or a trip closed (or delivered over 30 days ago) before they were known | Set `VALHALLA_URL`, or add the stops |
+| `suggestedMiles` null | No routing service, fewer than two stops, or a trip closed (or delivered over 30 days ago) before they were known | Set up a routing service, or add the stops |
 | `pending` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
 | `no_previous_trip` | Where the truck comes from is not known (loaded miles are still given, unless freight was aboard before the first stop) | Name the trip this one follows (`previousTripId`), or enter deadhead by hand |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
@@ -134,7 +99,7 @@ On a load, `no_coordinates`, `no_route` and `pending` mean the same, and:
 
 | `status`, `issues` | Meaning | What to do |
 | --- | --- | --- |
-| `suggestedMiles` null | No routing service, fewer than two stops, or a load cancelled, invoiced, long delivered or long untouched before they were known | Set `VALHALLA_URL`, or add the stops; any change to an old load asks again |
+| `suggestedMiles` null | No routing service, fewer than two stops, or a load cancelled, invoiced, long delivered or long untouched before they were known | Set up a routing service, or add the stops; any change to an old load asks again |
 | `no_delivery` | The last stop is a pickup, so where its freight goes is not known | Add the delivery |
 
 In `psql`:

@@ -1,7 +1,6 @@
 import http from "node:http";
 import https from "node:https";
-import type { LookupFunction } from "node:net";
-import type { Resolved } from "./ssrf.js";
+import { pinnedLookup, type Resolved } from "./ssrf.js";
 
 // One POST to a webhook, to the address resolve checked (never resolved again),
 // with the URL's host name kept for TLS and the Host header. No redirect is
@@ -29,19 +28,12 @@ const retryAfter = (v: string | string[] | undefined): number | undefined => {
 export const sendWebhook: WebhookSender = (target, headers, body) =>
   new Promise((resolve, reject) => {
     const started = Date.now();
-    const pinned: LookupFunction = (_host, opts, cb) => {
-      if ((opts as { all?: boolean }).all) {
-        (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [
-          { address: target.address, family: target.family },
-        ]);
-      } else cb(null, target.address, target.family);
-    };
     const lib = target.url.protocol === "https:" ? https : http;
     const req = lib.request(
       target.url,
       {
         method: "POST",
-        lookup: pinned,
+        lookup: pinnedLookup(target),
         headers: {
           ...headers,
           "content-type": "application/json",

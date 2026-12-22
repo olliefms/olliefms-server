@@ -46,11 +46,14 @@ import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { readsAllHours } from "../policy/hos.js";
+import { canReadTripRoute, firstLegFor, presentTripRoute, showsTruckOnRoute } from "../policy/route.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
+import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import { LEG_ISSUES, type RoutedLeg, type Suggestion, suggestionOf } from "../routing/legs.js";
-import { routesOf, stillAsked } from "../routing/store.js";
+import { currentLeg, routeView } from "../routing/route.js";
+import { ownersOfTripId, routesOf, stillAsked } from "../routing/store.js";
 import {
   cancelTrip,
   completeTrip,
@@ -635,6 +638,24 @@ const stopsRoute = classifyRoute(
   scoped(SCOPE.stopsRead, SCOPE.stopsReadSelf),
 );
 
+const mapRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/trips/{id}/route",
+    tags: ["trips"],
+    operationId: "trips.route",
+    summary: "Read a trip's route, to draw on a map",
+    description:
+      "The way a truck drives between the trip's stops, leg by leg, with what is driven apart from what is " +
+      "ahead, and a straight line where the road is not known. With stops:read for any trip, or stops:read:self " +
+      "for the caller's own. Stops skipped are left out.",
+    middleware: [requireScope(SCOPE.stopsRead, SCOPE.stopsReadSelf)],
+    request: { params: TripId },
+    responses: { 200: { description: "The route", content: json(Route) }, 404: missing },
+  }),
+  scoped(SCOPE.stopsRead, SCOPE.stopsReadSelf),
+);
+
 const createTripRoute = classifyRoute(
   createRoute({
     method: "post",
@@ -968,6 +989,29 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!row || !inReach(reachOf(p, SCOPE.stopsRead), ownersOfTrip(row))) throw noSuchTrip();
     const shown = presentTrip(p, row, { stopsOnly: true }) as TripBody;
     return c.json({ items: shown.stops ?? [] }, 200);
+  });
+
+  app.openapi(mapRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id ? await findTrip(deps.db, id) : undefined;
+    if (!row || !canReadTripRoute(p, ownersOfTrip(row))) throw noSuchTrip();
+    const legs = (await routesOf(deps.db, [row], { lines: true })).get(row.id) ?? [];
+    const before = row.previousTripId === null ? null : await ownersOfTripId(deps.db, row.previousTripId);
+    const stops = row.stops
+      .filter((s) => s.skippedAt === null)
+      .map((s) => ({ id: s.id, arrivedAt: s.actualArrival, departedAt: s.actualDeparture }));
+    const over = row.completedAt !== null || row.cancelledAt !== null;
+    const current = over ? null : currentLeg(legs, stops, row.dispatchedAt);
+    const view = routeView({
+      provider: deps.config.routing?.provider ?? null,
+      legs: firstLegFor(p, legs, before),
+      stops,
+      current,
+      fix: current && showsTruckOnRoute(p) ? await lastFix(deps.db, row.truckId) : null,
+      asked: stillAsked(row),
+    });
+    return c.json(presentTripRoute(p, view), 200);
   });
 
   app.openapi(createTripRoute, async (c) => {

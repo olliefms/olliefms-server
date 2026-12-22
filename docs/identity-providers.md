@@ -32,6 +32,11 @@ mode that trusts both.
   provider put `API_RESOURCE` in `aud`. A provider that can only put the
   client id there needs `OIDC_AUDIENCE` set to the client id(s) and
   `OIDC_CLIENT_IDS` set to the same list.
+- **MCP clients name `<API_RESOURCE>/mcp`.** Claude and other MCP clients send
+  the address their user typed as `resource`, and this API accepts it in `aud`
+  too. Register it at the provider beside `API_RESOURCE` (a second resource or
+  audience with the same scopes; at Entra, an Application ID URI) if people
+  connect agents ([operations/agents.md](operations/agents.md)).
 - **Clients send `resource=<API_RESOURCE>`** on every token request (RFC 8707),
   and also the provider's own audience parameter where it ignores RFC 8707:
   Hydra and Auth0 take `audience=<API_RESOURCE>`. In the matrix, Hydra

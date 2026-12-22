@@ -15,6 +15,8 @@ import {
 } from "./core/auth/provisioningConfig.js";
 import { isScope, SCOPE, scopeDef } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
+import { mcpResource } from "./http/mcpResource.js";
+import type { RouteProvider } from "./routing/router.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -156,15 +158,25 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
   }
 
   const audienceSet = isSet(env.OIDC_AUDIENCE);
-  const audiences = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
-  if (audiences.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+  const named = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
+  if (named.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+
+  // The API's second name (src/http/mcpResource.ts) goes with its first: a
+  // token for the MCP address is a token for this API. An operator who names
+  // other audiences only (a client id, say) names this one too if it is wanted.
+  const audiences = named.includes(apiResource) ? [...new Set([...named, mcpResource(apiResource)])] : named;
 
   let clientIds = isSet(env.OIDC_CLIENT_IDS) ? list(env.OIDC_CLIENT_IDS as string) : [];
   if (clientIds.includes("*")) {
     if (clientIds.length !== 1) fail("OIDC_CLIENT_IDS", "* stands alone; it means any client");
     // An audience that is a client id is then the only client check left, and
     // any other client of that audience would pass.
-    if (audienceSet && !(audiences.length === 1 && audiences[0] === apiResource)) {
+    if (
+      audienceSet &&
+      !(
+        named.includes(apiResource) && named.every((n) => n === apiResource || n === mcpResource(apiResource))
+      )
+    ) {
       fail("OIDC_CLIENT_IDS", "* is allowed only when OIDC_AUDIENCE is API_RESOURCE");
     }
     clientIds = [];
@@ -239,6 +251,9 @@ const IDP_SETTINGS = [
   "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
   "IDP_DCR",
   "IDP_DCR_SCOPES",
+  "IDP_CIMD",
+  "IDP_CIMD_HOSTS",
+  "IDP_CIMD_SCOPES",
 ] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
@@ -268,6 +283,12 @@ export type IdpConfig = {
   // that registers itself may ask for (IDP_DCR_SCOPES), prefixed; OpenID
   // Connect scopes are allowed besides. Null: off.
   dcr: { scopes: string[] } | null;
+  // Client ID Metadata Documents (IDP_CIMD=on): a program whose client id is
+  // the https address of a document describing it (src/idp/clientMetadata.ts).
+  // hosts: the hosts such an address may be on (IDP_CIMD_HOSTS), null for any.
+  // scopes: the API scopes it may ask for (IDP_CIMD_SCOPES), prefixed, null
+  // for whatever its person may do. Null: off.
+  cimd: { hosts: string[] | null; scopes: string[] | null } | null;
 };
 
 export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
@@ -316,22 +337,67 @@ function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
     : [];
   if (!names.length)
     fail("IDP_DCR_SCOPES", "is required with IDP_DCR=on: the API scopes such a client may ask for");
+  // Account administration, and devices and webhooks: credentials or
+  // outbound effects that outlive the OAuth grant.
+  return { scopes: grantableScopes("IDP_DCR_SCOPES", names, prefix, DCR_NEVER) };
+}
+
+// A setting's scope names, prefixed or not, as wire names: each one a person
+// can hold and grant, and none of those refused.
+function grantableScopes(
+  setting: string,
+  names: readonly string[],
+  prefix: string,
+  refused: ReadonlySet<string> = new Set(),
+): string[] {
   const scopes = names.map((value) => {
     const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
-    if (!isScope(name))
-      return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
+    if (!isScope(name)) return fail(setting, "names a scope that is not in the catalog (docs/scopes.md)");
     const def = scopeDef(name);
-    // Account administration, and devices and webhooks: credentials or
-    // outbound effects that outlive the OAuth grant.
-    if (DCR_NEVER.has(name)) {
-      return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
+    if (refused.has(name)) {
+      return fail(setting, `${name} is never offered to a client that registered itself`);
     }
     if (def.backlog || def.retired || def.serviceAccountsOnly || def.operatorOnly) {
-      return fail("IDP_DCR_SCOPES", `${name} is not a scope a person can grant`);
+      return fail(setting, `${name} is not a scope a person can grant`);
     }
     return `${prefix}${name}`;
   });
-  return { scopes: [...new Set(scopes)] };
+  return [...new Set(scopes)];
+}
+
+const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// IDP_CIMD, IDP_CIMD_HOSTS and IDP_CIMD_SCOPES. Unlike a client that
+// registered itself, one of these is known by an address its publisher
+// controls, and people use it to have an agent do what they do themselves: so
+// by default it may ask for all its person holds, and the person decides.
+function cimdConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["cimd"] {
+  if (isSet(env.IDP_CIMD) && env.IDP_CIMD !== "on" && env.IDP_CIMD !== "off") {
+    fail("IDP_CIMD", "must be on or off");
+  }
+  if (env.IDP_CIMD !== "on") {
+    for (const name of ["IDP_CIMD_HOSTS", "IDP_CIMD_SCOPES"]) {
+      if (isSet(env[name])) fail(name, "is set but IDP_CIMD is not on");
+    }
+    return null;
+  }
+  // The entries, or null for * (and for unset).
+  const listOf = (setting: string): string[] | null => {
+    if (!isSet(env[setting])) return null;
+    const entries = (env[setting] as string).split(/[\s,]+/).filter(Boolean);
+    if (!entries.length) fail(setting, "names nothing");
+    if (!entries.includes("*")) return entries;
+    return entries.length === 1 ? null : fail(setting, "* stands alone");
+  };
+  const hosts = listOf("IDP_CIMD_HOSTS")?.map((host) => host.toLowerCase()) ?? null;
+  if (hosts?.some((host) => !HOST_NAME.test(host))) {
+    fail("IDP_CIMD_HOSTS", "must list host names, such as claude.ai: no scheme, port, path or wildcard");
+  }
+  const names = listOf("IDP_CIMD_SCOPES");
+  return {
+    hosts: hosts && [...new Set(hosts)],
+    scopes: names && grantableScopes("IDP_CIMD_SCOPES", names, prefix),
+  };
 }
 
 function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, prefix: string): IdpConfig {
@@ -431,6 +497,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
   }
   const dcr = dcrConfig(env, prefix);
+  const cimd = cimdConfig(env, prefix);
   return {
     issuer,
     signingAlg,
@@ -440,6 +507,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     logoFile,
     bootstrapOwner,
     dcr,
+    cimd,
   };
 }
 
@@ -598,12 +666,30 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
-// Suggested trip miles (src/routing/). Null with VALHALLA_URL unset, the
-// default: no routing service is asked, and no stop's location leaves the
-// server for one.
-function routingConfig(env: NodeJS.ProcessEnv) {
-  if (!isSet(env.VALHALLA_URL)) return null;
-  return { valhallaUrl: serviceUrl("VALHALLA_URL", env.VALHALLA_URL, "") };
+export const DEFAULT_ORS_URL = "https://api.heigit.org/openrouteservice";
+
+export type RoutingConfig = { provider: RouteProvider; url: string; apiKey: string | null };
+
+// Truck routes and suggested miles (src/routing/): one service, chosen by whose
+// setting is there. Null with none, the default: no routing service is asked,
+// and no stop's location leaves the server for one.
+function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
+  const [name, other] = ["VALHALLA_URL", "OSRM_URL", "ORS_URL"].filter((n) => isSet(env[n]));
+  // A key alone names the hosted openrouteservice, but only when no service is
+  // named by its address: one left over from version 2 must not stop a boot.
+  if (name === undefined && !isSet(env.ORS_API_KEY)) return null;
+  if (other) return fail(other, `names a second routing service beside ${name}; set one`);
+  if (name === "VALHALLA_URL" || name === "OSRM_URL") {
+    return {
+      provider: name === "OSRM_URL" ? "osrm" : "valhalla",
+      url: serviceUrl(name, env[name], ""),
+      apiKey: null,
+    };
+  }
+  const apiKey = isSet(env.ORS_API_KEY) ? (env.ORS_API_KEY as string).trim() : null;
+  // It goes in a header, where anything else would only fail later.
+  if (apiKey !== null && !/^[\x21-\x7e]+$/.test(apiKey)) fail("ORS_API_KEY", "is not an API key");
+  return { provider: "openrouteservice", url: serviceUrl("ORS_URL", env.ORS_URL, DEFAULT_ORS_URL), apiKey };
 }
 
 // A whole number in a range, or the default when unset.

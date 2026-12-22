@@ -460,7 +460,7 @@ describe("CORS", () => {
         expect(res.headers.get("access-control-allow-origin")).toBe(origin);
         expect(res.headers.get("access-control-allow-methods")).toBe("GET,HEAD,POST,PUT,PATCH,DELETE");
         expect(res.headers.get("access-control-allow-headers")).toBe(
-          "Authorization,Content-Type,Idempotency-Key,Last-Event-ID",
+          "Authorization,Content-Type,Idempotency-Key,Last-Event-ID,MCP-Protocol-Version",
         );
         expect(res.headers.get("access-control-max-age")).toBe("600");
         expect(res.headers.get("access-control-allow-credentials")).toBeNull();

@@ -1,11 +1,11 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { and, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
 import { declareRoute, type PrincipalEnv } from "../core/auth/public.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
 import { oauthClient } from "../db/schema/idp.js";
@@ -73,7 +73,7 @@ const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
 // Everything else invisible (soft hyphen, Hangul fillers, the invisible
 // operators, tag characters, U+034F, U+2800) is refused.
 const NAME_INVISIBLE_OK = /^(?:\u200C|\u200D|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}])$/u;
-const refusedInvisible = (name: string) =>
+export const refusedInvisible = (name: string) =>
   [...name].some((ch) => INVISIBLE.test(ch) && !NAME_INVISIBLE_OK.test(ch));
 
 // Latin look-alikes, lower case: Cyrillic, Greek, Armenian, small capitals,
@@ -337,19 +337,15 @@ export function readsAsInstance(name: string, instance: string): boolean {
 }
 
 // A name that reads as this server, or as one of the operator's own clients
-// (any kind but dynamic), compared by skeleton. The operator's clients are
+// (any kind an admin made), compared by skeleton. The operator's clients are
 // few, so they are read and compared here.
-async function impersonates(
-  db: Db | Parameters<Parameters<Db["transaction"]>[0]>[0],
-  name: string,
-  instance: string,
-) {
+export async function impersonates(db: Db | Tx, name: string, instance: string) {
   if (readsAsInstance(name, instance)) return true;
   const mine = nameSkeleton(name);
   const names = await db
     .select({ name: oauthClient.name })
     .from(oauthClient)
-    .where(ne(oauthClient.kind, "dynamic"));
+    .where(notInArray(oauthClient.kind, ["dynamic", "metadata"]));
   return names.some((row) => row.name !== null && nameSkeleton(row.name) === mine);
 }
 

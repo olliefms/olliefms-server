@@ -425,6 +425,8 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | `idp key rotate` | `ok`, `target` the new key's id, `detail` the new `kid`, its `alg` and the retired kids, in the transaction that makes the key (section 14). Never key material |
 | `idp client add`, `remove`, `disable`, `enable`, `rotate-secret` | `ok`, `target` the client id, in the transaction of the change; `detail` the client id and, per command, its name, method, redirect URIs, scopes and first-party flag, or the refresh tokens and unspent codes (`codes`) removed, or `changed`. Never a secret or its hash. A client that was not found: `refused`, `target` null. `rotate-secret` of a public client: `refused` (`public-client`) |
 | `idp service-account create`, `disable`, `enable`, `rotate-secret`, `delete` (CLI, or `/v1/idp/clients` on a service account) | `ok`, `target` the client id, in the transaction of the change; `detail` per command: name, client id, principal id, scopes, `allowPrivileged`, `authMethod`, `descriptionSet`; or `changed` and `principalBefore` (the principal's status before); never the secret, its hash or the description. Not a service account: `refused`, `target` null (exit 3 `service-account-not-found`). A refused scope (`unavailable-scope`, `privileged-scope`), a caller that does not cover the account (HTTP, `insufficient_scope`), or a principal gone (`service-principal-missing`): `refused` |
+| `IDP_CIMD=on` gives metadata clients the scopes of `IDP_CIMD_SCOPES`, at boot or when a tenant is made ready (section 14) | one `ok` row `idp cimd scopes`, OS user `(server)`, `target` null, `detail.clients` the number changed, only when any changed |
+| A metadata client is first seen (section 14) | none: the `oauth_client` row is the record |
 | `IDP_DCR=on` narrows dynamic clients at boot (section 14) | one `ok` row `idp dcr narrow`, OS user `(server)`, `target` null, `detail.clients` the number changed, only when any changed |
 | A dynamic client registers itself (section 14) | none: the `oauth_client` row (`kind`, `created_at`) is the record, and one log line |
 | `IDP_CLIENTS_FILE` applied at boot | one `ok` row per client created or changed, command `idp client seed`, OS user `(server)`, `target` the client id, `detail` the client id, its name, and `created` or the list of fields `changed` (`secret` among them when it changed). Nothing for a client already as the file says |
@@ -554,7 +556,7 @@ The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config
 
 No session is a `/v1` credential (section 2, S7). Every method on `/v1/auth` and `/v1/auth/*`, in both modes, is answered 404 `not-found` naming the protected-resource metadata, before the body limits and the resolver (`src/core/http/retired.ts`): nothing is read, resolved, charged or provisioned. A public route, as in external mode, is not resolved at all.
 
-**The built-in issuer's verifier** is `IssuerVerifier` with: issuer `IDP_ISSUER` exactly; audience `API_RESOURCE`; any client; algorithms `RS256` and `ES256`; `typ: at+jwt` required; 60 s leeway; no extra scope claim. Its keys (`LocalJwks`, `src/core/auth/issuer.ts`) are the authorization server's published keys, read in process from its table through `BuiltinAccounts.issuer.loadKeys`, never fetched: read on first use and again after a minute, and again for a `kid` the set does not hold, at most every 5 s across all kids. A failed read keeps the last set; with none, 503. The `token` principal stores the `builtin` marker as its issuer (the stream re-check matches the row by it) and `/v1/me` shows `IDP_ISSUER` in its place. Its scopes are the token's, prefix-stripped and restricted to the catalog, exactly as for an external issuer: the account's roles add nothing.
+**The built-in issuer's verifier** is `IssuerVerifier` with: issuer `IDP_ISSUER` exactly; audience `API_RESOURCE` (never `<API_RESOURCE>/mcp`, which the issuer reads as `API_RESOURCE`); any client; algorithms `RS256` and `ES256`; `typ: at+jwt` required; 60 s leeway; no extra scope claim. Its keys (`LocalJwks`, `src/core/auth/issuer.ts`) are the authorization server's published keys, read in process from its table through `BuiltinAccounts.issuer.loadKeys`, never fetched: read on first use and again after a minute, and again for a `kid` the set does not hold, at most every 5 s across all kids. A failed read keeps the last set; with none, 503. The `token` principal stores the `builtin` marker as its issuer (the stream re-check matches the row by it) and `/v1/me` shows `IDP_ISSUER` in its place. Its scopes are the token's, prefix-stripped and restricted to the catalog, exactly as for an external issuer: the account's roles add nothing.
 
 An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/idp/account.ts`). It guards the IdP sign-in page, every code and token the authorization server issues (section 14), and the caller of a write that administers accounts or creates something durable (section 1, U6). A token's request reads the principal's status alone (403 `principal_disabled`); so a built-in account's principal is never enabled while its user is not active (section 12, 409 `user-disabled`), and every disable writes the principal's status. Only a change made directly in the database can leave the user disabled under an active principal, and a token issued before it then works on data routes until it expires.
 
@@ -584,7 +586,7 @@ Only an access token from that one issuer, or a device's `olldv_` bearer (above)
 | a good token, principal `active` | `token` principal | |
 | any error while resolving | `anonymous` with a refusal | 500 |
 
-A public route (declared `public`: `/v1/system/health`, `/v1/system/version`, `/openapi.json`, `/llms.txt`, `/.well-known/oauth-protected-resource`) is `anonymous` whatever was presented: its credential is not judged, so nothing is fetched, provisioned or refused. Another method on such a path is not public. The refusal never quotes the token.
+A public route (declared `public`: `/v1/system/health`, `/v1/system/version`, `/openapi.json`, `/llms.txt`, `/.well-known/oauth-protected-resource` and its `/mcp` form) is `anonymous` whatever was presented: its credential is not judged, so nothing is fetched, provisioned or refused. Another method on such a path is not public. The refusal never quotes the token.
 
 The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten. `last_seen_at` is recorded (R13). There is no principal cache, so a disable is seen on the next request.
 
@@ -619,7 +621,7 @@ Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/issuan
 
 | Path | State |
 | --- | --- |
-| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, `private_key_jwt`, DPoP or back-channel logout; `registration_endpoint` only with `IDP_DCR=on`. `grant_types_supported` names `client_credentials` only while an enabled service account exists, read per request |
+| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, `private_key_jwt`, DPoP or back-channel logout; `registration_endpoint` only with `IDP_DCR=on`, `client_id_metadata_document_supported` only with `IDP_CIMD=on`. `grant_types_supported` names `client_credentials` only while an enabled service account exists, read per request |
 | `POST /idp/oauth2/register` | `IDP_DCR=on` only (else 404): dynamic registration (below). The register bucket first, then a 16 KiB body |
 | `GET /idp/jwks` | Open, public. The published keys (below), public members only, from an in-process cache of at most 5 s that never outlives a key's publication and is dropped when this process issues a token signed by a key it does not hold |
 | `GET /idp/oauth2/authorize`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Token responses are confirmed after the plugin writes (Revocation and issuance, below). Authorize first judges the browser's IdP session (IdP session, below): a session that is not an IdP session (none exists since migration `0029`) under the IdP cookie is a 400 page that clears the cookie; an expired one is forwarded as no session |
@@ -642,7 +644,7 @@ Every authorization code and access token carries requested ∩ the user's entit
 
 | Where | What |
 | --- | --- |
-| Authorize route | For an enabled client and a redirect URI it registered: `resource` must be exactly `API_RESOURCE` (else `invalid_target` to the client); scopes the client may not ask for, or the server does not offer, are dropped; none left of the API's is `access_denied`. `claims` and `dpop_jkt` are dropped. A repeated parameter (other than `resource`) is a page |
+| Authorize route | For an enabled client and a redirect URI it registered: `resource` must be exactly `API_RESOURCE`, or its second name `<API_RESOURCE>/mcp`, which is rewritten to `API_RESOURCE` here and at the token route before the plugin sees it (else `invalid_target` to the client); scopes the client may not ask for, or the server does not offer, are dropped; none left of the API's is `access_denied`. `claims` and `dpop_jkt` are dropped. A repeated parameter (other than `resource`) is a page |
 | `postLogin.shouldRedirect` | Before consent and before any code: an account that is not active, a session that is missing, expired, past its absolute lifetime or not an IdP session, or a request the entitlement covers no API scope of, goes to `/idp/denied` |
 | `verification.create.before` | Every code the plugin stores, whatever path minted it (consent skipped, consent given, post-login dispatch): its stored scope is rewritten to the rule, or no code is stored (the plugin answers the client `server_error`): account, session and client as above, exactly `API_RESOURCE`, and the plugin's stored shape (any other shape is refused) |
 | Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session (if it still exists) is not an IdP session, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`, and its token is withheld (400 `unauthorized_client`) unless the principal `(builtin, client id)` is a service principal and active. A response whose `access_token` is not a JWS is withheld (500). Any 200 records the client's `last_used_at`, at most once a minute |
@@ -682,7 +684,7 @@ Invariants:
 
 Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/clients.ts`, `src/idp/clientsFile.ts`, `src/idp/cli/idp.ts`.
 
-`oauth_client.kind` (migration `0028`) never changes: `interactive` (registered by an admin for the code flow), `service` (a service account, below), or `dynamic` (a public client that registered itself, below). Checks hold that exactly a `service` client has the `client_credentials` grant, that it is confidential (`client_secret_basic` or `client_secret_post`), and that a `dynamic` client is public (`none`) and never skips consent. `last_used_at` is set when a token is issued to the client, by any grant, at most once a minute; a failure to write it is logged and never fails the issuance.
+`oauth_client.kind` (migration `0028`) never changes: `interactive` (registered by an admin for the code flow), `service` (a service account, below), `dynamic` (a public client that registered itself, below), or `metadata` (a public client known by the address of its document, below; migration `0083`). Checks hold that exactly a `service` client has the `client_credentials` grant, that it is confidential (`client_secret_basic` or `client_secret_post`), that a `dynamic` or `metadata` client is public (`none`) and never skips consent, and that exactly a `metadata` client has `metadata_expires_at`. A client id is unique within its tenant. `last_used_at` is set when a token is issued to the client, by any grant, at most once a minute; a failure to write it is logged and never fails the issuance.
 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
@@ -696,7 +698,7 @@ Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/c
 | any | `idp client remove`, `disable`, `enable` or `rotate-secret` naming a service account | same | refused (exit 4, `service-account`; over HTTP the service-account routes apply): its principal changes with it |
 | any | `IDP_CLIENTS_FILE` names a `service` or `dynamic` client | same | boot fails and the file changes nothing |
 
-Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes, may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
+Every client but a service account uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes, may end sessions it started (a `metadata` client may not), and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
 
 ### Service account
 
@@ -725,10 +727,31 @@ A principal status change on a service principal judges its caller against the c
 | (none) | a registration [the register bucket has a token for the client network; body ≤ 16 KiB of valid metadata; a name not this server's or an admin's client's; fewer than 30 dynamic clients made in the last hour (else 429, `Retry-After: 3600`); fewer than 1000 dynamic clients (else 503)] | Enabled | public, PKCE, never first-party, scopes within the OpenID Connect scopes and `IDP_DCR_SCOPES`, linked to `API_RESOURCE`. Counted and written under `DCR_LOCK` in one read-committed transaction |
 | Enabled, Disabled | a registration, while `last_used_at` is null and `created_at` is over 7 days ago, or `last_used_at` is over 90 days ago | (none) | up to 50 a registration, in that transaction, before the counts; its refresh tokens, consents and resource link go with it |
 | Enabled, Disabled | a registration at the live cap, while `last_used_at` is null and `created_at` is over 24 hours ago | (none) | up to 50, then the cap is counted again; an anonymous registrant cannot keep it full with never-used clients |
-| any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
+| any | boot with `IDP_DCR=on`, or its tenant made ready | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
 | any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
 
 Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the consent page's Deny, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint and the session that token names. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket; `RATE_LIMIT=off` removes it and leaves the database caps.
+
+### Metadata client
+
+`oauth_client` rows with `kind = 'metadata'` and an `https` address as `client_id`, with `IDP_CIMD=on`. Explicit: `disabled`. Implicit: Current while `metadata_expires_at` is in the future, else Expired. Code: `src/idp/clientMetadata.ts`, `src/http/publicDocument.ts`. Only the authorize route makes or refreshes one, before it looks the client up.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | authorize [address well formed, its host allowed and not this server's; the document fetched and good; fewer than 60 made in the last hour and 1000 in all] | Current | public, PKCE, never first-party, no end-session, scopes `IDP_CIMD_SCOPES` or null; under `METADATA_LOCK` |
+| Current | authorize | same | nothing is fetched |
+| Expired | authorize, the document good | Current | name and redirect URIs brought to the document's, and its link to `API_RESOURCE` restored; `updated_at` stays unless the scopes changed. Grants stay |
+| Expired for less than a day | authorize, no answer, 408, 429 or 5xx | same | used as it is |
+| Expired | authorize, any other answer or a document refused | Expired since 1970 | our error page; the day of grace is over |
+| Expired for longer | authorize, no answer | same | our error page |
+| Disabled | authorize | same | our error page; nothing is fetched |
+| any | authorize naming an address the document does not | same | our error page, decided here and never by the plugin, which reads the row again |
+| any | authorize, code or refresh, when `IDP_CIMD` is off or its host is not allowed | same | error page; `invalid_grant` |
+| Enabled | another is made, while it never got a token for 7 days (24 hours at the cap), or none for 90 days | (none) | up to 50; a disabled one never |
+| any | boot, or its tenant made ready | same | `scopes` as `IDP_CIMD_SCOPES` says |
+
+- **M1.** Its user is asked at every authorization (`consent` is added to `prompt`); `prompt=none` is an error page. No earlier consent sends anything to its addresses: only the user's Allow on the page that showed that address does. A denial, and every error, is our page.
+- **M2.** The document is fetched from a public address on port 443, with no redirect, proxy, cookie or credential, at most 10 KiB in 5 s, at most 10 at once per process for programs that ever got a token and 10 for others, one per address; an address that failed is left alone for 10 s.
 
 ### Refresh family
 
@@ -1949,9 +1972,9 @@ Invariants:
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 
-## 52. Suggested trip and load miles
+## 52. Truck routes and suggested miles
 
-`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`.
+`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR12: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
 
 A leg between two places, as `legsToAsk` sees it:
 
@@ -1960,11 +1983,15 @@ A leg between two places, as `legsToAsk` sees it:
 | no row | the service answers miles, or that no truck route joins them | row, with miles or null |
 | no row | the service is down or busy | no row (`miles.route` retried with backoff, or the one leg held back on that instance) |
 | row older than 180 days, or 7 with null miles | `miles.route` | asked again; the old answer is used until then |
+| row whose `provider` is not the service the server asks now (null: from before migration 0082) | `miles.route` | the same |
 
 Invariants:
 
 - **CM-1.** `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
 - **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
-- **CM-4.** The routing service is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates and the hazmat flag are sent.
+- **CM-4.** The routing service (Valhalla, OSRM or openrouteservice, one at a time) is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates, the truck's fixed size and the hazmat flag are sent.
 - **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).
+- **CM-6.** A route's line is by `road` only when a routing service answered for that leg; any other line is `straight` and says why in `issue` (with no service, `status` is `off`). A hazardous leg is `routed` only when the service that answered routes hazardous freight (`ROUTES_HAZMAT`).
+- **CM-7.** A leg is `done` when its stop or a later one has an arrival, and `current` from the departure of the stop before it (a trip's first: from dispatch; a load's only when one trip makes both ends). It is split at the truck's last position only for a caller with `positions:read`, from a position not older than the leg and within 5 miles of the line.
+- **CM-8.** A caller who may not read the trip before is not shown where it ended: the first leg then says `no_previous_trip`. Miles on a trip's route need `trips:read`.

@@ -6,13 +6,13 @@ import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { believable } from "./legs.js";
+import { type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
 import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
-import { RouterUnavailable, type TruckRouter } from "./valhalla.js";
 
 // Asks the routing service for the legs of open trips and loads. A write that
 // leaves a leg unanswered queues miles.route for its tenant at once; the
 // miles.tick job looks every minute for the rest: a facility geocoded or
-// moved, a trip's load changed, answers grown old, records from before routing
+// moved, a trip's load changed, answers grown old or from another service, records from before routing
 // was turned on.
 
 export const ROUTE_JOB = "miles.route";
@@ -66,7 +66,7 @@ export function routeHandler(
       const keyOf = (leg: Wanted) => `${tenantId}:${legKey(leg)}`;
       for (const [key, h] of held) if (h.until < now() - HOLD_CAP_MS) held.delete(key);
       // Trips' legs first; in no order otherwise, so instances meet less.
-      const legs = (await legsToAsk(db))
+      const legs = (await legsToAsk(db, router.provider))
         .filter((leg) => (held.get(keyOf(leg))?.until ?? 0) <= now())
         .map((leg) => ({ leg, at: random() }))
         .sort((a, b) => Number(b.leg.forTrip) - Number(a.leg.forTrip) || a.at - b.at)
@@ -77,10 +77,15 @@ export function routeHandler(
           await queueRouting(db);
           return;
         }
-        if (!(await stillWanted(db, leg))) continue;
+        if (!(await stillWanted(db, leg, router.provider))) continue;
         try {
-          const miles = await router.miles(leg.from, leg.to, leg.hazmat);
-          await keepLeg(db, leg, miles !== null && believable(miles, leg.from, leg.to) ? miles : null);
+          const route = await router.route(leg.from, leg.to, leg.hazmat);
+          await keepLeg(
+            db,
+            leg,
+            route && believable(route.miles, leg.from, leg.to) ? route : null,
+            router.provider,
+          );
           held.delete(keyOf(leg));
           inARow = 0;
         } catch (err) {
@@ -106,13 +111,13 @@ export const queueRouteTick = (db: Db, runAfter = new Date()) =>
 
 // Queues a tenant's routing when it has legs to ask for and none is queued or
 // running, so a wait after a failure is kept.
-export async function routeIfNeeded(db: Db): Promise<boolean> {
-  if ((await waitingJob(db, ["queued", "running"])) || !(await legsToAsk(db)).length) return false;
+export async function routeIfNeeded(db: Db, provider: RouteProvider): Promise<boolean> {
+  if ((await waitingJob(db, ["queued", "running"])) || !(await legsToAsk(db, provider)).length) return false;
   await queueRouting(db);
   return true;
 }
 
-export function routeTickHandler(db: Db, wake?: () => void): JobHandler {
+export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => void): JobHandler {
   return {
     kind: ROUTE_TICK_JOB,
     lane: "default",
@@ -125,7 +130,7 @@ export function routeTickHandler(db: Db, wake?: () => void): JobHandler {
       try {
         await forEachTenant(db, async () => {
           try {
-            if (await routeIfNeeded(db)) queued = true;
+            if (await routeIfNeeded(db, provider)) queued = true;
           } catch (err) {
             console.warn("miles.tick: a tenant's pass failed", err instanceof Error ? err.message : err);
           }

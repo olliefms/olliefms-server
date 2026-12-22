@@ -8,6 +8,7 @@ import {
   isScope,
   type PrincipalEnv,
   requestClientNetwork,
+  SCOPE,
   type Scope,
   scopeDef,
   type TrustedProxies,
@@ -26,6 +27,7 @@ import {
 import { PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
 import { type AuthServer, CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
 import type { Logo } from "./branding.js";
+import { isStranger } from "./clients.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
@@ -49,6 +51,7 @@ import {
   ERROR_PAGE,
   findClient,
   forward,
+  isLoopback,
   mayRedirectTo,
   PASSKEY_OPTIONS_PAGE,
   sessionLookup,
@@ -86,6 +89,23 @@ const OIDC_DESCRIPTIONS: Record<string, string> = {
   email: "Your email address, if you have one here",
   offline_access: "Keep access while you are away (a refresh token)",
 };
+
+// A list longer than this is folded on the consent page, save for these.
+const SCOPES_IN_VIEW = 12;
+// Lasting access, administration, credentials, and money.
+const ALWAYS_IN_VIEW: ReadonlySet<string> = new Set([
+  "offline_access",
+  SCOPE.systemAdmin,
+  SCOPE.usersWrite,
+  SCOPE.devicesWrite,
+  SCOPE.webhooksWrite,
+  SCOPE.ratesWrite,
+  SCOPE.payWrite,
+  SCOPE.driverSettlementsWrite,
+  SCOPE.revenueSettlementsWrite,
+  SCOPE.accountingWrite,
+  SCOPE.expensesWrite,
+]);
 
 type JsonRedirect = { redirect?: unknown; url?: unknown };
 
@@ -172,13 +192,13 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
 
   // ---- Sign-in -----------------------------------------------------------
 
-  // Where a sign-in continues. Off this server, for a dynamic client, only
+  // Where a sign-in continues. Off this server, for a client no administrator registered, only
   // once the user just signed in has consented to it (src/idp/oauthRoutes.ts,
   // mayRedirectTo); otherwise our error page, still setting the new session.
   const offServer = (location: string) => new URL(location, issuerOrigin()).origin !== issuerOrigin();
 
   const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
-    if (client.kind !== "dynamic" || !offServer(location)) return seeOther(location, setCookies);
+    if (!isStranger(client) || !offServer(location)) return seeOther(location, setCookies);
     const signedIn = await session(
       new Headers({ cookie: setCookies.map((line) => line.split(";")[0]).join("; ") }),
     );
@@ -188,13 +208,20 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     for (const cookie of setCookies) headers.append("set-cookie", cookie);
     const error = new URL(location).searchParams.get("error");
     return errorPage(branding, errorCodeOf(error), {
-      detail: "sign-in: dynamic client before consent",
+      detail: "sign-in: unregistered client before consent",
       headers,
     });
   };
 
   const csrfCookieLine = (value: string) =>
     `${cookies().csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies().secure ? "; Secure" : ""}`;
+
+  // The host of a metadata client's id is what is known of it: beside its name.
+  const continuing = (client: ClientRow) => {
+    const host = client.kind === "metadata" ? new URL(client.clientId).host : null;
+    if (host) return html`<p>to continue to ${client.name ? html`${client.name} (${host})` : host}</p>`;
+    return client.name ? html`<p>to continue to ${client.name}</p>` : "";
+  };
 
   const renderSignIn = (input: {
     oauthQuery: string;
@@ -208,7 +235,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   }) => {
     const token = csrf.preSessionToken(input.csrfValue);
     const local = config.authLocalSignIn;
-    const body = html`${input.client.name ? html`<p>to continue to ${input.client.name}</p>` : ""}
+    const body = html`${continuing(input.client)}
 ${input.message ? html`<p class="error" role="alert">${input.message}</p>` : ""}
 ${
   local
@@ -398,6 +425,38 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     return { name, description: isScope(short) ? scopeDef(short).description : name };
   };
 
+  // What a client known by the address of its document (IDP_CIMD) cannot fake:
+  // whose address it is, and where the answer goes. A program on the user's own
+  // computer has no address to check, so the user is told what to check instead.
+  const metadataNotice = (client: ClientRow, host: string, redirectUri: string) => {
+    const to = new URL(redirectUri);
+    return html`<p class="notice">${client.name ? html`Only ${host} is known to be true; the name is the program's own word. ` : ""}${
+      isLoopback(to)
+        ? html`The answer goes to <strong>a program on this computer</strong> (${to.host}). Allow it only if you just started this sign-in yourself, from a program you trust.`
+        : html`The answer goes to <strong>${to.host}</strong>. Allow it only if you started this sign-in yourself.`
+    }</p>
+`;
+  };
+
+  // The scopes a page asks about: those that reach furthest first and always in
+  // view, a long rest folded under its count.
+  const scopeList = (names: readonly string[]) => {
+    const items = (list: readonly string[]) => html`<ul class="scopes">
+${list.map(describeScope).map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}
+</ul>`;
+    if (names.length <= SCOPES_IN_VIEW) return html`<p>It will be able to:</p>\n${items(names)}`;
+    const far = names.filter((name) =>
+      ALWAYS_IN_VIEW.has(name.startsWith(prefix) ? name.slice(prefix.length) : name),
+    );
+    const rest = names.filter((name) => !far.includes(name));
+    return html`${
+      far.length ? html`<p>It will be able to do these things, among others:</p>\n${items(far)}\n` : ""
+    }<details>
+<summary>${far.length ? "And" : "It will have"} ${rest.length} ${far.length ? "other permissions" : "permissions"}, of those you hold</summary>
+${items(rest)}
+</details>`;
+  };
+
   app.get(CONSENT_PAGE, async (c) => {
     if (unwantedPageFetch(c.req.raw.headers)) return fail("forbidden", "consent page: not a navigation");
     const raw = new URL(c.req.url).search.slice(1);
@@ -416,7 +475,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     });
     if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
-    const scopes = assessed.grant.scopes.map(describeScope);
+    const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
     const name = next.client.name ?? next.client.clientId;
     // A client that registered itself (IDP_DCR) chose its own name: say so, and
     // show what it cannot fake, its id and where the code will go.
@@ -425,15 +484,19 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
         ? html`<p class="notice">This application registered itself with this server; its name is not verified.
 Client <code>${next.client.clientId}</code> will receive the answer at <strong>${new URL(next.redirectUri).host}</strong>.</p>
 `
-        : "";
-    const body = html`<p><strong>${name}</strong> asks to act for you.${
+        : metadataHost !== null
+          ? metadataNotice(next.client, metadataHost, next.redirectUri)
+          : "";
+    // A metadata client's host is known and its name is not: never one without
+    // the other.
+    const asking = metadataHost
+      ? html`${next.client.name ? html`<strong>${next.client.name}</strong>` : "A program"} from <strong>${metadataHost}</strong>`
+      : html`<strong>${name}</strong>`;
+    const body = html`<p>${asking} asks to act for you.${
       next.client.skipConsent ? html` It is an application of this server's operator.` : ""
     }</p>
 ${unverified}
-<p>It will be able to:</p>
-<ul class="scopes">
-${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}
-</ul>
+${scopeList(assessed.grant.scopes)}
 <form method="post" action="${CONSENT_PAGE}">
 <input type="hidden" name="oauth_query" value="${raw}">
 <input type="hidden" name="csrf" value="${token}">
@@ -503,8 +566,10 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
       // client that registered itself is not told of it: the answer is ours.
       if (offServer(location)) {
         const next = await nextStop(query);
-        if (!next || !(await mayRedirectTo(db, next.client, signedIn.userId))) {
-          return fail("access_denied", "consent post: dynamic client without consent");
+        // A metadata client's user has just been shown this very address.
+        const answered = next?.client.kind === "metadata" && decision === "accept";
+        if (!next || !(answered || (await mayRedirectTo(db, next.client, signedIn.userId)))) {
+          return fail("access_denied", "consent post: unregistered client without consent");
         }
       }
       return seeOther(location, res.headers.getSetCookie());
@@ -628,7 +693,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     }
     // A client that registered itself chose its post-logout address: the
     // browser goes there only with that client's own ID token as the hint.
-    const mayRedirect = client?.kind !== "dynamic" || hint !== null;
+    const mayRedirect = !client || !isStranger(client) || hint !== null;
     const target = mayRedirect
       ? logoutTarget(client, param("post_logout_redirect_uri"), param("state"))
       : null;
@@ -643,7 +708,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
       // carries it), or its session is over, as the hint's is. The client
       // still gets its registered address back, but not one that registered
       // itself: without the session nothing says the hint is this browser's.
-      return target && client?.kind !== "dynamic" ? seeOther(target, []) : signedOutPage();
+      return target && client && !isStranger(client) ? seeOther(target, []) : signedOutPage();
     }
     const signedIn = current.session;
     if (hint && (hint.sid !== signedIn.id || hint.sub !== signedIn.userId)) {

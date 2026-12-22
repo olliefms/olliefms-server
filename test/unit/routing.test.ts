@@ -10,7 +10,12 @@ import {
   roundPoint,
   suggestionOf,
 } from "../../src/routing/legs.js";
-import { RouterUnavailable, valhallaRouter } from "../../src/routing/valhalla.js";
+import { decodeLine, encodeLine, MAX_LINE_POINTS, splitLine, thinLine } from "../../src/routing/line.js";
+import { openRouteServiceRouter } from "../../src/routing/openrouteservice.js";
+import { osrmRouter } from "../../src/routing/osrm.js";
+import { currentLeg, routeView } from "../../src/routing/route.js";
+import { type RouteProvider, RouterUnavailable } from "../../src/routing/router.js";
+import { valhallaRouter } from "../../src/routing/valhalla.js";
 
 const A = { lat: 32.78, lng: -96.8 };
 const B = { lat: 35.15, lng: -90.05 };
@@ -143,35 +148,46 @@ describe("the miles suggested for a load", () => {
   });
 });
 
+// A service that gives one answer, and what it was asked.
+const service = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+  const seen: Array<{ url: string; body: unknown; authorization: string | null }> = [];
+  const opts = {
+    baseUrl: "http://router:8002/",
+    userAgent: "olliefms-server/test",
+    fetch: async (url: string, init?: RequestInit) => {
+      seen.push({
+        url,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+        authorization: new Headers(init?.headers).get("authorization"),
+      });
+      return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
+    },
+  };
+  return { opts, seen };
+};
+
 describe("the Valhalla client", () => {
   const answering = (status: number, body: unknown, headers: Record<string, string> = {}) => {
-    const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
-    const router = valhallaRouter({
-      baseUrl: "http://valhalla:8002/",
-      userAgent: "olliefms-server/test",
-      fetch: async (url, init) => {
-        seen.push({ url, body: JSON.parse(String(init?.body)) });
-        return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers });
-      },
-    });
-    return { router, seen };
+    const { opts, seen } = service(status, body, headers);
+    return { router: valhallaRouter(opts), seen };
   };
 
   it("asks for a truck's route in miles, and sends only the two places and hazmat", async () => {
     const { router, seen } = answering(200, {
-      trip: { units: "miles", summary: { length: 452.3, time: 1 } },
+      trip: { units: "miles", summary: { length: 452.3, time: 1 }, legs: [{ shape: encodeLine([A, B], 6) }] },
     });
-    expect(await router.miles(A, B, true)).toBe(452.3);
+    expect(await router.route(A, B, true)).toEqual({ miles: 452.3, line: [A, B] });
     expect(seen).toEqual([
       {
-        url: "http://valhalla:8002/route",
+        url: "http://router:8002/route",
+        authorization: null,
         body: {
           locations: [
             { lat: A.lat, lon: A.lng, search_cutoff: 5000 },
             { lat: B.lat, lon: B.lng, search_cutoff: 5000 },
           ],
           costing: "truck",
-          costing_options: { truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.29 }) },
+          costing_options: { truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28 }) },
           units: "miles",
           directions_type: "none",
         },
@@ -182,7 +198,7 @@ describe("the Valhalla client", () => {
   it("takes only Valhalla's word for no route", async () => {
     for (const code of [154, 170, 171, 442]) {
       const { router } = answering(400, { error_code: code, error: "no" });
-      expect(await router.miles(A, B, false)).toBeNull();
+      expect(await router.route(A, B, false)).toBeNull();
     }
     for (const [status, body] of [
       [400, { error_code: 112 }],
@@ -192,21 +208,294 @@ describe("the Valhalla client", () => {
       [200, "<html>"],
       [200, { trip: { units: "kilometers", summary: { length: 700 } } }],
       [200, { trip: { units: "miles", summary: {} } }],
+      [200, { trip: { units: "miles", summary: { length: 5 }, legs: [{}] } }],
+      [200, { trip: { units: "miles", summary: { length: 5 }, legs: [{ shape: "not a line" }] } }],
     ] as const) {
       const { router } = answering(status, body);
-      await expect(router.miles(A, B, false)).rejects.toBeInstanceOf(RouterUnavailable);
+      await expect(router.route(A, B, false)).rejects.toBeInstanceOf(RouterUnavailable);
     }
   });
 
   it("passes on how long a busy service asks to wait", async () => {
     const { router } = answering(429, {}, { "retry-after": "30" });
-    const err = await router.miles(A, B, false).catch((e) => e);
+    const err = await router.route(A, B, false).catch((e) => e);
     expect(err.retryAfterMs).toBeGreaterThan(29_000);
     expect(err.retryAfterMs).toBeLessThanOrEqual(30_000);
   });
 });
 
-describe("VALHALLA_URL", () => {
+describe("the OSRM client", () => {
+  it("asks for the whole line, and gives metres as miles", async () => {
+    const { opts, seen } = service(200, {
+      code: "Ok",
+      routes: [{ distance: 16093.44, geometry: encodeLine([A, B], 6) }],
+    });
+    expect(await osrmRouter(opts).route(A, B, true)).toEqual({ miles: 10, line: [A, B] });
+    expect(seen).toEqual([
+      {
+        url:
+          "http://router:8002/route/v1/driving/-96.8,32.78;-90.05,35.15?overview=full&geometries=polyline6" +
+          "&steps=false&radiuses=5000;5000",
+        body: null,
+        authorization: null,
+      },
+    ]);
+  });
+
+  it("takes only OSRM's word for no route", async () => {
+    for (const code of ["NoRoute", "NoSegment"]) {
+      expect(await osrmRouter(service(400, { code }).opts).route(A, B, false)).toBeNull();
+    }
+    for (const [status, body] of [
+      [400, { code: "InvalidQuery" }],
+      [502, "<html>"],
+      [200, { code: "Ok", routes: [] }],
+    ] as const) {
+      await expect(osrmRouter(service(status, body).opts).route(A, B, false)).rejects.toBeInstanceOf(
+        RouterUnavailable,
+      );
+    }
+  });
+});
+
+describe("the openrouteservice client", () => {
+  const router = (s: ReturnType<typeof service>, everyMs = 0) =>
+    openRouteServiceRouter({ ...s.opts, apiKey: "k3y", everyMs });
+
+  it("asks for a truck's route with its key, and sends only the two places and hazmat", async () => {
+    const s = service(200, { routes: [{ summary: { distance: 452.3 }, geometry: encodeLine([A, B]) }] });
+    expect(await router(s).route(A, B, true)).toEqual({ miles: 452.3, line: [A, B] });
+    expect(s.seen).toEqual([
+      {
+        url: "http://router:8002/v2/directions/driving-hgv/json",
+        authorization: "k3y",
+        body: {
+          coordinates: [
+            [A.lng, A.lat],
+            [B.lng, B.lat],
+          ],
+          radiuses: [5000, 5000],
+          units: "mi",
+          instructions: false,
+          options: {
+            vehicle_type: "hgv",
+            profile_params: {
+              restrictions: {
+                height: 4.11,
+                width: 2.59,
+                length: 21.64,
+                weight: 36.28,
+                axleload: 9.07,
+                hazmat: true,
+              },
+            },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("takes only its word for no route, and a used up allowance for busy", async () => {
+    for (const [status, code] of [
+      [400, 2004],
+      [404, 2009],
+      [404, 2010],
+    ] as const) {
+      expect(await router(service(status, { error: { code } })).route(A, B, false)).toBeNull();
+    }
+    for (const [status, body] of [
+      [403, { error: "Quota exceeded" }],
+      [429, { error: "Rate limit exceeded" }],
+      [404, "<html>"],
+      [400, { error: null }],
+      [200, { routes: [] }],
+      [200, { routes: [{ summary: { distance: 1e6 }, geometry: encodeLine([A, B]) }] }],
+    ] as const) {
+      await expect(router(service(status, body)).route(A, B, false)).rejects.toBeInstanceOf(
+        RouterUnavailable,
+      );
+    }
+  });
+
+  it("waits between questions", async () => {
+    const s = service(200, { routes: [{ summary: {}, geometry: encodeLine([A, A]) }] });
+    const r = router(s, 60);
+    const began = Date.now();
+    expect(await r.route(A, A, false)).toMatchObject({ miles: 0 });
+    await r.route(A, A, false);
+    await r.route(A, A, false);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(110);
+  });
+});
+
+describe("a route's line", () => {
+  it("is encoded as everybody does", () => {
+    // The example of the format's own documentation.
+    const points = [
+      { lat: 38.5, lng: -120.2 },
+      { lat: 40.7, lng: -120.95 },
+      { lat: 43.252, lng: -126.453 },
+    ];
+    expect(encodeLine(points)).toBe("_p~iF~ps|U_ulLnnqC_mqNvxq`@");
+    expect(decodeLine("_p~iF~ps|U_ulLnnqC_mqNvxq`@")).toEqual(points);
+    expect(decodeLine(encodeLine([{ lat: -89.999999, lng: 179.999999 }], 6), 6)).toEqual([
+      { lat: -89.999999, lng: 179.999999 },
+    ]);
+  });
+
+  it("is refused when it is cut short or off the earth", () => {
+    expect(decodeLine("_p~iF~ps|U_")).toBeNull();
+    expect(decodeLine("_p~iF")).toBeNull();
+    expect(decodeLine(encodeLine([{ lat: 95, lng: 0 }]))).toBeNull();
+    expect(decodeLine("~".repeat(100))).toBeNull();
+  });
+
+  it("keeps its bends when thinned, and is never too long to send", () => {
+    const corner = [A, { lat: A.lat, lng: -96.7 }, { lat: 33, lng: -96.7 }];
+    const between = corner.flatMap((p, i) => {
+      const q = corner[i + 1];
+      return q ? [p, { lat: (p.lat + q.lat) / 2, lng: (p.lng + q.lng) / 2 }] : [p];
+    });
+    expect(thinLine(between)).toEqual(corner);
+    const wild = Array.from({ length: 50_000 }, (_, i) => ({
+      lat: 35 + Math.sin(i * 1.7) * 0.01,
+      lng: -120 + i * 0.0008,
+    }));
+    const thin = thinLine(wild);
+    expect(thin.length).toBeLessThanOrEqual(MAX_LINE_POINTS);
+    expect([thin[0], thin.at(-1)]).toEqual([wild[0], wild.at(-1)]);
+  });
+
+  it("is cut where the truck is nearest", () => {
+    const line = [
+      { lat: 32, lng: -96.8 },
+      { lat: 33, lng: -96.8 },
+      { lat: 34, lng: -96.8 },
+    ];
+    const cut = splitLine(line, { lat: 33.5, lng: -96.79 });
+    expect(cut.driven).toEqual([...line.slice(0, 2), { lat: 33.5, lng: -96.8 }]);
+    expect(cut.ahead).toEqual([{ lat: 33.5, lng: -96.8 }, line[2]]);
+    expect(cut.left).toBeCloseTo(0.25, 4);
+    expect(cut.metersOff).toBeCloseTo(927, -1);
+    expect(splitLine([A, A], B)).toMatchObject({ left: 0, driven: [A, A], ahead: [A, A] });
+  });
+});
+
+describe("a route on a map", () => {
+  const at = (lat: number) => ({ lat, lng: -96.8 });
+  const T = (h: number) => new Date(Date.UTC(2026, 11, 1, h));
+  const leg = (stopId: string, from: number, to: number, extra: Partial<RoutedLeg> = {}): RoutedLeg => ({
+    stopId,
+    from: at(from),
+    to: at(to),
+    loaded: true,
+    hazmat: false,
+    miles: 100,
+    why: null,
+    line: [at(from), at((from + to) / 2), at(to)],
+    provider: "valhalla",
+    ...extra,
+  });
+  const legs = [leg("a", 31, 32), leg("b", 32, 33), leg("c", 33, 34)];
+  const stops = (...times: Array<[number | null, number | null]>) =>
+    ["a", "b", "c"].map((id, i) => ({
+      id,
+      arrivedAt: times[i]?.[0] == null ? null : T(times[i][0]),
+      departedAt: times[i]?.[1] == null ? null : T(times[i][1]),
+    }));
+  const view = (over: Partial<Parameters<typeof routeView>[0]> = {}) => {
+    const s = over.stops ?? stops([1, 2]);
+    return routeView({
+      provider: "valhalla",
+      legs,
+      stops: s,
+      current: currentLeg(legs, s, T(0)),
+      fix: null,
+      asked: true,
+      ...over,
+    });
+  };
+
+  it("finds the leg being driven", () => {
+    expect(currentLeg(legs, stops(), T(0))).toEqual({ at: 0, since: T(0) });
+    expect(currentLeg(legs, stops(), null)).toBeNull();
+    expect(currentLeg(legs, stops([1, null]), T(0))).toBeNull();
+    expect(currentLeg(legs, stops([1, 2]), T(0))).toEqual({ at: 1, since: T(2) });
+    expect(currentLeg(legs, stops([1, 2], [3, 4], [5, null]), T(0))).toBeNull();
+  });
+
+  it("cuts the current leg at the truck, and leaves the rest whole", () => {
+    const v = view({ fix: { ...at(32.25), recordedAt: T(3) } });
+    expect(v.status).toBe("ready");
+    expect(v.legs.map((l) => [l.progress, l.fromStopId, l.driven !== null, l.ahead !== null])).toEqual([
+      ["done", null, true, false],
+      ["current", "a", true, true],
+      ["ahead", "b", false, true],
+    ]);
+    expect(v.legs[1]?.driven?.coordinates).toEqual([
+      [-96.8, 32],
+      [-96.8, 32.25],
+    ]);
+    expect(v.truck).toEqual({
+      recordedAt: T(3).toISOString(),
+      onRoute: true,
+      milesFromRoute: 0,
+      milesToNextStop: 75,
+    });
+  });
+
+  it("does not guess from a position before the leg, or far from the road", () => {
+    const old = view({ fix: { ...at(32.25), recordedAt: T(1) } });
+    expect(old.truck).toBeNull();
+    expect(old.legs[1]).toMatchObject({ progress: "current", driven: null });
+    const lost = view({ fix: { lat: 32.25, lng: -95, recordedAt: T(3) } });
+    expect(lost.truck).toMatchObject({ onRoute: false, milesToNextStop: null });
+    expect(lost.legs[1]?.driven).toBeNull();
+    const detour = view({ fix: { lat: 32.25, lng: -96.76, recordedAt: T(3) } });
+    expect(detour.truck).toMatchObject({ onRoute: false, milesFromRoute: 2.3, milesToNextStop: 75 });
+    expect(detour.legs[1]?.driven).not.toBeNull();
+  });
+
+  it("draws a straight line where the road is not known, and says why", () => {
+    const some = [
+      leg("a", 31, 32, { from: null, miles: null, line: null, why: "no_previous_trip" }),
+      leg("b", 32, 33, { miles: null, line: null, why: "waiting" }),
+      leg("c", 33, 34, { miles: null, line: null, why: "no_route" }),
+    ];
+    const v = view({ legs: some });
+    expect(v).toMatchObject({ status: "pending", attribution: null });
+    expect(v.legs.map((l) => [l.kind, l.issue])).toEqual([
+      [null, "no_previous_trip"],
+      ["straight", "waiting"],
+      ["straight", "no_route"],
+    ]);
+    expect(v.legs[2]?.ahead?.coordinates).toEqual([
+      [-96.8, 33],
+      [-96.8, 34],
+    ]);
+    expect(view({ legs: some, asked: false })).toMatchObject({
+      status: "incomplete",
+      legs: [{}, { issue: "not_known" }, {}],
+    });
+  });
+
+  it("is all straight lines with no routing service, whatever was kept", () => {
+    const v = view({ provider: null, fix: { ...at(32.25), recordedAt: T(3) } });
+    expect(v).toMatchObject({ provider: null, status: "off", attribution: null, truck: null });
+    expect(v.legs.every((l) => l.kind === "straight" && l.issue === null && l.miles === null)).toBe(true);
+  });
+
+  it("says whether hazardous freight chose the road, and credits who answered", () => {
+    const by = (provider: RouteProvider, line = legs[0]?.line) =>
+      view({ legs: [leg("a", 31, 32, { hazmat: true, provider, line: line ?? null })], provider: "osrm" });
+    expect(by("osrm").legs[0]?.hazmat).toBe("not_checked");
+    expect(by("valhalla").legs[0]?.hazmat).toBe("routed");
+    expect(by("openrouteservice").attribution).toContain("HeiGIT");
+    expect(view().legs[0]?.hazmat).toBe("none");
+  });
+});
+
+describe("the routing service's settings", () => {
   const env = {
     DATABASE_URL: "postgres://x/y",
     AUTH_SECRET: "t".repeat(40),
@@ -216,8 +505,34 @@ describe("VALHALLA_URL", () => {
   it("is off unless set, and takes no credentials", () => {
     expect(loadConfig(env).routing).toBeNull();
     expect(loadConfig({ ...env, VALHALLA_URL: "http://valhalla:8002/" }).routing).toEqual({
-      valhallaUrl: "http://valhalla:8002",
+      provider: "valhalla",
+      url: "http://valhalla:8002",
+      apiKey: null,
     });
+    expect(loadConfig({ ...env, OSRM_URL: "http://osrm:5000" }).routing).toMatchObject({ provider: "osrm" });
     expect(() => loadConfig({ ...env, VALHALLA_URL: "http://a:b@valhalla:8002" })).toThrow(/VALHALLA_URL/);
+  });
+
+  it("take a key for the hosted openrouteservice, or the address of one's own", () => {
+    expect(loadConfig({ ...env, ORS_API_KEY: "abc" }).routing).toEqual({
+      provider: "openrouteservice",
+      url: "https://api.heigit.org/openrouteservice",
+      apiKey: "abc",
+    });
+    expect(loadConfig({ ...env, ORS_URL: "http://ors:8082/ors" }).routing).toMatchObject({
+      url: "http://ors:8082/ors",
+      apiKey: null,
+    });
+    expect(() => loadConfig({ ...env, ORS_API_KEY: "a b" })).toThrow(/ORS_API_KEY/);
+  });
+
+  it("name one service", () => {
+    expect(() => loadConfig({ ...env, VALHALLA_URL: "http://v", OSRM_URL: "http://o" })).toThrow(/OSRM_URL/);
+    expect(() => loadConfig({ ...env, OSRM_URL: "http://o", ORS_URL: "http://r" })).toThrow(/ORS_URL/);
+    // A key left over from version 2 is no second service.
+    expect(loadConfig({ ...env, VALHALLA_URL: "http://v", ORS_API_KEY: "k" }).routing).toMatchObject({
+      provider: "valhalla",
+      apiKey: null,
+    });
   });
 });

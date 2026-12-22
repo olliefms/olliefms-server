@@ -15,6 +15,7 @@ import {
 } from "./core/auth/provisioningConfig.js";
 import { isScope, SCOPE, scopeDef } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
+import { mcpResource } from "./http/mcpResource.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -156,15 +157,25 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
   }
 
   const audienceSet = isSet(env.OIDC_AUDIENCE);
-  const audiences = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
-  if (audiences.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+  const named = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
+  if (named.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+
+  // The API's second name (src/http/mcpResource.ts) goes with its first: a
+  // token for the MCP address is a token for this API. An operator who names
+  // other audiences only (a client id, say) names this one too if it is wanted.
+  const audiences = named.includes(apiResource) ? [...new Set([...named, mcpResource(apiResource)])] : named;
 
   let clientIds = isSet(env.OIDC_CLIENT_IDS) ? list(env.OIDC_CLIENT_IDS as string) : [];
   if (clientIds.includes("*")) {
     if (clientIds.length !== 1) fail("OIDC_CLIENT_IDS", "* stands alone; it means any client");
     // An audience that is a client id is then the only client check left, and
     // any other client of that audience would pass.
-    if (audienceSet && !(audiences.length === 1 && audiences[0] === apiResource)) {
+    if (
+      audienceSet &&
+      !(
+        named.includes(apiResource) && named.every((n) => n === apiResource || n === mcpResource(apiResource))
+      )
+    ) {
       fail("OIDC_CLIENT_IDS", "* is allowed only when OIDC_AUDIENCE is API_RESOURCE");
     }
     clientIds = [];

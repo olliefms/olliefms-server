@@ -57,6 +57,12 @@ describe("discovery in built-in mode", () => {
       bearer_methods_supported: ["header"],
     });
     expect(body.scopes_supported).toContain("olliefms:trips:read");
+    // The MCP address on this origin, the API's second name: the same but for
+    // resource, which an MCP client compares with the address it was given.
+    const mcp = await t.app.request("/.well-known/oauth-protected-resource/mcp");
+    expect(mcp.status).toBe(200);
+    expect(await mcp.json()).toEqual({ ...body, resource: "http://localhost:3000/mcp" });
+    expect((await t.app.request("/.well-known/oauth-protected-resource/other")).status).toBe(404);
   });
 
   it("lists auth.oidc and idp.builtin", async () => {

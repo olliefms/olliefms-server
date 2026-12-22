@@ -218,9 +218,59 @@ describe("the authorization code flow", () => {
     });
   });
 
+  it("takes the MCP address as the API's second name, at authorize, token and refresh", async () => {
+    const MCP = `${RESOURCE}/mcp`;
+    const cookie = idpCookie(await issueSession(dispatcherId));
+    const { verifier, challenge } = pkce();
+    const { location } = await authorize({
+      clientId: firstParty,
+      scope: "offline_access olliefms:trips:read",
+      cookie,
+      challenge,
+      resource: MCP,
+    });
+    const code = queryOf(location).get("code");
+    expect(code, location).toBeTruthy();
+    const { res, body } = await tokenRequest({
+      grant_type: "authorization_code",
+      code: code as string,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT,
+      client_id: firstParty,
+      resource: MCP,
+    });
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    const tokens = body as unknown as Tokens;
+    expect(decodeJwt(tokens.access_token).aud).toBe(RESOURCE);
+    expect((await me(tokens.access_token)).status).toBe(200);
+    // Either name refreshes it.
+    const second = await refresh(tokens.refresh_token as string, { resource: MCP });
+    expect(second.res.status).toBe(200);
+    expect((await me(second.body.access_token as string)).status).toBe(200);
+    const third = await refresh(second.body.refresh_token as string, { resource: RESOURCE });
+    expect(third.res.status).toBe(200);
+    // Both names at once are one resource; beside a foreign one, neither passes.
+    const url = authorizeUrl({ clientId: firstParty, scope: "olliefms:trips:read", resource: MCP });
+    const at = async (extra: string) =>
+      queryOf(
+        (
+          await t.app.request(`${url}&resource=${encodeURIComponent(extra)}`, { headers: { cookie } })
+        ).headers.get("location") ?? "",
+      );
+    expect((await at(RESOURCE)).get("code")).toBeTruthy();
+    expect((await at("https://other.example.com")).get("error")).toBe("invalid_target");
+  });
+
   it("refuses a request without the API resource: no opaque token is ever made", async () => {
     const cookie = idpCookie(await issueSession(dispatcherId));
-    for (const resource of [null, "https://other.example.com", `${ISSUER}/oauth2/userinfo`]) {
+    for (const resource of [
+      null,
+      "https://other.example.com",
+      `${ISSUER}/oauth2/userinfo`,
+      `${RESOURCE}/mcp/`,
+      `${RESOURCE}/MCP`,
+      "https://other.example.com/mcp",
+    ]) {
       const { res, location } = await authorize({
         clientId: firstParty,
         scope: "olliefms:trips:read",

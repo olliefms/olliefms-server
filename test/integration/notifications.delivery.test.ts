@@ -1,5 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { user } from "../../src/db/schema/auth.js";
 import {
   driver as driverTable,
   events,
@@ -83,8 +84,12 @@ beforeAll(async () => {
         config: cfg,
         ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
       }),
-      pushHandler(t.db, cfg, fakePush),
-      webhookHandler(t.db, { config: cfg, send: fakeHook }),
+      pushHandler(t.db, cfg, fakePush, builtin && ((tx, id) => builtin.entitlement(tx, id))),
+      webhookHandler(t.db, {
+        config: cfg,
+        send: fakeHook,
+        ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+      }),
     ],
   });
   await createUser(t, { username: "nd-owner", password: PASSWORD, roles: ["owner"] });
@@ -607,5 +612,126 @@ describe("compliance", () => {
     ).toBe(true);
     const all = await t.db.select().from(notification).where(eq(notification.type, "compliance.expiring"));
     expect(all.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("a role taken away after a notification was queued", () => {
+  const keys = {
+    p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+    auth: "tBHItJI5svbpez7KI4CCXg",
+  };
+  const typesSent = () => hooked.map((s) => (JSON.parse(s.body) as { type: string }).type);
+
+  // A person with a webhook and a browser, and their token from before.
+  async function person(role: "dispatcher" | "safety") {
+    n += 1;
+    const username = `nd-temp-${n}`;
+    const { id } = await createUser(t, { username, password: PASSWORD, roles: [role] });
+    const h = (await accessTokenFor(t, username)).headers;
+    await ok(send(h, "GET", "/v1/notifications"));
+    const url = `${HOOK_URL}/${n}`;
+    const hook = await ok(send(h, "POST", "/v1/webhooks", { url }), 201);
+    const endpoint = `${PUSH_ENDPOINT}temp-${n}`;
+    await ok(send(h, "POST", "/v1/push/subscriptions", { endpoint, keys }), 201);
+    const demote = () =>
+      t.db
+        .update(user)
+        .set({ roles: ["driver"] })
+        .where(eq(user.id, id));
+    const due = () => t.db.update(job).set({ runAfter: new Date() }).where(eq(job.status, "queued"));
+    const statuses = async () =>
+      (await t.db.select().from(webhookDelivery).where(eq(webhookDelivery.webhookId, hook.id))).map(
+        (d) => d.status,
+      );
+    return { id, h, hook, endpoint, demote, due, statuses };
+  }
+
+  // Runs the fanout, and leaves the deliveries it queued.
+  const fanOnly = async () => {
+    while (await runner.runOnce("default")) {}
+  };
+
+  async function issue() {
+    const dispatched = await trip();
+    await drain();
+    hooked.length = 0;
+    pushed.length = 0;
+    await ok(
+      send(driverUser, "POST", `/v1/trips/${dispatched.id}/check-calls`, { status: "issue", notes: "Flat" }),
+      201,
+    );
+    return dispatched.id;
+  }
+
+  it("stops the queued webhook call and push, though the old token refreshes the record", async () => {
+    const p = await person("dispatcher");
+    const id = await issue();
+    await fanOnly();
+    await p.demote();
+    // The token from before still names the old scopes.
+    await ok(send(p.h, "GET", "/v1/notifications"));
+    await drain();
+    expect(typesSent()).toEqual([]);
+    expect(pushed.filter((x) => x.endpoint === p.endpoint)).toEqual([]);
+    expect(await p.statuses()).toEqual(["skipped"]);
+    await cancel(id);
+    await drain();
+  });
+
+  it("stops retries, and what turning the webhook back on would send again", async () => {
+    const p = await person("dispatcher");
+    const id = await issue();
+    hookAnswer = { status: 503, snippet: "", latencyMs: 1 };
+    await drain();
+    expect(typesSent()).toEqual(["check_call.issue"]);
+    expect(pushed.some((x) => x.endpoint === p.endpoint)).toBe(true);
+    hookAnswer = { status: 200, snippet: "", latencyMs: 1 };
+    await p.demote();
+    await p.due();
+    await drain();
+    expect(typesSent()).toHaveLength(1);
+    await t.db
+      .update(webhookDelivery)
+      .set({ status: "failed" })
+      .where(eq(webhookDelivery.webhookId, p.hook.id));
+    await ok(send(p.h, "PATCH", `/v1/webhooks/${p.hook.id}`, { enabled: false }));
+    await ok(send(p.h, "PATCH", `/v1/webhooks/${p.hook.id}`, { enabled: true }));
+    await drain();
+    expect(typesSent()).toHaveLength(1);
+    expect(await p.statuses()).toEqual(["skipped"]);
+    await cancel(id);
+    await drain();
+  });
+
+  it("stops a compliance notice about someone else, though every driver may read their own", async () => {
+    const p = await person("safety");
+    await drain();
+    hooked.length = 0;
+    const raise = (entityId: string, driverId: string | null) =>
+      t.db.transaction(async (tx) => {
+        raiseNotification(tx, {
+          type: "compliance.expiring",
+          entity: { kind: "driver", id: entityId },
+          data: { subject: "Dan", itemLabel: "Medical card", expiresOn: "2030-01-01", daysLeft: 7 },
+          target: { kind: "compliance", driverId },
+          key: `demoted-${entityId}-${n}`,
+        });
+      });
+    await raise(dan.id, dan.id);
+    await fanOnly();
+    await p.demote();
+    await drain();
+    expect(typesSent()).toEqual([]);
+    // As a driver, their own licence still reaches them.
+    const profile = await ok(
+      send(owner, "POST", "/v1/drivers", {
+        name: `Temp ${n}`,
+        principalId: (await t.db.select().from(principal).where(eq(principal.subject, p.id)))[0]?.id,
+      }),
+      201,
+    );
+    await raise(profile.id, profile.id);
+    await drain();
+    expect(typesSent()).toEqual(["compliance.expiring"]);
   });
 });

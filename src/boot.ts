@@ -22,6 +22,7 @@ import { createJobRunner, type JobHandler } from "./jobs/runner.js";
 import { createModuleHost, type ModuleHost } from "./modules/host.js";
 import { loadModules } from "./modules/load.js";
 import { migrationsOf } from "./modules/manifest.js";
+import type { Entitlement } from "./notifications/audience.js";
 import { fanoutHandler } from "./notifications/fanout.js";
 import {
   complianceScanHandler,
@@ -53,20 +54,21 @@ export function jobHandlers(
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
   const n = config.notifications;
   const builtin = opts.builtin;
+  const entitlement: Entitlement | undefined = builtin && ((tx, id) => builtin.entitlement(tx, id));
   handlers.push(
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),
     fanoutHandler(db, {
       config: n,
-      ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+      ...(entitlement ? { entitlement } : {}),
       ...(opts.wake ? { wake: opts.wake } : {}),
     }),
     complianceScanHandler(db, n, opts.wake),
     iftaDistanceHandler(db),
     notificationsPruneHandler(db, n),
-    pushHandler(db, n),
-    webhookHandler(db, { config: n }),
+    pushHandler(db, n, undefined, entitlement),
+    webhookHandler(db, { config: n, ...(entitlement ? { entitlement } : {}) }),
     emailHandler(db, { config, blobs: blobStoreFor(config.documents) }),
     emailPruneHandler(db, config),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),

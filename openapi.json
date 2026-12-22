@@ -74630,7 +74630,7 @@
             }
           },
           "409": {
-            "description": "Voided (scale-ticket-state), scale-ticket-exists, or idempotency-in-progress",
+            "description": "Voided (scale-ticket-state), scale-ticket-exists, a change that takes its papers off a load with a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -91373,10 +91373,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true lists archived documents instead"
+              "description": "true lists archived documents instead (none for a blobs:read:self caller)"
             },
             "required": false,
-            "description": "true lists archived documents instead",
+            "description": "true lists archived documents instead (none for a blobs:read:self caller)",
             "name": "archived",
             "in": "query"
           }
@@ -91821,7 +91821,7 @@
             }
           },
           "409": {
-            "description": "An archived document (document-archived), or idempotency-in-progress",
+            "description": "An archived document (document-archived), links that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

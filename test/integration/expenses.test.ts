@@ -215,6 +215,24 @@ describe("recording", () => {
     );
   });
 
+  it("judges the truck and trailer kept when a driver moves the day", async () => {
+    const { truck } = await danTrip();
+    const e = await ok(submit(driverUser, { truckId: truck.id }), 201);
+    const patch = (h: H, body: unknown) => send(h, "PATCH", `/v1/expenses/${e.id}`, body);
+    const day = "2026-01-05";
+    await refused(patch(driverUser, { incurredOn: day }), 422, "link-unavailable");
+    await refused(patch(driverUser, { incurredOn: day, truckId: truck.id }), 422, "link-unavailable");
+    await refused(patch(driverUser, { incurredOn: day, notes: "Typo" }), 422, "link-unavailable");
+    expect((await ok(send(owner, "GET", `/v1/expenses/${e.id}`))).incurredOn).toBe(e.incurredOn);
+    // Without the truck it may move, and the truck can't come back on that day.
+    await ok(patch(driverUser, { incurredOn: day, truckId: null }));
+    await refused(patch(driverUser, { truckId: truck.id }), 422, "link-unavailable");
+    // The office names any truck on any day.
+    await ok(patch(owner, { truckId: truck.id }));
+    // What the driver did not move is not judged again.
+    await ok(patch(driverUser, { notes: "Receipt attached" }));
+  });
+
   it("refuses fuel detail on other categories, future dates and bad amounts", async () => {
     await refused(submit(owner, { category: "parking", fuelType: "diesel" }), 400, "validation");
     await refused(submit(owner, { quantity: 50 }), 400, "validation");

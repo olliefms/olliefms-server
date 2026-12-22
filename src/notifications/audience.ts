@@ -1,8 +1,24 @@
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { COMPLIANCE_KIND } from "../compliance/store.js";
+import { BUILTIN_ISSUER } from "../core/auth/directory.js";
 import type { SignedIn } from "../core/auth/principal.js";
+import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { Db, Tx } from "../db/client.js";
-import { driver, notificationAudience, principal } from "../db/schema/index.js";
-import type { Candidate } from "./catalog.js";
+import {
+  complianceRecord,
+  driver,
+  type notification,
+  notificationAudience,
+  principal,
+} from "../db/schema/index.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import {
+  type Candidate,
+  type NotificationTypeName,
+  notificationType,
+  reaches,
+  type Target,
+} from "./catalog.js";
 
 // Who might receive a notification (decision N1). Raising runs in a job, with
 // nobody's token at hand, so it reads each principal's audience record: the
@@ -31,8 +47,7 @@ export async function refreshAudience(db: Db, p: SignedIn, now = new Date()): Pr
 
 // Every active principal with a record newer than ttlDays, as a candidate. A
 // person's scopes are cut to what they are entitled to now when the built-in
-// accounts are in use (entitlement answers null for one it does not know,
-// which then keeps its record's scopes).
+// accounts are in use. One of another issuer keeps its record's scopes.
 export async function candidates(
   tx: Tx,
   opts: {
@@ -49,6 +64,7 @@ export async function candidates(
       scopes: notificationAudience.scopes,
       truckId: notificationAudience.truckId,
       kind: principal.kind,
+      issuer: principal.issuer,
     })
     .from(notificationAudience)
     .innerJoin(principal, eq(principal.id, notificationAudience.principalId))
@@ -77,6 +93,9 @@ export async function candidates(
     let scopes: readonly string[] = r.scopes;
     if (opts.entitlement) {
       const now = await opts.entitlement(tx, r.principalId);
+      // A built-in account with no entitlement is not active (a disabled
+      // service account keeps an active principal): it gets nothing.
+      if (now === null && r.issuer === BUILTIN_ISSUER) continue;
       if (now !== null) scopes = r.scopes.filter((s) => now.includes(s));
     }
     const profile = drivers.find((d) => d.principalId === r.principalId)?.id;
@@ -88,4 +107,37 @@ export async function candidates(
     });
   }
   return out;
+}
+
+export type Entitlement = (tx: Tx, principalId: string) => Promise<readonly string[] | null>;
+
+// Who a stored notification was about, as far as delivering it needs. The
+// office and crew of a trip are told apart by the type's scope alone.
+async function targetOf(tx: Tx, n: typeof notification.$inferSelect): Promise<Target> {
+  if (n.type !== "compliance.expiring") return { kind: "holders" };
+  if (n.entityKind === DRIVER_KIND) return { kind: "compliance", driverId: n.entityId };
+  if (n.entityKind !== COMPLIANCE_KIND || !n.entityId) return { kind: "compliance", driverId: null };
+  const [record] = await tx
+    .select({ driverId: complianceRecord.driverId })
+    .from(complianceRecord)
+    .where(eq(complianceRecord.id, n.entityId));
+  return { kind: "compliance", driverId: record?.driverId ?? null };
+}
+
+// The recipient's scopes now, when they would still be sent this notification:
+// judged as the fanout judged them, so a role taken away since ends the tries,
+// retries and resends of what was already queued. Null when not. In its own
+// short transaction, which holds the owner lock in built-in mode: never call it
+// in one that sends anything.
+export async function stillReceives(
+  db: Db,
+  opts: { ttlDays: number; now: Date; entitlement?: Entitlement },
+  n: typeof notification.$inferSelect,
+): Promise<readonly string[] | null> {
+  if (!notificationType(n.type)) return null;
+  return db.transaction(async (tx) => {
+    const [c] = await candidates(tx, { ...opts, only: [n.recipientPrincipalId] });
+    if (!c || !hasScope(c.scopes, SCOPE.notificationsRead)) return null;
+    return reaches(n.type as NotificationTypeName, await targetOf(tx, n), c) ? c.scopes : null;
+  });
 }

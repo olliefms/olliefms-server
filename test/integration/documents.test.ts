@@ -1,9 +1,9 @@
 import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { blob, document, events, principal } from "../../src/db/schema/index.js";
+import { blob, document, events, load as loadTable, principal } from "../../src/db/schema/index.js";
 import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
 import { lockBlob } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -351,6 +351,9 @@ describe("documents", () => {
     expect(idsOf(await ok(send(owner, "GET", "/v1/documents?archived=true&limit=200")))).toContain(
       receipt.id,
     );
+    expect(idsOf(await ok(send(driverUser, "GET", "/v1/documents?archived=true&limit=200")))).toEqual([]);
+    const { device } = await danTrip();
+    expect(idsOf(await ok(send(device, "GET", "/v1/documents?archived=true&limit=200")))).toEqual([]);
     await refused(
       send(owner, "PATCH", `/v1/documents/${receipt.id}`, { title: "x" }),
       409,
@@ -754,5 +757,106 @@ describe("documents required before an invoice", () => {
     await ok(upload(dispatcher, { type: "pod", links: [{ kind: "loadStop", id: aDrop?.id }] }, [PNG]), 201);
     await ok(send(owner, "POST", "/v1/invoices", { loadId: a.id }), 201);
     await refused(send(owner, "POST", "/v1/invoices", { loadId: b.id }), 409, "documents-missing");
+  });
+
+  describe("papers behind a live invoice", () => {
+    // An invoiced load with a BOL on its first stop, and a trip that carried it.
+    async function invoiced() {
+      const made = await dispatchedTrip();
+      await deliver(made.trip);
+      const stopId = (made.trip.stops as Rec[])[0]?.id as string;
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "tripStop", id: stopId }] }, [PDF]),
+        201,
+      );
+      const issued = await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      return { ...made, bol, issued };
+    }
+    const relink = (h: H, id: string, links: unknown) => send(h, "PATCH", `/v1/documents/${id}`, { links });
+
+    it("can't be linked away from the invoiced load, then archived", async () => {
+      const { bol, load, trip, issued } = await invoiced();
+      const other = await dispatchedTrip();
+      for (const links of [
+        [],
+        [{ kind: "load", id: other.load.id }],
+        [{ kind: "trip", id: other.trip.id }],
+      ]) {
+        await refused(relink(dispatcher, bol.id, links), 409, "document-in-use");
+        await refused(relink(owner, bol.id, links), 409, "document-in-use");
+      }
+      expect((await ok(send(owner, "GET", `/v1/documents/${bol.id}`))).links).toEqual(bol.links);
+      // Other changes, another place on the same load, and more links are fine.
+      await ok(send(owner, "PATCH", `/v1/documents/${bol.id}`, { title: "Signed BOL" }));
+      await ok(relink(owner, bol.id, [{ kind: "load", id: load.id }]));
+      await ok(
+        relink(owner, bol.id, [
+          { kind: "trip", id: trip.id },
+          { kind: "load", id: other.load.id },
+        ]),
+      );
+      await refused(send(owner, "DELETE", `/v1/documents/${bol.id}`), 409, "document-in-use");
+      // Voiding the invoice frees it.
+      await ok(send(owner, "POST", `/v1/invoices/${issued.id}/void`, { reason: "Wrong rate" }));
+      await ok(relink(owner, bol.id, []));
+      expect((await send(owner, "DELETE", `/v1/documents/${bol.id}`)).status).toBe(204);
+    });
+
+    it("can't leave with the scale ticket they are on", async () => {
+      const { trip } = await invoiced();
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ok(
+        send(owner, "POST", "/v1/scale-tickets", {
+          truckId: trip.truckId,
+          tripId: trip.id,
+          weighedAt: new Date().toISOString(),
+          grossLbs: 70_000,
+          documentIds: [photo.id],
+        }),
+        201,
+      );
+      const patch = (body: unknown) => send(owner, "PATCH", `/v1/scale-tickets/${ticket.id}`, body);
+      await refused(send(owner, "DELETE", `/v1/documents/${photo.id}`), 409, "document-in-use");
+      await refused(patch({ documentIds: [] }), 409, "document-in-use");
+      await refused(patch({ tripId: null }), 409, "document-in-use");
+      await ok(patch({ grossLbs: 71_000 }));
+    });
+
+    it("a relink waits for an invoice being issued, and is then refused", async () => {
+      const made = await dispatchedTrip();
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "load", id: made.load.id }] }, [PDF]),
+        201,
+      );
+      const [some] = await t.db
+        .select({ invoiceId: loadTable.invoiceId })
+        .from(loadTable)
+        .where(isNotNull(loadTable.invoiceId))
+        .limit(1);
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let locked = () => {};
+      const lockTaken = new Promise<void>((r) => {
+        locked = r;
+      });
+      // Issuing: the load is locked, its documents counted, then it is stamped.
+      const issuing = t.db.transaction(async (tx) => {
+        await tx.select().from(loadTable).where(eq(loadTable.id, made.load.id)).for("update");
+        locked();
+        await held;
+        await tx
+          .update(loadTable)
+          .set({ invoiceId: some?.invoiceId as string })
+          .where(eq(loadTable.id, made.load.id));
+      });
+      await lockTaken;
+      const res = relink(owner, bol.id, []);
+      await new Promise((r) => setTimeout(r, 300));
+      release();
+      await issuing;
+      await refused(res, 409, "document-in-use");
+    });
   });
 });

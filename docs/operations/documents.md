@@ -33,9 +33,13 @@ live, and how to look into one.
   See "Driver resources" below.
 - **Documents are archived, not deleted, through the API.** An archived
   document leaves the lists (`?archived=true` shows them to the office) and
-  keeps its pages and links. Drivers and truck devices no longer see it. One that backs a live invoice (linked to an invoiced load, one of
-  its stops, a trip stop serving one of them, or a trip carrying one) can't be
-  archived (409 `document-in-use`); void the invoice first. Old archived
+  keeps its pages and links. Drivers and truck devices no longer see it, by
+  id or in any list. One that backs a live invoice (linked to an invoiced
+  load, one of its stops, a trip stop serving one of them, a trip carrying
+  one, or a scale ticket of such a trip) can't be archived, and its links
+  can't be changed so that it leaves that load (409 `document-in-use`); void
+  the invoice first. Linking it to more records, or to another stop or trip of
+  the same load, is fine. Old archived
   documents can be deleted for good from the command line (see "Purging").
 
 ## Who may do what

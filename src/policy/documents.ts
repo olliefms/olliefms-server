@@ -55,6 +55,17 @@ export function documentReadFilter(db: Pick<Tx, "select">, p: SignedIn): SQL | "
   });
 }
 
+// The same for a list. An archived document is gone for a :self caller, in a
+// list as by id (canReadDocument), so asking for archived ones gives it none.
+export function documentListFilter(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  archived: boolean,
+): SQL | "none" | undefined {
+  if (archived && documentReadReach(p).kind !== "all") return "none";
+  return documentReadFilter(db, p);
+}
+
 export async function canReadDocument(
   db: Pick<Tx, "select">,
   p: SignedIn,

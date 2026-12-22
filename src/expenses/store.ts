@@ -526,8 +526,10 @@ export async function updateExpense(
   const today = await dayOf(tx, now);
   if (merged.incurredOn > today) throw badInput("incurredOn", "an expense is not dated in the future");
   checkFuel(merged);
+  // The truck and trailer are judged on the day: another day judges the ones kept too.
+  const judged = changed.includes("incurredOn") ? [...changed, "truckId", "trailerId"] : changed;
   await checkLinks(tx, w, {
-    ...Object.fromEntries(changed.map((k) => [k, next[k]])),
+    ...Object.fromEntries(judged.map((k) => [k, (merged as Record<string, unknown>)[k]])),
     incurredOn: merged.incurredOn,
     maintenanceId: undefined,
   } as ExpenseFields & { incurredOn: string });

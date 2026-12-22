@@ -52,6 +52,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
 import { ownTickets, ticketsOfTrips } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
+import { assertBacksNoInvoice, backsInvoice, holdInvoiceEvidence } from "./evidence.js";
 
 // Every write to the document tables, and their reads. A document is one
 // paper with one or more pages; each page names bytes in the blob store by
@@ -425,8 +426,10 @@ export async function updateDocument(
   if (changed.length) await tx.update(document).set(set).where(eq(document.id, id));
   else await tx.update(document).set({ updatedAt: new Date() }).where(eq(document.id, id));
   if (linksChanged) {
+    const evidenceHeld = await holdInvoiceEvidence(tx, [id]);
     await tx.delete(documentLink).where(eq(documentLink.documentId, id));
     await insertLinks(tx, id, links);
+    await evidenceHeld();
     changed.push("links");
     old.links = before.links;
     now.links = links;
@@ -448,59 +451,6 @@ export async function updateDocument(
   return findDocument(tx, id);
 }
 
-// Whether a document backs a live invoice: it is linked to a load, or one of
-// its stops, that has one.
-async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
-  // Loads the document reaches through any link: the load, one of its stops,
-  // a trip stop serving one of its stops, or a trip carrying one of its stops.
-  const links = await tx.select().from(documentLink).where(eq(documentLink.documentId, id));
-  const loadIds = new Set<string>();
-  const loadStopIds: string[] = [];
-  const tripStopIds: string[] = [];
-  const tripIds: string[] = [];
-  for (const l of links) {
-    if (l.loadId) loadIds.add(l.loadId);
-    if (l.loadStopId) loadStopIds.push(l.loadStopId);
-    if (l.tripStopId) tripStopIds.push(l.tripStopId);
-    if (l.tripId) tripIds.push(l.tripId);
-  }
-  // A scale ticket's papers go where its trip does, voided or not.
-  const ticketIds = links.flatMap((l) => (l.scaleTicketId ? [l.scaleTicketId] : []));
-  if (ticketIds.length > 0) {
-    const tickets = await tx
-      .select({ tripId: scaleTicket.tripId })
-      .from(scaleTicket)
-      .where(inArray(scaleTicket.id, ticketIds));
-    for (const t of tickets) if (t.tripId) tripIds.push(t.tripId);
-  }
-  if (tripStopIds.length > 0 || tripIds.length > 0) {
-    const served = await tx
-      .select({ loadStopId: tripStop.loadStopId })
-      .from(tripStop)
-      .where(
-        or(
-          tripStopIds.length > 0 ? inArray(tripStop.id, tripStopIds) : undefined,
-          tripIds.length > 0 ? inArray(tripStop.tripId, tripIds) : undefined,
-        ),
-      );
-    for (const s of served) if (s.loadStopId) loadStopIds.push(s.loadStopId);
-  }
-  if (loadStopIds.length > 0) {
-    const stops = await tx
-      .select({ loadId: loadStop.loadId })
-      .from(loadStop)
-      .where(inArray(loadStop.id, loadStopIds));
-    for (const s of stops) loadIds.add(s.loadId);
-  }
-  if (loadIds.size === 0) return false;
-  const rows = await tx
-    .select({ one: sql`1` })
-    .from(load)
-    .where(and(inArray(load.id, [...loadIds]), isNotNull(load.invoiceId)))
-    .limit(1);
-  return rows.length > 0;
-}
-
 // Archives a document: it leaves the lists (office callers still read it by id
 // or with ?archived=true; :self callers no longer see it), keeps its links and
 // bytes.
@@ -517,14 +467,7 @@ export async function archiveDocument(
   const record = await findDocument(tx, id);
   if (!record || !(await may(record))) return undefined;
   if (locked.archivedAt) return "already";
-  if (await backsInvoice(tx, id)) {
-    throw new Problem(
-      409,
-      "document-in-use",
-      "Conflict",
-      "The document backs a live invoice; void the invoice first",
-    );
-  }
+  await assertBacksNoInvoice(tx, id);
   await tx
     .update(document)
     .set({ archivedAt: new Date(), archivedBy: actor.principalId })

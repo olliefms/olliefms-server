@@ -405,7 +405,9 @@ const updateRoute = classifyRoute(
         "Not the caller's to change, or no longer (forbidden), or driverId (insufficient_scope)",
       ),
       404: missing,
-      409: problemResponse("Voided (scale-ticket-state), scale-ticket-exists, or idempotency-in-progress"),
+      409: problemResponse(
+        "Voided (scale-ticket-state), scale-ticket-exists, a change that takes its papers off a load with a live invoice (document-in-use), or idempotency-in-progress",
+      ),
       ...keyResponses,
       422: badLink,
     },

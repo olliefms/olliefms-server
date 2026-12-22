@@ -23,6 +23,7 @@ import {
   tripTrailer,
   truck,
 } from "../db/schema/index.js";
+import { holdInvoiceEvidence } from "../documents/evidence.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { createExpense, type ExpenseWriter, seatedNear, truckAt } from "../expenses/store.js";
@@ -665,6 +666,18 @@ export async function updateScaleTicket(
     if (again) checkPair(next, again);
   }
   if (set.expenseId) await checkExpense(tx, w, set.expenseId as string);
+  // Its papers go where its trip does: neither change takes one off an invoiced load.
+  const papers =
+    "tripId" in set || docsChanged
+      ? await tx
+          .select({ id: documentLink.documentId })
+          .from(documentLink)
+          .where(eq(documentLink.scaleTicketId, id))
+      : [];
+  const evidenceHeld = await holdInvoiceEvidence(
+    tx,
+    papers.map((d) => d.id),
+  );
   try {
     await tx
       .update(scaleTicket)
@@ -680,6 +693,7 @@ export async function updateScaleTicket(
     trailersChanged ? patch.trailerIds : undefined,
   );
   if (docsChanged && patch.documentIds) await setDocuments(tx, w, id, patch.documentIds);
+  await evidenceHeld();
   const record = (await findScaleTicket(tx, id)) as ScaleTicketRecord;
   writeEvent(tx, {
     type: `${SCALE_TICKET_KIND}.updated`,

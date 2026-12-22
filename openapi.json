@@ -18260,7 +18260,7 @@
               },
               "deadhead": {
                 "type": ["number", "null"],
-                "description": "With none: from where the trip before ended to the first stop, and between or after loads. Null while one of those legs is not known"
+                "description": "With none aboard: from where the trip before ended to the first stop, and between or after loads. Null while one of those legs is not known"
               },
               "status": {
                 "type": "string",
@@ -18296,7 +18296,7 @@
               }
             },
             "required": ["loaded", "deadhead", "status", "issues", "legs"],
-            "description": "Truck-route miles from the server's routing service, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, or when the server has no routing service. With trips:read only."
+            "description": "Truck-route miles from the server's routing service, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, when the server has no routing service, and on a trip closed before they were known. With trips:read only."
           },
           "notes": {
             "type": ["string", "null"],

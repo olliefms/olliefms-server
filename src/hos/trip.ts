@@ -442,8 +442,7 @@ const NEAR_START = 2;
 // win: loaded miles are shared over the legs by the distance between their
 // stops, evenly when a facility has no coordinates. With every leg between the
 // stops routed (src/routing/), they are shared over those with freight aboard,
-// and the empty ones take their routed miles, out of the deadhead entered when
-// it is enough to hold them. Miles not entered are the routed ones, else
+// and the empty ones take their routed miles. Miles not entered are the routed ones, else
 // estimated from the straight line.
 function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
   const stops = row.stops.filter((s) => s.skippedAt === null);
@@ -456,24 +455,28 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
   const begins = routes[0]?.from ?? undefined;
   const away = between(from, begins);
   if (away === null || away > NEAR_START) road[0] = null;
-  const freight = road.map((_, i) => i > 0 && !!routes[i]?.loaded);
+  // A first leg is freight's when it was aboard before the trip's first stop.
+  const freight = road.map((m, i) => !!routes[i]?.loaded && (i > 0 || m !== null));
   const freightMiles = road.reduce((sum: number, m, i) => sum + (freight[i] ? (m ?? 0) : 0), 0);
   if (loaded !== null && freightMiles > 0 && road.slice(1).every((m) => m !== null)) {
     const empty = road.reduce((sum: number, m, i) => sum + (i > 0 && !freight[i] ? (m as number) : 0), 0);
-    const d = straight[0] ?? null;
+    const line = straight[0] ?? null;
+    const lead = road[0] ?? (line === null ? null : line * ROAD_FACTOR);
+    // Deadhead entered may be the run to the first stop alone, or all the
+    // trip's empty miles: never less for that run than is known of it.
     const first =
-      deadhead !== null
-        ? deadhead >= empty
-          ? deadhead - empty
-          : deadhead
-        : (road[0] ?? (d === null ? null : d * ROAD_FACTOR));
+      deadhead === null
+        ? lead
+        : deadhead < empty || lead === null
+          ? deadhead
+          : Math.max(deadhead - empty, Math.min(deadhead, lead));
     return {
       stops,
       straight,
       miles: road.map((m, i) =>
-        i === 0 ? first : freight[i] ? (loaded * (m as number)) / freightMiles : (m as number),
+        freight[i] ? (loaded * (m as number)) / freightMiles : i === 0 ? first : (m as number),
       ),
-      estimated: deadhead === null && (road[0] ?? null) === null && d !== null,
+      estimated: !freight[0] && deadhead === null && road[0] === null && line !== null,
     };
   }
   const legs = straight.slice(1);

@@ -18,6 +18,15 @@ const NO_ROUTE_DAYS = 7;
 const DELIVERED_DAYS = 30;
 const PAGE = 500;
 
+// Whether distances are still asked for on this trip (as legsToAsk selects).
+export const stillAsked = (
+  row: { completedAt: Date | null; cancelledAt: Date | null; deliveredAt: Date | null },
+  now = Date.now(),
+) =>
+  row.completedAt === null &&
+  row.cancelledAt === null &&
+  (row.deliveredAt === null || row.deliveredAt.getTime() > now - DELIVERED_DAYS * 86_400_000);
+
 const same = (a: Point, b: Point) => a.lat === b.lat && a.lng === b.lng;
 const keyOf = (from: Point, to: Point, hazmat: boolean) =>
   `${from.lat},${from.lng},${to.lat},${to.lng},${hazmat}`;
@@ -85,7 +94,7 @@ async function legsOfTrips(
   });
 }
 
-type Wanted = { from: Point; to: Point; hazmat: boolean };
+export type Wanted = { from: Point; to: Point; hazmat: boolean };
 type Kept = { miles: number | null; stale: boolean };
 
 // The distances kept for these legs, by keyOf.
@@ -178,6 +187,15 @@ export async function legsToAsk(db: Pick<Db, "select" | "execute">): Promise<Wan
     after = trips.at(-1)?.id;
   }
 }
+
+// Whether nobody has answered for this leg since it was listed: another run
+// may have.
+export async function stillWanted(db: Pick<Tx, "execute">, w: Wanted): Promise<boolean> {
+  const answer = (await keptFor(db, new Map([["leg", w]]))).get("leg");
+  return !answer || answer.stale;
+}
+
+export const legKey = (w: Wanted) => keyOf(w.from, w.to, w.hazmat);
 
 export async function keepLeg(db: Pick<Tx, "insert">, w: Wanted, miles: number | null): Promise<void> {
   const answer = { miles: miles === null ? null : miles.toFixed(2), answeredAt: new Date() };

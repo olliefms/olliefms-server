@@ -6,7 +6,7 @@ import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { believable } from "./legs.js";
-import { keepLeg, legsToAsk } from "./store.js";
+import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
 import { RouterUnavailable, type TruckRouter } from "./valhalla.js";
 
 // Asks the routing service for the legs of open trips. A trip write that
@@ -24,47 +24,78 @@ const RUN_MS = 120_000;
 // Failures in a row that say the service is down rather than one leg is bad.
 const DOWN_AFTER = 3;
 const ATTEMPTS = 8;
+// How long a leg that failed is left alone: a minute, doubling up to this.
+const HOLD_MS = 60_000;
+const HOLD_CAP_MS = 15 * 60_000;
 
-export const queueRouting = (tx: Tx | Db) =>
+const queueRouting = (tx: Tx | Db) =>
   enqueue(tx, { kind: ROUTE_JOB, dedupeKey: ROUTE_JOB, maxAttempts: ATTEMPTS });
+
+const waitingJob = async (db: Pick<Tx, "select">, statuses: Array<"queued" | "running">) =>
+  (
+    await db
+      .select({ id: job.id })
+      .from(job)
+      .where(and(eq(job.kind, ROUTE_JOB), inArray(job.status, statuses)))
+      .limit(1)
+  ).length > 0;
+
+// For a write that left a leg unanswered. One already queued will see it, and
+// keeps the wait a busy service asked for. One running may have looked already.
+export async function askSoon(tx: Tx): Promise<void> {
+  if (!(await waitingJob(tx, ["queued"]))) await queueRouting(tx);
+}
 
 export function routeHandler(
   db: Db,
   router: TruckRouter,
-  opts: { runMs?: number; random?: () => number } = {},
+  opts: { runMs?: number; random?: () => number; now?: () => number } = {},
 ): JobHandler {
   const random = opts.random ?? Math.random;
+  const now = opts.now ?? Date.now;
+  // Legs that failed, held back on this instance one by one, so a leg the
+  // service always fails holds up no other.
+  const held = new Map<string, { until: number; times: number }>();
   return {
     kind: ROUTE_JOB,
     lane: "routing",
     maxAttempts: ATTEMPTS,
     backoff: { baseMs: 15_000, capMs: 15 * 60_000 },
-    async run() {
-      const until = Date.now() + (opts.runMs ?? RUN_MS);
-      // In no order, so legs that always fail never keep the same others waiting.
+    async run(_payload, { tenantId }) {
+      const until = now() + (opts.runMs ?? RUN_MS);
+      const keyOf = (leg: Wanted) => `${tenantId}:${legKey(leg)}`;
+      for (const [key, h] of held) if (h.until < now() - HOLD_CAP_MS) held.delete(key);
       const legs = (await legsToAsk(db))
+        .filter((leg) => (held.get(keyOf(leg))?.until ?? 0) <= now())
         .map((leg) => ({ leg, at: random() }))
         .sort((a, b) => a.at - b.at)
         .map((x) => x.leg);
-      let failed: RouterUnavailable | undefined;
       let inARow = 0;
       for (const leg of legs) {
-        if (Date.now() >= until) {
+        if (now() >= until) {
           await queueRouting(db);
           return;
         }
+        if (!(await stillWanted(db, leg))) continue;
         try {
           const miles = await router.miles(leg.from, leg.to, leg.hazmat);
           await keepLeg(db, leg, miles !== null && believable(miles, leg.from, leg.to) ? miles : null);
+          held.delete(keyOf(leg));
           inARow = 0;
         } catch (err) {
           if (!(err instanceof RouterUnavailable)) throw err;
-          failed = err;
+          const times = (held.get(keyOf(leg))?.times ?? 0) + 1;
+          held.set(keyOf(leg), {
+            times,
+            until: now() + Math.min(HOLD_CAP_MS, HOLD_MS * 2 ** (times - 1)),
+          });
           inARow += 1;
-          if (inARow >= DOWN_AFTER || err.retryAfterMs !== undefined) break;
+          if (inARow >= DOWN_AFTER || err.retryAfterMs !== undefined) {
+            throw new RetryableJobError(`routing service: ${err.message}`, err.retryAfterMs);
+          }
+          console.warn(`miles.route: the routing service failed a leg: ${err.message}`);
         }
       }
-      if (failed) throw new RetryableJobError(`routing service: ${failed.message}`, failed.retryAfterMs);
     },
   };
 }
@@ -75,12 +106,7 @@ export const queueRouteTick = (db: Db, runAfter = new Date()) =>
 // Queues a tenant's routing when it has legs to ask for and none is queued or
 // running, so a wait after a failure is kept.
 export async function routeIfNeeded(db: Db): Promise<boolean> {
-  const [busy] = await db
-    .select({ id: job.id })
-    .from(job)
-    .where(and(eq(job.kind, ROUTE_JOB), inArray(job.status, ["queued", "running"])))
-    .limit(1);
-  if (busy || !(await legsToAsk(db)).length) return false;
+  if ((await waitingJob(db, ["queued", "running"])) || !(await legsToAsk(db)).length) return false;
   await queueRouting(db);
   return true;
 }

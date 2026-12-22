@@ -36,6 +36,8 @@ let driverUser: H;
 let customerId: string;
 let runner: JobRunner;
 let n = 0;
+// How far ahead the routing job's clock is.
+let later = 0;
 
 // The routing service: what it answers for a leg, and what it was asked.
 const asked: Array<{ from: Point; to: Point; hazmat: boolean }> = [];
@@ -61,7 +63,7 @@ beforeAll(async () => {
   customerId = (await ok(send("POST", "/v1/customers", { name: "Acme" }), 201)).id;
   runner = createJobRunner({
     db: t.db,
-    handlers: [routeHandler(t.db, router), routeTickHandler(t.db)],
+    handlers: [routeHandler(t.db, router, { now: () => Date.now() + later }), routeTickHandler(t.db)],
     log: quiet,
   });
 });
@@ -126,7 +128,6 @@ const read = (id: string, h: H = owner) => ok<TripRec>(send("GET", `/v1/trips/${
 const route = async () => {
   while (await runner.runOnce("routing")) {}
 };
-const due = () => t.db.execute(sql`update job set run_after = now() - interval '1 second'`);
 
 describe("suggested trip miles", () => {
   it("are worked out in the background, split by whether freight is aboard, and never entered", async () => {
@@ -204,9 +205,6 @@ describe("suggested trip miles", () => {
     expect((await read(made.id)).suggestedMiles).toMatchObject({ loaded: null, status: "pending" });
     const queued = () => t.db.select().from(job).where(eq(job.kind, ROUTE_JOB));
     expect(await queued()).toHaveLength(0);
-    await runner.runOnce("default");
-    await t.db.execute(sql`delete from job where kind = 'miles.tick'`);
-    // The tick is queued by boot; asked directly here.
     await routeIfNeeded(t.db);
     expect(await queued()).toHaveLength(1);
     await route();
@@ -240,23 +238,51 @@ describe("suggested trip miles", () => {
     expect(await routeIfNeeded(t.db)).toBe(false);
   });
 
-  it("wait for a service that is down, and get past a leg it always fails", async () => {
+  it("get past a leg the service always fails, and ask for it again later", async () => {
     const [a, b, c] = [await place(32), await place(33), await place(34)];
     const made = await newTrip([...(await loadOf(a, b)), { kind: "terminal", facilityId: c }]);
     answer = (_, to) => {
       if (to.lat === 34) throw new RouterUnavailable("HTTP 500");
       return 77;
     };
-    await runner.runOnce("routing");
+    await route();
     expect((await read(made.id)).suggestedMiles).toMatchObject({ loaded: 77, status: "pending" });
-    const [waiting] = await t.db.select().from(job).where(eq(job.kind, ROUTE_JOB));
-    expect(waiting).toMatchObject({ status: "queued", attempts: 1, lastError: "routing service: HTTP 500" });
-    // The tick leaves the wait alone.
-    expect(await routeIfNeeded(t.db)).toBe(false);
-    answer = () => 55;
-    await due();
-    await runner.runOnce("routing");
+    // Left alone a minute, while other trips' legs are asked for.
+    const other = await newTrip(await loadOf(b, a));
+    asked.length = 0;
+    await route();
+    expect((await read(other.id)).suggestedMiles?.loaded).toBe(77);
+    expect(asked).toHaveLength(1);
+    answer = () => 80;
+    later += 61_000;
+    expect(await routeIfNeeded(t.db)).toBe(true);
+    await route();
     expect((await read(made.id)).suggestedMiles).toMatchObject({ status: "incomplete" });
+  });
+
+  it("wait as long as a busy service asks, whatever is written meanwhile", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newTrip(await loadOf(a, b));
+    answer = () => {
+      throw new RouterUnavailable("HTTP 429", HOUR);
+    };
+    await runner.runOnce("routing");
+    const waiting = async () => (await t.db.select().from(job).where(eq(job.kind, ROUTE_JOB)))[0];
+    const first = await waiting();
+    expect(first).toMatchObject({ status: "queued", attempts: 1, lastError: "routing service: HTTP 429" });
+    expect(first?.runAfter.getTime()).toBeGreaterThan(Date.now() + HOUR / 2);
+    await ok(send("PATCH", `/v1/trips/${made.id}`, { notes: "Call first" }));
+    expect((await waiting())?.runAfter).toEqual(first?.runAfter);
+    expect(await routeIfNeeded(t.db)).toBe(false);
+    later += HOUR;
+  });
+
+  it("are not promised on a trip that is closed", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newTrip(await loadOf(a, b));
+    const closed = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/cancellation`, { reason: "weather" }));
+    expect(closed.suggestedMiles).toBeNull();
+    expect((await read(made.id)).suggestedMiles).toBeNull();
   });
 
   it("are the office's to see, and pay nothing until they are entered", async () => {
@@ -319,5 +345,9 @@ describe("suggested trip miles", () => {
     // Deadhead too short to hold the empty legs is the run to the first stop.
     await ok(send("PATCH", `/v1/trips/${made.id}`, { deadheadMiles: 25 }));
     expect((await plan()).miles).toEqual([25, 220, 40]);
+    // Enough to hold them, but the run to the first stop is known to be longer
+    // than what that leaves.
+    await ok(send("PATCH", `/v1/trips/${made.id}`, { deadheadMiles: 45 }));
+    expect((await plan()).miles).toEqual([20, 220, 40]);
   });
 });

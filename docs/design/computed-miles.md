@@ -29,7 +29,8 @@ rather than the shortest
   a trip has either the automatic figure or the manual one.
 - **CM4. Loaded means freight aboard**, leg by leg: from a load's pickup, or
   the relay it was taken on at, to its last delivery or the relay it was handed
-  over at. The empty run between two loads on one trip is deadhead.
+  over at. A preloaded trip that lists only its deliveries is loaded from the
+  start. The empty run between two loads on one trip is deadhead.
 - **CM5. Deadhead starts where the trip before ended** (`previousTripId`).
   With none it is unknown and says so: the truck's position now is not where it
   will be then.
@@ -54,4 +55,5 @@ rather than the shortest
   by the fleet's average speed. A commercial mileage service (PC*MILER and the
   like) and a module contract for one wait for the owner.
 - **CM12. For the office.** Suggestions need `trips:read`. A driver sees the
-  miles they are paid by, not a figure still being decided.
+  miles they are paid by, not a figure still being decided. (An hours plan of
+  their own trip shows the miles it was planned with.)

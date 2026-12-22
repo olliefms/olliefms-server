@@ -52,6 +52,8 @@ describe("which legs are loaded", () => {
   it("counts freight with no relay as aboard from the start, or to the end", () => {
     expect(loaded(stop("terminal"), stop("delivery", "x"))).toEqual([false, true]);
     expect(loaded(stop("pickup", "x"), stop("terminal"))).toEqual([false, true]);
+    // Preloaded at the trip before's last stop: the drive to the first delivery too.
+    expect(loaded(stop("delivery", "x"), stop("delivery", "x"))).toEqual([true, true]);
   });
 
   it("loads nothing on a run of empty trailers", () => {

@@ -35,7 +35,8 @@ export const roundPoint = (p: Point): Point => ({ lat: rounded(p.lat), lng: roun
 
 // From which stop to which each load is aboard, by place in the list. A load
 // picked up here is aboard from its first pickup, else from the relay before
-// its first stop here, else from the start; and to its last delivery, else to
+// its first stop here, else from the start (the drive to the first stop too,
+// when that is its own); and to its last delivery, else to
 // the relay after its last stop here, else to the end.
 function carried(stops: readonly PathStop[]) {
   const relays = stops.flatMap((s, i) => (s.type === "relay" ? [i] : []));
@@ -47,7 +48,7 @@ function carried(stops: readonly PathStop[]) {
     const pickup = own.find((i) => stops[i]?.type === "pickup");
     const delivery = own.findLast((i) => stops[i]?.type === "delivery");
     return {
-      from: pickup ?? relays.findLast((i) => i < first) ?? 0,
+      from: pickup ?? relays.findLast((i) => i < first) ?? (first === 0 ? -1 : 0),
       to: delivery ?? relays.find((i) => i > last) ?? stops.length - 1,
       hazmat: own.some((i) => stops[i]?.hazmat),
     };
@@ -62,7 +63,7 @@ function carried(stops: readonly PathStop[]) {
 export function legsOf(stops: readonly PathStop[], start: Point | null): Leg[] {
   const freight = carried(stops);
   return stops.map((s, i) => {
-    const aboard = i === 0 ? [] : freight.filter((f) => f.from < i && i <= f.to);
+    const aboard = freight.filter((f) => f.from < i && i <= f.to);
     return {
       stopId: s.id,
       from: i === 0 ? start : (stops[i - 1]?.at ?? null),

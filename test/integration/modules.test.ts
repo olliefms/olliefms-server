@@ -331,6 +331,40 @@ describe("module host", () => {
     await drain();
     expect(flaky.seen).toEqual([a, b, c]);
   });
+
+  it("waits and goes on when the server's own work fails, not the module's", async () => {
+    const before = flaky.seen.length;
+    const res = await call(owner, "POST", "/v1/facilities", {
+      name: "Flaky D",
+      address: { line1: "1 Main St", city: "Springfield", state: "IL", postalCode: "62701" },
+    });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    // The cursor cannot be saved, as when the database drops the connection.
+    await t.pool.query(`create function no_cursor() returns trigger language plpgsql as
+      $$ begin raise exception 'the database hiccuped'; end $$`);
+    await t.pool.query(
+      "create trigger no_cursor before update of event_cursor on module_state for each row execute function no_cursor()",
+    );
+    try {
+      await nudgeDelivery();
+      await drain();
+    } finally {
+      await t.pool.query("drop trigger no_cursor on module_state");
+      await t.pool.query("drop function no_cursor()");
+    }
+    const [waiting] = await t.db.select().from(job).where(eq(job.dedupeKey, "module.events:flaky"));
+    expect(waiting).toMatchObject({ status: "queued", attempts: 1 });
+    const state = await (await call(owner, "GET", "/v1/modules/flaky")).json();
+    expect(state).toMatchObject({ events: { error: null } });
+    // Delivered again, at least once, and on from there.
+    await nudgeDelivery();
+    await drain();
+    expect(flaky.seen.slice(before)).toEqual([id, id]);
+    expect(await t.db.select().from(job).where(eq(job.dedupeKey, "module.events:flaky"))).toMatchObject([
+      { status: "queued", attempts: 0 },
+    ]);
+  });
 });
 
 describe("module catalogs", () => {

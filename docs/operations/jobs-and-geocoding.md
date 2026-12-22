@@ -128,6 +128,18 @@ failures. A failed geocode job is replaced when the facility is queued again.
 Deleting a failed row by hand is safe; deleting a queued or running one leaves
 its facility `pending` until it is geocoded again.
 
+Some jobs repeat for as long as the server runs: `compliance.scan` (hourly),
+`tracking.tick`, `accounting.tick` and, with a routing service, `miles.tick`
+(every minute), and `positions.prune`, `documents.access-prune`,
+`notifications.prune` and `email.prune` (daily). Each queues its own next run and
+is never given up on: after an error it is tried again with growing waits (up to
+five minutes for the every-minute ones, an hour for the rest). One with `attempts`
+that keeps climbing is failing every time; `last_error` says what failed, and
+the log why.
+Do not delete their queued rows: only a restart brings them back. (Releases
+before this left such a job `failed` after one error, until a restart; starting
+the new release queues them all again.)
+
 Logs: the runner logs a retry (`job facility.geocode <id>: attempt n failed,
 retrying in Ns`), a give-up, and any unexpected error, with job ids only, never
 addresses.

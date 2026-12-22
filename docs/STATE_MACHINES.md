@@ -998,7 +998,8 @@ Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only 
 | running [`locked_until` < now] | `claim` by any runner (attempts + 1) | running |
 | running | handler returns | deleted |
 | running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After, which counts up to 12 hours) |
-| running | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
+| running [recurring kind] | any error, at any attempt | queued (`run_after` = now + backoff) |
+| running [any other kind] | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
 | running [a queued job has its dedupe key] | `RetryableJobError`, any other error, or a lapsed claim past max_attempts | deleted (no retry, no `giveUp`) |
 | running | `HeldJobError` (a module job while its module is disabled, section 34) | queued (`run_after` = now + hold, the claim's attempt given back) |
 
@@ -1009,6 +1010,7 @@ Invariants:
 - **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request, so a running job that fails beside it is dropped rather than retried or given up on (`superseded` in `src/jobs/queue.ts`). A handler whose `giveUp` writes elsewhere checks `superseded` under the lock the enqueuing write takes (the facility geocode job locks the facility row), so a newer job queued meanwhile is never overruled.
 - **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
 - **J6.** Of a tenant's jobs with a `concurrency_key` (`group|key`, since migration 0071), at most two of one key (`MAX_RUNNING_PER_KEY`) and three of one group (`MAX_RUNNING_PER_GROUP`) hold a live lease at a time over all instances: the group is a webhook's owner, a tracking webhook's customer, or every tracking page sign-up together, and the key the webhook. A lane's claims take turns under an advisory lock, so none counts a stale number. Jobs of other keys, or none, are claimed past the waiting ones.
+- **J7.** A recurring kind (`recurring` on its handler: `compliance.scan`, `tracking.tick`, `accounting.tick`, `miles.tick`, `positions.prune`, `documents.access-prune`, `notifications.prune`, `email.prune`) queues its own next run and is never `failed`: nothing else would queue it before the next boot. One that visits each tenant catches a tenant's error and goes on with the next; `compliance.scan` does so for each of its checks. Pinned by test/integration/jobs.recurring.test.ts.
 - **J5.** A kind without a registered handler is never claimed; its jobs wait.
 
 ---
@@ -1414,7 +1416,7 @@ Since migration 0045 (the module host, ADR 0002 phase 1). One `module_state` row
 | enabled | disable | disabled (cursor kept; delivery job ends at its next run) |
 | enabled | delivery handles an event | cursor = that event's id |
 | enabled | delivery finds no more wanted events up to the journal head it read | cursor = that head; next run in 60 s or when a wanted event is written (a delivery waiting to retry keeps its backoff) |
-| enabled | delivery gives up (non-retryable error, or 25 tries) | enabled, `delivery_error` set; no delivery job |
+| enabled | delivery gives up (the module's handler threw a non-retryable error, or 25 tries; the core's own errors around it, such as a lost database connection, are retried) | enabled, `delivery_error` set; no delivery job |
 | any | settings put | settings replaced, secrets set, kept or cleared |
 | not connected or error | connect callback with a live state, its starter still holding `system:admin` | connected (credentials encrypted, account) |
 | connected | the module reports its credentials refused | error (credentials kept) |

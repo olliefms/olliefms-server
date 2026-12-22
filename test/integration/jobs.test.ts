@@ -105,6 +105,28 @@ describe("the job queue", () => {
     expect(await claim(t.db, ["test.job"], "r9", 60_000)).toBeDefined();
   });
 
+  it("takes back a recurring job however often its runner died", async () => {
+    let ran = 0;
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [
+        handler(
+          async () => {
+            ran++;
+          },
+          { recurring: true },
+        ),
+      ],
+      log: quiet,
+    });
+    await enqueue(t.db, { kind: "test.job", maxAttempts: 3 });
+    await claim(t.db, ["test.job"], "dead", 60_000);
+    await t.db.update(job).set({ attempts: 9, lockedUntil: new Date(Date.now() - 1000) });
+    await runner.runOnce();
+    expect(ran).toBe(1);
+    expect(await rows()).toHaveLength(0);
+  });
+
   it("puts a job off no longer than 12 hours, whatever the service asks", async () => {
     const runner = createJobRunner({
       db: t.db,

@@ -125,7 +125,7 @@ instance needs `JOBS=on`:
 | `notifications.fanout` | default | Finds who gets a raised notification, writes one row each, queues their pushes and webhook calls. Queued in the causing write's transaction. |
 | `push.deliver` | delivery | One message to one browser. 5 tries; a subscription the push service calls gone (404, 410) is deleted. |
 | `webhook.deliver` | delivery | One call to one webhook. 8 tries over about a day (5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 10 h), longer if the receiver sends `Retry-After`. |
-| `compliance.scan` | default | Hourly; in each fleet time zone, once a day from 06:00 local, raises `compliance.expiring`. |
+| `compliance.scan` | default | Hourly; in each fleet time zone, once a day from 06:00 local, raises `compliance.expiring`, and does the other daily checks (maintenance, settlements, collections, factoring, IFTA). A check that fails for one company is logged (`compliance.scan: <check> for tenant <id> failed`), holds up nothing else, and is tried again the next hour. |
 | `notifications.prune` | default | Daily; enforces `NOTIFICATION_RETENTION_DAYS` and `WEBHOOK_LOG_RETENTION_DAYS`. |
 
 A webhook is turned off when its receiver answers `410 Gone`, or after 10

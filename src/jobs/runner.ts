@@ -53,8 +53,14 @@ export type JobHandler = {
   lane: JobLane;
   maxAttempts: number;
   backoff: { baseMs: number; capMs: number };
+  // A job that repeats for as long as the server runs, each run queueing the
+  // next (a tick, a scan, a prune). It is never given up on: a run that throws,
+  // whatever it throws and however often, is tried again with backoff, since
+  // nothing else would queue it before the next boot. maxAttempts is not read.
+  recurring?: true;
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
-  // maxAttempts; any other error is a bug or bad data, and gives up at once.
+  // maxAttempts; any other error is a bug or bad data, and gives up at once
+  // (but see recurring).
   run(payload: Record<string, unknown>, job: JobRow): Promise<void>;
   // Called once when the job is given up on, before it is marked failed. A
   // newer job for the same key can be queued while it runs; a handler whose
@@ -124,6 +130,7 @@ export function createJobRunner(opts: {
       return;
     }
     const retryable = error instanceof RetryableJobError;
+    const retryAfterMs = retryable ? (error.retryAfterMs ?? 0) : 0;
     // A newer job for the same key was queued while this one ran: it answers
     // instead, so this one is neither retried nor given up on.
     if (await superseded(db, job)) {
@@ -131,10 +138,11 @@ export function createJobRunner(opts: {
       log.warn(`job ${job.kind} ${job.id}: attempt ${job.attempts} failed, superseded by a newer job`);
       return;
     }
-    if (retryable && job.attempts < job.maxAttempts) {
+    if (!retryable) log.error(`job ${job.kind} ${job.id} failed:`, error);
+    if (handler.recurring || (retryable && job.attempts < job.maxAttempts)) {
       const wait = Math.max(
         backoffMs(job.attempts, handler.backoff),
-        Math.min(error.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS),
+        Math.min(retryAfterMs, MAX_RETRY_AFTER_MS),
       );
       await retryLater(db, job, new Date(now().getTime() + wait), message);
       log.warn(
@@ -142,7 +150,6 @@ export function createJobRunner(opts: {
       );
       return;
     }
-    if (!retryable) log.error(`job ${job.kind} ${job.id} failed:`, error);
     await giveUp(job, handler, message);
   }
 
@@ -172,8 +179,8 @@ export function createJobRunner(opts: {
     const handler = handlers.get(job.kind);
     if (!handler) throw new Error(`job ${job.id}: no handler for ${job.kind}`);
     // A claim that lapsed on its last attempt (its runner died mid-run) has
-    // had its tries.
-    if (job.attempts > job.maxAttempts) {
+    // had its tries. A recurring one has no last attempt.
+    if (!handler.recurring && job.attempts > job.maxAttempts) {
       if (await superseded(db, job)) await complete(db, job);
       else await giveUp(job, handler, job.lastError ?? "the runner stopped while the job ran");
       return true;

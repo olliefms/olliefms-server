@@ -115,6 +115,7 @@ export function routeTickHandler(db: Db, wake?: () => void): JobHandler {
   return {
     kind: ROUTE_TICK_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
     async run() {

@@ -217,26 +217,39 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
   return {
     kind: COMPLIANCE_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: HOUR_MS },
     async run() {
       const now = new Date();
-      // An instance-level job: each tenant's fleet is scanned as that tenant.
       let raised = 0;
-      await forEachTenant(db, async () => {
-        raised += await scanCompliance(db, config, now);
-        // Preventive maintenance due (MA5) rides the same hourly scan.
-        raised += await scanMaintenanceDue(db, now, SCAN_HOUR);
-        // Settlement pay due and escrow notices (ST13, ST14) too.
-        raised += await scanSettlements(db, now, SCAN_HOUR);
-        // Collections follow-ups (RC11) too.
-        raised += await scanReceivables(db, now, SCAN_HOUR);
-        // Factoring recourse notices (FC6) too.
-        raised += await scanFactoring(db, now, SCAN_HOUR);
-        // IFTA returns coming due (IF15) too.
-        raised += await scanIftaDue(db, now, SCAN_HOUR);
-        // And the hourly IFTA distance run (IF4) for a fleet that reports IFTA.
-        await queueIftaDistanceIfOn(db);
+      // Each check stands alone: one that fails (one tenant's bad data, say)
+      // holds back neither the tenant's others nor the next tenant. A check
+      // marks its day done only at the end, so the next hour tries it again.
+      const checks: Array<[string, () => Promise<number>]> = [
+        ["compliance", () => scanCompliance(db, config, now)],
+        // Preventive maintenance due (MA5).
+        ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR)],
+        // Settlement pay due and escrow notices (ST13, ST14).
+        ["settlements", () => scanSettlements(db, now, SCAN_HOUR)],
+        // Collections follow-ups (RC11).
+        ["receivables", () => scanReceivables(db, now, SCAN_HOUR)],
+        // Factoring recourse notices (FC6).
+        ["factoring", () => scanFactoring(db, now, SCAN_HOUR)],
+        // IFTA returns coming due (IF15).
+        ["ifta due", () => scanIftaDue(db, now, SCAN_HOUR)],
+        // The hourly IFTA distance run (IF4) for a fleet that reports IFTA.
+        ["ifta distance", () => queueIftaDistanceIfOn(db).then(() => 0)],
+      ];
+      // An instance-level job: each tenant's fleet is scanned as that tenant.
+      await forEachTenant(db, async (t) => {
+        for (const [name, check] of checks) {
+          try {
+            raised += await check();
+          } catch (err) {
+            console.error(`${COMPLIANCE_JOB}: ${name} for tenant ${t.id} failed:`, err);
+          }
+        }
       });
       if (raised) wake?.();
       await queueComplianceScan(db, nextHour(now));
@@ -268,6 +281,7 @@ export function notificationsPruneHandler(db: Db, config: NotificationsConfig): 
   return {
     kind: NOTIFICATIONS_PRUNE_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: HOUR_MS },
     async run() {

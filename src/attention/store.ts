@@ -162,8 +162,11 @@ async function openTrips(db: Db, reach: Reach): Promise<TripFacts[]> {
 
 // When each trip under way was last heard of: a position of its truck or
 // drivers, a check call, hours a driver entered, a stop time or its dispatch.
-async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Date>> {
-  const out = new Map<string, Date>();
+// `quiet`: from when silence counts, which a driver alone on a ten-hour rest
+// puts off until it is over.
+type Heard = { last: Date; quiet: Date };
+async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Heard>> {
+  const out = new Map<string, Heard>();
   if (!trips.length) return out;
   const reports = await db
     .select({
@@ -174,6 +177,10 @@ async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Date>>
         (select max(p.recorded_at) from ${position} p where p.driver_id = ${trip}.co_driver_id),
         (select max(c.recorded_at) from ${checkCall} c where c.trip_id = ${trip}.id),
         (select max(h.as_of) from ${driverHours} h where h.driver_id in (${trip}.driver_id, ${trip}.co_driver_id)))`,
+      resting: sql<string | Date | null>`(select case when h.status in ('off_duty', 'sleeper')
+          then coalesce(h.resting_since, h.as_of) + interval '10 hours' end
+        from ${driverHours} h where h.driver_id = ${trip}.driver_id and ${trip}.co_driver_id is null
+        order by h.as_of desc, h.id desc limit 1)`,
     })
     .from(trip)
     .where(
@@ -182,14 +189,18 @@ async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Date>>
         trips.map((t) => t.id),
       ),
     );
-  const reported = new Map(reports.map((r) => [r.id, r.at]));
+  const reported = new Map(reports.map((r) => [r.id, r]));
   for (const t of trips) {
     const times = [
-      reported.get(t.id),
+      reported.get(t.id)?.at,
       t.dispatchedAt,
       ...t.stops.flatMap((s) => [s.actualArrival, s.actualDeparture]),
     ].flatMap((at) => (at ? [new Date(at).getTime()] : []));
-    if (times.length) out.set(t.id, new Date(Math.max(...times)));
+    if (!times.length) continue;
+    const last = Math.max(...times);
+    const resting = reported.get(t.id)?.resting;
+    const quiet = Math.max(last, resting ? new Date(resting).getTime() : 0);
+    out.set(t.id, { last: new Date(last), quiet: new Date(quiet) });
   }
   return out;
 }
@@ -220,7 +231,27 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
     return t.status === "in_transit" || (due !== null && due.getTime() <= now.getTime() + threshold);
   });
   const heard = await lastHeard(db, silentOnes);
+  // Late, one item a trip: the first stop it misses. The later ones follow from it.
+  const lateOf = (t: TripFacts) => {
+    for (const s of progress(t.stops).ahead) {
+      const due = dueOf(s);
+      if (!due) continue;
+      const passed = minutesSince(due, now);
+      const running = runningLateMinutes(s);
+      const opens = running !== null && running > 0 ? closedAtEta(s) : null;
+      const minutes = Math.max(passed, running ?? 0);
+      if (minutes >= tunables.runningLateMinutes || opens !== null) return { s, due, passed, minutes, opens };
+    }
+    return undefined;
+  };
+  // Whoever is on a trip under way can't be sent on another yet.
+  const busy = new Map<string, string>();
+  for (const t of trips.filter(underWay)) {
+    for (const id of [...t.driverIds, t.truckId]) if (id) busy.set(id, t.id);
+  }
+  const free = (t: TripFacts) => [...t.driverIds, t.truckId].every((id) => !id || !busy.has(id));
   const plannable = trips.filter((t) => {
+    if (lateOf(t)) return false;
     const next = progress(t.stops).ahead[0];
     const start = next?.plannedStart?.getTime();
     return (
@@ -233,7 +264,7 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
   for (const t of trips) {
     const { at, ahead } = progress(t.stops);
     const add = (
-      c: Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes">,
+      c: Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">,
       stop: TripStopRecord,
       reads: Candidate["reads"] = [],
     ) => {
@@ -277,18 +308,7 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       continue;
     }
 
-    // Late, one item a trip: the first stop it misses. The later ones follow
-    // from it.
-    const late = ahead.flatMap((s) => {
-      const due = dueOf(s);
-      if (!due) return [];
-      const passed = minutesSince(due, now);
-      const running = runningLateMinutes(s);
-      const opens = running !== null && running > 0 ? closedAtEta(s) : null;
-      const minutes = Math.max(passed, running ?? 0);
-      if (minutes < tunables.runningLateMinutes && opens === null) return [];
-      return [{ s, due, passed, minutes, opens }];
-    })[0];
+    const late = lateOf(t);
     if (late) {
       add(
         {
@@ -304,11 +324,17 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
             opensAt: late.opens === null ? null : formatInZone(new Date(late.opens), late.s.zone),
           },
           fixes: [
-            ...(t.status === "assigned" ? (["trips.dispatch"] as const) : (["checkCalls.create"] as const)),
+            ...(underWay(t)
+              ? (["checkCalls.create"] as const)
+              : free(t)
+                ? (["trips.dispatch"] as const)
+                : []),
             "trips.updateStop",
             ...rebook(late.s),
             "trips.update",
           ],
+          // Before dispatch no times are recorded: a driver has nothing to do yet.
+          ...(underWay(t) ? {} : { officeOnly: ["trips.updateStop" as const] }),
         },
         late.s,
       );
@@ -359,17 +385,18 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       }
     }
 
-    const last = heard.get(t.id);
+    const word = heard.get(t.id);
     const next = ahead[0];
-    if (last && next && now.getTime() - last.getTime() >= threshold) {
+    if (word && next && now.getTime() - word.quiet.getTime() >= threshold) {
+      const { last, quiet } = word;
       const due = dueOf(next)?.getTime();
-      const long = now.getTime() - last.getTime() >= 2 * threshold;
+      const long = now.getTime() - quiet.getTime() >= 2 * threshold;
       add(
         {
           kind: "trip_silent",
           key: `trip_silent:${t.id}`,
           urgency: long || (due !== undefined && byWhen(due, ctx) === "now") ? "now" : "today",
-          dueAt: new Date(last.getTime() + threshold),
+          dueAt: new Date(quiet.getTime() + threshold),
           facts: {
             ...stopFacts(next),
             lastReportAt: last.toISOString(),
@@ -406,6 +433,18 @@ const loadCandidate = (l: LoadFacts): Pick<Candidate, "subject" | "related" | "r
   reads: ["load"],
 });
 
+// Those of these loads with any stop on a trip not cancelled.
+async function onLiveTrips(db: Db, loadIds: string[]): Promise<Set<string>> {
+  if (!loadIds.length) return new Set();
+  const rows = await db
+    .selectDistinct({ id: loadStop.loadId })
+    .from(loadStop)
+    .innerJoin(tripStop, eq(tripStop.loadStopId, loadStop.id))
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .where(and(inArray(loadStop.loadId, loadIds), isNull(trip.cancelledAt)));
+  return new Set(rows.map((r) => r.id));
+}
+
 async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise<Candidate[]> {
   const { db, now, tunables } = ctx;
   const out: Candidate[] = [];
@@ -435,23 +474,26 @@ async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise
 
   if (want.has("loads")) {
     const undelivered = new Map(freight.filter((l) => !delivered.get(l.id)).map((l) => [l.id, l]));
-    const pickups = undelivered.size
+    // The first stop of each with no trip to make it: a pickup, or a later leg
+    // nobody has planned. One skipped on a trip under way was somebody's choice.
+    const carried = await onLiveTrips(db, [...undelivered.keys()]);
+    const uncovered = undelivered.size
       ? await db
           .select({ stop: loadStop, loadId: loadStop.loadId })
           .from(loadStop)
           .where(
             and(
               inArray(loadStop.loadId, [...undelivered.keys()]),
-              eq(loadStop.type, "pickup"),
               sql`${loadStop.appointmentStart} <= ${new Date(now.getTime() + tunables.attentionPickupHours * HOUR).toISOString()}::timestamptz`,
               sql`not exists (select 1 from ${tripStop} ts join ${trip} t on t.id = ts.trip_id
-                where ts.load_stop_id = ${loadStop}.id and ts.skipped_at is null and t.cancelled_at is null)`,
+                where ts.load_stop_id = ${loadStop}.id and t.cancelled_at is null
+                  and (ts.skipped_at is null or t.status <> 'completed'))`,
             ),
           )
           .orderBy(loadStop.appointmentStart, loadStop.id)
       : [];
     const said = new Set<string>();
-    for (const { stop: s, loadId } of pickups) {
+    for (const { stop: s, loadId } of uncovered) {
       const l = undelivered.get(loadId);
       if (!l || !s.appointmentStart || said.has(loadId)) continue;
       said.add(loadId);
@@ -463,10 +505,17 @@ async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise
         dueAt: s.appointmentStart,
         facts: {
           loadStopId: s.id,
+          stopType: s.type,
           appointmentStart: formatInZone(s.appointmentStart, s.timezone),
           appointmentEnd: s.appointmentEnd ? formatInZone(s.appointmentEnd, s.timezone) : null,
         },
-        fixes: ["trips.create", "trips.update", "loads.updateStop", "loads.cancel"],
+        fixes: [
+          "trips.create",
+          "trips.update",
+          "loads.updateStop",
+          // Refused while any trip carries part of it.
+          ...(carried.has(l.id) ? [] : (["loads.cancel"] as const)),
+        ],
       });
     }
   }
@@ -520,7 +569,8 @@ async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise
         fixes: ["documents.create"],
       });
     }
-    if (hauled && !earns) {
+    // A TONU still at its booked rate has no fee to bill either.
+    if (!earns) {
       out.push({
         ...base,
         kind: "load_rate_missing",
@@ -696,7 +746,14 @@ async function maintenanceItems(ctx: Ctx): Promise<Candidate[]> {
     .from(maintenanceDefect)
     .leftJoin(truck, eq(truck.id, maintenanceDefect.truckId))
     .leftJoin(trailer, eq(trailer.id, maintenanceDefect.trailerId))
-    .where(eq(maintenanceDefect.status, "open"));
+    .where(
+      and(
+        eq(maintenanceDefect.status, "open"),
+        // A unit out of the fleet is nobody's work (dueItems leaves them out too).
+        isNull(truck.archivedAt),
+        isNull(trailer.archivedAt),
+      ),
+    );
   for (const { row, truckNumber, trailerNumber } of defects) {
     const unit: Ref = row.truckId
       ? { type: "truck", id: row.truckId, label: truckNumber ?? "" }

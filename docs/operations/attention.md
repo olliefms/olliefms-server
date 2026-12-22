@@ -6,8 +6,10 @@ numbers on its menu.
 
 Nothing is stored and no job runs. Each call works the list out from the
 records as they are, so an item goes by itself when its cause does: the trip
-arrives, the paper is renewed, the invoice is paid. There is no migration and
-nothing to turn on.
+arrives, the paper is renewed, the invoice is paid. There is nothing to turn
+on. Migration 0074 adds one index on positions, for a truck's latest odometer
+reading; on a server with many millions of positions it can take a minute, and
+positions wait while it is built.
 
 ## Who sees what
 

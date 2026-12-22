@@ -13,6 +13,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, type PlainScope, type RecordOwners, reachOf } from "../core/auth/reach.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { hiddenTypesFor } from "./documents.js";
 
 // Who is told what needs attention: whoever may read what an item speaks of
 // and could call at least one operation that puts it right, on that subject.
@@ -79,7 +80,9 @@ const mayFix = (p: SignedIn, c: Candidate, fix: Fix) => {
   const also = ALSO[c.kind]?.[fix];
   if (also && !hasScope(p.scopes, also)) return false;
   return need.all.every((scope) =>
-    need.own ? inReach(reachOf(p, scope), c.owners ?? NOBODYS) : hasScope(p.scopes, scope),
+    need.own && !c.officeOnly?.includes(fix)
+      ? inReach(reachOf(p, scope), c.owners ?? NOBODYS)
+      : hasScope(p.scopes, scope),
   );
 };
 
@@ -99,9 +102,14 @@ export type AttentionItem = {
 };
 
 // Facts beyond an item's own reads, shown only with the scope named.
-const GATED: Array<{ scope: Scope; fields: Array<keyof Facts> }> = [
-  { scope: SCOPE.ratesRead, fields: ["amount", "balance", "amountPaid"] },
-  { scope: SCOPE.revenueSettlementsRead, fields: ["promisedOn", "followUpOn"] },
+const GATED: Array<{ scopes: Scope[]; fields: Array<keyof Facts> }> = [
+  { scopes: [SCOPE.ratesRead], fields: ["amount", "balance", "amountPaid"] },
+  { scopes: [SCOPE.revenueSettlementsRead], fields: ["promisedOn", "followUpOn"] },
+  // When a truck or phone last reported, a check call was made or hours entered.
+  {
+    scopes: [SCOPE.positionsRead, SCOPE.checkCallsRead, SCOPE.hosRead],
+    fields: ["lastReportAt", "minutesSilent"],
+  },
 ];
 
 // The item as this caller sees it, or null when it is not theirs to act on.
@@ -109,17 +117,28 @@ export function presentAttention(p: SignedIn, c: Candidate): AttentionItem | nul
   if (!c.reads.every((r) => mayRead(p, c, r))) return null;
   const operations = c.fixes.filter((f) => mayFix(p, c, f));
   if (!operations.length) return null;
-  const hidden = new Set(GATED.filter((g) => !hasScope(p.scopes, g.scope)).flatMap((g) => g.fields));
+  const hidden = new Set(
+    GATED.filter((g) => !g.scopes.every((s) => hasScope(p.scopes, s))).flatMap((g) => g.fields),
+  );
+  let facts = c.facts;
+  if (facts.missingDocuments) {
+    // Papers that show money are not spoken of to someone who may not see or file them.
+    const secret = hiddenTypesFor(p) as readonly string[];
+    const missingDocuments = facts.missingDocuments.filter((type) => !secret.includes(type));
+    if (!missingDocuments.length) return null;
+    facts = { ...facts, missingDocuments };
+  }
   return {
     key: c.key,
     kind: c.kind,
     section: ATTENTION_KINDS[c.kind],
     urgency: c.urgency,
-    dueAt: c.dueAt?.toISOString() ?? null,
+    // A silent trip's follows from when it last reported.
+    dueAt: (hidden.has("lastReportAt") && c.facts.lastReportAt ? null : c.dueAt)?.toISOString() ?? null,
     subject: c.subject,
     related: c.related,
     facts: Object.fromEntries(
-      Object.entries(c.facts).filter(([name]) => !hidden.has(name as keyof Facts)),
+      Object.entries(facts).filter(([name]) => !hidden.has(name as keyof Facts)),
     ) as Facts,
     operations,
   };

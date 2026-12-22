@@ -69,6 +69,28 @@ describe("who is told", () => {
     });
     expect(presentAttention(who("loads:read", "loads:invoice", "rates:read"), bill)?.facts.balance).toBe(5);
   });
+  it("keeps to itself when a truck last reported, and papers that show money", () => {
+    const silent = candidate("trip_silent", ["checkCalls.create"], {
+      dueAt: new Date(0),
+      facts: { lastReportAt: "1970-01-01T00:00:00.000Z", minutesSilent: 9, stopName: "Dallas" },
+    });
+    const some = presentAttention(who("trips:read", "check-calls:write"), silent);
+    expect(some).toMatchObject({ dueAt: null, facts: { stopName: "Dallas" } });
+    expect(Object.keys(some?.facts ?? {})).toEqual(["stopName"]);
+    const all = who("trips:read", "check-calls:write", "positions:read", "check-calls:read", "hos:read");
+    expect(presentAttention(all, silent)).toMatchObject({ dueAt: "1970-01-01T00:00:00.000Z" });
+
+    const papers = (...missingDocuments: string[]) =>
+      candidate("load_papers_missing", ["documents.create"], {
+        reads: ["load"],
+        facts: { missingDocuments },
+      });
+    const clerk = who("loads:read", "blobs:write");
+    expect(presentAttention(clerk, papers("rate_confirmation"))).toBeNull();
+    expect(presentAttention(clerk, papers("pod", "rate_confirmation"))?.facts).toEqual({
+      missingDocuments: ["pod"],
+    });
+  });
   it("offers a section only to who could act in it", () => {
     expect(mayHaveSection(who("trips:read"), "trips")).toBe(false);
     expect(mayHaveSection(who("trips:read:self", "stops:write:self"), "trips")).toBe(true);

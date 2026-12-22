@@ -292,6 +292,32 @@ describe("trips", () => {
     await ok(send(as.dispatcher, "POST", `/v1/trips/${trip.id}/check-calls`, { status: "en_route" }), 201);
     expect(await one(as.dispatcher, trip.id, "trip_silent")).toBeUndefined();
   });
+
+  it("lets a driver alone sleep their ten hours", async () => {
+    const who = await newDriver();
+    const trip = await crewed(await loadFor({ pickup: ago(9), delivery: ahead(40) }), who.id);
+    await dispatch(trip);
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(ago(10)) })
+      .where(eq(tripTable.id, trip.id));
+    await stop(trip, 0, { actualArrival: ago(9), actualDeparture: ago(8) });
+    const asleep = (hours: number) =>
+      ok(
+        send(as.dispatcher, "POST", "/v1/hos/hours", {
+          driverId: who.id,
+          status: "sleeper",
+          driveMinutes: 600,
+          windowMinutes: 700,
+          cycleMinutes: 3000,
+          asOf: ago(hours),
+        }),
+        201,
+      );
+    expect(await one(as.dispatcher, trip.id, "trip_silent")).toMatchObject({ urgency: "now" });
+    await asleep(6);
+    expect(await one(as.dispatcher, trip.id, "trip_silent")).toBeUndefined();
+  });
 });
 
 describe("loads and billing", () => {
@@ -390,6 +416,54 @@ describe("loads and billing", () => {
   });
 });
 
+describe("what it offers can be done", () => {
+  it("holds back a dispatch while the driver is out, and gives a driver nothing before it", async () => {
+    const who = await newDriver();
+    const out = await crewed(await loadFor({ pickup: ahead(20) }), who.id);
+    await dispatch(out);
+    const next = await crewed(await loadFor({ pickup: ago(2) }), who.id);
+    expect((await one(as.dispatcher, next.id, "trip_late"))?.operations).not.toContain("trips.dispatch");
+    const mine = await crewed(await loadFor({ pickup: ago(2), delivery: ahead(20) }), danId);
+    expect((await one(as.dispatcher, mine.id, "trip_late"))?.operations[0]).toBe("trips.dispatch");
+    expect(await about(as.driver, mine.id)).toEqual([]);
+    await dispatch(mine);
+    expect(await one(as.driver, mine.id, "trip_late")).toBeDefined();
+  });
+
+  it("lists the leg of a load no trip makes, offers no refused cancellation, and lets a skipped stop be", async () => {
+    const load = await loadFor({ pickup: ahead(2), delivery: ahead(30) });
+    const [pickup, delivery] = load.stops as Rec[];
+    const truck = await newTruck();
+    const trip = await tripFor({ ...load, stops: [pickup] } as Rec, {
+      truckId: truck.id,
+      driverId: (await newDriver()).id,
+      loadedMiles: 0,
+    });
+    const item = await one(as.dispatcher, load.id, "load_uncovered");
+    expect(item?.facts).toMatchObject({ loadStopId: delivery?.id, stopType: "delivery" });
+    expect(item?.operations).toEqual(["trips.create", "trips.update", "loads.updateStop"]);
+    expect(
+      (await send(as.dispatcher, "PUT", `/v1/loads/${load.id}/cancellation`, { reason: "weather" })).status,
+    ).toBe(409);
+    const whole = await loadFor({ pickup: ahead(2) });
+    const carrying = await crewed(whole);
+    await dispatch(carrying);
+    await stop(carrying, 0, { skipped: true });
+    expect(await one(as.dispatcher, whole.id, "load_uncovered")).toBeUndefined();
+    expect(trip.id).toBeDefined();
+  });
+
+  it("asks for the fee of a TONU still at its booked rate", async () => {
+    const load = await loadFor();
+    await ok(send(as.owner, "PUT", `/v1/loads/${load.id}/cancellation`, { reason: "tonu" }));
+    expect(await about(as.owner, load.id)).toMatchObject([{ kind: "load_rate_missing" }]);
+    await ok(send(as.owner, "PATCH", `/v1/loads/${load.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
+    expect(await about(as.owner, load.id)).toMatchObject([
+      { kind: "load_ready_to_invoice", facts: { amount: 250 } },
+    ]);
+  });
+});
+
 describe("maintenance and compliance", () => {
   it("lists service that is due, once it is not booked, and open defects", async () => {
     const truck = await newTruck();
@@ -447,6 +521,8 @@ describe("maintenance and compliance", () => {
       subject: { type: "maintenance_defect", id: defect?.id },
       facts: { unsafe: true, description: "Brake" },
     });
+    await ok(send(as.owner, "PATCH", `/v1/trucks/${truck.id}`, { archived: true }));
+    expect(await about(as.owner, truck.id)).toEqual([]);
   });
 
   it("lists what has run out and what soon will, under one key", async () => {
@@ -478,6 +554,9 @@ describe("maintenance and compliance", () => {
     for (const i of due)
       expect(i).toMatchObject({ operations: ["ifta.returns.file"], section: "compliance" });
     expect(due.length).toBeGreaterThan(0);
+    const quarters = due.map((i) => i.subject.id);
+    expect(new Set(quarters).size).toBe(quarters.length);
+    for (const q of quarters) expect(q).toMatch(/^\d{4}-Q[1-4]$/);
     expect((await list(as.dispatcher)).some((i) => i.kind === "ifta_return_due")).toBe(false);
   });
 });
@@ -514,7 +593,8 @@ describe("the list and its counts", () => {
       expect(sections.reduce((sum, s) => sum + Number(s.total), 0)).toBe(items.length);
     }
     const kinds = await list(as.owner, "&kind=trip_late");
-    expect(kinds.every((i) => i.kind === "trip_late")).toBe(true);
+    expect(kinds).toEqual(all.filter((i) => i.kind === "trip_late"));
+    expect(kinds.length).toBeGreaterThan(0);
   });
 
   it("refuses strangers, bad filters and bad cursors", async () => {

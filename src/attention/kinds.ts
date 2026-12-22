@@ -167,4 +167,7 @@ export type Candidate = {
   facts: Facts;
   reads: Reading[];
   fixes: Fix[];
+  // Of those, the ones that put it right only in the hands of someone with the
+  // plain scope: not for whoever holds the :self form.
+  officeOnly?: Fix[];
 };

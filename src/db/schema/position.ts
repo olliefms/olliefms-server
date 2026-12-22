@@ -59,6 +59,10 @@ export const position = pgTable(
       .on(table.reportedBy, table.recordedAt, table.truckId, table.driverId)
       .nullsNotDistinct(),
     index("position_truck_idx").on(table.truckId, table.recordedAt),
+    // For a truck's latest odometer reading, among many points that carry none.
+    index("position_odometer_idx")
+      .on(table.truckId, table.recordedAt)
+      .where(sql`${table.odometerMiles} is not null`),
     index("position_driver_idx").on(table.driverId, table.recordedAt),
     // For pruning by age.
     index("position_recorded_idx").on(table.recordedAt),

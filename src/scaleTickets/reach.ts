@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { scaleTicket, trip } from "../db/schema/index.js";
 
@@ -26,10 +26,3 @@ export function ownTickets(
     inArray(scaleTicket.tripId, trips),
   );
 }
-
-// The live tickets of trips given as a subquery of their ids.
-export const ticketsOfTrips = (db: Pick<Tx, "select">, trips: Parameters<typeof inArray>[1]) =>
-  db
-    .select({ id: scaleTicket.id })
-    .from(scaleTicket)
-    .where(and(isNull(scaleTicket.voidedAt), inArray(scaleTicket.tripId, trips as never)));

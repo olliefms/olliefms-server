@@ -1,12 +1,14 @@
 import {
   and,
   asc,
+  desc,
   eq,
   exists,
   gt,
   inArray,
   isNotNull,
   isNull,
+  lt,
   ne,
   notInArray,
   or,
@@ -53,6 +55,7 @@ import type { Site } from "../facilities/hours.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import type { ListOrder, TimeWindow } from "../http/listFilters.js";
 import {
   assetUnavailable,
   complianceExpired,
@@ -76,6 +79,7 @@ import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { assertNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
+import { inWindow, tripMatches } from "./search.js";
 
 // Every write to a trip, its trailers and its stops. Each takes the fleet
 // write lock first (assignments and dispatch are decided one writer at a time,
@@ -323,7 +327,8 @@ const stopColumns = {
   appointmentRequired: facility.appointmentRequired,
 };
 
-async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
+// The stops of these trips, by trip and position.
+export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
   if (!tripIds.length) return [];
   const rows = await db
     .select(stopColumns)
@@ -552,7 +557,11 @@ export async function findTrip(db: Pick<Tx, "select">, id: string): Promise<Trip
 export type TripListQuery = {
   limit: number;
   after?: string | undefined;
-  status?: TripStatus | undefined;
+  order?: ListOrder | undefined;
+  statuses?: TripStatus[] | undefined;
+  window?: TimeWindow | undefined;
+  // Text to find; stops: also in what only the trip's stops show.
+  search?: { text: string; stops: boolean } | undefined;
   driverId?: string | undefined;
   truckId?: string | undefined;
   loadId?: string | undefined;
@@ -573,6 +582,7 @@ const ofDriver = (driverId: string) => or(eq(trip.driverId, driverId), eq(trip.c
 
 export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<TripRecord[]> {
   if (q.owner === "none") return [];
+  const newest = q.order === "newest";
   const owner = q.owner
     ? "driverId" in q.owner
       ? ofDriver(q.owner.driverId)
@@ -584,14 +594,16 @@ export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promi
     .where(
       and(
         owner,
-        q.status ? eq(trip.status, q.status) : undefined,
+        q.statuses ? inArray(trip.status, q.statuses) : undefined,
         q.driverId ? ofDriver(q.driverId) : undefined,
         q.truckId ? eq(trip.truckId, q.truckId) : undefined,
         q.loadId ? carriesLoad(db, q.loadId) : undefined,
-        q.after ? gt(trip.id, q.after) : undefined,
+        q.window ? inWindow(q.window, new Date()) : undefined,
+        q.search ? tripMatches(q.search.text, q.search.stops) : undefined,
+        q.after ? (newest ? lt : gt)(trip.id, q.after) : undefined,
       ),
     )
-    .orderBy(asc(trip.id))
+    .orderBy(newest ? desc(trip.id) : asc(trip.id))
     .limit(q.limit + 1);
   return withChildren(db, rows);
 }

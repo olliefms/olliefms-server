@@ -526,6 +526,20 @@
       "when": 1797922101217,
       "tag": "0074_hos_split_and_check_call_hours",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797923461809,
+      "tag": "0075_position_odometer_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797923804446,
+      "tag": "0076_list_window_indexes",
+      "breakpoints": true
     }
   ]
 }

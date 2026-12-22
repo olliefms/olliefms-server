@@ -206,6 +206,11 @@ export const loadStop = pgTable(
   (table) => [
     uniqueIndex("load_stop_position").on(table.loadId, table.position),
     index("load_stop_facility_idx").on(table.facilityId),
+    // For the lists' time window (src/trips/search.ts, src/loads/search.ts).
+    index("load_stop_appointment_start_idx").on(table.appointmentStart),
+    index("load_stop_appointment_end_idx")
+      .on(table.appointmentEnd)
+      .where(sql`${table.appointmentEnd} is not null`),
     check("load_stop_position_range", sql`${table.position} >= 1`),
     check("load_stop_type_known", sql`${table.type} in (${listOf(STOP_TYPES)})`),
     check(

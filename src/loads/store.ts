@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
@@ -29,6 +29,7 @@ import { writeEvent } from "../events/journal.js";
 import type { Site } from "../facilities/hours.js";
 import { fleetToday } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import type { ListOrder, TimeWindow } from "../http/listFilters.js";
 import {
   facilityUnavailable,
   loadCancelled,
@@ -47,6 +48,7 @@ import {
   loadOnLiveTrip,
   type StopCoverage,
 } from "../trips/coverage.js";
+import { inWindow, loadMatches } from "./search.js";
 import { parseAppointment, wallClockIn } from "./time.js";
 
 // Every write to a load, its stops and its revenue lines. Each runs in its
@@ -1053,14 +1055,15 @@ export async function findLoad(db: Pick<Tx, "select">, id: string): Promise<Load
   return (await withChildren(db, rows))[0];
 }
 
-const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-
 export async function listLoads(
   db: Pick<Tx, "select">,
   q: {
     limit: number;
     after?: string | undefined;
-    status?: LoadStatus | undefined;
+    order?: ListOrder | undefined;
+    statuses?: LoadStatus[] | undefined;
+    // etas: trips' ETAs count towards a load's span.
+    window?: (TimeWindow & { etas: boolean }) | undefined;
     customerId?: string | undefined;
     facilityId?: string | undefined;
     tag?: string | undefined;
@@ -1075,6 +1078,7 @@ export async function listLoads(
   },
 ): Promise<LoadRecord[]> {
   if (q.carrier === "none") return [];
+  const newest = q.order === "newest";
   const rows = await db
     .select(loadColumns)
     .from(load)
@@ -1083,7 +1087,8 @@ export async function listLoads(
     .where(
       and(
         q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
-        q.status ? eq(load.status, q.status) : undefined,
+        q.statuses ? inArray(load.status, q.statuses) : undefined,
+        q.window ? inWindow(q.window, new Date(), q.window.etas) : undefined,
         q.customerId ? eq(load.customerId, q.customerId) : undefined,
         q.facilityId
           ? exists(
@@ -1094,9 +1099,7 @@ export async function listLoads(
             )
           : undefined,
         q.tag ? sql`${load.tags} @> array[${q.tag}]::text[]` : undefined,
-        q.q
-          ? or(ilike(load.loadNumber, containing(q.q)), ilike(load.customerRef, containing(q.q)))
-          : undefined,
+        q.q ? loadMatches(q.q) : undefined,
         q.pickupFrom || q.pickupTo
           ? exists(
               db
@@ -1117,10 +1120,10 @@ export async function listLoads(
                 ),
             )
           : undefined,
-        q.after ? gt(load.id, q.after) : undefined,
+        q.after ? (newest ? lt : gt)(load.id, q.after) : undefined,
       ),
     )
-    .orderBy(asc(load.id))
+    .orderBy(newest ? desc(load.id) : asc(load.id))
     .limit(q.limit + 1);
   return withChildren(db, rows);
 }

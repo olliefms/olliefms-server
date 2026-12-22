@@ -1,5 +1,5 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
-import { COMPLIANCE_KIND, recordsToScan } from "../compliance/store.js";
+import { COMPLIANCE_KIND, recordsToScan, type ScanRecord } from "../compliance/store.js";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import {
@@ -68,7 +68,7 @@ const localParts = (now: Date, zone: string) => {
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 
-type Item = {
+export type ComplianceItem = {
   kind: typeof DRIVER_KIND | "truck" | "trailer" | typeof COMPLIANCE_KIND;
   id: string;
   subject: string;
@@ -77,17 +77,19 @@ type Item = {
   expiresOn: string | null;
   zone: string | null;
   driverId: string | null;
+  // For a compliance record: which paper, and who holds it (null: the company).
+  record?: Pick<ScanRecord, "kind" | "type" | "name" | "holder">;
 };
 
 // Every compliance date there is, with the time zone it is judged in: its
 // terminal's, else the default terminal's, else UTC.
-async function items(db: Db): Promise<Item[]> {
+export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
   const [home] = await db
     .select({ tz: terminal.timezone })
     .from(terminal)
     .where(eq(terminal.isDefault, true));
   const fallback = home?.tz ?? "UTC";
-  const out: Item[] = [];
+  const out: ComplianceItem[] = [];
   const drivers = await db
     .select({
       id: driver.id,
@@ -163,18 +165,19 @@ async function items(db: Db): Promise<Item[]> {
       // A driver's own paper for the cab (a TWIC card) reminds the driver
       // too; they read it in their permit book.
       driverId: r.carryInCab ? r.driverId : null,
+      record: { kind: r.kind, type: r.type, name: r.name, holder: r.holder },
     });
   }
   return out;
 }
 
-const pathOf = (i: Item) =>
+const pathOf = (i: ComplianceItem) =>
   i.kind === COMPLIANCE_KIND ? `/compliance/records/${i.id}` : `/${i.kind}s/${i.id}`;
 
 // Raises compliance.expiring for each date that is exactly one of the notice
 // days away, once a local day per time zone, from SCAN_HOUR local time on.
 export async function scanCompliance(db: Db, config: NotificationsConfig, now = new Date()): Promise<number> {
-  const all = (await items(db)).filter((i) => i.expiresOn !== null);
+  const all = (await complianceItems(db)).filter((i) => i.expiresOn !== null);
   const noticeDays = (await tenantOverrides(db)).complianceNoticeDays ?? config.complianceNoticeDays;
   const zones = [...new Set(all.map((i) => i.zone as string))];
   let raised = 0;

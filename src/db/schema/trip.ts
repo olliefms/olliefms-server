@@ -289,6 +289,14 @@ export const tripStop = pgTable(
     uniqueIndex("trip_stop_position").on(table.tripId, table.position),
     index("trip_stop_load_stop_idx").on(table.loadStopId),
     index("trip_stop_facility_idx").on(table.facilityId),
+    // For the lists' time window (src/trips/search.ts, src/loads/search.ts).
+    ...[
+      table.actualArrival,
+      table.actualDeparture,
+      table.eta,
+      table.appointmentStart,
+      table.appointmentEnd,
+    ].map((time) => index(`trip_stop_${time.name}_idx`).on(time).where(sql`${time} is not null`)),
     check("trip_stop_position_range", sql`${table.position} >= 1`),
     check("trip_stop_kind_known", sql`${table.kind} in (${listOf(TRIP_STOP_KINDS)})`),
     check(

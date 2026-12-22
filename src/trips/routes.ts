@@ -30,14 +30,24 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { hoursWarnings } from "../hos/trip.js";
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import {
+  decodeOrderedCursor,
+  orderedCursor,
+  orderParam,
+  statusesParam,
+  WINDOW_ORDER,
+  windowInOrder,
+  windowOf,
+  windowParams,
+} from "../http/listFilters.js";
+import { listParamsSchema, page } from "../http/pagination.js";
+import { insufficientScope, notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { readsAllHours } from "../policy/hos.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
-import { canReadTrip, ownersOfTrip, presentTrip, tripReach } from "../policy/trips.js";
+import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
 import {
   cancelTrip,
   completeTrip,
@@ -437,12 +447,24 @@ const CancelBody = z
   })
   .openapi("TripCancellation");
 
-const ListQuery = listParamsSchema.extend({
-  status: z.enum(TRIP_STATUSES).optional(),
-  driverId: idField.optional(),
-  truckId: idField.optional(),
-  loadId: idField.optional().openapi({ description: "Only trips with a stop on this load" }),
-});
+const ListQuery = listParamsSchema
+  .extend({
+    status: statusesParam(TRIP_STATUSES),
+    driverId: idField.optional(),
+    truckId: idField.optional(),
+    loadId: idField.optional().openapi({ description: "Only trips with a stop on this load" }),
+    ...windowParams("trips"),
+    q: singleLine(200)
+      .optional()
+      .openapi({
+        description:
+          "Text found anywhere, ignoring case, in the trip number, the truck's or a trailer's unit number or a " +
+          "driver's name and, for a caller shown the trips' stops, a load's number or a stop's name, facility, or " +
+          "city and state (such as Dallas, TX)",
+      }),
+    order: orderParam,
+  })
+  .refine(windowInOrder, WINDOW_ORDER);
 const TripId = z.object({ id: z.string() });
 const StopId = z.object({ id: z.string(), stopId: z.string() });
 
@@ -464,9 +486,13 @@ const listRoute = classifyRoute(
     path: "/v1/trips",
     tags: ["trips"],
     operationId: "trips.list",
-    summary: "List trips, oldest first",
+    summary: "List trips, oldest first unless asked",
     description:
-      "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck).",
+      "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck). from and to " +
+      "keep the trips whose span meets that window. The span runs from the earliest to the latest time of the " +
+      "stops not skipped: a stop reached counts from its arrival to its departure, one not reached yet from the " +
+      "earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered always " +
+      "takes in now, and a trip with no times never matches.",
     middleware: [requireScope(SCOPE.tripsRead, SCOPE.tripsReadSelf)],
     request: { query: ListQuery },
     responses: {
@@ -475,6 +501,10 @@ const listRoute = classifyRoute(
         content: json(z.object({ items: z.array(Trip), nextCursor: z.string().nullable() })),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+      403: problemResponse(
+        "from or to without being shown the stops of the trips listed (insufficient_scope naming stops:read): " +
+          "which trips match would tell the stops' times",
+      ),
     },
   }),
   scoped(SCOPE.tripsRead, SCOPE.tripsReadSelf),
@@ -743,23 +773,29 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, driverId, truckId, loadId } = c.req.valid("query");
+    const { limit, cursor, status, driverId, truckId, loadId, from, to, q, order } = c.req.valid("query");
     const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(tripReach(p), {
       all: () => undefined,
       nothing: () => "none",
       driver: (id) => ({ driverId: id }),
       truck: (id) => ({ truckId: id }),
     });
+    const stops = showsListedStops(p);
+    const window = windowOf({ from, to });
+    if (window && !stops) throw insufficientScope(SCOPE.stopsRead, prefix(c));
     const rows = await listTrips(deps.db, {
       limit,
-      status,
+      order,
+      statuses: status,
+      window,
+      search: q === undefined ? undefined : { text: q, stops },
       driverId,
       truckId,
       loadId,
       owner,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
     return c.json({ items: items.map((row) => presentTrip(p, row) as TripBody), nextCursor }, 200);
   });
 

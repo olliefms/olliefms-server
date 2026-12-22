@@ -954,6 +954,17 @@ export type ScanRecord = {
   driverId: string | null;
   carryInCab: boolean;
   terminalId: string | null;
+  kind: ComplianceKind;
+  type: string;
+  // A name given for type other.
+  name: string | null;
+  // A truck, trailer or driver by unit number or name; null: the company's.
+  holder: { kind: Exclude<HolderKind, "company">; id: string; label: string } | null;
+};
+
+const namedHolder = (row: ComplianceRow, label: string | null): ScanRecord["holder"] => {
+  const h = holderOf(row);
+  return h.kind === "company" ? null : { ...h, label: label ?? "" };
 };
 
 // Live records with a date to run out on that nothing replaces yet.
@@ -965,6 +976,7 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
       terminalId: sql<
         string | null
       >`coalesce(${truck.terminalId}, ${trailer.terminalId}, ${driver.terminalId})`,
+      holderName: sql<string | null>`coalesce(${truck.unitNumber}, ${trailer.unitNumber}, ${driver.name})`,
     })
     .from(complianceRecord)
     .leftJoin(truck, eq(truck.id, complianceRecord.truckId))
@@ -987,8 +999,12 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
         ),
       ),
     );
-  return rows.map(({ row, holderLabel: subject, terminalId }) => ({
+  return rows.map(({ row, holderLabel: subject, terminalId, holderName }) => ({
     id: row.id,
+    kind: row.kind,
+    type: row.type,
+    name: row.name,
+    holder: namedHolder(row, holderName),
     subject,
     itemLabel: labelOf(row),
     expiresOn: row.expiresOn as string,

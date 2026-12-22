@@ -5,7 +5,7 @@ import { fleetZone } from "../fleet/common.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { localDay } from "./distance.js";
 import { filings } from "./returns.js";
-import { findProfile, type Quarter, quarterDue, quarterName, quarterOf } from "./store.js";
+import { findProfile, type Quarter, quarterDays, quarterDue, quarterName, quarterOf } from "./store.js";
 
 // The ifta.due notice (decision IF15): while a quarter's return is unfiled,
 // once DUE_NOTICE_DAYS before its due date (the last day of the month after
@@ -36,11 +36,41 @@ export function dueDay(q: Quarter): string {
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY_MS);
 
-export async function scanIftaDue(db: Db, now = new Date(), fromHour = 6): Promise<number> {
+// Whether this fleet files its own return: a profile, and a truck it covers.
+async function filesOwn(db: Db) {
   const profile = await findProfile(db);
-  if (!profile) return 0;
+  if (!profile) return null;
   const [own] = await db.select({ id: truck.id }).from(truck).where(eq(truck.iftaCoverage, "own")).limit(1);
-  if (!own) return 0;
+  return own ? profile : null;
+}
+
+// How far back a return never filed is still asked for.
+const LOOK_BACK = 8;
+
+// The returns not filed that are due within DUE_NOTICE_DAYS or past due, the
+// latest first: last quarter's, and any before it that ended since the fleet's
+// profile was made (one from before then was filed, or not, elsewhere).
+export async function unfiledReturns(db: Db, today: string) {
+  const profile = await filesOwn(db);
+  if (!profile) return [];
+  const since = localDay(profile.createdAt, await fleetZone(db));
+  const out: Array<{ quarter: string; dueOn: string; daysLeft: number }> = [];
+  let q = previous(quarterOf(today));
+  for (let back = 0; back < LOOK_BACK; back++) {
+    const next = { ...q };
+    q = previous(q);
+    if (back > 0 && quarterDays(next).to < since) break;
+    const quarter = quarterName(next);
+    const dueOn = dueDay(next);
+    const daysLeft = daysBetween(today, dueOn);
+    if (daysLeft > DUE_NOTICE_DAYS || (await filings(db, quarter)).length) continue;
+    out.push({ quarter, dueOn, daysLeft });
+  }
+  return out;
+}
+
+export async function scanIftaDue(db: Db, now = new Date(), fromHour = 6): Promise<number> {
+  if (!(await filesOwn(db))) return 0;
   const zone = await fleetZone(db);
   const today = localDay(now, zone);
   const hour = Number(

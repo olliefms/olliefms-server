@@ -35,6 +35,9 @@ export type Tunables = {
   hosServiceMinutes: number;
   hosPreTripMinutes: number;
   hosSplitSleeper: HosSplitMode;
+  attentionSilentMinutes: number;
+  attentionFreeMinutes: number;
+  attentionPickupHours: number;
 };
 
 type Def = {
@@ -166,6 +169,25 @@ export const TENANT_TUNABLES = {
         : { error: "must be suggest or off" },
     show: (v: HosSplitMode) => v,
   },
+  ATTENTION_SILENT_MINUTES: {
+    field: "attentionSilentMinutes",
+    summary: "minutes with no position, check call or stop time before a trip under way needs attention",
+    parse: whole(15, 1440),
+    show: String,
+  },
+  ATTENTION_FREE_MINUTES: {
+    field: "attentionFreeMinutes",
+    summary: "minutes a truck is held at a stop before it needs attention",
+    parse: whole(0, 1440),
+    show: String,
+  },
+  ATTENTION_PICKUP_HOURS: {
+    field: "attentionPickupHours",
+    summary:
+      "hours before pickup that a load with no trip, or a trip with no truck or driver, needs attention",
+    parse: whole(1, 336),
+    show: String,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -191,6 +213,9 @@ let instance: Tunables = {
   hosServiceMinutes: 120,
   hosPreTripMinutes: 15,
   hosSplitSleeper: "suggest",
+  attentionSilentMinutes: 240,
+  attentionFreeMinutes: 120,
+  attentionPickupHours: 48,
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -203,12 +228,14 @@ export function setInstanceTunablesFrom(config: {
   tracking?: Partial<Config["tracking"]>;
   maintenance?: Partial<Config["maintenance"]>;
   hos?: Partial<Config["hos"]>;
+  attention?: Partial<Config["attention"]>;
 }): void {
   const p = config.positions ?? {};
   const n = config.notifications ?? {};
   const t = config.tracking ?? {};
   const m = config.maintenance ?? {};
   const h = config.hos ?? {};
+  const a = config.attention ?? {};
   setInstanceTunables({
     geofence: p.geofence ?? instance.geofence,
     geofenceRadiusMeters: p.geofenceRadiusMeters ?? instance.geofenceRadiusMeters,
@@ -225,6 +252,9 @@ export function setInstanceTunablesFrom(config: {
     hosServiceMinutes: h.serviceMinutes ?? instance.hosServiceMinutes,
     hosPreTripMinutes: h.preTripMinutes ?? instance.hosPreTripMinutes,
     hosSplitSleeper: h.splitSleeper ?? instance.hosSplitSleeper,
+    attentionSilentMinutes: a.silentMinutes ?? instance.attentionSilentMinutes,
+    attentionFreeMinutes: a.freeMinutes ?? instance.attentionFreeMinutes,
+    attentionPickupHours: a.pickupHours ?? instance.attentionPickupHours,
   });
 }
 export function instanceTunables(): Tunables {

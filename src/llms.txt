@@ -434,12 +434,15 @@ the fleet default: GET /v1/settings/required-documents (`customers:read`) and PU
 ## Loads
 
 A load is a customer order: who pays, what moves, the planned pickups and deliveries, and the revenue lines.
-GET /v1/loads (cursor pages, oldest first; `status` open|cancelled|invoiced; `customerId`; `facilityId`, loads
-with a stop there; `tag`; `q` finds text in the load number or customer reference; `pickupFrom`/`pickupTo`, dates
+GET /v1/loads (cursor pages; `order` oldest (default)|newest, by creation, and a cursor only goes on in its own order;
+`status` open|cancelled|invoiced, several with commas; `customerId`; `facilityId`, loads
+with a stop there; `tag`; `q` finds text in the load number, customer reference or name, trip number, or a stop's
+reference, label, facility or "City, ST"; `from`/`to`, instants with an offset (`to` not included), loads whose span
+from first to last stop time meets that window; `pickupFrom`/`pickupTo`, dates
 YYYY-MM-DD the first pickup's appointment falls between in the stop's time zone, unscheduled first pickups never match) and GET /v1/loads/{id} need
 `loads:read`. With `loads:read:self` instead (drivers, truck devices) they answer only loads a trip of the caller's,
 not cancelled, carries on a stop not skipped, and only `{id, loadNumber, specialInstructions}` of each; the list
-then takes no filter but paging (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
+then takes no filter but paging and `order` (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
 equipmentType?, miles?, specialInstructions?, notes?, tags?, stops?, rateItems?}` and PATCH /v1/loads/{id} need
 `loads:write` (owner, fleet manager, dispatcher). Without `loadNumber` the next `LD-<year>-<n>` is used; a number
 is unique per customer among loads not cancelled, ignoring case (409 `load-number-taken`), so a cancelled load's
@@ -492,9 +495,13 @@ answers 204 for an open load no trip names (409 `load-on-trip`); an invoiced loa
 
 ## Trips
 
-A trip is one run of a truck and its driver (or a team) through stops. GET /v1/trips (cursor pages, oldest first;
-`status` planned|assigned|dispatched|in_transit|delivered|completed|cancelled; `driverId`; `truckId`; `loadId`, trips
-with a stop on that load) and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
+A trip is one run of a truck and its driver (or a team) through stops. GET /v1/trips (cursor pages; `order` oldest (default)|newest, as for loads;
+`status` planned|assigned|dispatched|in_transit|delivered|completed|cancelled, several with commas; `driverId`; `truckId`;
+`loadId`, trips with a stop on that load; `from`/`to`, instants with an offset (`to` not included), trips whose span meets
+that window: a reached stop counts from arrival to departure, one not reached from the earlier to the later of its ETA and
+appointment, and a trip dispatched and not delivered always takes in now (403 `insufficient_scope` naming `stops:read`
+for a caller not shown the stops); `q` finds text in the trip number, truck or trailer unit, driver name and, for a caller
+shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
@@ -1039,3 +1046,9 @@ tickets). GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and P
 open|scheduled|resolved, `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`), GET
 /v1/maintenance/defects/{id}, POST /v1/maintenance/defects/{id}/close `{note}` (no repair needed; 409 `defect-state`
 when a record repairs it). A record's `defectIds` schedules them; completing it resolves them.
+
+What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance, `kind`,
+`urgency` now|today|soon) lists the work that needs this caller, most urgent first; start here when asked "what should
+I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
+operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
+only what they could act on. GET /v1/attention/counts gives the same per section as numbers.

@@ -48,8 +48,7 @@ that swap the backend behind a route, never the route.
 
 Nothing is slotted. What is left, besides the later work noted below:
 
-- Small open-core items that can be picked at any time: the container
-  image leftovers (#26), computed miles.
+- A small open-core item that can be picked at any time: computed miles.
 - Work that needs the owner's direction first: the later phases of ADR 0002 and
   the first premium modules.
 
@@ -128,7 +127,8 @@ they landed with R22 rather than waiting for a release.
 - **#12 and #26, streams.** Heartbeat overlap, a cap on hidden-row paging per
   request, and a bound on queued live writes for a slow reader. R25 adds
   notification delivery on top of the same streams, so they are fixed there.
-  #26 also holds container-image nits that can go in any time.
+  #26's container-image items are done too
+  ([design/container-image.md](design/container-image.md)).
 - **Broker tracking (R26).** Jim (2026-12-12) wants both pushed updates and a
   link a broker or agent can open for live tracking. Slotted right after
   expenses because everything it needs has merged (customers and loads R21,

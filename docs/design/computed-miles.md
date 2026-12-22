@@ -81,6 +81,8 @@ others show a notice that they did not
 - **CM16. No part passed off as the whole.** A load whose last stop is a pickup
   has no total and says `no_delivery`, as one with a missing leg says why.
   There is no deadhead: where a truck comes from belongs to a trip.
-- **CM17. Asked for while open.** Not for a load cancelled, invoiced or
-  delivered over 30 days ago, which keeps what was known. Shown to whoever
+- **CM17. Asked for while open, after trips.** Not for a load cancelled,
+  invoiced or delivered over 30 days ago, which keeps what was known, nor for
+  one that never rode a trip and was left behind as long ago. A trip's legs go
+  first, since hours plans wait on them. Shown to whoever
   sees the load itself; drivers see its number and instructions only.

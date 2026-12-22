@@ -1949,7 +1949,7 @@ A leg between two places, as `legsToAsk` sees it:
 Invariants:
 
 - **CM-1.** `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
-- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open and not delivered over 30 days ago (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
+- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
 - **CM-4.** The routing service is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates and the hazmat flag are sent.
 - **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).

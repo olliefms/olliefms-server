@@ -188,8 +188,9 @@ const Load = z
         description:
           "Truck-route miles from the server's routing service, worked out from the planned stops each time the " +
           "load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles " +
-          "with the number shown. Null with fewer than two stops, when the server has no routing service, and on " +
-          "a load closed before they were known.",
+          "with the number shown. Null with fewer than two stops, when the server has no routing service, and where " +
+          "they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went " +
+          "30 days past its last appointment and last change.",
       }),
     cargoValue: z.number().nullable().optional().openapi({
       description: "What the freight is worth; dispatch warns when it is more than the cargo cover",
@@ -780,7 +781,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
   };
   // After a write to a load: its answer's suggestion, and a leg nobody has
-  // asked about yet is asked for as soon as this commits.
+  // asked about yet is queued with this write (a trip's legs go first).
   const afterWrite = async (tx: Tx, p: SignedIn, row: LoadRecord): Promise<LoadSuggestion | null> => {
     if (!deps.config.routing) return null;
     const legs = (await loadRoutesOf(tx, [row.id])).get(row.id);

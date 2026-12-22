@@ -41,7 +41,7 @@ It needs no previous trip and has no deadhead: those are the trip's. A trip
 that carries just this load has the same loaded miles; one that stops
 elsewhere on the way, or splits the load with another at a relay, has its own.
 
-People with `loads:read` see it. Drivers and truck devices, who see a load's
+People with `loads:read` or `loads:write` see it. Drivers and truck devices, who see a load's
 number and instructions only, do not.
 
 ## Setting
@@ -106,8 +106,10 @@ later and then up to 15 apart, with a `miles.route` warning in the log.
 Each answer is kept in `route_leg` by place, so a lane driven every day is
 asked for once, whether trips or loads drive it. It is asked for again after 180 days, and after 7 when the
 answer was "no route". Completed and cancelled trips, and trips delivered more
-than 30 days ago, ask for nothing; nor do cancelled and invoiced loads, and
-loads delivered more than 30 days ago.
+than 30 days ago, ask for nothing; nor do cancelled and invoiced loads,
+loads delivered more than 30 days ago, and loads never delivered whose last
+appointment and last change are both that old. Trips' legs are asked for before
+loads', so a backlog of loads holds up no trip.
 
 ## Upgrading
 
@@ -132,7 +134,7 @@ On a load, `no_coordinates`, `no_route` and `pending` mean the same, and:
 
 | `status`, `issues` | Meaning | What to do |
 | --- | --- | --- |
-| `suggestedMiles` null | No routing service, fewer than two stops, or a load cancelled, invoiced or long delivered before they were known | Set `VALHALLA_URL`, or add the stops |
+| `suggestedMiles` null | No routing service, fewer than two stops, or a load cancelled, invoiced, long delivered or long untouched before they were known | Set `VALHALLA_URL`, or add the stops; any change to an old load asks again |
 | `no_delivery` | The last stop is a pickup, so where its freight goes is not known | Add the delivery |
 
 In `psql`:

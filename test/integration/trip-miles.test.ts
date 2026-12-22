@@ -461,6 +461,38 @@ describe("suggested load miles", () => {
     expect(await routeIfNeeded(t.db)).toBe(false);
   });
 
+  it("are not asked for on an open load left behind long ago, until it is changed", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newLoad([stopAt("pickup", a, 2), stopAt("delivery", b, 20)]);
+    await t.db.delete(job);
+    const old = new Date(Date.now() - 31 * 24 * HOUR).toISOString();
+    await t.db.execute(sql`update load set updated_at = ${old}::timestamptz where id = ${made.id}`);
+    // Its appointments are still ahead.
+    expect(await routeIfNeeded(t.db)).toBe(true);
+    await t.db.delete(job);
+    await t.db.execute(sql`update load_stop set appointment_start = ${old}::timestamptz, appointment_end = null
+      where load_id = ${made.id}`);
+    expect(await routeIfNeeded(t.db)).toBe(false);
+    expect((await readLoad(made.id)).suggestedMiles).toBeNull();
+    const touched = await ok<LoadRec>(send("PATCH", `/v1/loads/${made.id}`, { notes: "Still on" }));
+    expect(touched.suggestedMiles).toMatchObject({ status: "pending" });
+    expect(await t.db.select().from(job).where(eq(job.kind, ROUTE_JOB))).toHaveLength(1);
+  });
+
+  it("wait behind the legs of trips", async () => {
+    const places = await Promise.all([32, 33, 34, 35, 36, 37].map((lat) => place(lat)));
+    for (const to of places.slice(1, 5)) {
+      await newLoad([stopAt("pickup", places[0] as string, 2), stopAt("delivery", to, 20)]);
+    }
+    await newTrip([
+      { kind: "terminal", facilityId: places[4] },
+      { kind: "terminal", facilityId: places[5] },
+    ]);
+    await route();
+    expect(asked).toHaveLength(5);
+    expect(asked[0]?.to.lat).toBe(37);
+  });
+
   it("are not shown to a driver, and make no change of their own in the journal", async () => {
     const [a, b] = [await place(32), await place(33)];
     const people = await ok<{ items: Array<Rec & { username: string }> }>(

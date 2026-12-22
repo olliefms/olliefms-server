@@ -255,6 +255,7 @@ export function emailPruneHandler(db: Db, config: Pick<Config, "email">): JobHan
   return {
     kind: EMAIL_PRUNE_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: 3_600_000 },
     async run() {

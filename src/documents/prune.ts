@@ -35,6 +35,7 @@ export function accessPruneHandler(db: Db, config: DocumentsConfig): JobHandler 
   return {
     kind: ACCESS_PRUNE_JOB,
     lane: "default",
+    recurring: true,
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: 60 * 60_000 },
     async run() {

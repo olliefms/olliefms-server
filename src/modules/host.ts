@@ -83,6 +83,13 @@ function asJobError(err: unknown): unknown {
   return new RetryableJobError(err.message, after);
 }
 
+// What a module's own event handler threw, apart from the core's errors around it.
+class ModuleHandlerError extends Error {
+  constructor(public readonly thrown: unknown) {
+    super("a module's event handler failed");
+  }
+}
+
 export function toModuleEvent(e: EventRow): ModuleEvent {
   return {
     id: String(e.id),
@@ -362,7 +369,7 @@ export function createModuleHost(opts: {
       try {
         await subscription.handle(toModuleEvent(e), ctx);
       } catch (err) {
-        throw asJobError(err);
+        throw new ModuleHandlerError(err);
       }
       await advanceCursor(db, name, e.id);
     }
@@ -378,7 +385,17 @@ export function createModuleHost(opts: {
     lane: "delivery",
     maxAttempts: 25,
     backoff: { baseMs: 5_000, capMs: 3_600_000 },
-    run: (payload) => deliver(String(payload.module)),
+    async run(payload) {
+      try {
+        await deliver(String(payload.module));
+      } catch (err) {
+        if (err instanceof ModuleHandlerError) throw asJobError(err.thrown);
+        // The core's own work failed (a dropped database connection): the
+        // module did nothing wrong, so its delivery waits instead of stopping.
+        log.error(`module ${String(payload.module)}: event delivery failed:`, err);
+        throw new RetryableJobError(err instanceof Error ? err.message : String(err));
+      }
+    },
     // Delivery stops until an administrator enables the module again, which
     // resumes it from the event that failed.
     giveUp: async (payload, error) => {
@@ -395,7 +412,11 @@ export function createModuleHost(opts: {
           maxAttempts: j.maxAttempts ?? DEFAULT_ATTEMPTS,
           backoff: j.backoff ?? DEFAULT_BACKOFF,
           async run(payload) {
-            const row = await stateOf(m);
+            // The core's own read: failing, it is not the module's job that did.
+            const row = await stateOf(m).catch((err: unknown) => {
+              log.error(`module ${m.def.name}: could not read its state:`, err);
+              throw new RetryableJobError(err instanceof Error ? err.message : String(err));
+            });
             if (!row.enabled) throw new HeldJobError(`module ${m.def.name} is disabled`, HOLD_MS);
             try {
               await j.run(payload, contextFor(m));

@@ -634,6 +634,20 @@ describe("an access token", () => {
 });
 
 describe("display names", () => {
+  it("is what the account shows, not its username", async () => {
+    const made = await call("POST", "/v1/idp/users", as.olive ?? null, {
+      username: "bsmith",
+      roles: ["driver"],
+      displayName: "Bob Smith",
+    });
+    expect(made.status).toBe(201);
+    const [row] = await t.db
+      .select()
+      .from(principalTable)
+      .where(eq(principalTable.id, made.body.principalId as string));
+    expect(row).toMatchObject({ displayName: "Bob Smith", username: "bsmith" });
+  });
+
   it("refuse bidirectional controls and a zero-width space, and keep joiners", async () => {
     for (const [i, displayName] of ["Ann‮gro", "Ann⁧x", "Ann​x", "Ann؜x"].entries()) {
       const res = await call("POST", "/v1/idp/users", as.olive ?? null, {

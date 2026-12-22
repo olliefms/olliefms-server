@@ -289,13 +289,13 @@ describe("OIDC_PROVISIONING=create", () => {
     expect(row).toMatchObject({
       kind: "user",
       status: "active",
-      displayName: "newbie",
+      displayName: "New Person",
       username: "newbie",
       name: "New Person",
       email: "new@example.com",
       emailVerified: true,
     });
-    expect(await res.json()).toMatchObject({ id: row?.id, displayName: "newbie" });
+    expect(await res.json()).toMatchObject({ id: row?.id, displayName: "New Person" });
     expect(local.fetches.userinfo).toBe(0);
   });
 
@@ -353,10 +353,14 @@ describe("OIDC_PROVISIONING=create", () => {
   });
 
   it("fills display from userinfo when the token has none, and ignores a failure", async () => {
-    local.userinfoClaims.set("ui-1", { preferred_username: "from-userinfo", email: "u@example.com" });
+    local.userinfoClaims.set("ui-1", {
+      preferred_username: "from-userinfo",
+      name: "From Userinfo",
+      email: "u@example.com",
+    });
     expect((await me(create(), await sign("ui-1"))).status).toBe(200);
     // Display only: an address from userinfo is not stored under create.
-    expect((await bySubject("ui-1"))[0]).toMatchObject({ displayName: "from-userinfo", email: null });
+    expect((await bySubject("ui-1"))[0]).toMatchObject({ displayName: "From Userinfo", email: null });
     expect(local.userinfoAuthorizations.at(-1)).toMatch(/^Bearer ey/);
     local.userinfo = "server-error";
     expect((await me(create(), await sign("ui-2"))).status).toBe(200);

@@ -107,7 +107,7 @@ describe("createUserAccount", () => {
       issuer: "builtin",
       subject: user.id,
       status: "active",
-      displayName: "real.mail",
+      displayName: "Real Mail",
       username: "real.mail",
       name: "Real Mail",
       email: "real@example.com",

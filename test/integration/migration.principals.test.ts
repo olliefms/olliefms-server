@@ -241,9 +241,9 @@ describe("backfilling principals", () => {
     expect(rows).toEqual([{ status: SEEDS.find((s) => s.id === id(n))?.status }]);
   });
 
-  it("copies the profile, with a display name of the username, else the name, else the id", async () => {
+  it("copies the profile, with a display name of the name, else the username, else the id", async () => {
     expect(await principalOf(id(1))).toMatchObject({
-      display_name: "user1",
+      display_name: "User 1",
       username: "user1",
       name: "User 1",
       email: "user1@example.com",

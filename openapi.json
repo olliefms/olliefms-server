@@ -25319,7 +25319,7 @@
                     },
                     "displayName": {
                       "type": "string",
-                      "description": "The principal's display name, set from the username, else the name, else the id"
+                      "description": "The principal's display name, the name, else the username, else the id"
                     },
                     "kind": {
                       "type": "string",

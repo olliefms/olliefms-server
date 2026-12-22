@@ -109,13 +109,13 @@ type Display = { displayName: string; username: string | null; name: string | nu
 const hasDisplay = (profile: Profile | undefined) =>
   !!profile && (displayField(profile.preferredUsername) !== null || displayField(profile.name) !== null);
 
-// preferred_username, else name, else sub. The token's claims when it carries
+// name, else preferred_username, else sub. The token's claims when it carries
 // either, else userinfo's, else none.
 export function displayOf(subject: string, token: TokenProfile, userinfo?: UserinfoProfile): Display {
   const source = hasDisplay(token) ? token : hasDisplay(userinfo) ? userinfo : undefined;
   const username = displayField(source?.preferredUsername);
   const name = displayField(source?.name);
-  return { displayName: username ?? name ?? subject, username, name };
+  return { displayName: name ?? username ?? subject, username, name };
 }
 
 // The address stored on a new principal: the token's when it carries a usable

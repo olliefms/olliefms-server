@@ -93,7 +93,7 @@ describe("creating users", () => {
     );
     expect(res.code).toBe(0);
     expect(await principalOf(res.json().user.id)).toMatchObject({
-      displayName: "ann",
+      displayName: "Ann Example",
       name: "Ann Example",
       email: "ann@example.com",
       emailVerified: true,

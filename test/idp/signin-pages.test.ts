@@ -770,6 +770,20 @@ describe("the sign-in limiter", () => {
     expect(keys).toEqual(["name:dana net:198.51.100.0/24", "pace:name:dana"]);
   });
 
+  it("believes it only with TRUSTED_PROXY_SECRET, when one is set", async () => {
+    const secret = "p".repeat(40);
+    const proxied = appFor({ TRUSTED_PROXIES: "10.0.0.0/8", TRUSTED_PROXY_SECRET: secret });
+    const from = (headers: Record<string, string>) =>
+      attempt("10.0.0.1", SECRETS.second, { "x-forwarded-for": NET_B, ...headers }, proxied.app);
+    const nets = async () =>
+      (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key).sort();
+    expect((await from({})).status).toBe(401);
+    expect(await nets()).toEqual(["name:dana net:10.0.0.0/24", "pace:name:dana"]);
+    advanceLimiter(10);
+    expect((await from({ "x-olliefms-proxy-secret": secret })).status).toBe(401);
+    expect(await nets()).toContain("name:dana net:198.51.100.0/24");
+  });
+
   it("keys on the identifier alone when there is no usable client address, as before", async () => {
     expect((await attempt("127.0.0.1", SECRETS.second)).status).toBe(401);
     const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key);

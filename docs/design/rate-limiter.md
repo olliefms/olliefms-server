@@ -38,6 +38,12 @@ exactly as it matches the handler, HEAD through GET.
   `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted entry is
   the client. A malformed entry stops the walk at the last trusted hop.
 - `X-Forwarded-For` from an untrusted peer is ignored.
+- `TRUSTED_PROXY_SECRET` (optional): an address says which host a request came from, not
+  which program. With it set, a trusted peer's `X-Forwarded-For` is read only when the
+  request also carries the secret in `X-OllieFMS-Proxy-Secret` (compared in constant
+  time); otherwise the peer itself is the client, as for an untrusted one, and the server
+  warns once. The shipped Caddyfile sends it and replaces a client's own copy. Unset, the
+  address alone is trusted, and boot says so.
 - Key: the client network, the IPv4 /24 or the IPv6 /56, the same unit as the sign-in
   limiter's. One key function serves every limiter.
 - No usable address (no socket, so an in-process request, or a loopback client): every

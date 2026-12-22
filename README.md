@@ -1793,7 +1793,28 @@ Docker's port proxy as the gateway. Upgrading from a compose file without the
 pinned network, or changing either value, needs the network recreated:
 `docker compose down`, then `docker compose up -d` (the database volume is
 kept). The server warns once if a loopback or private-range peer it does not
-trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
+trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read.
+
+Set `TRUSTED_PROXY_SECRET` too (`openssl rand -hex 32`, 32 characters or more).
+Any program on the host, or a container on the host network, reaches the API
+from the same address as Caddy, and without a secret it could name any client
+address: fresh limits for itself, or another network's used up. With the secret
+set, `X-Forwarded-For` is believed only when the request also carries it in
+`X-OllieFMS-Proxy-Secret`. The compose file hands the value in `.env` to both
+the API and Caddy, and the shipped Caddyfile sends it, replacing any copy a
+client sent; `nginx.conf.example` shows the same for nginx. To turn it on or
+change it, edit `.env` and run `docker compose up -d`, which restarts both. If
+the proxy lacks the secret (an older Caddyfile, say) the API still answers, but
+every client then shares one bucket per limit; the server warns once. Every
+program that can read the proxy's or the server's environment can read it.
+
+The shipped Caddyfile also turns off Caddy's admin API (`admin off`). It has no
+sign-in and listens on the host's `127.0.0.1:2019`, so any program on the host
+could have read the secret or changed the routes through it. Keep that line in
+a Caddyfile of your own. `caddy reload` needs the admin API, so apply an edited
+Caddyfile with `docker compose restart proxy`.
+
+The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56), so failures from one
 network never lock the account for another. The ceiling is one attempt per 2
 seconds per identifier, from every network together: the username and the

@@ -67,6 +67,16 @@ describe("limitWarnings", () => {
     expect(warnings({ ...external, TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
   });
 
+  it("mentions a missing proxy secret once proxies are trusted", () => {
+    const env = { ...base, TRUSTED_PROXIES: "127.0.0.1/32" };
+    expect(info(env)).toEqual([expect.stringMatching(/^TRUSTED_PROXY_SECRET is unset/)]);
+    expect(info({ ...env, TRUSTED_PROXY_SECRET: "s".repeat(32) })).toEqual([]);
+    expect(info(base)).toEqual([]);
+    expect(info({ ...external, TRUSTED_PROXIES: "10.0.0.0/8", RATE_LIMIT: "off" })).toHaveLength(1);
+    for (const bad of ["short", "x".repeat(31), `${"x".repeat(32)} y`])
+      expect(() => loadConfig({ ...env, TRUSTED_PROXY_SECRET: bad })).toThrow(/TRUSTED_PROXY_SECRET/);
+  });
+
   it.each(["0.0.0.0/0", "::/0", "127.0.0.1/32,0.0.0.0/0"])(
     "warns that %s lets every peer name any client",
     (proxies) => {
@@ -97,6 +107,27 @@ describe("the runtime warnings", () => {
       expect(lines[0]).toMatch(/loopback/);
       expect(lines[0]).toMatch(/TRUSTED_PROXIES/);
       expect(lines[0]).toMatch(/the limiters/);
+    } finally {
+      setClientAddressWarner(undefined);
+    }
+  });
+
+  it("believes a trusted address only with the proxy's secret, and warns once without it", () => {
+    const lines: string[] = [];
+    setClientAddressWarner((message) => lines.push(message));
+    try {
+      const secret = "s".repeat(32);
+      const proxies = trustedProxySet(["127.0.0.1/32", "10.0.0.0/8"], secret);
+      const client = (peer: string, given?: string | null) =>
+        resolveClientAddress(peer, ["198.51.100.1"], proxies, given);
+      expect(client("127.0.0.1", secret)).toBe("198.51.100.1");
+      expect(lines).toEqual([]);
+      for (const wrong of [undefined, null, "", "s".repeat(31), `${secret}, ${secret}`])
+        expect(client("127.0.0.1", wrong)).toBeNull();
+      expect(client("10.0.0.7", "guess")).toBe("10.0.0.7");
+      expect(lines).toEqual([expect.stringMatching(/X-OllieFMS-Proxy-Secret/)]);
+      // The secret from an address nobody trusts is worth nothing.
+      expect(client("203.0.113.5", secret)).toBe("203.0.113.5");
     } finally {
       setClientAddressWarner(undefined);
     }

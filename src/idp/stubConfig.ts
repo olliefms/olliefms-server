@@ -25,6 +25,7 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       dcr: null,
     },
     trustedProxies: [],
+    trustedProxySecret: null,
     rateLimit: "off",
     documents: {
       store: "fs",

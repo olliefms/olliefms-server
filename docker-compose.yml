@@ -32,6 +32,10 @@ services:
     # A published port is served by docker-proxy, and the client becomes the
     # bridge gateway. Host network lets Caddy accept the connection itself.
     network_mode: host
+    # From .env, as the API reads it. Unset, any program on this host can name
+    # a client address to the API.
+    environment:
+      TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:-}
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
     depends_on: [server]
   postgres:

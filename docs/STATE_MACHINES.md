@@ -336,7 +336,7 @@ Invariants:
 
 In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`) and one per `GET /v1/notifications/stream` (`src/notifications/routes.ts`). Since B1 both run the same lifecycle, `serveStream` (`src/events/sse.ts`); they differ only in the rows read after a cursor, which of them the caller may see, and the frame. Everything in this section holds for both. The notifications stream needs `notifications:read` instead of `events:read`, sees only the caller's own rows (live and replayed, section 17), and writes `event: notification` frames.
 
-Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
+Flags: `buffering`, `stop`, `bufferOverflow`, `lastVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
 
 | State | Meaning |
 | --- | --- |

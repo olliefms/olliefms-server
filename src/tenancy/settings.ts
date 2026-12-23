@@ -174,7 +174,8 @@ export const TENANT_TUNABLES = {
   },
   ATTENTION_SILENT_MINUTES: {
     field: "attentionSilentMinutes",
-    summary: "minutes with no position, check call or stop time before a trip under way needs attention",
+    summary:
+      "minutes with no word from a trip under way, or from the tablet of a truck at work, before it needs attention",
     parse: whole(15, 1440),
     show: String,
   },

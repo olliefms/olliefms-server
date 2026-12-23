@@ -71,14 +71,17 @@ It is a paid navigation product on Samsara's own hardware and maps.
   be on without asking because, unlike a service, it is sent nothing.
 - **TR16. It says what it is.** `provider` is `highways`, hazardous legs say
   `not_checked`, and the docs say it is not a truck route. It knows no low bridge or
-  weight limit; the parkways that shut trucks out around New York are left out of it,
-  as routes there would be plainly wrong.
+  weight limit; most parkways that shut trucks out around New York are left out of it,
+  as routes there would be plainly wrong. Every leg names who gave its road, since a
+  route can hold lines of the service before.
 - **TR17. Built once, shipped with the server.** `scripts/build-highways.ts` reads 10 GB
   of state files and writes the map, joining roads the data broke (I-94 in North
-  Dakota lacks several stretches). Natural Earth's roads were tried first and were
+  Dakota and US 2 in Michigan lack several stretches). Natural Earth's roads were tried first and were
   too coarse: Denver to Salt Lake City came out 80% long, or short once snapped.
 - **TR18. It never stands in for a named service.** One route by two makers would change
   its miles from one hour to the next. A leg waits, straight, for the service named.
+  Nor does it replace a service's answers when the service is taken away: they are
+  better than its own.
 - **TR19. In the US only.** A stop abroad has no route, rather than one along the wrong
   side of the border.
 

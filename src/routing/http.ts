@@ -32,6 +32,14 @@ const Leg = z
           "road: the way a truck drives. straight: a straight line between the two, where the road is not known " +
           "(draw it differently). Null when one end is not known: no line",
       }),
+    provider: z
+      .enum(ROUTE_PROVIDERS)
+      .nullable()
+      .openapi({
+        description:
+          "Who gave this road, which can be a service the server used before; null for a straight line. highways: the " +
+          "server's own map of US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)",
+      }),
     progress: z.enum(LEG_PROGRESS).openapi({
       description: "done: its stop, or a later one, was reached. current: being driven. ahead: not begun",
     }),

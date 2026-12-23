@@ -23,8 +23,11 @@ describe("boot", () => {
       RP_ID: "localhost",
     });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log");
     try {
       const b = await boot(config, "9.9.9");
+      // With no routing setting, the built-in map is on.
+      expect(log.mock.calls.flat().join("\n")).toContain("routing: by the built-in highway map");
       const res = await b.app.request("/v1/system/version");
       expect((await res.json()).version).toBe("9.9.9");
       expect(await getSetting<string>(b.db, "install_id")).toMatch(/^[0-9a-f-]{36}$/);
@@ -38,6 +41,7 @@ describe("boot", () => {
       expect(trust[0]).toMatch(/one bucket per class/);
     } finally {
       warn.mockRestore();
+      log.mockRestore();
     }
   });
 

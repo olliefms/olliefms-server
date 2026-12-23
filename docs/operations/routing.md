@@ -74,20 +74,26 @@ from the Census Bureau's roads as the USGS publishes them (public domain). It ta
 the shortest way, keeping to freeways where they are not much longer.
 
 - **Miles.** Over 32 long lanes, such as Dallas to Memphis, it was within 1% of the
-  usual figure on 29, and 11% over on the worst (Albuquerque to Phoenix, where it
-  stays on the interstates). Across town, where it guesses at the streets, expect less.
+  usual figure on 28, and 11% over on the worst (Albuquerque to Phoenix, where it
+  stays on the interstates). Expect less across town, where it guesses at the streets,
+  and far from interstates, where the government's data has holes: those found in US
+  highways are bridged, but one in a state road can send a route the long way round.
 - **What it doesn't know**: low bridges, weight limits, hazmat routes, one-way roads,
-  closures, seasons, and streets. The last stretch from the main road to a stop is a
-  straight line. Parkways shut to trucks in New York, Connecticut and northern New
-  Jersey are left out; others may not be. **Don't hand it to a driver as a truck
-  route.** Clients can tell by `provider` `highways` on the route.
-- **Where it can't.** A stop outside the 50 states and DC, or more than 20 miles from
+  closures, seasons, ferries, and streets. The last stretch from the main road to a
+  stop is a straight line, which for a stop on an island can be over water. Most
+  parkways shut to trucks around New York and in Connecticut are left out; other roads
+  that ban trucks are not. **Don't hand it to a driver as a truck route.** Clients can
+  tell by `provider` `highways` on a leg.
+- **Where it can't.** A stop outside the 50 states and DC, or more than 10 miles from
   every main road, gets a straight line with `issue` `no_route`.
 - **What it costs.** Under 5 MB on disk, and about 40 MB of memory from the first route
   asked for. A route takes about a tenth of a second, in the background.
 - **When you name a service**, it takes over and answers again for open trips and loads.
   The built-in map does not stand in while a service is down or its allowance is used
-  up: new legs are straight until it answers.
+  up: new legs are straight until it answers. Its own old lines are shown until then,
+  each leg's `provider` saying whose they are.
+- **When you take a service away**, its answers are kept and used until they are 180 days
+  old, and the built-in map answers only for new legs.
 
 Its road data is from 2026 and is renewed with new versions of the server. To build it
 yourself see `scripts/build-highways.ts`.
@@ -357,7 +363,7 @@ service and host that coordinates are sent to.
 | `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
 | `no_previous_trip` | Where the truck comes from is not known, or not the caller's to see | Name the trip this one follows (`previousTripId`) |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
-| `no_route` | No truck route joins the two: a place more than 5 km from a road (20 miles from a main road on the built-in map), outside the map, or shut to trucks | Check the coordinates and the map's area |
+| `no_route` | No truck route joins the two: a place more than 5 km from a road (10 miles from a main road on the built-in map), outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |
 
 In `psql`:

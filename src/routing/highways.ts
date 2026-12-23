@@ -30,13 +30,18 @@ const STREETS = 1.3;
 const STREETS_COST = 2;
 // A place farther than this from every main road is off the map, and so is one
 // abroad, however near the border.
-const REACH_MILES = 20;
+const REACH_MILES = 10;
 // How many ways onto the main roads are tried, no farther than this beyond the
 // nearest.
 const WAYS_ON = 24;
 const WAYS_ON_MILES = 4;
-// Junctions looked at before others get a turn at the processor.
+// Two places this near each other are taken to have a street between them, unless
+// the road between is so much longer that water or the like must be.
+const NEXT_DOOR_MILES = 1;
+const NEXT_DOOR_ROAD_MILES = 3;
+// Junctions, and edges, looked at before others get a turn at the processor.
 const TURN = 4_096;
+const EDGES_TURN = 200_000;
 
 const RAD = Math.PI / 180;
 const MILES_PER_UNIT = (3958.8 * RAD) / UNITS;
@@ -48,6 +53,8 @@ export type MapEdge = {
   miles: number;
   // x, y, x, y…, its two junctions among them.
   pts: number[];
+  // For a ramp: whether a street meets it at a, and at b.
+  streets?: [boolean, boolean];
 };
 
 // The file, before compression: whole numbers of seven bits a byte, signed ones
@@ -64,7 +71,8 @@ export function encodeHighways(edges: MapEdge[], at: (node: number) => [number, 
       if (idOf(e.a) <= idOf(e.b)) return { ...e, a: idOf(e.a), b: idOf(e.b) };
       const pts: number[] = [];
       for (let i = e.pts.length - 2; i >= 0; i -= 2) pts.push(e.pts[i] ?? 0, e.pts[i + 1] ?? 0);
-      return { ...e, a: idOf(e.b), b: idOf(e.a), pts };
+      const [atA, atB] = e.streets ?? [false, false];
+      return { ...e, a: idOf(e.b), b: idOf(e.a), pts, streets: [atB, atA] as [boolean, boolean] };
     })
     .sort((p, q) => p.a - q.a || p.b - q.b || p.miles - q.miles);
   const out: number[] = [];
@@ -92,7 +100,7 @@ export function encodeHighways(edges: MapEdge[], at: (node: number) => [number, 
     last = e.a;
   }
   for (const e of list) put(e.b - e.a);
-  for (const e of list) out.push(e.cls);
+  for (const e of list) out.push(e.cls + (e.streets?.[0] ? 4 : 0) + (e.streets?.[1] ? 8 : 0));
   for (const e of list) put(Math.round(e.miles * 1000));
   for (const e of list) put(e.pts.length / 2 - 2);
   for (const axis of [0, 1]) {
@@ -115,6 +123,8 @@ export type Highways = {
   a: Int32Array;
   b: Int32Array;
   cls: Uint8Array;
+  // 1 when a street meets the edge at a, 2 at b, 3 at both. Ramps only.
+  streets: Uint8Array;
   miles: Float32Array;
   // Edge e's points between its junctions: px[from[e]] up to px[from[e + 1]].
   from: Int32Array;
@@ -148,7 +158,9 @@ export async function decodeHighways(raw: Uint8Array): Promise<Highways> {
   const a = running(edges);
   const b = new Int32Array(edges);
   for (let e = 0; e < edges; e++) b[e] = (a[e] as number) + get();
-  const cls = raw.slice(o, o + edges);
+  const kinds = raw.subarray(o, o + edges);
+  const cls = Uint8Array.from(kinds, (v) => v & 3);
+  const streets = Uint8Array.from(kinds, (v) => v >> 2);
   o += edges;
   const miles = new Float32Array(edges);
   for (let e = 0; e < edges; e++) miles[e] = get() / 1000;
@@ -177,7 +189,7 @@ export async function decodeHighways(raw: Uint8Array): Promise<Highways> {
       next[n] = (next[n] as number) + 1;
     }
   }
-  return { nodes, x, y, edges, a, b, cls, miles, from, px, py, first, near };
+  return { nodes, x, y, edges, a, b, cls, streets, miles, from, px, py, first, near };
 }
 
 // A way onto the main roads: a point on edge e, share of the way along it.
@@ -196,8 +208,8 @@ function pointsOf(m: Highways, e: number): Array<[number, number]> {
 }
 
 // Trucks join a road anywhere along it, but a freeway only by a ramp: where one
-// ends on a street this map leaves out is a way on too.
-function waysOn(m: Highways, x: number, y: number): WayOn[] {
+// meets a street, which this map leaves out, is a way on too.
+async function waysOn(m: Highways, x: number, y: number): Promise<WayOn[]> {
   const found: WayOn[] = [];
   const k = Math.cos((y / UNITS) * RAD);
   let limit = REACH_MILES;
@@ -207,6 +219,7 @@ function waysOn(m: Highways, x: number, y: number): WayOn[] {
     found.push(w);
   };
   for (let e = 0; e < m.edges; e++) {
+    if (e % EDGES_TURN === EDGES_TURN - 1) await breathe();
     const [a, b] = [m.a[e] as number, m.b[e] as number];
     const cls = m.cls[e] as number;
     if (cls === FREEWAY) continue;
@@ -219,7 +232,7 @@ function waysOn(m: Highways, x: number, y: number): WayOn[] {
         [a, 0],
         [b, 1],
       ] as const) {
-        if ((m.first[n + 1] as number) - (m.first[n] as number) > 1) continue;
+        if (!((m.streets[e] as number) & (1 << share))) continue;
         const [nx, ny] = [m.x[n] as number, m.y[n] as number];
         add({ e, share, x: nx, y: ny, miles: milesBetween(x, y, nx, ny) });
       }
@@ -332,22 +345,17 @@ const inUnitedStates = (p: Point) => US_STATES.has(jurisdictionAt(p.lat, p.lng) 
 export async function driveOver(m: Highways, from: Point, to: Point): Promise<RoadRoute | null> {
   const [sx, sy, tx, ty] = [from.lng * UNITS, from.lat * UNITS, to.lng * UNITS, to.lat * UNITS];
   const straight = milesBetween(sx, sy, tx, ty);
-  const starts = waysOn(m, sx, sy);
+  const starts = await waysOn(m, sx, sy);
   await breathe();
-  const ends = waysOn(m, tx, ty);
+  const ends = await waysOn(m, tx, ty);
   await breathe();
   const costOf = (e: number) => (m.miles[e] as number) * (COST[m.cls[e] as number] as number);
   const streets = (miles: number) => miles * STREETS * STREETS_COST;
 
   if (!starts.length || !ends.length || !inUnitedStates(from) || !inUnitedStates(to)) return null;
 
-  // Across town without a main road, or along the one both are on.
-  let best = {
-    cost: straight <= 2 * WAYS_ON_MILES ? streets(straight) : Number.POSITIVE_INFINITY,
-    end: -1,
-    start: -1,
-    node: -1,
-  };
+  // Along the one road both are on.
+  let best = { cost: Number.POSITIVE_INFINITY, end: -1, start: -1, node: -1 };
   for (const [i, s] of starts.entries()) {
     for (const [j, t] of ends.entries()) {
       if (s.e !== t.e) continue;
@@ -360,7 +368,8 @@ export async function driveOver(m: Highways, from: Point, to: Point): Promise<Ro
   // The edge a junction was reached by; below zero, the way on (-1 - its place).
   const by = new Int32Array(m.nodes);
   const done = new Uint8Array(m.nodes);
-  // No road is shorter than a straight line; a little less, for rounding.
+  // No road is shorter than a straight line, here a flat one: a little less, for
+  // the earth's curve. What is left of that costs a route a few feet.
   const left = (n: number) => 0.99 * milesBetween(m.x[n] as number, m.y[n] as number, tx, ty);
   const heap = new Heap();
   const reach = (n: number, c: number, how: number) => {
@@ -399,7 +408,6 @@ export async function driveOver(m: Highways, from: Point, to: Point): Promise<Ro
     }
   }
   if (best.cost === Number.POSITIVE_INFINITY) return null;
-  if (best.end < 0) return { miles: straight * STREETS, line: [from, to] };
 
   // Back from the end to the start.
   const t = ends[best.end] as WayOn;
@@ -429,6 +437,10 @@ export async function driveOver(m: Highways, from: Point, to: Point): Promise<Ro
     parts.push(part(m, s.e, s.share, at));
   }
   miles += (s.miles + t.miles) * STREETS;
+  const nextDoor = straight * STREETS;
+  if (straight <= NEXT_DOOR_MILES && miles > nextDoor && miles <= NEXT_DOOR_ROAD_MILES) {
+    return { miles: nextDoor, line: [from, to] };
+  }
   const line: Point[] = [from];
   for (const pts of parts.reverse()) {
     for (const [x, y] of pts) {

@@ -538,6 +538,7 @@ type RouteRec = {
   legs: Array<{
     fromStopId: string | null;
     stopId: string;
+    provider: string | null;
     kind: string | null;
     progress: string;
     miles: number | null;
@@ -600,9 +601,28 @@ describe("a route to draw", () => {
     );
     expect(drawn.attribution).toContain("Census");
     const leg = drawn.legs.at(-1);
-    expect(leg).toMatchObject({ kind: "road", hazmat: "not_checked", issue: null });
+    expect(leg).toMatchObject({ kind: "road", provider: "highways", hazmat: "not_checked", issue: null });
     expect(leg?.miles).toBeGreaterThan(440);
     expect(leg?.miles).toBeLessThan(465);
+  });
+
+  it("keeps a service's answers when only the built-in map is left, and says whose they are", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newTrip(await loadOf(a, b));
+    await route();
+    // The built-in map is asked for nothing it can't do better, and a service for all of the map's.
+    expect(await routeIfNeeded(t.db, "highways")).toBe(false);
+    await t.db.update(routeLeg).set({ provider: "highways" });
+    expect((await routeOf(`/v1/trips/${made.id}`)).legs[1]).toMatchObject({
+      kind: "road",
+      provider: "highways",
+    });
+    expect(await routeIfNeeded(t.db, "highways")).toBe(false);
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
+    // An answer from before anyone was named is asked for again.
+    await t.db.delete(job);
+    await t.db.update(routeLeg).set({ provider: null });
+    expect(await routeIfNeeded(t.db, "highways")).toBe(true);
   });
 
   it("asks again for an answer of another service, or from before lines were kept", async () => {

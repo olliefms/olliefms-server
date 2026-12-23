@@ -29,6 +29,7 @@ export type RouteLegView = {
   stopId: string;
   loaded: boolean;
   kind: "road" | "straight" | null;
+  provider: RouteProvider | null;
   progress: (typeof LEG_PROGRESS)[number];
   miles: number | null;
   hazmat: "none" | "routed" | "not_checked";
@@ -120,6 +121,7 @@ export function routeView(input: {
       stopId: leg.stopId,
       loaded: leg.loaded,
       kind: road ? "road" : line ? "straight" : null,
+      provider: road ? (leg.provider ?? null) : null,
       progress,
       miles,
       hazmat: hazmatOf(leg, road !== null),

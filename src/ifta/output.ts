@@ -122,7 +122,7 @@ export async function returnPdf(
     ["Quarter", f.quarter],
     ["Base jurisdiction", f.baseJurisdiction ?? "-"],
   ];
-  if (profile?.licenseNumber) facts.push(["Licence", profile.licenseNumber]);
+  if (profile?.licenseNumber) facts.push(["License", profile.licenseNumber]);
   facts.push(["Due", usDate(f.dueOn)]);
   if (filing) {
     facts.push(["Filed", usDate(filing.filedOn)]);

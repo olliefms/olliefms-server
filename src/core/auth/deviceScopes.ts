@@ -26,6 +26,9 @@ const FEATURE_SCOPES = {
   hours: [...OWN_TRIPS, SCOPE.hosReadSelf, SCOPE.hosWriteSelf],
   permitBook: [],
   defects: [SCOPE.maintenanceReadSelf, SCOPE.maintenanceWriteSelf],
+  // The same scopes as defects, so what each sends asks assertTabletFeature.
+  // Reading a defect, or saying it was seen, belongs to both.
+  inspections: [SCOPE.maintenanceReadSelf, SCOPE.maintenanceWriteSelf],
   scaleTickets: [SCOPE.scaleTicketsReadSelf, SCOPE.scaleTicketsWriteSelf],
   photos: [SCOPE.blobsReadSelf, SCOPE.blobsWriteSelf],
 } as const satisfies Record<string, readonly Scope[]>;
@@ -82,6 +85,7 @@ export const DEFAULT_TABLET_SETTINGS: Readonly<TabletSettings> = Object.freeze({
   hours: true,
   permitBook: true,
   defects: false,
+  inspections: false,
   scaleTickets: false,
   photos: false,
   locationSeconds: 15,

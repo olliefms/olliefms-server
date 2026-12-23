@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { updateTrailer, updateTruck } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -221,19 +221,42 @@ export async function holdOutOfService(
 }
 
 // Puts the unit back in service if this record (or defect) took it out and
-// nobody has changed the flag since.
+// nobody has changed the flag since. While another unsafe defect on it is not
+// dealt with, the unit stays out and that defect holds it from then on.
 export async function releaseOutOfService(
   tx: Tx,
   actor: SignedIn,
-  row: Pick<MaintenanceRow, "truckId" | "trailerId" | "outOfServiceSetAt">,
+  row: Pick<MaintenanceRow, "id" | "truckId" | "trailerId" | "outOfServiceSetAt">,
   now: Date,
 ) {
   if (!row.outOfServiceSetAt) return;
   const unit = unitOf(row);
   const u = await unitRow(tx, unit);
-  if (u?.outOfServiceAt && u.outOfServiceAt.getTime() === row.outOfServiceSetAt.getTime()) {
+  if (!u?.outOfServiceAt || u.outOfServiceAt.getTime() !== row.outOfServiceSetAt.getTime()) return;
+  const [next] = await tx
+    .select({ id: maintenanceDefect.id, description: maintenanceDefect.description })
+    .from(maintenanceDefect)
+    .where(
+      and(
+        unit.kind === "truck"
+          ? eq(maintenanceDefect.truckId, unit.id)
+          : eq(maintenanceDefect.trailerId, unit.id),
+        eq(maintenanceDefect.unsafe, true),
+        ne(maintenanceDefect.status, "resolved"),
+        ne(maintenanceDefect.id, row.id),
+      ),
+    )
+    .orderBy(asc(maintenanceDefect.id))
+    .limit(1);
+  if (!next) {
     await setUnit(tx, actor, unit, { outOfService: false }, now);
+    return;
   }
+  await setUnit(tx, actor, unit, { outOfServiceReason: outReason(next.description, "Defect") }, now);
+  await tx
+    .update(maintenanceDefect)
+    .set({ outOfServiceSetAt: row.outOfServiceSetAt, updatedAt: now })
+    .where(eq(maintenanceDefect.id, next.id));
 }
 
 // ---- the defects a job repairs (MA6) ----
@@ -295,11 +318,14 @@ async function setDefects(tx: Tx, actor: SignedIn, row: MaintenanceRow, ids: str
 // took out of service goes back (unless someone changed the flag since).
 async function resolveDefects(tx: Tx, actor: SignedIn, id: string, now: Date) {
   const open = await tx
-    .select()
+    .select({ id: maintenanceDefect.id })
     .from(maintenanceDefect)
     .where(and(eq(maintenanceDefect.maintenanceId, id), ne(maintenanceDefect.status, "resolved")))
     .for("update");
-  for (const d of open) {
+  for (const { id: defectId } of open) {
+    // Read again: the one before may have left the unit for this one to hold.
+    const [d] = await tx.select().from(maintenanceDefect).where(eq(maintenanceDefect.id, defectId));
+    if (!d) continue;
     await releaseOutOfService(tx, actor, d, now);
     await tx
       .update(maintenanceDefect)

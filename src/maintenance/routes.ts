@@ -20,6 +20,7 @@ import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
+import { mountInspectionRoutes } from "../inspections/routes.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDocument } from "../policy/documents.js";
 import { presentMaintenance, presentProgram } from "../policy/maintenance.js";
@@ -1002,7 +1003,8 @@ export function mountMaintenanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
     return c.body(null, 204);
   });
   mountDefectRoutes(app, deps);
-  // Last: /v1/maintenance/{id} would otherwise take /due, /costs, /programs and /defects.
+  mountInspectionRoutes(app, deps);
+  // Last: /v1/maintenance/{id} would otherwise take /due, /costs, /programs, /defects and /inspections.
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);

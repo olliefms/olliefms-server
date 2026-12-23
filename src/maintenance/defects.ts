@@ -6,6 +6,9 @@ import {
   type DefectStatus,
   document,
   documentLink,
+  inspectionDefect,
+  inspectionReport,
+  inspectionUnit,
   type MaintenanceCategory,
   maintenanceDefect,
   maintenanceDefectAck,
@@ -22,8 +25,8 @@ import { raiseNotification } from "../notifications/raise.js";
 import { holdOutOfService, releaseOutOfService, type Unit } from "./store.js";
 
 // Defects drivers and truck devices report on their own equipment (decision
-// MA6, docs/STATE_MACHINES.md section 40): the defect half of a driver vehicle
-// inspection report. A defect is open until a maintenance record names it
+// MA6, docs/STATE_MACHINES.md section 40), alone or on a whole inspection
+// report (src/inspections/). A defect is open until a maintenance record names it
 // (scheduled), and resolved when that record is completed or the office
 // closes it as needing no repair (49 CFR 396.11(a)(3)). An unsafe one takes
 // its unit out of service at once. The next driver acknowledges open ones
@@ -36,6 +39,8 @@ export type DefectRecord = DefectRow & {
   unitNumber: string;
   documentIds: string[];
   acknowledgements: Array<{ principalId: string; driverId: string | null; at: Date }>;
+  // The inspection reports that list it, first to last.
+  inspectionIds: string[];
 };
 
 // What the caller drives now: a device's truck, or the truck a driver is
@@ -98,6 +103,13 @@ async function decorate(db: Pick<Tx, "select">, rows: DefectRow[]): Promise<Defe
     .from(maintenanceDefectAck)
     .where(inArray(maintenanceDefectAck.defectId, ids))
     .orderBy(asc(maintenanceDefectAck.acknowledgedAt));
+  const inspections = await db
+    .select({ defectId: inspectionDefect.defectId, reportId: inspectionUnit.reportId })
+    .from(inspectionDefect)
+    .innerJoin(inspectionUnit, eq(inspectionUnit.id, inspectionDefect.unitId))
+    .innerJoin(inspectionReport, eq(inspectionReport.id, inspectionUnit.reportId))
+    .where(inArray(inspectionDefect.defectId, ids))
+    .orderBy(asc(inspectionReport.inspectedAt), asc(inspectionReport.id));
   const numbers = new Map<string, string>();
   const truckIds = rows.flatMap((r) => (r.truckId ? [r.truckId] : []));
   const trailerIds = rows.flatMap((r) => (r.trailerId ? [r.trailerId] : []));
@@ -120,12 +132,18 @@ async function decorate(db: Pick<Tx, "select">, rows: DefectRow[]): Promise<Defe
     acknowledgements: acks
       .filter((a) => a.defectId === r.id)
       .map((a) => ({ principalId: a.principalId, driverId: a.driverId, at: a.acknowledgedAt })),
+    inspectionIds: inspections.filter((i) => i.defectId === r.id).map((i) => i.reportId),
   }));
 }
 
 export async function findDefect(db: Pick<Tx, "select">, id: string): Promise<DefectRecord | undefined> {
   const rows = await db.select().from(maintenanceDefect).where(eq(maintenanceDefect.id, id));
   return (await decorate(db, rows))[0];
+}
+
+export async function findDefects(db: Pick<Tx, "select">, ids: string[]): Promise<DefectRecord[]> {
+  if (!ids.length) return [];
+  return decorate(db, await db.select().from(maintenanceDefect).where(inArray(maintenanceDefect.id, ids)));
 }
 
 export type DefectQuery = {
@@ -243,50 +261,22 @@ export async function reportDefect(
       unit.kind === "truck" ? "Not the truck you are in" : "Not a trailer hooked to the truck you are in",
     );
   }
-  const [created] = await tx
-    .insert(maintenanceDefect)
-    .values({
-      truckId: unit.kind === "truck" ? unit.id : null,
-      trailerId: unit.kind === "trailer" ? unit.id : null,
+  const created = await recordDefect(
+    tx,
+    w,
+    unit,
+    {
       category: input.category,
       description: input.description,
       unsafe: input.unsafe === true,
       odometer: input.odometer ?? null,
+      documentIds: input.documentIds ?? [],
+      driverIds: own.driverIds,
       reportedAt: now,
-      reportedBy: w.actor.principalId,
-      reportedByDriverIds: own.driverIds,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
-  if (!created) throw new Error("reportDefect: insert returned no row");
-  for (const docId of [...new Set(input.documentIds ?? [])]) {
-    const [doc] = await tx
-      .select({ archivedAt: document.archivedAt })
-      .from(document)
-      .where(eq(document.id, docId));
-    if (!doc || doc.archivedAt !== null || !(await w.mayAttach(tx, docId))) {
-      throw unavailable("documentIds", `No document ${docId}`);
-    }
-    await tx.insert(documentLink).values({ documentId: docId, defectId: created.id });
-  }
-  if (created.unsafe) {
-    const setAt = await holdOutOfService(tx, w.actor, unit, created.description, now, "Defect");
-    if (setAt) {
-      await tx
-        .update(maintenanceDefect)
-        .set({ outOfServiceSetAt: setAt })
-        .where(eq(maintenanceDefect.id, created.id));
-    }
-  }
+    },
+    now,
+  );
   const unitNumber = await unitNumberOf(tx, unit);
-  event(tx, w.actor, "reported", created.id, {
-    truckId: created.truckId,
-    trailerId: created.trailerId,
-    category: created.category,
-    unsafe: created.unsafe,
-    driverIds: own.driverIds,
-  });
   raiseNotification(tx, {
     type: "maintenance.defect_reported",
     entity: { kind: DEFECT_KIND, id: created.id },
@@ -304,6 +294,107 @@ export async function reportDefect(
   });
   return (await findDefect(tx, created.id)) as DefectRecord;
 }
+
+// Links photos and papers the writer may read to a defect. late: what is sent
+// was signed without signal, so one gone since is left out, not refused.
+export async function attachToDefect(tx: Tx, w: DefectWriter, defectId: string, ids: string[], late = false) {
+  for (const documentId of new Set(ids)) {
+    const [doc] = await tx
+      .select({ archivedAt: document.archivedAt })
+      .from(document)
+      .where(eq(document.id, documentId));
+    if (!doc || doc.archivedAt !== null || !(await w.mayAttach(tx, documentId))) {
+      if (late) continue;
+      throw unavailable("documentIds", `No document ${documentId}`);
+    }
+    await tx.insert(documentLink).values({ documentId, defectId }).onConflictDoNothing();
+  }
+}
+
+// Takes a defect's unit out of service for it, unless it is out already. An
+// archived one too, so that it is not restored fit to drive. Returns whether it did.
+export async function holdForDefect(tx: Tx, actor: SignedIn, defect: DefectRow, now: Date): Promise<boolean> {
+  const setAt = await holdOutOfService(tx, actor, unitOfDefect(defect), defect.description, now, "Defect");
+  if (!setAt) return false;
+  await tx
+    .update(maintenanceDefect)
+    .set({ outOfServiceSetAt: setAt })
+    .where(eq(maintenanceDefect.id, defect.id));
+  return true;
+}
+
+// Writes one new defect with its event, and takes the unit out of service
+// when it is unsafe. The caller holds the fleet lock, has checked the unit,
+// and tells the office.
+export async function recordDefect(
+  tx: Tx,
+  w: DefectWriter,
+  unit: Unit,
+  d: {
+    category: MaintenanceCategory;
+    description: string;
+    unsafe: boolean;
+    odometer: number | null;
+    documentIds: string[];
+    driverIds: string[];
+    reportedAt: Date;
+    repeatOfId?: string | undefined;
+    // The inspection report that found it.
+    inspectionId?: string | undefined;
+  },
+  now: Date,
+): Promise<DefectRow> {
+  const [created] = await tx
+    .insert(maintenanceDefect)
+    .values({
+      truckId: unit.kind === "truck" ? unit.id : null,
+      trailerId: unit.kind === "trailer" ? unit.id : null,
+      category: d.category,
+      description: d.description,
+      unsafe: d.unsafe,
+      odometer: d.odometer,
+      reportedAt: d.reportedAt,
+      reportedBy: w.actor.principalId,
+      reportedByDriverIds: d.driverIds,
+      repeatOfId: d.repeatOfId ?? null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  if (!created) throw new Error("recordDefect: insert returned no row");
+  await attachToDefect(tx, w, created.id, d.documentIds, d.inspectionId !== undefined);
+  if (created.unsafe) await holdForDefect(tx, w.actor, created, now);
+  event(tx, w.actor, "reported", created.id, {
+    truckId: created.truckId,
+    trailerId: created.trailerId,
+    category: created.category,
+    unsafe: created.unsafe,
+    driverIds: d.driverIds,
+    ...(d.repeatOfId ? { repeatOfId: d.repeatOfId } : {}),
+    ...(d.inspectionId ? { inspectionId: d.inspectionId } : {}),
+  });
+  return created;
+}
+
+// A defect thought safe to drive with was found unsafe by a later inspection.
+export async function markUnsafe(
+  tx: Tx,
+  actor: SignedIn,
+  defect: DefectRow,
+  inspectionId: string,
+  now: Date,
+): Promise<boolean> {
+  await tx
+    .update(maintenanceDefect)
+    .set({ unsafe: true, updatedAt: now })
+    .where(eq(maintenanceDefect.id, defect.id));
+  const held = await holdForDefect(tx, actor, defect, now);
+  event(tx, actor, "marked_unsafe", defect.id, { inspectionId });
+  return held;
+}
+
+export const acknowledged = (tx: Tx, actor: SignedIn, id: string, driverIds: string[]) =>
+  event(tx, actor, "acknowledged", id, { driverIds });
 
 // The caller saw an open defect on equipment they drive (396.13(b)). Once per
 // person; again changes nothing.
@@ -333,7 +424,7 @@ export async function acknowledgeDefect(
       ],
     })
     .returning({ id: maintenanceDefectAck.id });
-  if (inserted.length) event(tx, actor, "acknowledged", id, { driverIds: own.driverIds });
+  if (inserted.length) acknowledged(tx, actor, id, own.driverIds);
   return findDefect(tx, id);
 }
 

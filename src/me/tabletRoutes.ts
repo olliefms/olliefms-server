@@ -37,7 +37,7 @@ const Versions = z
     choices: version("Its settings. Read GET /v1/me again"),
     crew: version("The drivers seated, the truck's number and the time zone. Read GET /v1/me again"),
     equipment: version(
-      "The truck and the trailers hooked, their open defects and, once a day, the maintenance due. Read GET /v1/me/equipment again",
+      "The truck and the trailers hooked, their open defects and, once a day, the maintenance due. Read GET /v1/me/equipment again, and GET /v1/me/inspections/form where the tablet does inspections",
     ),
     brand: version("The company's name, logo and color. Read GET /v1/me again"),
   })

@@ -241,6 +241,20 @@ export const NOTIFICATION_TYPES = {
     body: (d) => `${str(d.category).replaceAll("_", " ")}: ${str(d.description)}`.replace(/^: /, ""),
     path: (_e, d) => `/maintenance/defects/${str(d.defectId)}`,
   },
+  "maintenance.inspection_defects": {
+    scopes: [SCOPE.maintenanceRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) =>
+      d.unsafe === true
+        ? `Unsafe to drive: ${str(d.unsafeUnits, "a unit")}`
+        : `Inspection of ${str(d.subject, "a unit")} found ${Number(d.defects) === 1 ? "a defect" : `${Number(d.defects) || 0} defects`}`,
+    body: (d) => {
+      const more = (Number(d.defects) || 0) - 1;
+      return `${str(d.first)}${more > 0 ? `, and ${more} more` : ""}`;
+    },
+    path: (_e, d) => `/maintenance/inspections/${str(d.inspectionId)}`,
+  },
   "scale_ticket.overweight": {
     scopes: [SCOPE.scaleTicketsRead],
     webhook: true,

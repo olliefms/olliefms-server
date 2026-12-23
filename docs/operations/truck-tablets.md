@@ -50,6 +50,7 @@ counts from the tablet's next request.
 | `hours` | on | Enter and show the seated drivers' hours available, and plan rests |
 | `permitBook` | on | Show the permit book and keep its pages for when there is no signal |
 | `defects` | off | Report and see defects of the truck and its trailers |
+| `inspections` | off | Pre-trip and post-trip [inspection reports](inspection-reports.md), signed by a driver seated in the truck |
 | `scaleTickets` | off | Enter and see scale tickets |
 | `photos` | off | Send and see documents: PODs, receipts, photos, and pictures of a defect or a scale ticket |
 | `locationSeconds` | 15 | Seconds between points while the truck moves, on the charger: 10 to 60 |

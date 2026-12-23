@@ -569,8 +569,9 @@ export function ownDocuments(
           .from(truckSeat)
           .where(and(eq(truckSeat.driverId, who.driverId), isNull(truckSeat.unseatedAt)))
       : null;
-  const truckIs = (column: typeof documentAudience.truckId | typeof trailerHitch.truckId) =>
-    trucks ? inArray(column, trucks) : eq(column, (who as { truckId: string }).truckId);
+  const truckIs = (
+    column: typeof documentAudience.truckId | typeof trailerHitch.truckId | typeof maintenanceDefect.truckId,
+  ) => (trucks ? inArray(column, trucks) : eq(column, (who as { truckId: string }).truckId));
   const trailers = db
     .select({ id: trailerHitch.trailerId })
     .from(trailerHitch)
@@ -631,6 +632,13 @@ export function ownDocuments(
     .from(documentLink)
     .innerJoin(facilityTip, eq(facilityTip.id, documentLink.facilityTipId))
     .where(and(isNull(facilityTip.hiddenAt), inArray(facilityTip.facilityId, places)));
+  // The photos of defects on the truck the caller is in and its trailers, so
+  // the next driver sees what the last one did.
+  const viaDefect = db
+    .select({ id: documentLink.documentId })
+    .from(documentLink)
+    .innerJoin(maintenanceDefect, eq(maintenanceDefect.id, documentLink.defectId))
+    .where(or(truckIs(maintenanceDefect.truckId), inArray(maintenanceDefect.trailerId, trailers)));
   // A device also sees what is linked to its own truck (its registration,
   // permits).
   const viaOwnTruck =
@@ -650,6 +658,7 @@ export function ownDocuments(
     inArray(document.id, viaAudience),
     inArray(document.id, viaTicket),
     and(eq(document.type, "photo"), inArray(document.id, viaTip)),
+    and(eq(document.type, "photo"), inArray(document.id, viaDefect)),
     viaExpense,
     viaOwnTruck,
   ) as SQL;

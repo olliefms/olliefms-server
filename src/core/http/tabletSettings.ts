@@ -38,6 +38,7 @@ const MEANS: Record<keyof TabletSettings, string> = {
   hours: "Hours of service, for planning",
   permitBook: "The permits and insurance to show at an inspection",
   defects: "Reporting defects on the truck or a trailer, and what maintenance is due",
+  inspections: "Pre-trip and post-trip inspection reports, signed by a driver seated in the truck",
   scaleTickets: "Entering scale tickets",
   photos: "Adding and reading documents: PODs, receipts, damage",
   locationSeconds: "Seconds between location points while the truck moves",

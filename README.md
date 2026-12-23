@@ -832,6 +832,7 @@ notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.c
 | Compliance expiring | yes | yes | yes | no | yes | own licence and medical card |
 | Maintenance due soon or overdue | yes | yes | yes | no | yes | no |
 | A driver reported a defect | yes | yes | yes | no | yes | no |
+| An inspection report lists a new defect | yes | yes | yes | no | yes | no |
 | A driver added a trailer nobody recorded | yes | yes | yes | no | yes | no |
 | A driver hooked a trailer recorded on another truck | yes | yes | yes | yes | no | no |
 | Settlement statement approved | no | no | no | no | no | own |
@@ -1035,7 +1036,10 @@ without blocking. Drivers and truck devices report defects from the road
 (`POST /v1/me/defects`, with photos); an unsafe one takes the unit out of
 service at once and the office is told. A work order naming the defect
 resolves it, the office can close one that needs no repair, and the next
-driver acknowledges open defects before driving.
+driver acknowledges open defects before driving. Drivers also sign whole
+pre-trip and post-trip inspection reports for the truck and its trailers
+(`/v1/me/inspections`), with or without signal, and the next driver reviews and
+signs them: [docs/operations/inspection-reports.md](docs/operations/inspection-reports.md).
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
@@ -1043,6 +1047,7 @@ driver acknowledges open defects before driving.
 | Open, work, complete, cancel; manage programs | yes | yes | yes | no | yes | no |
 | Delete a record entered by mistake | yes | yes | no | no | no | no |
 | See costs (`expenses:read` too) | yes | yes | yes | no | no | no |
+| Sign and review inspection reports (with a driver profile) | yes | yes | yes | no | yes | yes |
 | Report a defect on own equipment; see its defects and what is due | yes | yes | yes | no | yes | yes |
 
 Settings: `MAINTENANCE_DUE_SOON_DAYS` (14), `MAINTENANCE_DUE_SOON_MILES`

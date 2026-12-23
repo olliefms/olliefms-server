@@ -12,6 +12,7 @@ import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { assertTabletFeature } from "../policy/devices.js";
 import { canReadDocument } from "../policy/documents.js";
 import { mayReportOnAnyUnit, presentDefect } from "../policy/maintenance.js";
 import {
@@ -74,6 +75,12 @@ export const Defect = z
         z.object({ principalId: z.string(), driverId: z.string().nullable(), at: z.string().datetime() }),
       )
       .openapi({ description: "Drivers who confirmed they saw it before driving (49 CFR 396.13)" }),
+    inspectionIds: z
+      .array(z.string())
+      .openapi({ description: "The inspection reports that list it, first to last" }),
+    repeatOfId: z.string().nullable().openapi({
+      description: "An earlier defect, certified as dealt with, that an inspection found was still there",
+    }),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })
@@ -141,6 +148,9 @@ const reportRoute = route(
     responses: {
       201: { description: "The defect", content: json(Defect) },
       400: problemResponse("Neither or both of truckId and trailerId, or an invalid field (validation)"),
+      403: problemResponse(
+        "A truck's tablet whose company switched defects off (tablet-feature-off), or insufficient_scope",
+      ),
       409: problemResponse("idempotency-in-progress"),
       429: problemResponse(
         "A driver or truck device made 30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
@@ -240,7 +250,7 @@ const closeRoute = route(
 
 const noSuchDefect = () => notFound("Defect not found");
 
-const mayAttachFor = (current: SignedIn) => async (tx: Tx, documentId: string) => {
+export const mayAttachFor = (current: SignedIn) => async (tx: Tx, documentId: string) => {
   const doc = await findDocument(tx, documentId);
   return doc !== undefined && (await canReadDocument(tx, current, doc));
 };
@@ -274,6 +284,7 @@ export function mountDefectRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
   };
 
   app.openapi(reportRoute, async (c) => {
+    assertTabletFeature(caller(c), "defects");
     const input = c.req.valid("json");
     const body = await run(c, SCOPE.maintenanceWriteSelf, "POST", 201, (tx, current) =>
       reportDefect(

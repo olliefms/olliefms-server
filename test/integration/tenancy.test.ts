@@ -193,6 +193,7 @@ describe("requests", () => {
       expect(res.status, host).toBe(404);
       expect(await res.text(), host).toBe("");
       expect(res.headers.get("access-control-allow-origin"), host).toBe("*");
+      expect((await ask(host, "/v1/brand", "HEAD")).headers.get("access-control-allow-origin")).toBe("*");
       for (const [path, method] of [
         ["/v1/terminals", "GET"],
         ["/v1/brand", "POST"],

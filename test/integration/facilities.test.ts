@@ -165,6 +165,9 @@ describe("facilities", () => {
       lng: -86.57,
     });
     expect(await placed.json()).toMatchObject({ lat: 35.99, lng: -86.57 });
+    // East or west alone is a move too.
+    const west = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, { lat: 35.99, lng: -86.6 });
+    expect(await west.json()).toMatchObject({ lat: 35.99, lng: -86.6 });
     const cleared = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, { lat: null, lng: null });
     expect(await cleared.json()).toMatchObject({ lat: null, lng: null });
     const [row] = await t.db

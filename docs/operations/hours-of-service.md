@@ -18,7 +18,8 @@ are now in use; `hos:write:self` is new.
 
 - **Built-in identity provider:** owners and fleet managers hold all four,
   dispatchers and safety `hos:read` and `hos:write`, drivers the two `:self`
-  forms. People get them at their next token.
+  forms. People get them when they next sign in, not when a token
+  renews ([new permissions](../../README.md#new-permissions)).
 - **External identity provider:** add the four scopes and grant them as above
   ([identity-providers.md](../identity-providers.md)).
 - **Truck devices** keep the scopes they were enrolled with. One enrolled

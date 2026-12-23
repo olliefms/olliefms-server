@@ -23,7 +23,8 @@ The four `scale-tickets:*` scopes were reserved before and are now in use.
 - **Built-in identity provider:** owners and fleet managers hold all four,
   dispatchers and safety `scale-tickets:read` and `scale-tickets:write`,
   drivers the two `:self` forms. Safety's are new with this version. People
-  get them at their next token.
+  get them when they next sign in, not when a token renews
+  ([new permissions](../../README.md#new-permissions)).
 - **External identity provider:** add the four scopes and grant them as above
   ([identity-providers.md](../identity-providers.md)).
 - **Truck devices** now get the two `:self` scopes when they are enrolled. One

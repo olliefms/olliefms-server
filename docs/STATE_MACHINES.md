@@ -652,7 +652,7 @@ Every authorization code and access token carries requested ∩ the user's entit
 
 Invariants:
 
-- **G1.** No access token holds a scope the account's entitlement does not cover at the moment it is minted, or one its client may not ask for. A refresh carries the scopes still covered, so a demotion reaches the next token, within `IDP_ACCESS_TOKEN_TTL`.
+- **G1.** No access token holds a scope the account's entitlement does not cover at the moment it is minted, or one its client may not ask for. A refresh carries the scopes still covered, so a demotion reaches the next token, within `IDP_ACCESS_TOKEN_TTL`. It never gains one: a scope added to a role or an account since needs a new sign-in.
 - **G2.** No code or token is minted for a session that is not an IdP session (`kind = 'idp'`, never narrowed), for an expired or missing session (a code), or for an account that is not active.
 - **G3.** Every access token is a JWT with `typ: at+jwt` and `aud` containing `API_RESOURCE`. `generateOpaqueAccessToken` throws.
 - **G4.** No token, ID token, userinfo answer, discovery document or CLI output carries a placeholder address. ID tokens carry `name` and `preferred_username` with `profile`, and `email` with `email_verified` only for a real address with `email`; userinfo's placeholder `email` is removed by the route. No `roles` claim.

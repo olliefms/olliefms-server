@@ -36,7 +36,8 @@ and their statements. No settings and no outside services.
 Two new scopes, `accounting:read` and `accounting:write`:
 
 - **Built-in identity provider:** owners, fleet managers and billing hold both.
-  People get them at their next token.
+  People get them when they next sign in, not when a token renews
+  ([new permissions](../../README.md#new-permissions)).
 - **External identity provider:** add the two scopes and grant them as above
   ([identity-providers.md](../identity-providers.md)).
 

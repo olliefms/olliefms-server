@@ -76,7 +76,7 @@ the `scope` it asks the authorization server for, and `GET /v1/events` and
 `/v1/events/stream` need `events:read`. A stream's frames carry the event's
 payload, masked per field as `GET /v1/events` masks it. One caller may hold
 `STREAMS_PER_PRINCIPAL` open streams (events, notifications and a truck tablet's changes
-together, default 5) on each instance; one more is refused with 429.
+together, default 20) on each instance; one more ends the caller's oldest, which reconnects if its page is still open.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can

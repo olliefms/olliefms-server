@@ -1123,8 +1123,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // geocode, routing and default lanes run one each.
     jobDeliveryConcurrency: wholeIn("JOBS_DELIVERY_CONCURRENCY", env.JOBS_DELIVERY_CONCURRENCY, 1, 64, 8),
     // Open event and notification streams one principal may hold on this
-    // instance (src/events/sse.ts); one more is refused with 429.
-    streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 5),
+    // instance (src/events/sse.ts); one more ends the oldest.
+    streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 20),
     geocoding: geocodingConfig(env),
     routing: routingConfig(env),
     miles: milesConfig(env),

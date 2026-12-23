@@ -47081,31 +47081,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "The caller has too many streams open on this server (too-many-streams): ask GET /v1/me/changes instead",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
           }
         },
         "security": [

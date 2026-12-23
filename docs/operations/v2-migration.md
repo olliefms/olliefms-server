@@ -20,9 +20,13 @@ Upgrading the server to the version with this command adds one table,
   history carries their name.
 - Built-in accounting must not be open yet. Open the books after the import,
   so its opening balances include what was imported.
-- Rehearse. Import into a trial server or a spare tenant
-  (`olliefms --tenant rehearsal v2 import ...`, see [tenancy.md](tenancy.md))
-  as often as you like while v2 stays in use.
+- Rehearse, as often as you like, while v2 stays in use. The simplest is a
+  trial server with a database of its own, or `--dry-run` on the real one. A
+  spare tenant (`olliefms --tenant rehearsal v2 import ...`) works only where
+  the database role is an ordinary one ([tenancy.md](tenancy.md), "Database
+  role"). The compose file's role is a superuser, which row-level security does
+  not bind: with a second tenant there, every import is refused, because it
+  could reach the other company's records.
 
 ## 1. Export
 
@@ -87,7 +91,7 @@ Fix what you can in v2, export again, and repeat.
 
 | Option | What it does |
 | --- | --- |
-| `--pay-from DATE`, `all` or `none` | Which finished trips and approved expenses without a settlement in v2 v3 still owes the driver. Many companies never marked older pay as settled in v2. From the date on, they go to v3 as still to be paid. Older ones go on a statement called `V2-CLOSING <driver>` at 0.00, so v3 does not pay them again. Needed when there are any. |
+| `--pay-from DATE`, `all` or `none` | Which delivered, completed or cancelled trips and approved expenses without a settlement in v2 v3 still owes the driver. Many companies never marked older pay as settled in v2. From the date on, they go to v3 as still to be paid. Older ones go on a statement called `V2-CLOSING <driver>` at 0.00, so v3 does not pay them again. Needed when there are any. |
 | `--terms-days N` | Payment terms for the imported invoices' due dates, 0 unless given. v2 had none. |
 | `--customer-map FILE` | A CSV of `name in v2,name in v3`, to join customers v2 spelled several ways. v2 had no customer list, only a name on each load. |
 | `--files DIR` | v2's `blobs` folder, if the export was made without `--copy-files`. |
@@ -119,7 +123,11 @@ step. Records keep their ids. It refuses if:
 - anything was added in v3 since, such as a new trip. There is no option past
   this, because the new records would lose what they point to;
 - imported records were changed in v3 since. `--discard-changes` accepts
-  losing those changes.
+  losing those changes. A v3 upgrade between the two imports that adds a column
+  to a table can look like a change to every row of it.
+
+Opening an invoice's PDF or a document does not count. Sending an invoice does.
+While it runs, the server's writes to these tables wait.
 
 ## 4. After it
 
@@ -131,8 +139,16 @@ step. Records keep their ids. It refuses if:
    stop whose appointment has long passed can raise a late notice.
 4. Check a few invoices, statements and trips against v2.
 5. Give addresses that say "Unknown" a town and state.
-6. Set customer billing terms, then open the books if you use accounting.
-7. Delete the export and the copy in the container:
+6. Check the pay rules on each terminal. So that v3 pays old trips as v2 did,
+   terminals with pay rates get `lateGraceMinutes` 1440 (a truck up to a day
+   late still earns detention) and `tonuPay` 0 (nothing to the driver for a
+   truck ordered and not used). They apply to new trips too until you change
+   them.
+7. Look at loads listed under "cannot invoice". v2 called them delivered, and v3
+   has no trip that left each of their deliveries. Give them a trip with those
+   times.
+8. Set customer billing terms, then open the books if you use accounting.
+9. Delete the export and the copy in the container:
    `docker compose exec server rm -r /tmp/v2-export /tmp/v2-report.txt`.
 
 To see what v2 held for a record, by its v3 or v2 id:
@@ -153,4 +169,5 @@ originals stay in `v2_import_record`, which only this command reads.
 | A file does not match the manifest | The export was changed or cut short. Export again. |
 | v2 changed a table during the export | Stop v2 and export again. |
 | Both `dispatchers` and `fleet_users` exist | v2 stopped part way through an upgrade. Start v2 once, stop it, export again. |
+| The server has several companies and its role ignores row-level security | Use an ordinary database role, or a server of its own. |
 | The totals differ | Nothing was imported. Please report it with the lines shown. |

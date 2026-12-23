@@ -27,7 +27,7 @@ as a name typed on each load, and pay worked out when asked for.
   added up in v2 and again from v3's tables, and a difference stops the
   import.
 - **MV6. Unpaid means what the company says it means.** v2 let a trip stay
-  unsettled for ever. `--pay-from` has no default, because either guess pays
+  unsettled for ever, delivered or completed. `--pay-from` has no default, because either guess pays
   someone twice or not at all. What is older goes on a closing statement at
   0.00 that lists it.
 - **MV7. Pay still owed is compared trip by trip.** v3 will work it out by its
@@ -43,19 +43,26 @@ as a name typed on each load, and pay worked out when asked for.
   become disabled principals that carry their name only.
 - **MV10. Quiet.** No events, notifications, emails or webhooks for imported
   records.
-- **MV11. Privacy is kept.** A document v2 hid from drivers, of a type v3
-  would show them, is typed as invoice backup, which drivers cannot open. A
-  load's notes for the office stay the office's.
+- **MV11. Privacy is kept.** A document v2 hid from drivers that v3 would show
+  them, or the tablet in a truck, is typed as invoice backup, which they cannot
+  open, with its own type as a tag. PODs and BOLs are the exception, because v3
+  bills with them and the driver handled them; the report names each. Both
+  kinds of note on a load, and why a trip was cancelled, are for the office
+  only, as in v2.
 - **MV12. Guesses are few and reported.** An address is split only where
   commas make it plain. Else the town at its coordinates is used, else it
   says Unknown. Customers are joined only when the names match apart from
   case and spaces; the report lists likely pairs for `--customer-map`.
+- **MV13. The trip says where a load went.** v2's divert moved the delivery on
+  the trip and left the load as planned, and v3 bills a load once a trip has
+  left its deliveries. So a load's stop moves to where its trip took it. The
+  report lists each, and any load v2 called delivered that v3 cannot bill.
 
 ## What becomes what
 
 | v2 | v3 |
 | --- | --- |
-| Terminals, with pay rates | Terminals. A rate of 0 means not set, as in v2 |
+| Terminals, with pay rates | Terminals. If every rate everywhere is 0, they are left unset |
 | Facilities, contacts, tags | Facilities. The address is split into its parts |
 | Drivers, trucks, trailers | The same, with who drives what and what is hooked |
 | The customer name on a load | A customer |

@@ -3,11 +3,13 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as s from "../../src/db/schema/index.js";
 import { fsBlobStore } from "../../src/documents/blobStore.js";
+import { runInTenant } from "../../src/tenancy/context.js";
 import { createTenant } from "../../src/tenancy/store.js";
+import { loadDeliveredAt } from "../../src/trips/coverage.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -126,10 +128,10 @@ describe("v2 import", () => {
       ["1008", "open", null],
       ["G-1", "open", null],
     ]);
-    // What v2 showed drivers is what v3 shows them, and the office's notes stay the office's.
+    // v2 showed drivers neither kind of note.
     expect(loads.get("1001")).toMatchObject({
-      specialInstructions: "Call ahead",
-      notes: "Slow payer",
+      specialInstructions: null,
+      notes: "Call ahead\n\nSlow payer",
       tags: ["hot"],
     });
 
@@ -310,9 +312,191 @@ describe("v2 import", () => {
   });
 });
 
+// The report's codes, and the rows of one company's import.
+async function importInto(slug: string, change: (x: Record<string, Rec[]>) => void, payFrom = "all") {
+  await createTenant(t.db, { slug, name: slug });
+  const r = await run(["import", altered(change), "--pay-from", payFrom, "--json", "--tenant", slug]);
+  expect(r.stderr).toBe("");
+  const out = r.json();
+  const [row] = await t.db.select().from(s.tenant).where(eq(s.tenant.slug, slug));
+  const inside = <T>(fn: () => Promise<T>) => runInTenant(row?.id as string, fn);
+  return { out, inside, codes: (code: string) => out.issues.filter((i: Rec) => i.code === code) };
+}
+const v2Trip = (x: Record<string, Rec[]>, n: string) =>
+  (x.trips as Rec[]).find((r) => r.trip_number === n) as Rec;
+const v2Load = (x: Record<string, Rec[]>, n: string) =>
+  (x.loads as Rec[]).find((r) => r.load_number === n) as Rec;
+
+describe("what a company's own v2 data can hold", () => {
+  it("leaves no old delivered trip to be paid again", async () => {
+    const { out, inside } = await importInto(
+      "delivered",
+      (x) => {
+        Object.assign(v2Trip(x, "T-2026-0003"), { status: "delivered" });
+      },
+      "none",
+    );
+    expect(out.unsettled.map((u: Rec) => u.label)).toContain("trip T-2026-0003");
+    await inside(async () => {
+      const [trip] = await t.db.select().from(s.trip).where(eq(s.trip.tripNumber, "T-2026-0003"));
+      const lines = await t.db
+        .select()
+        .from(s.settlementLine)
+        .where(eq(s.settlementLine.tripId, trip?.id as string));
+      expect(lines.map((l) => l.amount)).toEqual(["0.00"]);
+    });
+  });
+
+  it("moves a load's delivery to where a diverted trip took it, so the load can be billed", async () => {
+    const { inside, codes } = await importInto("diverted", (x) => {
+      const trip = v2Trip(x, "T-2026-0003");
+      const stops = JSON.parse(trip.stops as string);
+      const drop = stops.find((q: Rec) => q.stop_type === "delivery");
+      const other = (x.facilities as Rec[]).find(
+        (f) => !stops.some((q: Rec) => q.facility_id === f.id),
+      ) as Rec;
+      Object.assign(drop, {
+        facility_id: other.id,
+        name: other.name,
+        load_stop_index: null,
+        actual_depart: null,
+      });
+      trip.stops = JSON.stringify(stops);
+      Object.assign(v2Load(x, "1003"), { status: "delivered" });
+    });
+    expect(codes("moved_stop")).toHaveLength(1);
+    expect(codes("delivery_time")).toHaveLength(1);
+    expect(codes("freight_stop")).toEqual([]);
+    expect(codes("cannot_invoice")).toEqual([]);
+    await inside(async () => {
+      const [load] = await t.db.select().from(s.load).where(eq(s.load.loadNumber, "1003"));
+      expect(await loadDeliveredAt(t.db, load?.id as string)).not.toBeNull();
+    });
+  });
+
+  it("names a delivered load v3 cannot bill", async () => {
+    const { codes } = await importInto("no-trip", (x) => {
+      Object.assign(v2Load(x, "1008"), { status: "delivered" });
+    });
+    expect(codes("cannot_invoice").map((i: Rec) => i.record)).toEqual(["load 1008"]);
+  });
+
+  it("gives one load stop to one live trip, the one that went", async () => {
+    const { inside } = await importInto("two-trips", (x) => {
+      const trip = v2Trip(x, "T-2026-0003");
+      const stops = JSON.parse(trip.stops as string).map((q: Rec) => ({
+        ...q,
+        actual_arrive: null,
+        actual_depart: null,
+      }));
+      (x.trips as Rec[]).unshift({
+        ...trip,
+        id: "99999999-0000-4000-8000-0000000000aa",
+        trip_number: "T-EARLY",
+        status: "planned",
+        settlement_ref: null,
+        stops: JSON.stringify(stops),
+      });
+    });
+    await inside(async () => {
+      const [early] = await t.db.select().from(s.trip).where(eq(s.trip.tripNumber, "T-EARLY"));
+      const rows = await t.db
+        .select()
+        .from(s.tripStop)
+        .where(eq(s.tripStop.tripId, early?.id as string));
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r) => r.loadStopId === null)).toBe(true);
+    });
+  });
+
+  it("keeps from drivers what v2 kept from them", async () => {
+    const { inside, codes } = await importInto("private", (x) => {
+      Object.assign(v2Load(x, "1001"), { cancellation_reason: "Will not pay us" });
+      Object.assign(v2Trip(x, "T-2026-0003"), { status: "cancelled" });
+      Object.assign(v2Load(x, "1003"), { cancellation_reason: "Off to collections" });
+      const truck = (x.blobs as Rec[]).find((b) => b.name === "truck photo.png") as Rec;
+      Object.assign(truck, { visibility: "private" });
+      const memo = (x.blobs as Rec[]).find((b) => b.name === "memo about driver.pdf") as Rec;
+      Object.assign(memo, { name: "fuel surcharge agreement.pdf" });
+    });
+    await inside(async () => {
+      const docs = await t.db.select().from(s.document);
+      const of = (title: string) => docs.find((d) => d.title === title);
+      expect(of("fuel surcharge agreement.pdf")).toMatchObject({
+        type: "invoice_backup",
+        tags: expect.arrayContaining(["private in v2", "fuel receipt"]),
+      });
+      expect(of("truck photo.png")?.type).toBe("invoice_backup");
+      const [trip] = await t.db.select().from(s.trip).where(eq(s.trip.tripNumber, "T-2026-0003"));
+      expect(trip?.cancelNote).toBe("Cancelled in OllieFMS v2");
+      expect(trip?.internalNotes).toContain("Off to collections");
+    });
+    expect(codes("private_document").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("does not let a closing statement or a mistyped period stop later pay", async () => {
+    const { inside, codes } = await importInto(
+      "periods",
+      (x) => {
+        for (const r of x.trips as Rec[]) if (r.settlement_ref) r.pay_period_end = "2062-09-05";
+      },
+      "2026-09-01",
+    );
+    expect(codes("period_end").length).toBeGreaterThan(0);
+    await inside(async () => {
+      const ends = (await t.db.select().from(s.settlement)).map((x) => x.periodEnd);
+      expect(ends.every((e) => e < "2026-12-01")).toBe(true);
+    });
+  });
+
+  it("takes text with NUL characters in it", async () => {
+    const { inside } = await importInto("nul", (x) => {
+      Object.assign((x.blobs as Rec[])[0] as Rec, { summary: "read\u0000badly" });
+    });
+    await inside(async () => {
+      const [r] = await t.db
+        .select()
+        .from(s.v2ImportRecord)
+        .where(sql`${s.v2ImportRecord.source}->>'summary' = 'readbadly'`);
+      expect(r).toBeTruthy();
+    });
+  });
+
+  it("refuses where the database does not separate companies", async () => {
+    const r = await cli(t, ["v2", "import", EXPORT, "--dry-run", "--tenant", "nul"], {
+      env: { DOCUMENT_STORE_PATH: store, DATABASE_URL: t.adminUrl },
+    });
+    expect(r.code).toBe(4);
+    expect(r.stderr).toContain("ignores row-level security");
+  });
+
+  it("replaces after an invoice was looked at, but not over a pin somebody set", async () => {
+    const { inside } = await importInto("looked", () => {});
+    const again = (...more: string[]) =>
+      run(["import", EXPORT, "--pay-from", "all", "--replace", "--tenant", "looked", ...more]);
+    await inside(async () => {
+      const [inv] = await t.db.select().from(s.invoice).limit(1);
+      await t.db
+        .insert(s.invoiceRendition)
+        .values({ invoiceId: inv?.id, version: 1, pdf: Buffer.from("x"), sha256: "x" } as never);
+    });
+    expect((await again()).stderr).toBe("");
+    await inside(async () => {
+      const [f] = await t.db.select().from(s.facility).where(isNotNull(s.facility.lat)).limit(1);
+      await t.db
+        .update(s.facility)
+        .set({ lat: 40, lng: -90, geocodeStatus: "manual", geocodeSource: null, geocodedAt: null } as never)
+        .where(eq(s.facility.id, f?.id as string));
+    });
+    const refused = await again();
+    expect(refused.code).toBe(4);
+    expect(refused.stderr).toContain("1 in facility");
+  });
+});
+
 describe("v2 data that is not tidy", () => {
   it("imports what it can and names the rest", async () => {
-    const made = await createTenant(t.db, { slug: "messy", name: "Messy" } as never);
+    const made = await createTenant(t.db, { slug: "messy", name: "Messy" });
     const dir = altered((x) => {
       const loads = x.loads as Rec[];
       const trips = x.trips as Rec[];

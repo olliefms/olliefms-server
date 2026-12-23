@@ -8,7 +8,7 @@ import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { accountLink, passkey, user as userTable } from "../../src/db/schema/auth.js";
 import { oauthClient } from "../../src/db/schema/idp.js";
-import { adminAudit } from "../../src/db/schema/index.js";
+import { adminAudit, facility, principal, trip, tripStop, truck } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
@@ -324,6 +324,129 @@ describe("a company's first owner", () => {
     expect(ok?.detail).toMatchObject({ slug: "acme", username: "olive", created: true });
     expect(rows.some((r) => r.target === "acme" && r.result === "refused")).toBe(true);
     expect(JSON.stringify(rows)).not.toMatch(/acme\.test|account\/reset/);
+  });
+});
+
+describe("counting the trucks that ran", () => {
+  const count = async (slug: string, from: string, to: string, headers = operator) =>
+    call(
+      "GET",
+      `/v1/instance/tenants/${slug}/truck-activity?${new URLSearchParams({ from, to })}`,
+      undefined,
+      headers,
+    );
+  const DECEMBER = ["2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z"] as const;
+
+  // A trip of one truck with one stop, arrived and departed when said.
+  async function ran(
+    tenantId: string,
+    truckId: string | null,
+    arrival?: string,
+    departure?: string,
+    cancelled = false,
+  ) {
+    await runInTenant(tenantId, async () => {
+      const [by] = await t.db.select({ id: principal.id }).from(principal).limit(1);
+      const [place] = await t.db.select({ id: facility.id }).from(facility).limit(1);
+      const createdBy = by?.id as string;
+      const [made] = await t.db
+        .insert(trip)
+        .values({
+          tripNumber: `T-${++trips}`,
+          truckId,
+          createdBy,
+          ...(cancelled
+            ? {
+                cancelledAt: new Date(),
+                cancelledBy: createdBy,
+                cancelReason: "other" as const,
+                cancelNote: "Test",
+              }
+            : {}),
+        })
+        .returning({ id: trip.id });
+      await t.db.insert(tripStop).values({
+        tripId: made?.id as string,
+        position: 1,
+        kind: "waypoint",
+        facilityId: place?.id as string,
+        timezone: "America/New_York",
+        ...(arrival ? { actualArrival: new Date(arrival), arrivalSource: "manual" as const } : {}),
+        ...(departure ? { actualDeparture: new Date(departure), departureSource: "manual" as const } : {}),
+      });
+    });
+  }
+  let trips = 0;
+  const fleetOf = async (slug: string, units: number) => {
+    const id = await newTenant(slug);
+    await invite(slug);
+    return runInTenant(id, async () => {
+      const [by] = await t.db.select({ id: principal.id }).from(principal).limit(1);
+      await t.db.insert(facility).values({
+        name: "Yard",
+        addressLine1: "1 Main St",
+        city: "Tulsa",
+        state: "OK",
+        createdBy: by?.id as string,
+      });
+      const made = await t.db
+        .insert(truck)
+        .values(
+          Array.from({ length: units }, (_, i) => ({ unitNumber: `${i + 1}`, createdBy: by?.id as string })),
+        )
+        .returning({ id: truck.id });
+      return { id, trucks: made.map((row) => row.id) };
+    });
+  };
+
+  it("counts each truck once, by its stops' times, in that company only", async () => {
+    const { id, trucks } = await fleetOf("hauler", 7);
+    const [twice, leaving, before, after, planned, called] = trucks as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    await ran(id, twice, "2026-12-03T10:00:00Z", "2026-12-03T11:00:00Z");
+    await ran(id, twice, "2026-12-09T10:00:00Z");
+    // At a stop over the period's start: its departure is in it.
+    await ran(id, leaving, "2026-11-30T22:00:00Z", "2026-12-01T00:00:00Z");
+    await ran(id, before, "2026-11-30T10:00:00Z", "2026-11-30T23:59:59Z");
+    await ran(id, after, "2027-01-01T00:00:00Z");
+    await ran(id, planned);
+    await ran(id, called, "2026-12-05T10:00:00Z", undefined, true);
+    await ran(id, null, "2026-12-05T10:00:00Z");
+    const other = await fleetOf("neighbor", 1);
+    await ran(other.id, other.trucks[0] as string, "2026-12-05T10:00:00Z");
+
+    const res = await count("hauler", ...DECEMBER);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ from: "2026-12-01T00:00:00.000Z", to: "2027-01-01T00:00:00.000Z", trucks: 2 });
+    expect((await count("neighbor", ...DECEMBER)).body.trucks).toBe(1);
+    expect((await count("default", ...DECEMBER)).body.trucks).toBe(0);
+    await call("PUT", "/v1/instance/tenants/hauler/suspension");
+    expect((await count("hauler", ...DECEMBER)).body.trucks).toBe(2);
+    // The trip's stops go with it to another truck: documented, since which
+    // truck made a stop isn't kept.
+    await runInTenant(id, () => t.db.update(trip).set({ truckId: twice }).where(eq(trip.truckId, leaving)));
+    expect((await count("hauler", ...DECEMBER)).body.trucks).toBe(1);
+  });
+
+  it("refuses a period it can't count, an unknown company and a caller who only writes", async () => {
+    expect((await count("acme", DECEMBER[1], DECEMBER[0])).status).toBe(400);
+    expect((await count("acme", DECEMBER[0], DECEMBER[0])).status).toBe(400);
+    expect((await count("acme", "2025-01-01T00:00:00Z", DECEMBER[1])).status).toBe(400);
+    expect((await count("acme", "2026-12-01", "2027-01-01")).status).toBe(400);
+    for (const period of [
+      ["0000-06-01T00:00:00Z", "0000-07-01T00:00:00Z"],
+      ["9999-12-01T00:00:00Z", "9999-12-31T23:59:59-05:00"],
+    ] as [string, string][])
+      expect((await count("acme", ...period)).status).toBe(400);
+    expect((await count("nobody", ...DECEMBER)).status).toBe(404);
+    const writer = await serviceHeaders([SCOPE.instanceWrite]);
+    expect((await count("acme", ...DECEMBER, writer)).status).toBe(403);
   });
 });
 

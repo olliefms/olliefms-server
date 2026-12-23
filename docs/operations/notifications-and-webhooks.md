@@ -15,8 +15,8 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | --- | --- | --- |
   | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment, or past it at all when the facility is closed by then (`opensAt` says until when, `appointmentRequired` whether it must be booked again; [facilities](facilities.md)); once while it stays late, at most hourly when its ETA goes back and forth, afresh after a new appointment |
   | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
-  | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched, or a driver is put on a trip already dispatched |
-  | `trip.changed` | those who had the trip, but not a driver who made the change | a held trip is undispatched, cancelled, TONU'd, given to another driver, or what its crew is told changes, on the trip, its load or a facility. Says what changed (`changes`, at most ten of `changeCount`); notes, instructions and reference numbers are named without their text ([trips](trips.md#changes-a-driver-has-to-confirm)) |
+  | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched, or a driver is put on a trip already dispatched; high urgency |
+  | `trip.changed` | those who had the trip, but not a driver who made the change; high urgency | a held trip is undispatched, cancelled, TONU'd, given to another driver, or what its crew is told changes, on the trip, its load or a facility. Says what changed (`changes`, at most ten of `changeCount`); notes, instructions and reference numbers are named without their text ([trips](trips.md#changes-a-driver-has-to-confirm)) |
   | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence, medical card and driver-held permits or filings carried in the cab (a driver app opens `selfPath`, not `path`: `/me/driver` for a licence or medical card, `/me/permit-book` for the rest) | a licence, medical card, truck or trailer inspection or registration, or a permit, filing or insurance policy (docs/operations/compliance.md), is `COMPLIANCE_NOTICE_DAYS` from running out |
   | `maintenance.due` | `maintenance:read` holders (owner, fleet manager, dispatcher, safety) | once a day from 06:00 fleet time, a program service on a truck or trailer is due soon or overdue; once per state until a record completes it ([maintenance](maintenance.md)) |
   | `maintenance.defect_reported` | `maintenance:read` holders | a driver or truck device reported a defect; high urgency, "Unsafe" in the title when it is ([maintenance](maintenance.md#defects-from-the-road)) |
@@ -52,6 +52,8 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   driver it is about gets `selfPath`.
   A message still queued is not sent once the person has read the
   notification in the app or turned push off for its type.
+  High urgency is for what somebody must act on now. A phone that is dozing
+  may hold a normal message back until it next wakes.
 - **Webhooks**: a person registers an HTTPS URL (`/v1/webhooks`) and gets
   their own notifications posted to it as JSON, signed with
   [Standard Webhooks](https://www.standardwebhooks.com) headers
@@ -206,9 +208,32 @@ on trip stops. It changes no existing rows. After upgrading:
   `refreshed_at` older than the TTL: they need to open the app. Check their
   settings (`notification_setting`) and that the type is theirs (table
   above).
-- **Push not arriving**: `VAPID_SUBJECT` set? `select kind, status,
-  last_error from job where kind = 'push.deliver'`. A subscription with no
-  `last_success_at` was never delivered to.
+- **Push not arriving**: `VAPID_SUBJECT` set? Then follow the notification
+  through the server's log, by its id (`notification.id`). Lines start with
+  `push:` and hold ids only, never the browser's push address or the words:
+
+  ```
+  push: notification 812 (trip.dispatched) for principal 0197…: queued for 1 subscription
+  push: notification 812 (trip.dispatched) to subscription 0198…: sent, status 201, urgency high, try 1 of 5
+  ```
+
+  The first line says whether there was anywhere to send it: `not pushed` when
+  no subscription is registered or push is turned off for the type. Then there
+  is one line for each try:
+
+  | Outcome | What it means |
+  | --- | --- |
+  | `sent` | The push service took it (201). From there it is up to the service, the phone and its settings; the server hears no more. |
+  | `skipped` | Not sent, with the reason: already read in the app, turned off, the subscription gone, and so on. |
+  | `gone` | 404 or 410: the browser unsubscribed. The subscription is deleted. |
+  | `refused` | Any other answer, such as 400 or 403: not tried again. |
+  | `failed` | 429, 5xx, a timeout or no answer: tried again, up to 5 times. With no status, the reason is an error code when there is one; `not sent, or no answer` on every try can also mean the browser registered unusable keys. An error on this server is logged with the job and not tried again. |
+
+  The server doesn't keep these lines itself, so keep its log for as long as
+  you may need to look back; removing a container removes its log. An instance
+  killed in the middle of a try leaves no line for it. Pushes still waiting,
+  and those given up on (`failed`), are in `select status, attempts, run_after,
+  last_error from job where kind = 'push.deliver'`.
 - **A webhook failing**: its owner sees the log at
   `/v1/webhooks/{id}/deliveries` (status, attempts, last status code, error,
   the first 1 KB of the answer) and can retry one

@@ -57,13 +57,14 @@ let dan: Rec;
 let n = 0;
 
 // What the fake senders were given, and what they answer next.
-const pushed: Array<{ endpoint: string; body: string }> = [];
+const pushed: Array<{ endpoint: string; body: string; urgency?: string | undefined }> = [];
+const pushLog: string[] = [];
 let pushAnswer: number | null = 201;
 const hooked: Sent[] = [];
 let hookAnswer: WebhookResponse | Error = { status: 200, snippet: "ok", latencyMs: 3 };
 
-const fakePush: PushSender = async (sub, body) => {
-  pushed.push({ endpoint: sub.endpoint, body });
+const fakePush: PushSender = async (sub, body, options) => {
+  pushed.push({ endpoint: sub.endpoint, body, urgency: options.urgency });
   if (pushAnswer !== null && pushAnswer >= 300)
     throw Object.assign(new Error("push"), { statusCode: pushAnswer });
   return { statusCode: pushAnswer ?? 201 };
@@ -86,9 +87,12 @@ beforeAll(async () => {
     handlers: [
       fanoutHandler(t.db, {
         config: cfg,
+        log: (line) => pushLog.push(line),
         ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
       }),
-      pushHandler(t.db, cfg, fakePush, builtin && ((tx, id) => builtin.entitlement(tx, id))),
+      pushHandler(t.db, cfg, fakePush, builtin && ((tx, id) => builtin.entitlement(tx, id)), (line) =>
+        pushLog.push(line),
+      ),
       webhookHandler(t.db, {
         config: cfg,
         send: fakeHook,
@@ -139,6 +143,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   pushed.length = 0;
+  pushLog.length = 0;
   hooked.length = 0;
   pushAnswer = 201;
   hookAnswer = { status: 200, snippet: "ok", latencyMs: 3 };
@@ -434,10 +439,29 @@ describe("web push", () => {
     );
     const { title, body, path, urgency } = listed as Note;
     expect(message).toMatchObject({ title, body, path, urgency });
+    // A driver has to act on it, so a dozing phone gets it at once.
+    expect(pushed[0]?.urgency).toBe("high");
+    const line = (id: number, type: string, rest: string) =>
+      expect.stringMatching(
+        new RegExp(`^push: notification ${id} \\(${type}\\) to subscription [0-9a-f-]{36}: ${rest}$`),
+      );
+    const { id } = listed as Note;
+    expect(pushLog).toContain(
+      `push: notification ${id} (trip.dispatched) for principal ${driverPrincipalId}: queued for 1 subscription`,
+    );
+    expect(pushLog).toContainEqual(line(id, "trip.dispatched", "sent, status 201, urgency high, try 1 of 5"));
     pushAnswer = 410;
     await cancel(dispatched.id);
     await drain();
     expect(pushed).toHaveLength(2);
+    expect(pushed[1]?.urgency).toBe("high");
+    const changed = (await notesOf(driverUser, "trip.changed")).at(-1) as Note;
+    expect(pushLog).toContainEqual(
+      line(changed.id, "trip.changed", "gone, status 410, urgency high, try 1 of 5"),
+    );
+    // Whoever has the endpoint can push to the browser: it is never logged.
+    expect(pushLog.join("\n")).not.toContain(PUSH_ENDPOINT);
+    expect(pushLog.join("\n")).not.toContain(title);
     expect(
       await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, driverPrincipalId)),
     ).toEqual([]);
@@ -482,12 +506,14 @@ describe("web push", () => {
     await ok(send(driverUser, "POST", "/v1/notifications/read", { upTo: read.id }));
     await drain();
     expect(pushed).toEqual([]);
+    expect(pushLog.at(-1)).toContain(": skipped, already read in the app, try 1 of 5");
     await done(read.tripId);
 
     const off = await queue();
     await setting({ push: false });
     await drain();
     expect(pushed).toEqual([]);
+    expect(pushLog.at(-1)).toContain(": skipped, push is turned off for this type, try 1 of 5");
     await setting({ push: true });
     await done(off.tripId);
 
@@ -498,6 +524,26 @@ describe("web push", () => {
     expect(pushed).toHaveLength(1);
     await setting({ inApp: true });
     await done(quiet.tripId);
+  });
+
+  it("logs a push the service refused, one it could not take, and one with nowhere to go", async () => {
+    const one = async () => {
+      const dispatched = await trip();
+      await drain();
+      await cancel(dispatched.id);
+    };
+    pushAnswer = 403;
+    await one();
+    expect(pushLog.at(-1)).toMatch(/: refused, status 403, urgency high, try 1 of 5$/);
+    await drain();
+    pushAnswer = 503;
+    await one();
+    expect(pushLog.at(-1)).toMatch(/: failed, status 503, urgency high, try 1 of 5$/);
+    await t.db.delete(job).where(eq(job.kind, "push.deliver"));
+    await t.db.delete(pushSubscription).where(eq(pushSubscription.principalId, driverPrincipalId));
+    await one();
+    expect(pushLog.at(-1)).toMatch(/: not pushed, no subscription is registered$/);
+    await drain();
   });
 
   it("signing out everywhere removes the subscriptions, and an old token adds none back", async () => {

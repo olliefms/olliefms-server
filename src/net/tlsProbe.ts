@@ -5,15 +5,16 @@ import { connect, type DetailedPeerCertificate, type TLSSocket } from "node:tls"
 // Only handshakes: no request is sent, so a certificate that does not verify
 // is reported instead of refused.
 
-// The hybrid of X25519 and ML-KEM-768 that browsers use: whoever wants to open
-// a recording later has to break both.
-export const HYBRID_GROUP = "X25519MLKEM768";
+// An elliptic curve and ML-KEM together: whoever wants to open a recording later
+// has to break both. Browsers use the first.
+export const HYBRID_GROUPS = "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024";
 
 export type CertificateKey = { subject: string; algorithm: string; p256: boolean };
 
 export type TlsReport = {
   protocol: string;
-  postQuantum: boolean;
+  // Null when the second connection failed in a way that says nothing of it.
+  postQuantum: boolean | null;
   // Null when the certificate verifies for this name.
   certificateProblem: string | null;
   // The server's own certificate first, then its issuers as far as they are known.
@@ -24,7 +25,7 @@ const TIMEOUT_MS = 10_000;
 // Longer than any real chain.
 const MAX_CHAIN = 10;
 
-function handshake<T>(host: string, port: number, group: string | null, read: (socket: TLSSocket) => T) {
+function handshake<T>(host: string, port: number, groups: string | null, read: (socket: TLSSocket) => T) {
   return new Promise<T>((resolve, reject) => {
     const socket = connect({
       host,
@@ -33,7 +34,7 @@ function handshake<T>(host: string, port: number, group: string | null, read: (s
       ...(/^[\d.]+$|:/.test(host) ? {} : { servername: host }),
       // Reported, not trusted: nothing is sent over this connection.
       rejectUnauthorized: false,
-      ...(group ? { ecdhCurve: group, minVersion: "TLSv1.3" as const } : {}),
+      ...(groups ? { ecdhCurve: groups, minVersion: "TLSv1.3" as const } : {}),
     });
     const timer = setTimeout(
       () => socket.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })),
@@ -63,13 +64,29 @@ function keysOf(leaf: DetailedPeerCertificate): CertificateKey[] {
     seen.add(at.fingerprint256);
     const curve = at.nistCurve ?? at.asn1Curve;
     out.push({
-      subject: String(at.subject?.CN ?? at.subject?.O ?? "(no name)"),
+      subject: String(at.subject?.CN ?? at.subjectaltname?.split(", ")[0] ?? at.subject?.O ?? "(no name)"),
       algorithm: curve ?? (at.modulus ? `RSA ${at.bits}` : "other"),
       p256: curve === "P-256" || curve === "prime256v1",
     });
     at = at.issuerCertificate;
   }
   return out;
+}
+
+// The server ended the handshake, as one does that can't take any group offered.
+// Anything else (a timeout, a reset) may be the network's doing.
+const refusedHandshake = (err: unknown) =>
+  /^(ERR_SSL_|EPROTO$)/.test(String((err as { code?: unknown }).code));
+
+async function takesHybrid(host: string, port: number): Promise<boolean | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await handshake(host, port, HYBRID_GROUPS, () => true);
+    } catch (err) {
+      if (refusedHandshake(err)) return false;
+    }
+  }
+  return null;
 }
 
 // Throws the connection's error when the address does not answer with TLS.
@@ -79,7 +96,6 @@ export async function probeTls(host: string, port: number): Promise<TlsReport> {
     certificateProblem: socket.authorized ? null : String(socket.authorizationError ?? "not verified"),
     certificates: keysOf(socket.getPeerCertificate(true)),
   }));
-  // Offered nothing else, a server that can't do it ends the handshake.
-  const postQuantum = await handshake(host, port, HYBRID_GROUP, () => true).catch(() => false);
-  return { ...report, postQuantum };
+  // The hybrids exist only in TLS 1.3.
+  return { ...report, postQuantum: report.protocol === "TLSv1.3" ? await takesHybrid(host, port) : false };
 }

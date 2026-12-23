@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect, createServer as createTcpServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type Server, type TlsOptions } from "node:tls";
+import { createServer, type TlsOptions } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
@@ -63,6 +63,29 @@ describe("tls check", () => {
     expect(res.stdout).toContain(`${old}: TLSv1.3, NOT post-quantum`);
     expect(res.stdout).toContain(`${older}: TLSv1.2, NOT post-quantum`);
     expect(res.stderr).toContain(`not post-quantum: ${old}, ${older}`);
+  });
+
+  it("never calls an address that could not be checked weak", async () => {
+    const good = await serve({});
+    // Lets the first connection through and drops every later one.
+    let seen = 0;
+    const flaky = createTcpServer((client) => {
+      client.on("error", () => {});
+      if (seen++ > 0) return client.destroy();
+      const [host, port] = good.split(":");
+      const upstream = connect(Number(port), host);
+      upstream.on("error", () => client.destroy());
+      client.pipe(upstream).pipe(client);
+    });
+    servers.push(flaky);
+    await new Promise<void>((resolve) => flaky.listen(0, "127.0.0.1", resolve));
+    const address = `127.0.0.1:${(flaky.address() as AddressInfo).port}`;
+    const res = await cli(t, ["tls", "check", good, address, "127.0.0.1:1"]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain(`${good}: TLSv1.3, post-quantum`);
+    expect(res.stderr).toContain(`${address}: TLSv1.3, could not tell`);
+    expect(res.stderr).toContain("127.0.0.1:1: no TLS connection (ECONNREFUSED)");
+    expect(res.stderr).not.toContain("NOT post-quantum");
   });
 
   it("fails when nothing answers, and takes only https addresses", async () => {

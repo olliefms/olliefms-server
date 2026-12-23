@@ -232,7 +232,7 @@ id.
 | `device revoke <device>` | Revoke a device for good: its bearers stop at once, its streams end within a heartbeat, its secret stops unlocking and its principal is disabled. Again on a revoked device changes nothing. There is no enrol or rotate command: the CLI never handles a device secret. |
 | `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
-| `tls check [<address>...]` | Connect to each https address (default `PUBLIC_BASE_URL`) and say whether its encryption is post-quantum, and what keys its certificates have. Sends nothing. Exit 4 when one is not ([encryption](docs/operations/encryption.md)). |
+| `tls check [<address>...]` | Connect to each https address (default `PUBLIC_BASE_URL`) and say whether its encryption is post-quantum, and what keys its certificates have. Sends nothing. Exit 4 when one is not, 1 when one could not be checked ([encryption](docs/operations/encryption.md)). |
 
 `--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
 (`IDP_ISSUER`; `PUBLIC_BASE_URL` followed by `/idp` while `OIDC_ISSUER` is set), or any other https issuer (http on a

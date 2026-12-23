@@ -1051,12 +1051,13 @@ describe("passkey sign-in", () => {
     try {
       await store(key);
       const b = new Browser();
+      // The same credential, signed by another key.
+      const own = key;
+      key = { ...createSoftwarePasskey(alg), id: own.id };
+      const forged = await ceremony(b);
+      key = own;
+      expect((await submit(b, forged.s, forged.answer)).status).toBe(401);
       const { s, answer } = await ceremony(b);
-      // Another key's signature over the same answer is refused.
-      const forged = { ...createSoftwarePasskey(alg), id: key.id };
-      const { signature } = authenticationResponse(forged, "x").response;
-      const bad = await submit(new Browser(), s, { ...answer, response: { ...answer.response, signature } });
-      expect(bad.headers.get("location") ?? "").not.toContain("code=");
       const res = await submit(b, s, answer);
       expect(queryOf(res.headers.get("location") ?? "").get("code")).toBeTruthy();
     } finally {

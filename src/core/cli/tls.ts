@@ -19,10 +19,18 @@ function target(value: string): { host: string; port: number } {
 
 type Checked = { address: string } & ({ error: string } | TlsReport);
 
+const VERDICT = {
+  true: "post-quantum",
+  false: "NOT post-quantum",
+  null: "could not tell whether it is post-quantum: the second connection failed",
+};
+
+const unknown = (c: Checked) => "error" in c || c.postQuantum === null;
+
 function lines(c: Checked): string[] {
   if ("error" in c) return [`${c.address}: no TLS connection (${c.error})`];
   return [
-    `${c.address}: ${c.protocol}, ${c.postQuantum ? "post-quantum" : "NOT post-quantum"}`,
+    `${c.address}: ${c.protocol}, ${VERDICT[String(c.postQuantum) as keyof typeof VERDICT]}`,
     ...c.certificates.map(
       (k, i) => `  ${i === 0 ? "certificate" : "issued by"} ${k.subject}: ${k.algorithm}`,
     ),
@@ -35,7 +43,7 @@ const check: Command = {
   synopsis: "[<address>...]",
   summary:
     "Connect to each https address and say whether it encrypts in a way a quantum computer can't undo later. " +
-    "The default is PUBLIC_BASE_URL. Exit 4 when one does not.",
+    "The default is PUBLIC_BASE_URL. Exit 4 when one does not, 1 when one could not be checked.",
   args: [0, 20],
   prepare(input, { config }) {
     if (input.positionals.length === 0 && !config.publicBaseUrl.startsWith("https://")) {
@@ -55,16 +63,16 @@ const check: Command = {
         }),
       );
       const text = checked.flatMap(lines);
-      if (checked.every((c) => "error" in c)) throw failed(text.join("; "));
-      const bad = checked.filter((c) => "error" in c || !c.postQuantum).map((c) => c.address);
+      if (checked.some(unknown)) throw failed(["not every address could be checked", ...text].join("\n"));
+      const bad = checked.filter((c) => !("error" in c) && !c.postQuantum).map((c) => c.address);
       const p256 = checked.filter((c) => !("error" in c) && c.certificates.slice(1).some((k) => k.p256));
       return {
         data: { addresses: checked },
         text,
         warnings: p256.map(
           (c) =>
-            `${c.address}: an issuer of its certificate has a P-256 key. Chrome refuses such public ` +
-            "certificates from 2027-03-15: get one from another issuer",
+            `${c.address}: an issuer of its certificate has a P-256 key. If this is a public certificate, Chrome ` +
+            "refuses it from 2027-03-15: get one from another issuer. One of your own authority is not affected",
         ),
         ...(bad.length
           ? { refused: { reason: "not_post_quantum", message: `not post-quantum: ${bad.join(", ")}` } }

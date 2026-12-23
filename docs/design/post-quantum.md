@@ -62,12 +62,12 @@ Symmetric ciphers and hashes of 256 bits are not at risk from any of this.
 - **PQ5. An outside identity provider may sign with ML-DSA, if the deployer lists it.**
   It isn't in the default list: a default should not trust what no provider sends.
 - **PQ6. The tablet app carries its own TLS library (Conscrypt).** Trucks keep tablets for
-  years and Android gets this in 18 at the earliest. It adds about 3 MB for a tablet's
+  years, and no Android up to 17 has this as shipped. It adds about 3 MB for a tablet's
   processor. Which certificates are trusted stays Android's decision, and a tablet where
   the library can't load falls back to Android's TLS.
 - **PQ7. `olliefms tls check` answers "are we doing it?"** A guide can't: it depends on
-  the proxy's build. The check offers only the hybrid and sees whether the handshake
-  works, which can't be misread.
+  the proxy's build. The check offers only hybrids and sees whether the handshake
+  works. A connection that fails for another reason is reported as not known.
 - **PQ8. Nobody is cut off.** Older browsers and devices still connect as before. A
   server that refuses them is a choice for its owner.
 

@@ -16,7 +16,7 @@ What was chosen and why: [post-quantum decisions](../design/post-quantum.md).
 
 ```bash
 docker compose exec server olliefms tls check                               # PUBLIC_BASE_URL
-docker compose exec server olliefms tls check https://app.example.com db.example.com:6432
+docker compose exec server olliefms tls check https://app.example.com https://driver.example.com
 ```
 
 ```
@@ -25,19 +25,20 @@ fleet.example.com:443: TLSv1.3, post-quantum
   issued by E7: P-384
 ```
 
-It connects twice, the second time offering only `X25519MLKEM768`, and sends
-nothing. It exits 4 when an address is not post-quantum, so a script can run it after
-a change. Check every https address people use: the server, the office app, the driver
+It connects twice, the second time offering only the post-quantum hybrids, and sends
+nothing. It exits 4 when an address is not post-quantum and 1 when one could not be
+checked, so a script can run it after a change. Check every https address people use: the server, the office app, the driver
 app and the MCP server. Run it from a network without a proxy that opens https, or you
-check that proxy. It can't check services that start in plain text, such as Postgres
-on port 5432 or SMTP on 587.
+check that proxy. Postgres 17 or newer with `ssl=on` can be checked too
+(`db.example.com:5432`). Postgres 16 and older and SMTP on port 587 can't: they start
+in plain text.
 
 **NOT post-quantum** means the proxy in front is too old or has a list of its own:
 
 | Proxy | Post-quantum when |
 | --- | --- |
 | Caddy | 2.10 or newer, by default. `docker compose pull proxy` updates the shipped one. Remove any `curves` line |
-| nginx | Built with OpenSSL 3.5 or newer (`nginx -V`), by default. The official `nginx:stable` image is; Debian 12's and Ubuntu 24.04's OpenSSL is older. Remove any `ssl_ecdh_curve` line, or put `X25519MLKEM768` first in it |
+| nginx | Built with OpenSSL 3.5 or newer (`nginx -V`), by default. The official `nginx:stable` image is; Debian 12's and Ubuntu 24.04's OpenSSL is older. Remove any `ssl_ecdh_curve` line, or, with that OpenSSL only, put `X25519MLKEM768` first in it: an older one refuses to start |
 | `tailscale serve` | Check it with the command above. The tunnel under it is too once both devices run Tailscale 1.106 |
 | Google Cloud load balancer | By default since October 2026, unless its SSL policy says `DEFERRED` |
 
@@ -51,7 +52,8 @@ A certificate can't be forged after the fact, so this is less urgent. If you cho
 its key, take P-384 or RSA 3072 rather than P-256: in Caddy, `key_type p384` among the
 global options. Chrome will refuse public certificates **issued by** a P-256 key from
 [2027-03-15](https://blog.google/security/keeping-https-connections-safe-in-chrome/).
-The command warns about one. Let's Encrypt's issuers are not affected.
+The command warns about one. Let's Encrypt's issuers are not affected, nor is an
+authority of your own that you installed on your devices.
 
 ## 2. Replace an older signing key
 
@@ -108,6 +110,9 @@ New passkeys use a post-quantum signature (ML-DSA) or P-384 when the person's pa
 manager or security key can, and P-256 when it can't, which is most of them today.
 Existing passkeys keep working and don't change; adding a new one is the only way to
 move. The server needs Node 24.7 for ML-DSA, which the container image has.
+
+An ML-DSA passkey can't sign in to an older version of the server. If you may have to
+go back to one, make sure an owner also has a password or an older passkey.
 
 If you use an outside identity provider that signs with ML-DSA, add it to
 `OIDC_ALGORITHMS`, such as `RS256,ML-DSA-65`.

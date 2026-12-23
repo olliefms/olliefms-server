@@ -42,7 +42,8 @@ It is a paid navigation product on Samsara's own hardware and maps.
   positions give.
 - **TR7. No guessing where the truck is.** A position counts only from after the
   last stop was left and within 5 miles of the line; over a mile off it is told
-  as off route. Splitting needs `positions:read`, because it is a position.
+  as off route. Splitting needs `positions:read`, because it is a position. Since
+  2026-12-23 a trip's own drivers and tablet see it too (driver-live-position.md).
 - **TR8. For loads too**, over their planned stops, before any trip carries them and
   after. The truck is that of the trip making both ends of the current leg.
 - **TR9. Drivers see their own trip's road**, but no miles (CM12). Where

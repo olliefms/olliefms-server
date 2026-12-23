@@ -764,6 +764,7 @@ the zone at its coordinates.
 | | Owner | Fleet manager | Dispatcher | Driver or truck device |
 |---|---|---|---|---|
 | Read positions and the fleet map | yes | yes | yes | no |
+| See where the truck of a trip is now | every trip | every trip | every trip | own trip, while under way |
 | Send own positions | with a driver profile | with a driver profile | no | yes |
 | Record and read check calls | every trip | every trip | every trip | own trips only |
 

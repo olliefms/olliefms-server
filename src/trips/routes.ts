@@ -48,9 +48,11 @@ import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { readsAllHours } from "../policy/hos.js";
-import { canReadTripRoute, presentTripRoute, showsTruckOnRoute } from "../policy/route.js";
+import { canReadPositions, canReadTruckOnTrip } from "../policy/positions.js";
+import { canReadTripRoute, presentTripRoute } from "../policy/route.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
+import { latestOnTrip } from "../positions/store.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import { LEG_ISSUES, type RoutedLeg, type Suggestion, suggestionOf } from "../routing/legs.js";
@@ -1001,6 +1003,13 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
     return { origin, suggested: suggestedFrom(p, row, legs) };
   };
+  // Where the truck is, as far as the caller is shown it. The office sees its
+  // last position; the trip's own drivers and device, one of theirs.
+  const fixShown = async (p: SignedIn, row: TripRecord) => {
+    if (canReadPositions(p)) return lastFix(deps.db, row.truckId);
+    if (!canReadTruckOnTrip(p, row)) return null;
+    return (await latestOnTrip(deps.db, row))?.position ?? null;
+  };
   const tripPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/trips/${id}${suffix}`;
   const prefix = (c: Context<PrincipalEnv>) => c.get("scopePrefix");
@@ -1082,7 +1091,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       legs,
       stops,
       current,
-      fix: current && showsTruckOnRoute(p) ? await lastFix(deps.db, row.truckId) : null,
+      fix: current ? await fixShown(p, row) : null,
       asked: stillAsked(row),
     });
     return c.json(presentTripRoute(p, view), 200);

@@ -53,6 +53,7 @@ export const SCOPE = {
   assetsWriteSelf: "assets:write:self",
   assetsDelete: "assets:delete",
   positionsRead: "positions:read",
+  positionsReadSelf: "positions:read:self",
   positionsWrite: "positions:write",
   positionsWriteSelf: "positions:write:self",
   facilitiesRead: "facilities:read",
@@ -310,6 +311,10 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.positionsRead]: { description: "Read vehicle and driver positions", reach: "all" },
+  [SCOPE.positionsReadSelf]: {
+    description: "Read where the truck of an own trip is now, while the trip is dispatched or in transit",
+    reach: "own",
+  },
   [SCOPE.positionsWrite]: {
     description: "Ingest positions from a telematics integration",
     reach: "all",

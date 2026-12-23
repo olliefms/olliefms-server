@@ -650,13 +650,14 @@ describe("a route to draw", () => {
     expect(office.legs[1]?.driven?.coordinates.at(-1)).toEqual([-96.7, 32.5]);
     expect((await routeOf(`/v1/loads/${loadId}`)).truck).toEqual(office.truck);
 
+    await t.db.execute(sql`update trip set crew_since = now() - interval '5 hours' where id = ${made.id}`);
     // The driver sees their own trip's road, the way from where another
     // driver's trip ended included, and not its miles.
     const own = await routeOf(`/v1/trips/${made.id}`, driverUser);
-    expect(own.truck).toBeNull();
+    expect(own.truck).toEqual(office.truck);
     expect(own.legs).toMatchObject([
       { kind: "road", issue: null, progress: "done", miles: null },
-      { kind: "road", progress: "current", miles: null, driven: null },
+      { kind: "road", progress: "current", miles: null, driven: office.legs[1]?.driven },
     ]);
     expect(own.legs[0]?.driven?.coordinates[0]).toEqual([-96.8, 31]);
     expect((await read(made.id)).origin).toMatchObject({ tripId: elsewhere.id });

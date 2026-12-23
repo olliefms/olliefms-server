@@ -55,7 +55,7 @@ const Leg = z
     driven: Line.nullable().openapi({ description: "The part behind the truck: all of a leg that is done" }),
     ahead: Line.nullable().openapi({
       description:
-        "The part still to drive. A current leg is split where the truck is with positions:read and a position " +
+        "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position " +
         "near the road since it left the stop before; otherwise all of it is ahead",
     }),
   })
@@ -80,15 +80,16 @@ export const Route = z
         onRoute: z.boolean().openapi({ description: "Within a mile of the current leg's line" }),
         milesFromRoute: z.number().openapi({ description: "In a straight line" }),
         milesToNextStop: z.number().nullable().openapi({
-          description:
-            "By road along the line; null when the truck is over 5 miles off it, and on a trip without trips:read",
+          description: "By road along the line; null when the truck is over 5 miles off it",
         }),
       })
       .nullable()
       .openapi({
         description:
           "Where the truck last was along the current leg. Null with no current leg by road, with no position " +
-          "since it began, and without positions:read",
+          "since it began. Needs positions:read; on a trip dispatched or in transit, positions:read:self is enough " +
+          "for its own drivers, and positions:write:self for its truck's device, and both are shown only positions " +
+          "from since the trip had this truck and these drivers",
       }),
     legs: z.array(Leg).openapi({ description: "In driving order" }),
   })

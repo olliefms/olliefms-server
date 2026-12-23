@@ -69,6 +69,7 @@ give it, to a service account (docs/operations/operator-access.md).
 | `assets:write:self` | `olliefms:assets:write:self` | own | O F V T | in use | Hook and drop trailers on own truck (the one seated in, or a device's), adding a trailer the fleet has never recorded |
 | `assets:delete` | `olliefms:assets:delete` | all | O F | in use | Hard-delete a truck or trailer that has no history |
 | `positions:read` | `olliefms:positions:read` | all | O F D | in use | Read vehicle and driver positions |
+| `positions:read:self` | `olliefms:positions:read:self` | own | O F V | in use | Read where the truck of an own trip is now, while the trip is dispatched or in transit |
 | `positions:write` | `olliefms:positions:write` | all | - | in use; service accounts only | Ingest positions from a telematics integration |
 | `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | in use | Report own position, or the position of a truck device's truck |
 | `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records |

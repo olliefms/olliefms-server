@@ -96,6 +96,12 @@ export const trip = pgTable(
     // The trip's own pay rates; one not set falls back to the driver's, then
     // the driver's terminal's.
     ...payRateColumns(),
+    // Since when it has been under way with this truck and these drivers. Kept
+    // by the trigger trip_crew_since (migration 0086), never written here: set
+    // whenever one of them changes, and when the trip becomes under way
+    // (dispatched, reinstated, a delivery undone). A driver is shown no position
+    // of the truck from before it.
+    crewSince: timestamp("crew_since", { withTimezone: true }).notNull().defaultNow(),
     dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
     dispatchedBy: uuid("dispatched_by").references(() => principal.id),
     // The departure that put the freight aboard, and the last departure.

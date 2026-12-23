@@ -526,7 +526,8 @@ attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null,
 road|straight|null, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. `truck` and the split of the
-current leg need `positions:read`, `miles` `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
+device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
@@ -618,6 +619,8 @@ a truck device or driver over POSITION_HOURLY_LIMIT points in an hour gets 429 `
 send it after `Retry-After`. Older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
 /v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
+With `positions:read:self` (drivers) the second answers only the truck of the caller's own trip dispatched or in transit,
+from since it was dispatched with this truck and these drivers, else an empty list.
 
 A truck on a dispatched or moving trip whose points stay inside its current stop's facility geofence (the facility's
 `geofencePolygon`, else `geofenceRadiusMeters`, else GEOFENCE_RADIUS_METERS) for GEOFENCE_DWELL_SECONDS records the stop's arrival at the

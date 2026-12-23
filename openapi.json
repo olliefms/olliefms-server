@@ -6326,11 +6326,11 @@
               },
               "milesToNextStop": {
                 "type": ["number", "null"],
-                "description": "By road along the line; null when the truck is over 5 miles off it, and on a trip without trips:read"
+                "description": "By road along the line; null when the truck is over 5 miles off it"
               }
             },
             "required": ["recordedAt", "onRoute", "milesFromRoute", "milesToNextStop"],
-            "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began, and without positions:read"
+            "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began. Needs positions:read; on a trip dispatched or in transit, positions:read:self is enough for its own drivers, and positions:write:self for its truck's device, and both are shown only positions from since the trip had this truck and these drivers"
           },
           "legs": {
             "type": "array",
@@ -6391,7 +6391,7 @@
                 "$ref": "#/components/schemas/RouteLine"
               },
               {
-                "description": "The part still to drive. A current leg is split where the truck is with positions:read and a position near the road since it left the stop before; otherwise all of it is ahead"
+                "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
               }
             ]
           }
@@ -97965,8 +97965,8 @@
       "get": {
         "tags": ["positions"],
         "operationId": "positions.latest",
-        "summary": "The latest position of every active truck",
-        "description": "For a fleet map. A truck that never reported is left out.",
+        "summary": "The latest position of every active truck, or of the caller's own",
+        "description": "For a fleet map. A truck that never reported is left out. With positions:read:self, only the truck of the caller's own trip (as driver or co-driver) while the trip is dispatched or in transit, and only a position from since it was dispatched with this truck and these drivers, never one of another driver's phone; otherwise the list is empty.",
         "parameters": [
           {
             "schema": {
@@ -98100,9 +98100,12 @@
           },
           {
             "oidc": ["olliefms:positions:read"]
+          },
+          {
+            "oidc": ["olliefms:positions:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:positions:read"]
+        "x-required-scopes": ["olliefms:positions:read", "olliefms:positions:read:self"]
       }
     },
     "/v1/documents": {

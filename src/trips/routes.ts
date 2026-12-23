@@ -331,7 +331,7 @@ const SuggestedMiles = z
         description:
           "Why a person should look at the trip's miles: while it is open; completed, only at a number it still " +
           "lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't " +
-          "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the " +
+          "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's (20% where the built-in map gave a leg). empty: the " +
           "route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before " +
           "miles were filled in). Null when there is nothing to do",
       }),

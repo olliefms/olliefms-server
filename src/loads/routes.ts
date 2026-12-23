@@ -166,7 +166,7 @@ const SuggestedMiles = z
       .openapi({
         description:
           "Why a person should look at an open load's miles. incomplete: there are none and the route can't give " +
-          "them (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route " +
+          "them (issues). differs: entered miles are over 5 miles and 10% away from the route's (20% where the built-in map gave a leg). empty: the route " +
           "gives them, but they are not filled in (it is the built-in map's, or MILES_FILL is suggest). Null when there is nothing to do",
       }),
   })

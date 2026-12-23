@@ -54,7 +54,7 @@ days only about its deadhead.
 | `review` | Meaning | What to do |
 | --- | --- | --- |
 | `incomplete` | A number is missing and the route can't give it | See `issues`, below |
-| `differs` | Entered miles are over 5 miles and 10% away from the route's | Check for a typing error or stops changed since. Send `null` for the calculated number, or leave it |
+| `differs` | Entered miles are over 5 miles and 10% away from the route's, or 20% where the built-in map gave a leg | Check for a typing error or stops changed since. Send `null` for the calculated number, or leave it |
 | `empty` | The route gives a number that is not filled in: it is the built-in map's, `MILES_FILL=suggest`, or a trip delivered before the upgrade | Enter it. To have it filled in, name a routing service |
 
 ### On loads

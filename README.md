@@ -75,8 +75,8 @@ Authorization reads scopes. A client narrows what an access token carries by
 the `scope` it asks the authorization server for, and `GET /v1/events` and
 `/v1/events/stream` need `events:read`. A stream's frames carry the event's
 payload, masked per field as `GET /v1/events` masks it. One caller may hold
-`STREAMS_PER_PRINCIPAL` open streams (events and notifications together,
-default 5) on each instance; one more is refused with 429.
+`STREAMS_PER_PRINCIPAL` open streams (events, notifications and a truck tablet's changes
+together, default 5) on each instance; one more is refused with 429.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
@@ -392,6 +392,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
+| `GET /v1/me/changes`, `/v1/me/changes/stream`; `PUT /v1/me/health` | the device itself | What has changed of what it shows; and its battery, power, app version and unsent items, shown to the office on the device. |
 | `POST /v1/devices/{id}/unlock` | public | `{secret}` gives `{token, expiresAt}`, an `olldv_` bearer for `DEVICE_CREDENTIAL_MINUTES` (default 60). |
 
 Only owners and fleet managers hold `devices:write`; dispatchers can read.

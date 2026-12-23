@@ -152,7 +152,13 @@ async function saveSnapshot(tx: Tx, loadId: string, snap: Snapshot) {
 // The load as it is now, as the baseline: called when its tracking is turned
 // on, so only what happens after is pushed.
 export async function takeSnapshot(tx: Tx, loadId: string, now = new Date()): Promise<void> {
-  const v = await trackingView(tx, loadId, { name: "", replyTo: null, logo: null }, false, now);
+  const v = await trackingView(
+    tx,
+    loadId,
+    { name: "", replyTo: null, mainColor: null, logo: null },
+    false,
+    now,
+  );
   if (!v) return;
   const prior = await priorSnapshot(tx, loadId);
   const snap = snapshotOf(v, prior);

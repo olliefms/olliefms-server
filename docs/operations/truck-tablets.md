@@ -3,7 +3,7 @@
 The admin and deployer guide to the tablet in a truck's cab (OllieFMS Cab, or
 any other app that uses the truck device routes): what a company lets it do,
 how often it sends where the truck is, and how to pair one. The decisions are
-CT1 to CT10 in [../design/truck-tablets.md](../design/truck-tablets.md).
+CT1 to CT13 in [../design/truck-tablets.md](../design/truck-tablets.md).
 
 A tablet belongs to a truck. The office pairs it; no driver signs in on it. It
 acts for the truck it was paired to, and shows who is seated there.
@@ -137,8 +137,49 @@ one as a new device.
   `POST /v1/devices/pair` there, as you do unlock.
 
 `PUBLIC_BASE_URL` is the server address in the QR code, so it must be one the
-tablet can reach. `POST /v1/devices` still enrols a tablet by a secret copied
+tablet can reach, and `https`: OllieFMS Cab refuses a code that names an
+`http` server. `POST /v1/devices` still enrols a tablet by a secret copied
 by hand, for scripts.
+
+## Keeping tablets up to date
+
+A tablet keeps `GET /v1/me/changes/stream` open. It gets a short version of
+each of six things: its trips; what drivers say of their stops; its settings; who is seated, with the time
+zone; its truck and trailers with their open defects; and the company's name,
+logo and color. When one differs from the one it has, it reads that part
+again. A trip, tip, roster, trailer or defect change reaches it within about a
+second, a settings, time zone or brand change within about 25. The permit
+book, check calls, hours, scale tickets and documents are read when their
+screen is opened, and the maintenance that is due once a day. After a stretch with no
+signal it compares once and is up to date; nothing is replayed.
+
+Each open stream is one connection to the server, one per tablet: a tablet
+that lost its signal and connects again ends its old one. If your reverse proxy
+buffers responses or closes idle ones sooner than 30 seconds, let this path
+through as you do `/v1/events/stream`. The tablet falls back to
+`GET /v1/me/changes`.
+
+## Which tablets need a look
+
+A tablet reports about every 5 minutes, and when its power changes
+(`PUT /v1/me/health`): battery, whether it has power, the app's version,
+Android's version, and how many things it saved that the server has not had
+yet. `GET /v1/devices` shows the last report as `health`, and `lastSeenAt`,
+when the tablet last called at all (to within 5 minutes). Only the last report
+is kept (`device_health`, migration 0089).
+
+- **Not seen for hours, and its truck is moving:** no signal, switched off, or
+  the app was closed.
+- **On power false in a truck that keeps it mounted:** the mount or its cable.
+- **`unsent` high and not falling:** it has signal trouble, or the server
+  refuses something it saved.
+- **An old `appVersion`:** it needs an update.
+
+## The company's look
+
+Tablets show the company's name, logo and main color. Set them once for every
+app with `/v1/system/brand`
+([email-and-branding.md](email-and-branding.md#the-brand)).
 
 ## Audit
 

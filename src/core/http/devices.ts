@@ -66,6 +66,22 @@ const Device = z
     secretRotatedAt: z.string().datetime().nullable(),
     lastUnlockAt: z.string().datetime().nullable(),
     revokedAt: z.string().datetime().nullable(),
+    lastSeenAt: z.string().datetime().nullable().openapi({
+      description: "When it last called the server, within a few minutes; null: never",
+    }),
+    health: z
+      .object({
+        batteryPercent: z.number().int().nullable(),
+        onPower: z.boolean().nullable(),
+        appVersion: z.string(),
+        osVersion: z.string().nullable(),
+        unsent: z.number().int().nullable().openapi({
+          description: "Things saved on the tablet that the server had not had yet",
+        }),
+        reportedAt: z.string().datetime(),
+      })
+      .nullable()
+      .openapi({ description: "What the tablet last said of itself (PUT /v1/me/health); null: nothing yet" }),
   })
   .openapi("Device");
 

@@ -142,6 +142,8 @@ export const tenantBrand = pgTable(
     displayName: text("display_name"),
     // Where replies to the tenant's email go. Null: no Reply-To.
     replyTo: text("reply_to"),
+    // Main color, #rrggbb in lowercase. Null: each app's own.
+    mainColor: text("main_color"),
     logo: bytea("logo"),
     logoMediaType: text("logo_media_type", { enum: ["image/png", "image/jpeg", "image/webp"] }),
     logoSha256: text("logo_sha256"),
@@ -160,6 +162,7 @@ export const tenantBrand = pgTable(
         and (${t.logo} is null) = (${t.logoWidth} is null)
         and (${t.logo} is null) = (${t.logoHeight} is null)`,
     ),
+    check("tenant_brand_main_color", sql`${t.mainColor} ~ '^#[0-9a-f]{6}$'`),
     check("tenant_brand_logo_size", sql`${t.logo} is null or octet_length(${t.logo}) <= 524288`),
   ],
 );

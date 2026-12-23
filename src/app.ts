@@ -27,6 +27,7 @@ import { Provisioner } from "./core/auth/provisioning.js";
 import { allScopes, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
+import { mountTabletMeRoutes } from "./me/tabletRoutes.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { seatedNow, truckLabel } from "./assets/store.js";
@@ -50,6 +51,7 @@ import {
   UPLOAD_OVERHEAD_BYTES,
 } from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
+import { brandShown } from "./email/brand.js";
 import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
@@ -277,6 +279,15 @@ const Me = z.object({
         "The identity provider that issued the access token presented: the external issuer, or the built-in " +
         "one (IDP_ISSUER). Null for a device.",
     }),
+  brand: z
+    .object({
+      name: z.string(),
+      mainColor: z.string().nullable().openapi({ description: "#rrggbb; null: the app's own color" }),
+      logoUrl: z.string().nullable().openapi({
+        description: "A path on this server, public; it changes when the logo does. null: no logo",
+      }),
+    })
+    .openapi({ description: "The company, as its apps show it (PATCH /v1/system/brand)" }),
   preferences: Preferences.openapi({
     description: "Your time zone, distance unit and language (PATCH /v1/me), and the zone the server uses",
   }),
@@ -423,6 +434,7 @@ export function buildApp(given: AppDeps) {
       // The issuer's URL: a built-in token's principal stores a marker instead.
       issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
       preferences: await preferencesOf(bound.db, p),
+      brand: await brandShown(bound.db),
       ...(p.kind === "device"
         ? {
             truck: await truckLabel(bound.db, p.truckId),
@@ -447,6 +459,7 @@ export function buildApp(given: AppDeps) {
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);
   mountMeRoutes(app, bound);
+  mountTabletMeRoutes(app, bound);
   mountAssetRoutes(app, bound);
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);

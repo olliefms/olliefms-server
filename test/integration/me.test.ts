@@ -16,6 +16,8 @@ const ISSUER = "http://localhost:3000/idp";
 type Me = { scopes: string[]; expiresAt: string | null; displayName: string };
 
 // Nothing set, and no terminal: the server's zone is UTC.
+// The tenant is named, and has no color or logo.
+const NO_BRAND = { name: "Default", mainColor: null, logoUrl: null };
 const NO_PREFERENCES = {
   timeZone: null,
   distanceUnit: null,
@@ -70,6 +72,7 @@ describe.each([
       driverProfileId: null,
       expiresAt: expiryOf(token),
       issuer: ISSUER,
+      brand: NO_BRAND,
       preferences: NO_PREFERENCES,
     });
   });
@@ -95,6 +98,7 @@ describe.each([
       driverProfileId: null,
       expiresAt: expiryOf(narrowed.token),
       issuer: ISSUER,
+      brand: NO_BRAND,
       preferences: NO_PREFERENCES,
     });
   });
@@ -220,6 +224,7 @@ describe("/v1/me details", () => {
       truck: { id: truckId, unitNumber: `T-${truckId}` },
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
+      brand: NO_BRAND,
       preferences: NO_PREFERENCES,
     });
     // A person's answer has neither field.

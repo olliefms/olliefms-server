@@ -5,6 +5,7 @@
 -- comes first and the tenant table, which every request reads, is locked last.
 -- The check on document_access is not run over the old rows: it only allows more
 -- than the one it replaces.
+SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 CREATE INDEX "events_tenant_idx" ON "events" USING btree (tenant_id,"id");--> statement-breakpoint
 CREATE INDEX "position_tenant_idx" ON "position" USING btree (tenant_id,"id");--> statement-breakpoint
 ALTER TABLE "document_access" DROP CONSTRAINT "document_access_via_known";--> statement-breakpoint

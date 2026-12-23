@@ -79,8 +79,9 @@ A trial run does the whole import and then undoes it. The report says:
 | Records | Compare the counts with v2. |
 | Money | Each line is added up in v2 and again from what v3 holds. The import refuses to finish if they differ. |
 | Driver pay v2 never marked as paid | Decide `--pay-from` (below). |
-| Trips v3 works out differently | Trips still to be paid whose pay v3 calculates to another amount. Check them before approving a statement. |
-| Look at these | Records that need a person: an address that could not be read, a missing file, two customers that may be one. |
+| Trips v3 works out differently | Trips still to be paid whose pay v3 calculates to another amount, and why. v3 pays no loaded miles or extra stops for a cancelled trip, starts detention at the appointment when the truck came early, and pays it at pickups, deliveries, relays and empty moves only, with one free time for the whole trip. Check them before approving a statement. |
+| Never marked as billed in v2 | Delivered and TONU loads, and open administrative ones. v3 will ask for these loads to be invoiced. If they were billed, mark them in v2 and export again. |
+| Look at these | Records that need a person: an address that could not be read, a missing file, two customers that may be one. Where v2 kept no invoice date, the day of delivery is used; where it kept no day of payment, the invoice's day. |
 | Imported, but not as v2 had them | For example a number used twice, now with a suffix. |
 | No place in v3 | What is kept only with the original record. |
 | People without a v3 account | A ready command for each. |
@@ -93,7 +94,7 @@ Fix what you can in v2, export again, and repeat.
 | --- | --- |
 | `--pay-from DATE`, `all` or `none` | Which delivered, completed or cancelled trips and approved expenses without a settlement in v2 v3 still owes the driver. Many companies never marked older pay as settled in v2. From the date on, they go to v3 as still to be paid. Older ones go on a statement called `V2-CLOSING <driver>` at 0.00, so v3 does not pay them again. Needed when there are any. |
 | `--terms-days N` | Payment terms for the imported invoices' due dates, 0 unless given. v2 had none. |
-| `--customer-map FILE` | A CSV of `name in v2,name in v3`, to join customers v2 spelled several ways. v2 had no customer list, only a name on each load. |
+| `--customer-map FILE` | A CSV of `name in v2,name in v3`, to join customers v2 spelled several ways. v2 had no customer list, only a name on each load. The `--report` file ends with every name and its number of loads. |
 | `--files DIR` | v2's `blobs` folder, if the export was made without `--copy-files`. |
 | `--no-files` | Leave the uploaded files behind. |
 | `--report FILE` | Write every line of the report there, not only the first few of each kind. |

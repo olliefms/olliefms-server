@@ -374,6 +374,69 @@ describe("what a company's own v2 data can hold", () => {
     });
   });
 
+  it("dates an old invoice by its delivery, not by the day its load was last touched", async () => {
+    const { out, inside } = await importInto("undated", (x) => {
+      Object.assign(v2Load(x, "1002"), {
+        status: "settled",
+        invoice_date: null,
+        updated_at: "2027-08-04T00:00:00Z",
+      });
+      x.events = (x.events as Rec[]).filter((e) => e.entity_id !== v2Load(x, "1002").id);
+      Object.assign(v2Load(x, "1003"), { status: "delivered" });
+    });
+    // G-1 is an open administrative load, which v2 bills without delivering.
+    expect(out.unbilled.map((l: Rec) => l.label)).toEqual(["load 1003", "load G-1"]);
+    await inside(async () => {
+      const [i] = await t.db.select().from(s.invoice).where(eq(s.invoice.invoiceNumber, "INV-78"));
+      expect(i?.invoicedOn.slice(0, 7)).toBe("2026-09");
+      const days = (await t.db.select().from(s.payment)).map((p) => p.receivedOn);
+      expect(days).toContain(i?.invoicedOn);
+    });
+  });
+
+  it("pays no detention for a departure it had to guess, and names what differs", async () => {
+    const { out } = await importInto("guessed", (x) => {
+      const trip = v2Trip(x, "T-2026-0003");
+      const stops = JSON.parse(trip.stops as string);
+      stops.find((q: Rec) => q.stop_type === "delivery").actual_depart = null;
+      // Ten hours fuelling: v2 paid detention there, v3 does not.
+      stops.push({
+        sequence: 9,
+        stop_type: "fuel",
+        name: "Truck stop",
+        actual_arrive: "2026-09-04T01:00:00",
+        actual_depart: "2026-09-04T11:00:00",
+        timezone: "America/Chicago",
+      });
+      trip.stops = JSON.stringify(stops);
+    });
+    const d = out.payDifferences.find((p: Rec) => p.tripNumber === "T-2026-0003");
+    expect(d.v3).toBeLessThan(d.v2);
+    expect(d.why).toMatch(/^detention \S+ in v2, \S+ in v3/);
+  });
+
+  it("reads old UTC stop times as days at the stop, and ignores a mistyped year", async () => {
+    const { inside } = await importInto("utc", (x) => {
+      const load = v2Load(x, "1002");
+      Object.assign(load, { status: "settled", invoice_date: null, updated_at: "2026-12-01T00:00:00Z" });
+      x.events = (x.events as Rec[]).filter((e) => e.entity_id !== load.id);
+      const stops = JSON.parse(load.stops as string);
+      const drop = stops.find((q: Rec) => q.stop_type === "delivery");
+      Object.assign(drop, {
+        actual_arrive: null,
+        actual_depart: "2026-10-01T02:30:00Z",
+        timezone: "America/Chicago",
+      });
+      stops.push({ ...drop, sequence: 9, actual_depart: "2062-10-01T02:30:00" });
+      load.stops = JSON.stringify(stops);
+      for (const q of x.trips as Rec[]) if (q.load_id === load.id) q.load_id = null;
+    });
+    await inside(async () => {
+      const [i] = await t.db.select().from(s.invoice).where(eq(s.invoice.invoiceNumber, "INV-78"));
+      expect(i?.invoicedOn).toBe("2026-09-30");
+    });
+  });
+
   it("names a delivered load v3 cannot bill", async () => {
     const { codes } = await importInto("no-trip", (x) => {
       Object.assign(v2Load(x, "1008"), { status: "delivered" });

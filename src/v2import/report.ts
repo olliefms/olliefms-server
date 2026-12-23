@@ -1,5 +1,5 @@
 import { table } from "../cli/output.js";
-import type { Imported, Person } from "./apply.js";
+import { type Imported, type Person, ROUNDING } from "./apply.js";
 import type { Issue, Severity } from "./plan.js";
 import { V2_TABLES, type V2Export } from "./read.js";
 
@@ -88,16 +88,31 @@ export function reportLines(
     );
     if (!o.full && pay.length > EXAMPLES) out.push(`    (the latest ${EXAMPLES}; --report lists all)`);
   }
-  if (r.payDifferences.length) {
+  const cents = r.payDifferences.filter((p) => p.why === ROUNDING).length;
+  const differ = r.payDifferences
+    .filter((p) => p.why !== ROUNDING)
+    .sort((a, b) => Math.abs(b.v2 - (b.v3 ?? 0)) - Math.abs(a.v2 - (a.v3 ?? 0)));
+  if (differ.length || cents) {
     out.push(
       "",
-      `Trips still to be paid that v3 works out differently: ${r.payDifferences.length}. Check them before approving a statement.`,
-      ...r.payDifferences
+      `Trips still to be paid that v3 works out differently: ${differ.length}${cents ? `, and ${cents} by a few cents, from rounding` : ""}. Check them before approving a statement.`,
+      ...differ
         .slice(0, o.full ? undefined : EXAMPLES)
         .map(
           (p) =>
-            `    trip ${p.tripNumber}: v2 ${dollars(p.v2)}, v3 ${p.v3 === null ? "cannot tell yet (a rate or miles are missing)" : dollars(p.v3)}`,
+            `    trip ${p.tripNumber}: v2 ${dollars(p.v2)}, v3 ${p.v3 === null ? "cannot tell yet" : dollars(p.v3)} (${p.why})`,
         ),
+    );
+  }
+  const unbilled = r.plan.unbilled;
+  if (unbilled.length) {
+    out.push(
+      "",
+      `Never marked as billed in v2: ${unbilled.length} loads, ${dollars(unbilled.reduce((s, l) => s + l.amount, 0))}`,
+      "  v3 will ask for them to be invoiced. Mark in v2 those that were billed, and export again.",
+      ...(o.full ? unbilled : unbilled.slice(0, EXAMPLES)).map(
+        (l) => `    ${l.label}  ${l.customer}  ${dollars(l.amount)}`,
+      ),
     );
   }
   for (const s of ["check", "changed", "kept_aside"] as const) {
@@ -106,6 +121,18 @@ export function reportLines(
   }
   if (v2.unknownTables.length)
     out.push("", `v2 tables this tool does not know, not exported: ${v2.unknownTables.join(", ")}`);
+  if (o.full) {
+    const loads = new Map<string, number>();
+    for (const l of r.plan.rows.load) loads.set(l.customerId, (loads.get(l.customerId) ?? 0) + 1);
+    out.push(
+      "",
+      "Customers, and how many loads each has. To join some, list them in a --customer-map",
+      ...r.plan.rows.customer
+        .map((c) => ({ name: c.name, n: loads.get(c.id as string) ?? 0 }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((c) => `  ${c.name}: ${c.n}`),
+    );
+  }
   out.push("", "Never moved", ...NEVER_MOVED.map((n) => `  ${n}`));
   const without = r.people.filter((p) => !p.matched);
   if (without.length) {

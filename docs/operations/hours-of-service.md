@@ -65,20 +65,25 @@ window of 0 gets nothing back either way until the second part is taken: a log
 does not show how long ago it ran out.
 
 **What an entry leaves out.** A tablet or a quick entry often has the four
-clocks and nothing more. The driver's entry before it then still counts for
-the rest, and the new entry is kept with it filled in:
+clocks and nothing more. The new entry is then kept with the rest filled in
+from the driver's entry before it, but only where nothing in between can have
+ended it. In doubt it is left empty, which plans for fewer hours, never more:
 
 - `recapMinutes`: those not yet come back, by the midnights since in the home
-  terminal's zone. Not when the driver may have had 34 hours off in between
-  (they have not said they were on duty in the last 34), nor when more would
-  come back than the hours used.
-- `split`: while no other rest of 2 hours can have been taken since, going by
-  the time between the two entries and the driving time used. The driving since
-  it is added to `drivenMinutes`.
+  terminal's zone. Empty when the driver may have had 34 hours off in between,
+  when the cycle hours do not fit the entry before, or when that one was typed
+  within 15 minutes after midnight. A driver with no home terminal keeps it
+  only while it is the same day across the mainland US, so **give drivers a
+  home terminal**.
+- `split`: while the time between the entries, less the driving time used,
+  leaves no room for another rest of 2 hours (15 minutes are allowed for
+  typing), and the window has not grown. The driving since is added to
+  `drivenMinutes`.
 
 Send `recapMinutes: []` or `split: null` to say there is none, as when an entry
-before was wrong. Hours given to a plan without being kept take nothing from
-earlier ones.
+before was wrong. After changing the fleet between 60 and 70 hours, have the
+recaps entered again. Hours given to a plan without being kept take nothing
+from earlier ones.
 
 **In a check call.** `POST /v1/trips/{id}/check-calls` takes the same fields as
 `hours` (without `asOf`: the call's `recordedAt` counts). They are kept with all

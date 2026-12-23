@@ -61,7 +61,7 @@ export const hoursFields = {
         "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together " +
         "at most the cycle minutes used so far. " +
         "Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour " +
-        "restart may have come between; [] says none. Left out of hours given to a plan, none come back",
+        "restart may have come between or the two do not agree; [] says none. Left out of hours given to a plan, none come back",
     }),
   split: Split.nullable()
     .optional()
@@ -69,7 +69,7 @@ export const hoursFields = {
       description:
         "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The " +
         "rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is " +
-        "kept while no other rest of 2 hours can have been taken since; null says there is none",
+        "kept while the time and driving since leave no room for another rest of 2 hours; null says there is none",
     }),
 };
 export const Hours = z

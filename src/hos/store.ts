@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, lte, type SQL, sql } from "dri
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import { driver, driverHours, type HosDutyStatus, terminal } from "../db/schema/index.js";
 import { currentTruckOf } from "../drivers/store.js";
 import { writeEvent } from "../events/journal.js";
@@ -34,6 +35,9 @@ export const HOURS_KIND = "driver_hours" as const;
 const FUTURE_SLACK_MS = 15 * MINUTE;
 export const OLDEST_MS = 30 * 24 * HOUR;
 const LONGEST_REST_MS = 60 * 24 * HOUR;
+// The mainland's first and last midnights, for a driver with no home terminal:
+// their log may keep any of its days.
+const US_ZONES = ["America/New_York", "America/Los_Angeles"];
 // A first part this old is no use: the second would have to be under way.
 const SPLIT_OLDEST_MS = 48 * HOUR;
 
@@ -188,14 +192,17 @@ export async function recordHours(
     .for("share", { of: driver });
   if (!who) throw driverUnavailable("No driver has this id");
   if (who.archivedAt) throw driverUnavailable(`Driver ${who.name} is archived`);
-  // What this entry leaves out and an earlier one said (src/hos/carry.ts).
+  // What this entry leaves out and an earlier one said (src/hos/carry.ts). One
+  // entry at a time for a driver, so that one that says "none" is not missed.
+  await tx.execute(sql`select pg_advisory_xact_lock(${tenantLockPart(`driver_hours:${driverId}`)})`);
   const before = await tx
     .select()
     .from(driverHours)
     .where(and(eq(driverHours.driverId, driverId), lte(driverHours.asOf, asOf)))
     .orderBy(desc(driverHours.asOf), desc(driverHours.id))
     .limit(CARRY_LOOKS_BACK);
-  const kept = carried(before, input, asOf, who.zone ?? (await fleetZone(tx)), CYCLES[hosCycle].limit);
+  const zones = who.zone ? [who.zone] : [await fleetZone(tx), ...US_ZONES];
+  const kept = carried(before, input, asOf, zones, CYCLES[hosCycle].limit);
   const [row] = await tx
     .insert(driverHours)
     .values({

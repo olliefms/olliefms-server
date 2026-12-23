@@ -205,7 +205,8 @@ const SPLIT = { endedAt: ago(4), minutes: 180, drivenMinutes: 120 };
 describe("a split entered with the hours", () => {
   it("is kept, shown, and finished by a later rest in the berth", async () => {
     const who = await freshDriver();
-    const used = { status: "sleeper", driveMinutes: 180, windowMinutes: 0, cycleMinutes: 3000 };
+    const restingSince = ago(8);
+    const used = { status: "sleeper", restingSince, driveMinutes: 180, windowMinutes: 0, cycleMinutes: 3000 };
     const entry = await ok(
       enter(dispatcher, {
         ...used,

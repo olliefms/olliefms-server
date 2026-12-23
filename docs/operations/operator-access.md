@@ -7,7 +7,7 @@ it. Two different jobs, kept apart since issue #78:
 | --- | --- | --- |
 | Who | A person in the company with the `owner` role | Whoever runs the server |
 | Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read` and `instance:write` |
-| Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list; no company's records |
+| Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list, and how many of its trucks ran; no company's records |
 | Works through | The API and any app built on it | The environment, `olliefms ...` on the host, and `/v1/instance/tenants` |
 
 On a self-hosted server with one company the same person usually does both.
@@ -72,6 +72,7 @@ the default tenant's address, and call:
 | Call | Scope | What it does |
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleted`), closing, base URL |
+| `GET /v1/instance/tenants/{slug}/truck-activity?from=&to=` | `instance:read` | How many of the company's trucks ran in a period of up to 400 days, for charging by the truck ([below](#counting-trucks)) |
 | `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
 | `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
@@ -99,6 +100,24 @@ What the server enforces:
   account that has been set up, nor the default tenant's.
 - It opens no company's records: `system:admin`, loads, users and the rest are
   separate scopes. Keep them off the operator's account.
+
+### Counting trucks
+
+`truck-activity` answers `{from, to, trucks}`. A truck counts once if it arrived at
+or departed from a stop of a trip at a time from `from` up to, not including,
+`to`. Give both with an offset (`2026-12-01T00:00:00Z`; write `+` as `%2B`).
+
+- Every truck a company runs trips with counts, leased and owner-operators' too.
+- A trip counts for the truck it has now. When a truck is swapped during a trip,
+  the first one isn't counted for it, and an earlier period's answer can change.
+- Cancelled trips don't count, even when the truck had driven to the shipper
+  (a TONU), nor does a trip that is only planned or
+  dispatched. A trip nobody closed counts only in the periods its stops have
+  times in.
+- It is counted when asked. A time entered or corrected later changes the answer
+  for that period, so keep the number you charged for.
+- It says how many, never which: the operator still sees no company's records.
+- It works for a suspended company too, and changes nothing.
 
 External identity provider: register the two scopes there and grant them to the
 control plane's machine client only. The server can't tell who holds a scope at

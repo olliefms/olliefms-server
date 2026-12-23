@@ -22,6 +22,7 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { forbidden, notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { trucksThatRan } from "../trips/activity.js";
 import {
   addTenant,
   cancelDeletion,
@@ -222,6 +223,26 @@ const OwnerInvited = z
   })
   .openapi("InstanceOwnerInvited");
 
+const PERIOD_MAX_DAYS = 400;
+const Period = z
+  .object({
+    from: z.string().datetime({ offset: true }).openapi({ description: "The period's start" }),
+    to: z
+      .string()
+      .datetime({ offset: true })
+      .openapi({
+        description: `The period's end, itself not in it: at most ${PERIOD_MAX_DAYS} days after from`,
+      }),
+  })
+  .strict();
+const TruckActivity = z
+  .object({
+    from: z.string().datetime(),
+    to: z.string().datetime(),
+    trucks: z.number().int().openapi({ description: "Trucks that ran, each counted once" }),
+  })
+  .openapi("InstanceTruckActivity");
+
 const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
 const json = (schema: z.ZodTypeAny, description: string) => ({
   description,
@@ -291,6 +312,28 @@ const getRoute = classifyRoute(
     middleware: [requireScope(SCOPE.instanceRead)],
     request: { params: slugParam },
     responses: { 200: json(Tenant, "The tenant"), 404: problemResponse("No such tenant") },
+  }),
+  scoped(SCOPE.instanceRead),
+);
+const truckActivityRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/instance/tenants/{slug}/truck-activity",
+    tags: ["instance"],
+    operationId: "instance.tenants.truckActivity",
+    summary: "How many of a tenant's trucks ran in a period",
+    description:
+      "The number of trucks that arrived at or departed from a stop of a trip at a time in the period, for an " +
+      "operator who charges by the truck. Cancelled trips do not count. Only the number: never which trucks. " +
+      "A trip's stops count for the truck the trip has now. Counted when asked, so a stop's time entered or " +
+      "corrected later, or another truck given to the trip, changes it. Works for a suspended tenant.",
+    middleware: [requireScope(SCOPE.instanceRead)],
+    request: { params: slugParam, query: Period },
+    responses: {
+      200: json(TruckActivity, "The count"),
+      400: problemResponse("A bad period (validation)"),
+      404: problemResponse("No such tenant"),
+    },
   }),
   scoped(SCOPE.instanceRead),
 );
@@ -566,6 +609,26 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const row = TENANT_SLUG_RE.test(slug) ? await findTenantBySlug(deps.db, slug) : undefined;
     if (!row) throw notFound("Tenant not found");
     return c.json(present(row), 200);
+  });
+
+  app.openapi(truckActivityRoute, async (c) => {
+    caller(c);
+    const { slug } = c.req.valid("param");
+    const query = c.req.valid("query");
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    if (!(from < to)) throw badInput("to: must be after from");
+    // Years the database can't hold would be a server error.
+    if (from.getUTCFullYear() < 2000 || to.getUTCFullYear() > 2100)
+      throw badInput("from, to: must be in the years 2000 to 2100");
+    if (to.getTime() - from.getTime() > PERIOD_MAX_DAYS * 86_400_000)
+      throw badInput(`to: must be at most ${PERIOD_MAX_DAYS} days after from`);
+    const row = TENANT_SLUG_RE.test(slug) ? await findTenantBySlug(deps.db, slug) : undefined;
+    if (!row) throw notFound("Tenant not found");
+    const trucks = await deps.db.transaction((tx) =>
+      inTenantOf(tx, row.id, () => trucksThatRan(tx, from, to)),
+    );
+    return c.json({ from: from.toISOString(), to: to.toISOString(), trucks }, 200);
   });
 
   app.openapi(createTenantRoute, async (c) => {

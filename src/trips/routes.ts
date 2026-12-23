@@ -354,6 +354,9 @@ const PlanValue = z
       }),
     start: at,
     end: at,
+    timezone: z.string().nullable().openapi({
+      description: "The stop's IANA time zone on this side of the change; null for a value without times",
+    }),
     appointmentKind: z.enum(APPOINTMENT_KINDS).nullable(),
   })
   .openapi("TripChangeValue");
@@ -362,6 +365,13 @@ const PlanChange = z
     what: z.enum(PLAN_CHANGES),
     stopId: z.string().nullable(),
     stopName: z.string().nullable(),
+    stopType: z
+      .enum(["pickup", "delivery", ...TRIP_STOP_KINDS])
+      .nullable()
+      .openapi({
+        description:
+          "The stop's type now, or for a removed stop when it was removed; null: not about one stop",
+      }),
     was: PlanValue.nullable().openapi({ description: "Null: there was nothing" }),
     now: PlanValue.nullable().openapi({ description: "Null: there is nothing now" }),
   })

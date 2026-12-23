@@ -15,14 +15,14 @@ import { driver } from "./driver.js";
 import type { AppointmentKind, ServiceType } from "./load.js";
 import { principal } from "./principal.js";
 import { tenantId } from "./tenant.js";
-import { trip } from "./trip.js";
+import { type TripStopKind, trip } from "./trip.js";
 
 // Where a trip stands for its crew. taken_back: undispatched.
 export type PlanState = "under_way" | "taken_back" | "cancelled" | "tonu";
 
 export type PlanStop = {
   id: string;
-  type: string;
+  type: "pickup" | "delivery" | TripStopKind;
   name: string;
   facility: {
     id: string;

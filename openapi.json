@@ -20810,6 +20810,21 @@
           "stopName": {
             "type": ["string", "null"]
           },
+          "stopType": {
+            "type": ["string", "null"],
+            "enum": [
+              "pickup",
+              "delivery",
+              "relay",
+              "empty_move",
+              "fuel",
+              "terminal",
+              "maintenance",
+              "waypoint",
+              null
+            ],
+            "description": "The stop's type now, or for a removed stop when it was removed; null: not about one stop"
+          },
           "was": {
             "$ref": "#/components/schemas/TripChangeValue"
           },
@@ -20824,7 +20839,7 @@
             ]
           }
         },
-        "required": ["what", "stopId", "stopName", "was", "now"]
+        "required": ["what", "stopId", "stopName", "stopType", "was", "now"]
       },
       "TripChangeValue": {
         "type": ["object", "null"],
@@ -20841,12 +20856,16 @@
             "type": ["string", "null"],
             "description": "Local time in the stop's time zone, with its offset"
           },
+          "timezone": {
+            "type": ["string", "null"],
+            "description": "The stop's IANA time zone on this side of the change; null for a value without times"
+          },
           "appointmentKind": {
             "type": ["string", "null"],
             "enum": ["to_schedule", "fcfs", "appointment", null]
           }
         },
-        "required": ["text", "start", "end", "appointmentKind"],
+        "required": ["text", "start", "end", "timezone", "appointmentKind"],
         "description": "Null: there was nothing"
       },
       "TripCreate": {

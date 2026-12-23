@@ -28,17 +28,19 @@ export const PLAN_CHANGES = [
 export type PlanChangeKind = (typeof PLAN_CHANGES)[number];
 
 // One side of a change: words, or for an appointment (and a stop added or
-// removed) its times, local to the stop, and its kind.
+// removed) its times, local to the stop, the zone they are in, and its kind.
 export type PlanValue = {
   text: string | null;
   start: string | null;
   end: string | null;
+  timezone: string | null;
   appointmentKind: AppointmentKind | null;
 };
 export type PlanChange = {
   what: PlanChangeKind;
   stopId: string | null;
   stopName: string | null;
+  stopType: PlanStop["type"] | null;
   // Null: there was, or now is, nothing.
   was: PlanValue | null;
   now: PlanValue | null;
@@ -108,11 +110,17 @@ export function planOf(t: TripRecord): TripPlan | undefined {
 const MAX_TEXT = 1000;
 const clip = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT - 1)}…` : s);
 const words = (text: string | null): PlanValue | null =>
-  text ? { text: clip(text), start: null, end: null, appointmentKind: null } : null;
+  text ? { text: clip(text), start: null, end: null, timezone: null, appointmentKind: null } : null;
 
 const times = (s: PlanStop, text: string | null = null): PlanValue => {
   const at = (iso: string | null) => (iso ? formatInZone(new Date(iso), s.zone) : null);
-  return { text, start: at(s.start), end: at(s.end), appointmentKind: s.appointmentKind };
+  return {
+    text,
+    start: at(s.start),
+    end: at(s.end),
+    timezone: s.zone,
+    appointmentKind: s.appointmentKind,
+  };
 };
 const place = (s: PlanStop) => joined([s.facility.name, s.facility.city, s.facility.state], ", ");
 const units = (list: Array<{ unitNumber: string }>) => list.map((u) => u.unitNumber).join(", ");
@@ -124,7 +132,14 @@ const ids = (list: Array<{ id: string }>) => list.map((x) => x.id).join();
 export function changesBetween(was: TripPlan, now: TripPlan, behind: ReadonlySet<string>): PlanChange[] {
   const out: PlanChange[] = [];
   const add = (what: PlanChangeKind, a: PlanValue | null, b: PlanValue | null, stop?: PlanStop) =>
-    out.push({ what, stopId: stop?.id ?? null, stopName: stop?.name ?? null, was: a, now: b });
+    out.push({
+      what,
+      stopId: stop?.id ?? null,
+      stopName: stop?.name ?? null,
+      stopType: stop?.type ?? null,
+      was: a,
+      now: b,
+    });
   if (was.truck?.id !== now.truck?.id)
     add("truck", words(was.truck?.unitNumber ?? null), words(now.truck?.unitNumber ?? null));
   if (ids(was.trailers) !== ids(now.trailers))

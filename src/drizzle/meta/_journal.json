@@ -596,6 +596,20 @@
       "when": 1797981541397,
       "tag": "0084_acting_client",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797986639276,
+      "tag": "0085_driver_stop_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797988365239,
+      "tag": "0086_crew_since",
+      "breakpoints": true
     }
   ]
 }

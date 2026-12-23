@@ -2696,7 +2696,12 @@
             "description": "true: trucks are taken by appointment only. false: without one too, in the order they come. Null: not known"
           },
           "notes": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "For the office"
+          },
+          "driverInstructions": {
+            "type": ["string", "null"],
+            "description": "For whoever drives there: which gate, which dock, where to check in. Shown on every trip's stop here, to its driver and truck device too"
           },
           "tags": {
             "type": "array",
@@ -2723,6 +2728,9 @@
                 },
                 "notes": {
                   "type": "string"
+                },
+                "forDrivers": {
+                  "type": "boolean"
                 }
               }
             }
@@ -2761,6 +2769,7 @@
           "hours",
           "appointmentRequired",
           "notes",
+          "driverInstructions",
           "tags",
           "contacts",
           "archived",
@@ -2949,7 +2958,13 @@
           },
           "notes": {
             "type": ["string", "null"],
-            "maxLength": 10000
+            "maxLength": 10000,
+            "description": "For the office"
+          },
+          "driverInstructions": {
+            "type": ["string", "null"],
+            "maxLength": 2000,
+            "description": "For whoever drives there: which gate, which dock, where to check in. Shown on every trip's stop here, to its driver and truck device too"
           },
           "tags": {
             "type": "array",
@@ -3131,6 +3146,10 @@
           "notes": {
             "type": "string",
             "maxLength": 2000
+          },
+          "forDrivers": {
+            "type": "boolean",
+            "description": "true: the name, role and phone (never the email or notes) show on the stops of a trip here, to its driver and truck device too. Needs a phone"
           }
         },
         "additionalProperties": false
@@ -3300,7 +3319,13 @@
           },
           "notes": {
             "type": ["string", "null"],
-            "maxLength": 10000
+            "maxLength": 10000,
+            "description": "For the office"
+          },
+          "driverInstructions": {
+            "type": ["string", "null"],
+            "maxLength": 2000,
+            "description": "For whoever drives there: which gate, which dock, where to check in. Shown on every trip's stop here, to its driver and truck device too"
           },
           "tags": {
             "type": "array",
@@ -6301,11 +6326,11 @@
               },
               "milesToNextStop": {
                 "type": ["number", "null"],
-                "description": "By road along the line; null when the truck is over 5 miles off it, and on a trip without trips:read"
+                "description": "By road along the line; null when the truck is over 5 miles off it"
               }
             },
             "required": ["recordedAt", "onRoute", "milesFromRoute", "milesToNextStop"],
-            "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began, and without positions:read"
+            "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began. Needs positions:read; on a trip dispatched or in transit, positions:read:self is enough for its own drivers, and positions:write:self for its truck's device, and both are shown only positions from since the trip had this truck and these drivers"
           },
           "legs": {
             "type": "array",
@@ -6355,7 +6380,7 @@
           "issue": {
             "type": ["string", "null"],
             "enum": ["waiting", "no_previous_trip", "no_coordinates", "no_route", "not_known", null],
-            "description": "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck comes from is not known, or not the caller's to see. no_coordinates: a facility has none. no_route: no truck route joins the two. not_known: the trip or load was closed before the road was known"
+            "description": "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck comes from is not known. no_coordinates: a facility has none. no_route: no truck route joins the two. not_known: the trip or load was closed before the road was known"
           },
           "driven": {
             "$ref": "#/components/schemas/RouteLine"
@@ -6366,7 +6391,7 @@
                 "$ref": "#/components/schemas/RouteLine"
               },
               {
-                "description": "The part still to drive. A current leg is split where the truck is with positions:read and a position near the road since it left the stop before; otherwise all of it is ahead"
+                "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
               }
             ]
           }
@@ -18599,6 +18624,43 @@
             "type": ["string", "null"],
             "description": "The trip this one follows in the truck's run"
           },
+          "origin": {
+            "type": ["object", "null"],
+            "properties": {
+              "tripId": {
+                "type": ["string", "null"],
+                "description": "To open that trip; null when the caller may not (previousTripId still has its id)"
+              },
+              "tripNumber": {
+                "type": ["string", "null"],
+                "description": "As tripId"
+              },
+              "facility": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "city": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": ["name", "city", "state"]
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "departedAt": {
+                "type": ["string", "null"],
+                "description": "When the truck left there, in its time zone; null: not yet, or not recorded"
+              }
+            },
+            "required": ["tripId", "tripNumber", "facility", "timezone", "departedAt"],
+            "description": "Where the trip starts: the last stop, not skipped, of the trip it follows. The deadhead to the first stop is from there. Null when it follows none, or one that was cancelled or has no stop. Shown with the stops."
+          },
           "loadedMiles": {
             "type": ["number", "null"],
             "description": "As entered; nothing recomputes it. Pay and reports count these miles only"
@@ -19385,25 +19447,24 @@
             "type": ["string", "null"]
           },
           "facility": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "city": {
-                "type": "string"
-              },
-              "state": {
-                "type": "string"
-              }
-            },
-            "required": ["id", "name", "city", "state"]
+            "$ref": "#/components/schemas/TripStopFacility"
           },
           "timezone": {
             "type": "string"
+          },
+          "appointmentKind": {
+            "type": ["string", "null"],
+            "enum": ["to_schedule", "fcfs", "appointment", null],
+            "description": "For a load's stop. appointment: a booked time or window. fcfs: first come, first served in the window. to_schedule: not booked yet"
+          },
+          "serviceType": {
+            "type": ["string", "null"],
+            "enum": ["pre_loaded", "live_load", "live_unload", "drop_and_hook", "relay", null],
+            "description": "For a load's stop, how the freight is handled; null: not known"
+          },
+          "reference": {
+            "type": ["string", "null"],
+            "description": "The load stop's pickup or delivery number, to give at the gate. Without loads:read, null on a stop skipped and on a cancelled trip: the freight may be another's by then"
           },
           "appointmentStart": {
             "type": ["string", "null"],
@@ -19535,6 +19596,9 @@
           "label",
           "facility",
           "timezone",
+          "appointmentKind",
+          "serviceType",
+          "reference",
           "appointmentStart",
           "appointmentEnd",
           "unscheduled",
@@ -19556,6 +19620,79 @@
           "appointmentRequired",
           "facilityIssues"
         ]
+      },
+      "TripStopFacility": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "address": {
+            "type": "object",
+            "properties": {
+              "line1": {
+                "type": "string"
+              },
+              "line2": {
+                "type": ["string", "null"]
+              },
+              "city": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "postalCode": {
+                "type": ["string", "null"]
+              },
+              "country": {
+                "type": "string",
+                "description": "ISO 3166-1 alpha-2"
+              }
+            },
+            "required": ["line1", "line2", "city", "state", "postalCode", "country"]
+          },
+          "lat": {
+            "type": ["number", "null"],
+            "description": "The facility's coordinates, else the centre of its drawn geofence; null: not known yet"
+          },
+          "lng": {
+            "type": ["number", "null"]
+          },
+          "driverInstructions": {
+            "type": ["string", "null"],
+            "description": "The facility's instructions for drivers: gate, dock, check-in"
+          },
+          "contacts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": ["string", "null"]
+                },
+                "role": {
+                  "type": ["string", "null"]
+                },
+                "phone": {
+                  "type": "string"
+                }
+              },
+              "required": ["name", "role", "phone"]
+            },
+            "description": "The facility's contacts marked forDrivers"
+          }
+        },
+        "required": ["id", "name", "city", "state", "address", "lat", "lng", "driverInstructions", "contacts"]
       },
       "TripCreate": {
         "type": "object",
@@ -97828,8 +97965,8 @@
       "get": {
         "tags": ["positions"],
         "operationId": "positions.latest",
-        "summary": "The latest position of every active truck",
-        "description": "For a fleet map. A truck that never reported is left out.",
+        "summary": "The latest position of every active truck, or of the caller's own",
+        "description": "For a fleet map. A truck that never reported is left out. With positions:read:self, only the truck of the caller's own trip (as driver or co-driver) while the trip is dispatched or in transit, and only a position from since it was dispatched with this truck and these drivers, never one of another driver's phone; otherwise the list is empty.",
         "parameters": [
           {
             "schema": {
@@ -97963,9 +98100,12 @@
           },
           {
             "oidc": ["olliefms:positions:read"]
+          },
+          {
+            "oidc": ["olliefms:positions:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:positions:read"]
+        "x-required-scopes": ["olliefms:positions:read", "olliefms:positions:read:self"]
       }
     },
     "/v1/documents": {

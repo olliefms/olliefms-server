@@ -1,4 +1,4 @@
-# Facilities: hours, appointments and drawn geofences
+# Facilities: hours, appointments, drawn geofences and what drivers see
 
 For whoever sets up and administers an olliefms server. The rules are in
 `docs/STATE_MACHINES.md` (sections 19, 27, 30 and 46); the API is in
@@ -55,6 +55,42 @@ taken in the order they come too) or `null` (not known).
 Drivers see the hours, exception notes included, and the rule on each stop of
 their trips, so keep notes fit for them to read.
 
+## For drivers
+
+Whoever drives a trip, and the tablet in its truck, sees on each stop the
+facility's street address and coordinates and the stop's pickup or delivery
+number, with nothing to set up. Two more things are shown once you fill them
+in, with `POST` or `PATCH /v1/facilities` (`facilities:write`):
+
+```json
+{
+  "driverInstructions": "Check in at Gate C, then docks 10 to 20. No overnight parking.",
+  "contacts": [
+    { "name": "Shipping desk", "role": "Dock", "phone": "901-555-0100", "forDrivers": true },
+    { "name": "Pat Lee", "role": "Accounts", "email": "pat@example.com" }
+  ]
+}
+```
+
+- `driverInstructions` (up to 2,000 characters) is for drivers. `notes` stays
+  for the office: drivers never see it. Gate and dock directions kept in
+  `notes` until now have to be copied over.
+- A contact with `forDrivers: true` shows its name, role and phone on the stop,
+  never its email or notes. It needs a phone (400 without). Contacts not marked
+  are for the office. After upgrading none are marked.
+- A `PATCH` replaces `contacts` whole, so send the mark again with the rest.
+- They show on every trip's stop here, past trips included, and to anyone who
+  may read the stop. Keep alarm codes and the like out of them.
+- Moving a facility to a new address keeps its instructions: check them.
+- A driver or tablet sees this on their own trips only, and still can't open
+  the facility or look up others. Nothing needs enrolling again.
+
+A pickup or delivery number is no longer shown to a driver once the stop is
+skipped or the trip cancelled, because another truck may be carrying the load.
+
+Migration 0085 adds the empty column `driver_instructions` to `facility`. It is
+immediate and changes no row.
+
 ## What they do
 
 Nothing here refuses a load, a trip or a dispatch: people arrange exceptions by
@@ -109,6 +145,12 @@ next door, or misses the far end of a long yard.
 ## Inspecting
 
 ```sql
+-- Facilities drivers go to that tell them nothing yet, busiest first.
+select f.id, f.name, f.city, f.state, count(*) from facility f
+join load_stop s on s.facility_id = f.id
+where f.driver_instructions is null and s.created_at > now() - interval '90 days'
+group by f.id order by count(*) desc limit 50;
+
 -- Facilities loads go to that have no hours yet, busiest first.
 select f.id, f.name, f.city, f.state, count(*) from facility f
 join load_stop s on s.facility_id = f.id

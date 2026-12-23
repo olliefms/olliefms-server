@@ -464,7 +464,9 @@ whether it takes trucks by appointment only, and a drawn outline of its site in
 place of the geofence circle. Loads and trips then show a stop booked for when
 its facility is closed, dispatch warns of it, hours of service plans wait for a
 facility to open, and a truck a few minutes late for a gate that shuts is
-reported at once. Nothing is refused for them, and no setting is needed:
+reported at once. Its street address and coordinates, with the directions and
+phone numbers you mark for drivers, show on each stop of a driver's own trips.
+Nothing is refused for them, and no setting is needed:
 [docs/operations/facilities.md](docs/operations/facilities.md).
 
 Every create, change and delete is checked against the caller's account as it
@@ -762,6 +764,7 @@ the zone at its coordinates.
 | | Owner | Fleet manager | Dispatcher | Driver or truck device |
 |---|---|---|---|---|
 | Read positions and the fleet map | yes | yes | yes | no |
+| See where the truck of a trip is now | every trip | every trip | every trip | own trip, while under way |
 | Send own positions | with a driver profile | with a driver profile | no | yes |
 | Record and read check calls | every trip | every trip | every trip | own trips only |
 

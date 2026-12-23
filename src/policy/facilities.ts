@@ -50,6 +50,7 @@ export type FacilityView = {
   hours: FacilityHours | null;
   appointmentRequired: boolean | null;
   notes: string | null;
+  driverInstructions: string | null;
   tags: string[];
   contacts: FacilityContact[];
   archived: boolean;
@@ -73,6 +74,7 @@ const SHOWN = fields<FacilityView>()(
   "hours",
   "appointmentRequired",
   "notes",
+  "driverInstructions",
   "tags",
   "contacts",
   "archived",
@@ -91,18 +93,22 @@ export const facilityReach = (p: SignedIn) => reachOf(p, SCOPE.facilitiesRead);
 export const canReadFacility = (p: SignedIn) =>
   inReach(facilityReach(p), { driverProfileIds: [], truckId: null });
 
+export const addressOf = (
+  row: Pick<FacilityRow, "addressLine1" | "addressLine2" | "city" | "state" | "postalCode" | "country">,
+): FacilityAddress => ({
+  line1: row.addressLine1,
+  line2: row.addressLine2,
+  city: row.city,
+  state: row.state,
+  postalCode: row.postalCode,
+  country: row.country,
+});
+
 function viewOf(row: FacilityRow): FacilityView {
   return {
     id: row.id,
     name: row.name,
-    address: {
-      line1: row.addressLine1,
-      line2: row.addressLine2,
-      city: row.city,
-      state: row.state,
-      postalCode: row.postalCode,
-      country: row.country,
-    },
+    address: addressOf(row),
     lat: row.lat,
     lng: row.lng,
     geocode: {
@@ -118,6 +124,7 @@ function viewOf(row: FacilityRow): FacilityView {
     hours: row.hours,
     appointmentRequired: row.appointmentRequired,
     notes: row.notes,
+    driverInstructions: row.driverInstructions,
     tags: row.tags,
     contacts: row.contacts,
     archived: row.archivedAt !== null,

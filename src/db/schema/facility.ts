@@ -22,6 +22,8 @@ export type FacilityContact = {
   phone?: string;
   email?: string;
   notes?: string;
+  // true: whoever reads a trip's stops there sees the name, role and phone.
+  forDrivers?: boolean;
 };
 
 export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -96,7 +98,10 @@ export const facility = pgTable(
     // true: trucks are taken by appointment only; false: without one too;
     // null: not known.
     appointmentRequired: boolean("appointment_required"),
+    // For the office.
     notes: text("notes"),
+    // For whoever drives there, shown on their trip's stop: gate, dock, check-in.
+    driverInstructions: text("driver_instructions"),
     // Lowercase, trimmed and distinct, in the order given.
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     contacts: jsonb("contacts").$type<FacilityContact[]>().notNull().default([]),

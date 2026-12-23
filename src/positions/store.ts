@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import {
@@ -7,11 +7,13 @@ import {
   iftaReturn,
   type PositionSource,
   position,
+  trip,
   truck,
   truckSeat,
 } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
+import { UNDER_WAY } from "../policy/positions.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -269,6 +271,55 @@ export async function latestTruckPositions(db: Pick<Tx, "execute">, truckIds?: s
     odometer_miles: string | null;
     source: PositionSource;
   }>;
+}
+
+export type OnTrip = Pick<typeof trip.$inferSelect, "truckId" | "driverId" | "coDriverId" | "crewSince">;
+
+// Where the truck of a trip under way is now, for its own drivers and its
+// truck's device: nothing from before it had this truck and these drivers, and
+// no point of another driver's phone, which names the truck when they are still
+// seated in it (as the geofence trusts none, src/positions/geofence.ts).
+export async function latestOnTrip(db: Pick<Tx, "select">, t: OnTrip) {
+  if (!t.truckId) return undefined;
+  const drivers = [t.driverId, t.coDriverId].filter((d): d is string => d !== null);
+  const [row] = await db
+    .select({ position, truck: { id: truck.id, unitNumber: truck.unitNumber } })
+    .from(position)
+    .innerJoin(truck, eq(truck.id, position.truckId))
+    .where(
+      and(
+        eq(position.truckId, t.truckId),
+        gte(position.recordedAt, t.crewSince),
+        or(
+          ne(position.source, DRIVER_KIND),
+          drivers.length ? inArray(position.driverId, drivers) : undefined,
+        ),
+      ),
+    )
+    .orderBy(desc(position.recordedAt), desc(position.id))
+    .limit(1);
+  return row;
+}
+
+// The same for each trip under way of this driver (at most one, TR8).
+export async function latestOnOwnTrips(db: Pick<Tx, "select">, driverId: string, truckId?: string) {
+  const trips = await db
+    .select({
+      truckId: trip.truckId,
+      driverId: trip.driverId,
+      coDriverId: trip.coDriverId,
+      crewSince: trip.crewSince,
+    })
+    .from(trip)
+    .where(
+      and(
+        or(eq(trip.driverId, driverId), eq(trip.coDriverId, driverId)),
+        inArray(trip.status, [...UNDER_WAY]),
+        truckId ? eq(trip.truckId, truckId) : undefined,
+      ),
+    );
+  const found = await Promise.all(trips.map((t) => latestOnTrip(db, t)));
+  return found.filter((r) => r !== undefined);
 }
 
 // How long IFTA's records are kept (decision IF14): 4 years after the later

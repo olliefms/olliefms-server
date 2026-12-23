@@ -128,6 +128,7 @@ const DRIVER: Scope[] = [
   "check-calls:read:self",
   "check-calls:write:self",
   "assets:write:self",
+  "positions:read:self",
   "positions:write:self",
   "blobs:read:self",
   "blobs:write:self",
@@ -175,12 +176,12 @@ describe("role bundles", () => {
     // The server operator's are no company role's (docs/operations/operator-access.md).
     const withheld: Scope[] = ["positions:write", "instance:read", "instance:write"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(85);
+    expect(roleScopes("owner")).toHaveLength(86);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(84);
+    expect(roleScopes("fleet_manager")).toHaveLength(85);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -222,7 +223,7 @@ describe("role bundles", () => {
   );
 
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(25);
+    expect(roleScopes("driver")).toHaveLength(26);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 

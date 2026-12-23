@@ -272,7 +272,8 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
   the departure before it (for a trip's first leg, from dispatch). A load's leg is
   current only while one trip makes both of its stops.
 - The current leg is split where the truck last was, for a caller with
-  `positions:read`. A position from before the leg began does not count, nor one
+  `positions:read`, and on a trip dispatched or in transit for its own drivers
+  (`positions:read:self`) and its truck's device. A position from before the leg began does not count, nor one
   more than 5 miles off the line. `truck.onRoute` is false over 1 mile from it.
 - `driven` is the planned road behind the truck, not where it went: that is
   `GET /v1/positions`.
@@ -283,7 +284,8 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
 
 A trip's route goes to whoever reads its stops (`stops:read`, or
 `stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
-is not shown the miles, nor where another driver's trip before theirs ended.
+is not shown the legs' miles, only what is left to the next stop. The first leg starts where the trip before ended, even
+when another driver drove that one.
 
 ## Changing service, several instances, outages
 
@@ -313,7 +315,7 @@ service and host that coordinates are sent to.
 | `issue` | Meaning | What to do |
 | --- | --- | --- |
 | `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
-| `no_previous_trip` | Where the truck comes from is not known, or not the caller's to see | Name the trip this one follows (`previousTripId`) |
+| `no_previous_trip` | Where the truck comes from is not known | Name the trip this one follows (`previousTripId`) |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
 | `no_route` | No truck route joins the two: a place more than 5 km from a road, outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |

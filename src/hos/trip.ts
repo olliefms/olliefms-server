@@ -892,7 +892,11 @@ export async function planTrip(
     }
     if (i === 0 && !from && row.previousTripId !== null) {
       const previous = await findTrip(db, row.previousTripId);
-      const last = previous?.stops.filter((s) => s.skippedAt === null).at(-1);
+      // As the trip's origin: nobody knows after a cancelled trip (TR19).
+      const last =
+        previous?.cancelledAt === null
+          ? previous.stops.filter((s) => s.skippedAt === null).at(-1)
+          : undefined;
       if (last) {
         from = (await placesOf(db, [last.place.id], zone)).get(last.place.id)?.at;
       }

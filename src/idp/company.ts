@@ -1,22 +1,26 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMiddleware } from "hono/factory";
-import { type PublicBrand, publicBrand } from "../core/auth/public.js";
+import { lastShownBrand, type PublicBrand, shownBrand } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 
 // The company whose pages these are: its own name, logo and main color
-// (PATCH /v1/system/brand), over the server's (src/idp/branding.ts). Read once
-// for a page's request and kept with it, as pages are written synchronously. A
-// page written outside one (a rate limit's refusal) shows the server's.
+// (PATCH /v1/system/brand), over the server's (src/idp/branding.ts). Read
+// before a page's handler and kept with its request, as pages are written
+// synchronously. A page written before that (a rate limit's refusal) shows what
+// was read last.
 
 const shown = new AsyncLocalStorage<PublicBrand | null>();
 
-export const companyShown = (): PublicBrand | null => shown.getStore() ?? null;
+export const companyShown = (): PublicBrand | null => {
+  const own = shown.getStore();
+  return own === undefined ? lastShownBrand() : own;
+};
 
 export const withCompany = (db: Db) =>
   createMiddleware(async (_c, next) => {
     let brand: PublicBrand | null = null;
     try {
-      brand = await publicBrand(db);
+      brand = await shownBrand(db);
     } catch (err) {
       // Signing in doesn't wait on a logo.
       console.error(
@@ -41,12 +45,13 @@ function contrast(a: string, b: string): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-const DARK_TEXT = "#0b1512";
+const BLACK = "#000000";
 
-// The words on a company's color: white or near-black, whichever reads better.
-// One of the two always has a contrast of at least 4.5 (WCAG 2.2 AA).
+// The words on a company's color: white or black, whichever reads better.
+// One of the two always has a contrast of at least 4.5 (WCAG 2.2 AA), which a
+// softer black would not.
 export const wordsOn = (color: string) =>
-  contrast("#ffffff", color) >= contrast(DARK_TEXT, color) ? "#ffffff" : DARK_TEXT;
+  contrast("#ffffff", color) >= contrast(BLACK, color) ? "#ffffff" : BLACK;
 
 // The company's color comes in as a stylesheet of its own, since the pages' CSP
 // allows no inline style. Its path names the color, so it is written from the

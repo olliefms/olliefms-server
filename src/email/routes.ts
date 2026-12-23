@@ -20,9 +20,9 @@ import {
   LogoRefused,
   logoBytes,
   logoPath,
-  publicBrand,
   setBrandText,
   setLogo,
+  shownBrand,
 } from "./brand.js";
 import { renderEmail } from "./render.js";
 import { emailAvailable, emailDomain } from "./send.js";
@@ -629,7 +629,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 }
 
-const shownBrand = classifyRoute(
+const companyRoute = classifyRoute(
   createRoute({
     method: "get",
     path: "/v1/brand",
@@ -662,8 +662,8 @@ const shownBrand = classifyRoute(
 // Public, on the tenant's own host: what its sign-in page shows, and the logo
 // (outside /v1). The hash in the logo's path makes it cacheable for ever.
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
-  app.openapi(shownBrand, async (c) => {
-    return c.json({ brand: await publicBrand(deps.db) }, 200, { "cache-control": "no-cache" });
+  app.openapi(companyRoute, async (c) => {
+    return c.json({ brand: await shownBrand(deps.db) }, 200, { "cache-control": "no-cache" });
   });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });
   app.get("/brand/logo/:file", async (c) => {

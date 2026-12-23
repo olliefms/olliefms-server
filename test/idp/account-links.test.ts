@@ -579,7 +579,7 @@ describe("passkey enrolment links", () => {
       authenticatorSelection: { residentKey: string; userVerification: string };
       pubKeyCredParams: Array<{ alg: number }>;
     };
-    expect(opts.rp).toEqual({ id: "localhost", name: "olliefms" });
+    expect(opts.rp).toEqual({ id: "localhost", name: "OllieFMS" });
     expect(opts.user.name).toBe("dana");
     expect(opts.authenticatorSelection).toMatchObject({
       residentKey: "required",

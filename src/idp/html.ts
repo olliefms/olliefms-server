@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import type { PublicBrand } from "../core/auth/public.js";
+import { PAGE_STYLE } from "./assets.js";
 import { colorStylePath } from "./company.js";
 
 // The one way the IdP's pages write HTML: the html tag. Every interpolated
@@ -89,6 +91,10 @@ export function pageHeaders(options: PageOptions = {}): Headers {
   return headers;
 }
 
+// A browser keeps the stylesheet for an hour: a page after an upgrade asks for
+// the one it was written with.
+const STYLE_VERSION = createHash("sha256").update(PAGE_STYLE).digest("hex").slice(0, 8);
+
 export type Branding = {
   instanceName: string;
   hasLogo: boolean;
@@ -99,10 +105,12 @@ export type Branding = {
 // What the page is headed with. The server's own mark stands in for a logo
 // nobody has set; a company without one is headed by its name alone.
 function heading({ instanceName, hasLogo, company }: Branding): Html {
-  const src = company ? company.logoUrl : hasLogo ? "/idp/assets/logo" : "/idp/assets/mark.svg";
+  const src = company ? company.logoUrl : hasLogo ? "/idp/assets/logo" : null;
   const logo = src
-    ? html`<img src="${src}" alt="" class="${src.endsWith("mark.svg") ? "mark" : "logo"}">`
-    : "";
+    ? html`<img src="${src}" alt="" class="logo">`
+    : company
+      ? ""
+      : html`<img src="/idp/assets/mark.svg" alt="" class="mark" width="56" height="56">`;
   return html`<header>${logo}<p class="instance">${company?.name ?? instanceName}</p></header>`;
 }
 
@@ -125,7 +133,7 @@ export function layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${options.refresh ? html`<meta http-equiv="refresh" content="0;url=${options.refresh}">` : ""}
 <title>${title} · ${company?.name ?? branding.instanceName}</title>
-<link rel="stylesheet" href="/idp/assets/idp.css">
+<link rel="stylesheet" href="/idp/assets/idp.css?v=${STYLE_VERSION}">
 ${company?.mainColor ? html`<link rel="stylesheet" href="${colorStylePath(company.mainColor)}">` : ""}
 ${script ? html`<script src="${script}" defer></script>` : ""}
 </head>

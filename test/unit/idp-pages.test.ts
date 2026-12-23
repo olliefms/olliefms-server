@@ -20,8 +20,19 @@ import { escapeHtml, html, leavingPage } from "../../src/idp/html.js";
 describe("a company's color", () => {
   it("carries words that can be read, on any color", () => {
     expect(wordsOn("#0a7b55")).toBe("#ffffff");
-    expect(wordsOn("#ffd400")).toBe("#0b1512");
-    expect(wordsOn("#ffffff")).toBe("#0b1512");
+    expect(wordsOn("#ffd400")).toBe("#000000");
+    expect(wordsOn("#ffffff")).toBe("#000000");
+    const light = (hex: string) =>
+      [1, 3, 5]
+        .map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, c, i) => sum + c * ([0.2126, 0.7152, 0.0722][i] as number), 0);
+    for (let n = 0; n < 16 ** 3; n++) {
+      const color = `#${n.toString(16).padStart(3, "0").replace(/./g, "$&$&")}`;
+      const [a, b] = [light(color), light(wordsOn(color))];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      if (ratio < 4.5) expect.fail(`${color} ${ratio}`);
+    }
   });
 
   it("makes a stylesheet of a color and of nothing else", () => {

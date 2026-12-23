@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { tenant, tenantBrand } from "../db/schema/index.js";
-import { inDefaultTenant, requireTenantId } from "../tenancy/context.js";
+import { currentTenantId, inDefaultTenant, requireTenantId } from "../tenancy/context.js";
 
 // A tenant's brand (decision B18): display name, Reply-To and logo, for the
 // public tracking page and email. Every page and email is rendered from one
@@ -157,6 +157,7 @@ export async function setBrandText(
   if (patch.replyTo !== undefined) set.replyTo = patch.replyTo;
   if (patch.mainColor !== undefined) set.mainColor = patch.mainColor;
   if (Object.keys(set).length) await upsert(db, set);
+  forgetShown();
 }
 
 export async function setLogo(
@@ -172,6 +173,7 @@ export async function setLogo(
     logoWidth: info.width,
     logoHeight: info.height,
   });
+  forgetShown();
   return { ...info, sha256 };
 }
 
@@ -181,6 +183,7 @@ export async function clearLogo(db: Pick<Db, "update">): Promise<boolean> {
     .set({ logo: null, logoMediaType: null, logoSha256: null, logoWidth: null, logoHeight: null })
     .where(sql`${tenantBrand.logo} is not null`)
     .returning({ at: tenantBrand.updatedAt });
+  forgetShown();
   return rows.length > 0;
 }
 
@@ -201,6 +204,66 @@ export async function publicBrand(db: Pick<Db, "select">): Promise<PublicBrand |
   const { name, displayName, mainColor, logo } = await getBrand(db);
   if (displayName === null && inDefaultTenant() && name === UNNAMED) return null;
   return { name, mainColor, logoUrl: logo ? logoPath(logo) : null };
+}
+
+// The same for pages anyone may load as often as they like: read at most once
+// every few seconds for each company, and never waited on for long. A change
+// made in this process shows at once, one made in another within SHOWN_FRESH_MS.
+export const SHOWN_FRESH_MS = 5_000;
+export const SHOWN_WAIT_MS = 1_000;
+const SHOWN_MAX = 10_000;
+
+type Shown = {
+  brand: PublicBrand | null | undefined;
+  until: number;
+  loading: Promise<PublicBrand | null> | null;
+};
+const shownBrands = new Map<string, Shown>();
+
+const forgetShown = () => void shownBrands.delete(requireTenantId());
+
+// What was read last, however old, without asking the database.
+export const lastShownBrand = (): PublicBrand | null =>
+  shownBrands.get(currentTenantId() ?? "")?.brand ?? null;
+
+// Throws when the brand can't be read in time and never was.
+export async function shownBrand(db: Pick<Db, "select">): Promise<PublicBrand | null> {
+  const id = requireTenantId();
+  let entry = shownBrands.get(id);
+  if (entry?.brand !== undefined && Date.now() < entry.until) return entry.brand;
+  if (!entry) {
+    if (shownBrands.size >= SHOWN_MAX) shownBrands.clear();
+    entry = { brand: undefined, until: 0, loading: null };
+    shownBrands.set(id, entry);
+  }
+  const mine = entry;
+  mine.loading ??= publicBrand(db)
+    .then((brand) => {
+      mine.brand = brand;
+      mine.until = Date.now() + SHOWN_FRESH_MS;
+      return brand;
+    })
+    .finally(() => {
+      mine.loading = null;
+    });
+  // One that is given up on still ends, perhaps by failing.
+  mine.loading.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      mine.loading,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer in time")), SHOWN_WAIT_MS);
+      }),
+    ]);
+  } catch (err) {
+    if (mine.brand === undefined) throw err;
+    // The one from before, and no more waiting for a while.
+    mine.until = Date.now() + SHOWN_FRESH_MS;
+    return mine.brand;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // What every app shows of the company, to anyone signed in to it. The path is

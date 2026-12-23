@@ -138,8 +138,8 @@ running tablet within 20 seconds.
 
 The built-in sign-in pages (sign-in, consent, sign-out, one-time links and
 their errors) are headed by the company's logo and name in its main color, with
-`IDP_INSTANCE_NAME` below. A change shows on the next page loaded. The words on
-a button are white or near-black, whichever reads better on the color. Logos
+`IDP_INSTANCE_NAME` below. A change shows within 5 seconds. The words on
+a button are white or black, whichever reads better on the color. Logos
 stand on white, in dark mode too, so upload one made for a light background.
 The default tenant shows `IDP_INSTANCE_NAME` and `IDP_LOGO_FILE` until a
 display name is set, whatever else is; any other tenant has a name from the

@@ -119,8 +119,9 @@ waiting per webhook) and the delivery lane (two jobs at a time per webhook, thre
 owner). Those hold with `RATE_LIMIT=off`.
 
 Not limited: discovery, JWKS, userinfo, end-session and its confirmation, `/idp/denied`,
-`/idp/error`, the link pages' GETs, `/idp/account/done` and the assets: cheap, cacheable,
-or taking no guessable input.
+`/idp/error`, the link pages' GETs, `/idp/account/done` and the assets: cheap (the company's name,
+logo and color on a page, and `GET /v1/brand`, are read at most every 5 seconds), cacheable, or taking no
+guessable input.
 
 Password and passkey sign-in share one `sign-in` class: the method is a form field, and
 reading the body in the limiter would be an unbounded read before the body limit. Two

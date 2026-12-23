@@ -336,7 +336,7 @@ describe("the sign-in page", () => {
 
   it("shows the server's own mark and name until the company has a name", async () => {
     const { text } = await toSignIn(new Browser());
-    expect(text).toContain('<img src="/idp/assets/mark.svg" alt="" class="mark">');
+    expect(text).toContain('<img src="/idp/assets/mark.svg" alt="" class="mark" width="56" height="56">');
     expect(text).toContain('<p class="instance">OllieFMS</p>');
     expect(text).not.toContain("<footer>");
     expect(await (await t.app.request("/v1/brand")).json()).toEqual({ brand: null });
@@ -361,7 +361,7 @@ describe("the sign-in page", () => {
       const sheet = await t.app.request("/idp/assets/color/ffd400.css");
       expect(text).toContain('<link rel="stylesheet" href="/idp/assets/color/ffd400.css">');
       expect(sheet.headers.get("content-type")).toContain("text/css");
-      expect(await sheet.text()).toContain("--accent: #ffd400; --on-accent: #0b1512;");
+      expect(await sheet.text()).toContain("--accent: #ffd400; --on-accent: #000000;");
       expect((await t.app.request("/idp/assets/color/red.css")).status).toBe(404);
       // Every page that may be shown.
       for (const path of ["/idp/error", "/idp/account/reset", "/idp/account/enrol", "/idp/sign-in"])

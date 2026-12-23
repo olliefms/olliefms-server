@@ -99,7 +99,7 @@ import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
-import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
+import { singleTenant, suspendedGate, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
 import { companyShown } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
@@ -427,6 +427,7 @@ export function buildApp(given: AppDeps) {
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
   mountCors(app, deps.config, builtin?.corsPaths ?? []);
+  app.use("*", suspendedGate);
   // A closed company's people may sign in and export its records, nothing else.
   app.use("*", closedCompanyGate(deps.db));
   // Before the body limits and the resolver: a retired path reads nothing.

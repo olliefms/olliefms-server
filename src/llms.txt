@@ -198,7 +198,9 @@ hazard|reported|conflicting, `text`; to `facilities:write` holders);
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,
 `invoiceId`, `invoiceNumber`, `customerName`, `balance`, `promisedOn`; once a day to `revenue-settlements:read`
-holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
+holders); `tablet.silent` (`deviceId`, `truckId`, `truckNumber`, `tripId`, `tripNumber`, `driverName`, `seenAt`, `onPower`,
+`batteryPercent`, `unsent`, `tripSilent`; the tablet of a truck at work stopped calling; once per silence, to whoever reads every trip and holds `devices:read`);
+`webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
 
@@ -1227,3 +1229,5 @@ What needs attention: GET /v1/attention (filters `section` trips|loads|billing|m
 I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
 operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
 only what they could act on. GET /v1/attention/counts gives the same per section as numbers.
+`tablet_silent` (subject `device`, in section trips) is a truck's tablet that stopped calling; `tabletSeenAt`, `tabletOnPower`,
+`tabletBatteryPercent` and `tabletUnsent` say how it last was, on `trip_silent` too.

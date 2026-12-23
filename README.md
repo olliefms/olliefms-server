@@ -1188,7 +1188,7 @@ empty columns. An external identity provider needs the
 first: late, silent, held or uncrewed trips and those the drivers' hours can't
 make; loads with no trip near pickup, missing papers or never priced; loads
 ready to invoice, invoices overdue or paid short; service due and open defects;
-papers and fuel tax returns running out. `GET /v1/attention/counts` gives the
+papers and fuel tax returns running out; truck tablets gone quiet. `GET /v1/attention/counts` gives the
 numbers per section for a menu.
 
 It is worked out from the records at each call, so an item goes when its cause

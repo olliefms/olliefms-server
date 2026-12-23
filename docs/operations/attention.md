@@ -7,7 +7,8 @@ numbers on its menu.
 Nothing is stored and no job runs. Each call works the list out from the
 records as they are, so an item goes by itself when its cause does: the trip
 arrives, the paper is renewed, the invoice is paid. There is nothing to turn
-on. Migration 0075 adds one index on positions, for a truck's latest odometer
+on. Only the notification for a quiet tablet, `tablet.silent`, comes from a job.
+Migration 0075 adds one index on positions, for a truck's latest odometer
 reading; on a server with many millions of positions it can take a minute, and
 positions wait while it is built.
 
@@ -24,7 +25,8 @@ no other section. Amounts are shown only with `rates:read`, promised and
 follow-up days only with `revenue-settlements:read`, and trip items never
 carry money. When a silent trip last reported is shown only with
 `positions:read`, `check-calls:read` and `hos:read`, and a missing paper that
-shows money (a rate confirmation) only with `rates:read`.
+shows money (a rate confirmation) only with `rates:read`. How a silent truck's
+tablet was when last heard is shown only with `devices:read`.
 
 ## What is listed
 
@@ -36,6 +38,7 @@ shows money (a rate confirmation) only with `rates:read`.
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
 | `trip_held` | At a pickup, delivery or other service stop for `ATTENTION_FREE_MINUTES`, counted from the appointment when the truck came early | now |
 | `trip_unconfirmed` | A trip changed, was taken back, cancelled or given to someone else, and a driver has not confirmed it for ten minutes. Only for a driver who used their own sign-in in the last 30 days ([trips.md](trips.md#changes-a-driver-has-to-confirm)) | now when the trip is no longer theirs or the next stop is due within four hours; else today |
+| `tablet_silent` | A truck's tablet has stopped calling the server: after `ATTENTION_SILENT_MINUTES` (at least an hour) when its truck has a trip and it last had power, twelve hours when it did not, three days with no trip ([all the cases](truck-tablets.md#a-tablet-that-goes-quiet)). Left out for whoever is given the same trip's `trip_silent` | today at work, soon with no trip |
 | `load_uncovered` | A stop of a load not delivered is due within `ATTENTION_PICKUP_HOURS` and no trip makes it: usually the pickup, or a later leg nobody planned | by the time left |
 | `load_papers_missing` | Delivered, and a document its customer requires is not there | today |
 | `load_rate_missing` | Delivered with no revenue entered, a TONU with no fee, or an administrative load with no lines: it can't be billed, and nobody would be told | today |
@@ -67,7 +70,7 @@ supplemental invoice.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `ATTENTION_SILENT_MINUTES` | `240` | Minutes without word from a trip under way (15 to 1440). |
+| `ATTENTION_SILENT_MINUTES` | `240` | Minutes without word from a trip under way, or from the tablet of a truck at work (15 to 1440; a tablet gets at least 60). |
 | `ATTENTION_FREE_MINUTES` | `120` | Minutes at a stop before a truck counts as held (0 to 1440). It sets no detention pay or charge. |
 | `ATTENTION_PICKUP_HOURS` | `48` | Hours before a pickup that a load with no trip, or a trip with no truck or driver, is listed (1 to 336). |
 

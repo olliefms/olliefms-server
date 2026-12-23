@@ -48,7 +48,7 @@ const Reference = z
     label: z.string().openapi({
       description:
         "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. " +
-        "A defect's is its unit's number",
+        "A defect's is its unit's number, a device's the tablet's name",
     }),
   })
   .openapi("AttentionReference");
@@ -97,6 +97,23 @@ const FactsBody = z
           "with positions:read, check-calls:read and hos:read",
       }),
     minutesSilent: count.optional(),
+    tabletSeenAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "tablet_silent, and trip_silent where the truck has a tablet: when the tablet last called the server; null: " +
+          "never since it was paired. This and the other tablet facts are shown with devices:read",
+      }),
+    tabletOnPower: z.boolean().nullable().optional().openapi({
+      description: "Whether it had power when it last said; null: it never said",
+    }),
+    tabletBatteryPercent: count.nullable().optional(),
+    tabletUnsent: count.nullable().optional().openapi({
+      description: "Things saved on it that the server had not had yet",
+    }),
     missing: z
       .array(z.enum(["truck", DRIVER_KIND]))
       .optional()
@@ -175,7 +192,7 @@ const Item = z
     related: z.array(Reference).openapi({
       description:
         "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer " +
-        "and loads; a defect's unit; a record's holder",
+        "and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers",
     }),
     facts: FactsBody,
     operations: z
@@ -293,8 +310,14 @@ async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | und
     off,
   });
   // Loads and billing are read together: keep only the sections asked for.
-  const items = found
-    .flatMap((c) => presentAttention(p, c) ?? [])
+  const mine = found.flatMap((c) => {
+    const item = presentAttention(p, c);
+    return item ? [{ item, unless: c.unless }] : [];
+  });
+  const keys = new Set(mine.map(({ item }) => item.key));
+  const items = mine
+    .filter(({ unless }) => !unless || !keys.has(unless))
+    .map(({ item }) => item)
     .filter((i) => sections.includes(i.section));
   return { sections, items };
 }

@@ -1,4 +1,5 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { scanTablets } from "../attention/scan.js";
 import { COMPLIANCE_KIND, recordsToScan, type ScanRecord } from "../compliance/store.js";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
@@ -244,6 +245,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         ["factoring", () => scanFactoring(db, now, SCAN_HOUR), "factoring"],
         // IFTA returns coming due (IF15).
         ["ifta due", () => scanIftaDue(db, now, SCAN_HOUR), "ifta"],
+        // Tablets gone quiet in trucks at work, at any hour.
+        ["tablets", () => scanTablets(db, now)],
         // The hourly IFTA distance run (IF4) for a fleet that reports IFTA. It goes
         // on while ifta is off: positions are not kept for ever, and a quarter
         // with days missing could not be filed once it is on again.

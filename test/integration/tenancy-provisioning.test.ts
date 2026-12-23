@@ -542,7 +542,9 @@ describe("a company set up with features off", () => {
     const off = await runInTenant(String(made.body.id), () => featuresOff(t.db));
     expect([...off.keys()]).toEqual(["ifta", "tracking"]);
     expect((await runInTenant(DEFAULT_TENANT_ID, () => featuresOff(t.db))).size).toBe(0);
-    const rows = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "tenant create"));
+    const rows = await runInTenant(DEFAULT_TENANT_ID, () =>
+      t.db.select().from(adminAudit).where(eq(adminAudit.command, "tenant create")),
+    );
     expect(rows.map((r) => (r.detail as Json).featuresOff)).toContainEqual(["ifta", "tracking"]);
   });
 });

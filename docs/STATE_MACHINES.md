@@ -357,7 +357,7 @@ On an access token (either mode, section 13) the stream ends at the token's `exp
 | (none) | request (not HEAD) | Subscribed → Replaying (from the cursor, or from the source's highest id with an id-only start frame when none is given) |
 | (none) | request with an access token at or past `exp` | (none): 401 `invalid_token` |
 | Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
-| Replaying | full page that sent a visible id | Ended (client resumes from that id) |
+| Replaying | full page that sent a visible id | Ended (client resumes after the page's last row, given in an id-only frame when the caller cannot see that row) |
 | Replaying | full page of hidden rows | Replaying (next page) |
 | Draining | buffer written | Live |
 | any | client abort | Ended |

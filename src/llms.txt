@@ -124,7 +124,7 @@ at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect wit
 data) carrying where it starts, so even a stream that ends before its first event can be resumed without loss;
 an EventSource does this for you. `since=0` replays from the start. A replay that reads 5,000 rows the caller cannot
 see ends with an id-only frame at the last row read; reconnect with it (an EventSource does) and the replay goes on
-from there. A stream also ends when the client falls 100 frames behind; reconnect the same way. One caller may hold
+from there. One that reads 500 rows, some of them seen, ends the same way. A stream also ends when the client falls 100 frames behind; reconnect the same way. One caller may hold
 `STREAMS_PER_PRINCIPAL` streams (default 20) on an instance; one more ends the caller's oldest, so close a stream
 that is no longer read.
 

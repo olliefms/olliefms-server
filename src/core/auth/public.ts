@@ -5,6 +5,8 @@
 // here exposes a role: the core has none. The boundary test (test/unit/
 // boundary.test.ts) refuses any other import of the core from src/idp.
 
+// What a company shows before anyone signs in, for the sign-in pages.
+export { type PublicBrand, publicBrand } from "../../email/brand.js";
 export {
   type AccountView,
   assertCanChangeAccount,

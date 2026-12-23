@@ -305,7 +305,7 @@ export type IdpConfig = {
   cimd: { hosts: string[] | null; scopes: string[] | null } | null;
 };
 
-export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
+export const DEFAULT_IDP_INSTANCE_NAME = "OllieFMS";
 const MAX_INSTANCE_NAME_LENGTH = 64;
 
 // A file path setting: no surrounding whitespace, no control characters.

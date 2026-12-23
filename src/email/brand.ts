@@ -2,12 +2,15 @@ import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { tenant, tenantBrand } from "../db/schema/index.js";
-import { requireTenantId } from "../tenancy/context.js";
+import { inDefaultTenant, requireTenantId } from "../tenancy/context.js";
 
 // A tenant's brand (decision B18): display name, Reply-To and logo, for the
 // public tracking page and email. Every page and email is rendered from one
 // Brand value, so colours and templates can be added here later. Written only
 // here.
+
+// The default tenant's name as migration 0046 made it.
+const UNNAMED = "Default";
 
 export const LOGO_MAX_BYTES = 512 * 1024;
 export const LOGO_MAX_PIXELS = 1024;
@@ -187,6 +190,18 @@ const EXT: Record<LogoMediaType, string> = { "image/png": "png", "image/jpeg": "
 // it can be cached for ever and a new logo is a new URL.
 export const logoPath = (logo: NonNullable<Brand["logo"]>) =>
   `/brand/logo/${logo.sha256}.${EXT[logo.mediaType]}`;
+
+// What anyone may see of the company before signing in, on its own host: the
+// sign-in pages (src/idp/company.ts) and GET /v1/brand, for the apps' own
+// signed-out pages. Null until it has a name of its own: the default tenant is
+// called "Default" until somebody names it, and that name says nothing.
+export type PublicBrand = { name: string; mainColor: string | null; logoUrl: string | null };
+
+export async function publicBrand(db: Pick<Db, "select">): Promise<PublicBrand | null> {
+  const { name, displayName, mainColor, logo } = await getBrand(db);
+  if (displayName === null && inDefaultTenant() && name === UNNAMED) return null;
+  return { name, mainColor, logoUrl: logo ? logoPath(logo) : null };
+}
 
 // What every app shows of the company, to anyone signed in to it. The path is
 // on the server the app talks to.

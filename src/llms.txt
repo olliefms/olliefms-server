@@ -269,7 +269,8 @@ sends nothing to (an address refused for good is added as `rejected`).
 GET /v1/system/brand `{name, displayName, replyTo, mainColor, logo: {url, mediaType, width, height} | null}`; PATCH
 `{displayName?, replyTo?, mainColor? (#rrggbb)}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
-(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
+(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited. Public, no credential: GET /v1/brand
+answers `{brand: {name, mainColor, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
 
 ## Fleet settings
 

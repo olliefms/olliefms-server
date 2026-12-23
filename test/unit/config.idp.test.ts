@@ -20,7 +20,7 @@ describe("the built-in identity provider's settings", () => {
       accessTokenTtlSeconds: 900,
       clientsFile: null,
       tenantClientsFile: null,
-      instanceName: "olliefms",
+      instanceName: "OllieFMS",
       logoFile: null,
       bootstrapOwner: null,
       dcr: null,

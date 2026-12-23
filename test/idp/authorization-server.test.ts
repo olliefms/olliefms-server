@@ -216,6 +216,7 @@ describe("the key set", () => {
     expect(keys).toHaveLength(1);
     const [key] = keys;
     expect(key).toMatchObject({ kty: "RSA", alg: "RS256", use: "sig" });
+    expect(Buffer.from(String(key?.n), "base64url")).toHaveLength(3072 / 8);
     expect(Object.keys(key ?? {}).sort()).toEqual(["alg", "e", "kid", "kty", "n", "use"]);
   });
 });

@@ -20,7 +20,7 @@ import {
 } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
-import { checkSigningKey, publishedKeys } from "./keys.js";
+import { adviceForKey, checkSigningKey, publishedKeys } from "./keys.js";
 import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
@@ -132,7 +132,9 @@ export function createBuiltinAccounts(options: {
     // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
     // the clients IDP_CLIENTS_FILE declares. Any of them failing fails boot.
     prepare: async () => {
-      await checkSigningKey(authServer, config);
+      const { kid } = await checkSigningKey(authServer, config);
+      const advice = await adviceForKey(db, kid);
+      if (advice) console.warn(advice);
       await followAddress();
       await bootstrapOwner(db, config);
       if (!config.authLocalSignIn && (await ownersWithoutPasskey(db)) > 0) {

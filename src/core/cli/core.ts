@@ -8,9 +8,10 @@ import { deliveryCommands } from "../../webhooks/cli.js";
 import { deviceCommands } from "./device.js";
 import { oidcCommands } from "./oidc.js";
 import { principalCommands } from "./principal.js";
+import { tlsCommands } from "./tls.js";
 
 // The commands of the core: the local principal directory, truck devices,
-// the trusted issuer and the document purge. They work in either mode, except oidc verify (external mode).
+// the trusted issuer, the document purge and the TLS check. They work in either mode, except oidc verify (external mode).
 export const coreCommands: CommandModule = {
   commands: [
     ...principalCommands,
@@ -22,5 +23,6 @@ export const coreCommands: CommandModule = {
     ...emailCommands,
     ...iftaCommands,
     ...v2Commands,
+    ...tlsCommands,
   ],
 };

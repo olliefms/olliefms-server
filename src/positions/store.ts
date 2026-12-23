@@ -275,27 +275,49 @@ export async function latestTruckPositions(db: Pick<Tx, "execute">, truckIds?: s
 
 export type OnTrip = Pick<typeof trip.$inferSelect, "truckId" | "driverId" | "coDriverId" | "crewSince">;
 
-// Where the truck of a trip under way is now, for its own drivers and its
-// truck's device: nothing from before it had this truck and these drivers, and
-// no point of another driver's phone, which names the truck when they are still
-// seated in it (as the geofence trusts none, src/positions/geofence.ts).
-export async function latestOnTrip(db: Pick<Tx, "select">, t: OnTrip) {
-  if (!t.truckId) return undefined;
+// The positions of a trip's own truck: nothing from before it had this truck
+// and these drivers, and no point of another driver's phone, which names the
+// truck when they are still seated in it (as the geofence trusts none,
+// src/positions/geofence.ts).
+const onTrip = (t: OnTrip & { truckId: string }) => {
   const drivers = [t.driverId, t.coDriverId].filter((d): d is string => d !== null);
+  return and(
+    eq(position.truckId, t.truckId),
+    gte(position.recordedAt, t.crewSince),
+    or(ne(position.source, DRIVER_KIND), drivers.length ? inArray(position.driverId, drivers) : undefined),
+  );
+};
+
+// The first and the last of them since a moment.
+export async function endsOnTrip(db: Pick<Tx, "select">, t: OnTrip, since: Date) {
+  const { truckId } = t;
+  if (!truckId) return undefined;
+  const end = (dir: typeof asc) =>
+    db
+      .select({
+        lat: position.lat,
+        lng: position.lng,
+        accuracyMeters: position.accuracyMeters,
+        speedMph: position.speedMph,
+      })
+      .from(position)
+      .where(and(onTrip({ ...t, truckId }), gte(position.recordedAt, since)))
+      .orderBy(dir(position.recordedAt), dir(position.id))
+      .limit(1);
+  const [[first], [last]] = [await end(asc), await end(desc)];
+  return first && last ? { first, last } : undefined;
+}
+
+// Where the truck of a trip under way is now, for its own drivers and its
+// truck's device.
+export async function latestOnTrip(db: Pick<Tx, "select">, t: OnTrip) {
+  const { truckId } = t;
+  if (!truckId) return undefined;
   const [row] = await db
     .select({ position, truck: { id: truck.id, unitNumber: truck.unitNumber } })
     .from(position)
     .innerJoin(truck, eq(truck.id, position.truckId))
-    .where(
-      and(
-        eq(position.truckId, t.truckId),
-        gte(position.recordedAt, t.crewSince),
-        or(
-          ne(position.source, DRIVER_KIND),
-          drivers.length ? inArray(position.driverId, drivers) : undefined,
-        ),
-      ),
-    )
+    .where(onTrip({ ...t, truckId }))
     .orderBy(desc(position.recordedAt), desc(position.id))
     .limit(1);
   return row;

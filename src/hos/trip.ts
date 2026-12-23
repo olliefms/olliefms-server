@@ -18,9 +18,10 @@ import { centreOf } from "../facilities/polygon.js";
 import { fleetZone } from "../fleet/common.js";
 import { facilityUnavailable, hoursPlan, Problem, tripState } from "../http/problems.js";
 import { haversineMiles } from "../ifta/distance.js";
-import { latestTruckPositions } from "../positions/store.js";
+import { endsOnTrip, latestTruckPositions } from "../positions/store.js";
 import type { RoutedLeg } from "../routing/legs.js";
 import { alongLeg } from "../routing/route.js";
+import { METERS_PER_MILE } from "../routing/router.js";
 import { routesOf } from "../routing/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { findTrip, findTrips, type TripRecord } from "../trips/store.js";
@@ -140,7 +141,7 @@ export type Planned = {
 
 type Point = { lat: number; lng: number };
 type Coords = Map<string, Point>;
-type Truck = Point & { at: number; mph: number | null };
+type Truck = Point & { at: number };
 
 const REASON = {
   none: "no hours have been entered",
@@ -197,18 +198,18 @@ async function movedSince(db: Pick<Tx, "select">, truckId: string, at: Date, tru
   );
 }
 
-// Whether a truck's positions since a moment show it on its way, and so
-// inspected: its last one at speed, or away from the first.
-async function setOff(db: Pick<Tx, "select">, truckId: string, since: number, truck: Truck) {
-  if (truck.at < since) return false;
-  if ((truck.mph ?? 0) >= SET_OFF_MPH) return true;
-  const [first] = await db
-    .select({ lat: position.lat, lng: position.lng })
-    .from(position)
-    .where(and(eq(position.truckId, truckId), gte(position.recordedAt, new Date(since))))
-    .orderBy(position.recordedAt)
-    .limit(1);
-  return !!first && haversineMiles(first.lat, first.lng, truck.lat, truck.lng) > SET_OFF_MILES;
+// Whether the positions of a trip's own truck since a moment show it on its
+// way, and so inspected: the last at speed, or away from the first by more
+// than either may be off.
+async function setOff(db: Pick<Tx, "select">, row: TripRecord, since: number) {
+  const ends = await endsOnTrip(db, row, new Date(since));
+  if (!ends) return false;
+  const { first, last } = ends;
+  const off = ((first.accuracyMeters ?? 0) + (last.accuracyMeters ?? 0)) / METERS_PER_MILE;
+  return (
+    (last.speedMph ?? 0) >= SET_OFF_MPH ||
+    haversineMiles(first.lat, first.lng, last.lat, last.lng) - off > SET_OFF_MILES
+  );
 }
 
 // Hours given with the request itself rather than on file.
@@ -815,11 +816,11 @@ export async function planTrip(
     throw facilityUnavailable("No facility has one of these facilityId values");
   }
   const coords: Coords = new Map([...places].flatMap(([id, p]) => (p.at ? [[id, p.at] as const] : [])));
-  const routes = await routesOf(db, all);
   // The first of them alone may have a truck on its way: its lines, to place it.
-  if (all[0]?.dispatchedAt) {
-    for (const [id, legs] of await routesOf(db, [all[0]], { lines: true })) routes.set(id, legs);
-  }
+  const routes = new Map([
+    ...(await routesOf(db, all.slice(0, 1), { lines: !!all[0]?.dispatchedAt })),
+    ...(await routesOf(db, all.slice(1))),
+  ]);
   const mph = options.mph ?? tunables.hosAverageSpeedMph;
   const usual = await usualService(db, places, now);
   const service = tunables.hosServiceMinutes * MINUTE;
@@ -913,17 +914,16 @@ export async function planTrip(
     let moving = false;
     if (i === 0 && row.truckId !== null) {
       const [p] = await latestTruckPositions(db, [row.truckId]);
-      if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime(), mph: p.speed_mph };
+      if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
       if (truck && now - truck.at <= START_FRESH) from = truck;
       const saidAt = Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now));
       if (truck && row.dispatchedAt) {
         // Drivers entered as at rest: only what it did after that counts.
-        const since = Math.max(row.dispatchedAt.getTime(), now - MOVING_FRESH, stopped === null ? 0 : saidAt);
-        moving = await setOff(db, row.truckId, since, truck);
+        moving = await setOff(db, row, Math.max(row.dispatchedAt.getTime(), stopped === null ? 0 : saidAt));
       }
       if (truck && stopped !== null) {
         const said = new Date(saidAt);
-        if (await movedSince(db, row.truckId, said, truck)) {
+        if (moving || (await movedSince(db, row.truckId, said, truck))) {
           warn({
             code: "truck_moved",
             message: `${row.tripNumber}: the truck has moved since its driver was entered as at rest; enter the hours again`,

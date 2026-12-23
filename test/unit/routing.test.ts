@@ -519,6 +519,12 @@ describe("a route on a map", () => {
     expect(detour.legs[1]?.driven).not.toBeNull();
   });
 
+  it("never says a truck past the end of the road is there", () => {
+    // 0.05 of a degree of latitude, about 3.5 miles, beyond the stop.
+    const past = view({ fix: { ...at(33.05), recordedAt: T(3) } });
+    expect(past.truck?.milesToNextStop).toBeCloseTo(3.5, 0);
+  });
+
   it("draws a straight line where the road is not known, and says why", () => {
     const some = [
       leg("a", 31, 32, { from: null, miles: null, line: null, why: "no_previous_trip" }),

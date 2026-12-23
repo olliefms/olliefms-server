@@ -1,3 +1,4 @@
+import { haversineMiles } from "../ifta/distance.js";
 import type { LegIssue, Point, RoutedLeg } from "./legs.js";
 import { splitLine } from "./line.js";
 import { METERS_PER_MILE, ROUTE_CREDIT, ROUTES_HAZMAT, type RouteProvider } from "./router.js";
@@ -81,13 +82,16 @@ export function currentLeg(
 }
 
 // Where along a leg by road a truck is; null when no road is known. miles: left
-// by road to its stop, null when it is too far off the line to say.
+// by road to its stop, null when it is too far off the line to say. Never less
+// than straight to the line's end: it may be past that, or beside it.
 export function alongLeg(leg: RoutedLeg, at: Point) {
   if (!leg.line) return null;
   const cut = splitLine(leg.line, at);
   const off = cut.metersOff / METERS_PER_MILE;
   const near = off <= NEAR_ROUTE_MILES;
-  return { cut, off, near, miles: near && leg.miles !== null ? tenth(leg.miles * cut.left) : null };
+  const end = leg.line.at(-1) as Point;
+  const left = Math.max((leg.miles ?? 0) * cut.left, haversineMiles(at.lat, at.lng, end.lat, end.lng));
+  return { cut, off, near, miles: near && leg.miles !== null ? tenth(left) : null };
 }
 
 export function routeView(input: {

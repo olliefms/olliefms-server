@@ -568,7 +568,7 @@ describe("planning a trip", () => {
     await dispatched(trip);
     await t.db
       .update(tripTable)
-      .set({ dispatchedAt: new Date(ago(1)) })
+      .set({ dispatchedAt: new Date(ago(1)), crewSince: new Date(ago(1)) })
       .where(eq(tripTable.id, trip.id));
     await hoursFor(who, { asOf: ago(1.2), restingSince: ago(12) });
     const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
@@ -593,10 +593,20 @@ describe("planning a trip", () => {
     await at(0.9, 20);
     await at(0.8, 20.1);
     expect(await minutesAway()).toEqual({ first: "pre_trip", leaves: true, away: 44 });
+    // A poor fix a few miles off is no sign of it.
+    await at(0.7, 17, { accuracyMeters: 8000 });
+    expect((await minutesAway()).first).toBe("pre_trip");
     await at(0.1, 10);
     expect(await minutesAway()).toEqual({ first: "drive", leaves: false, away: 14 });
     await at(0.01, 1);
     expect(await minutesAway()).toEqual({ first: "drive", leaves: false, away: 1 });
+    // Its driver was entered as at rest, and has driven since.
+    const p = await planOf(dispatcher, trip.id);
+    expect(codes(p)).toContain("truck_moved");
+    expect(p.verdict).toBe("unknown");
+    // What the truck did before it had this driver says nothing.
+    await t.db.update(tripTable).set({ crewSince: new Date() }).where(eq(tripTable.id, trip.id));
+    expect((await minutesAway()).first).toBe("pre_trip");
   });
 
   it("takes one position at speed as under way", async () => {
@@ -611,6 +621,10 @@ describe("planning a trip", () => {
           positions: [{ recordedAt: ago(hours), lat: DALLAS.lat - 0.1, lng: DALLAS.lng, speedMph }],
         }),
       );
+    await t.db
+      .update(tripTable)
+      .set({ crewSince: new Date(ago(1)) })
+      .where(eq(tripTable.id, trip.id));
     await report(0.1, 0);
     expect((await planOf(dispatcher, trip.id)).events[0]?.type).toBe("pre_trip");
     await report(0.01, 55);

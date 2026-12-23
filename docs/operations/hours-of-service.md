@@ -102,9 +102,11 @@ booked yet. Where a plan's figures come from:
   (`milesToNextStop`), else a straight line plus a share for bends. With no such position, by the time since the last stop was left, less any rest entered
   (`progress_estimated`; the verdict is then `unknown` at best).
 - **Inspection:** `HOS_PRE_TRIP_MINUTES` before driving, unless the truck is
-  already on the road: it has left a stop, or since dispatch (and since its
-  drivers were entered as at rest) its positions of the last two hours show it
-  over a mile on, or its last one at 10 mph or more.
+  already on the road: it has left a stop, or its own positions since dispatch
+  show it over a mile on, or the last one at 10 mph or more. After its drivers
+  were entered as at rest only later positions count, and the plan then says
+  `truck_moved` and is `unknown` at best: enter their hours again. `leaveBy` is
+  null once the truck is on the road.
 - **Trips before it:** the trips it follows and the one its driver is on are
   planned first, each with its own drivers. When a co-driver or the truck is on
   some other trip, the plan says so (`busy_elsewhere`) and is `unknown`.

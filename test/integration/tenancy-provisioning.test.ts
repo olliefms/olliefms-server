@@ -428,6 +428,10 @@ describe("counting the trucks that ran", () => {
     expect((await count("default", ...DECEMBER)).body.trucks).toBe(0);
     await call("PUT", "/v1/instance/tenants/hauler/suspension");
     expect((await count("hauler", ...DECEMBER)).body.trucks).toBe(2);
+    // The trip's stops go with it to another truck: documented, since which
+    // truck made a stop isn't kept.
+    await runInTenant(id, () => t.db.update(trip).set({ truckId: twice }).where(eq(trip.truckId, leaving)));
+    expect((await count("hauler", ...DECEMBER)).body.trucks).toBe(1);
   });
 
   it("refuses a period it can't count, an unknown company and a caller who only writes", async () => {
@@ -435,6 +439,11 @@ describe("counting the trucks that ran", () => {
     expect((await count("acme", DECEMBER[0], DECEMBER[0])).status).toBe(400);
     expect((await count("acme", "2025-01-01T00:00:00Z", DECEMBER[1])).status).toBe(400);
     expect((await count("acme", "2026-12-01", "2027-01-01")).status).toBe(400);
+    for (const period of [
+      ["0000-06-01T00:00:00Z", "0000-07-01T00:00:00Z"],
+      ["9999-12-01T00:00:00Z", "9999-12-31T23:59:59-05:00"],
+    ] as [string, string][])
+      expect((await count("acme", ...period)).status).toBe(400);
     expect((await count("nobody", ...DECEMBER)).status).toBe(404);
     const writer = await serviceHeaders([SCOPE.instanceWrite]);
     expect((await count("acme", ...DECEMBER, writer)).status).toBe(403);

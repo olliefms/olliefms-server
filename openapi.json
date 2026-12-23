@@ -38632,7 +38632,7 @@
         "tags": ["instance"],
         "operationId": "instance.tenants.truckActivity",
         "summary": "How many of a tenant's trucks ran in a period",
-        "description": "The number of trucks that arrived at or departed from a stop of a trip at a time in the period, for an operator who charges by the truck. Cancelled trips do not count. Only the number: never which trucks. Counted when asked, so a stop's time entered or corrected later changes it. Works for a suspended tenant.",
+        "description": "The number of trucks that arrived at or departed from a stop of a trip at a time in the period, for an operator who charges by the truck. Cancelled trips do not count. Only the number: never which trucks. A trip's stops count for the truck the trip has now. Counted when asked, so a stop's time entered or corrected later, or another truck given to the trip, changes it. Works for a suspended tenant.",
         "parameters": [
           {
             "schema": {

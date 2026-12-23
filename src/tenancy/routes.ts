@@ -245,7 +245,8 @@ const truckActivityRoute = classifyRoute(
     description:
       "The number of trucks that arrived at or departed from a stop of a trip at a time in the period, for an " +
       "operator who charges by the truck. Cancelled trips do not count. Only the number: never which trucks. " +
-      "Counted when asked, so a stop's time entered or corrected later changes it. Works for a suspended tenant.",
+      "A trip's stops count for the truck the trip has now. Counted when asked, so a stop's time entered or " +
+      "corrected later, or another truck given to the trip, changes it. Works for a suspended tenant.",
     middleware: [requireScope(SCOPE.instanceRead)],
     request: { params: slugParam, query: Period },
     responses: {
@@ -472,6 +473,9 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const from = new Date(query.from);
     const to = new Date(query.to);
     if (!(from < to)) throw badInput("to: must be after from");
+    // Years the database can't hold would be a server error.
+    if (from.getUTCFullYear() < 2000 || to.getUTCFullYear() > 2100)
+      throw badInput("from, to: must be in the years 2000 to 2100");
     if (to.getTime() - from.getTime() > PERIOD_MAX_DAYS * 86_400_000)
       throw badInput(`to: must be at most ${PERIOD_MAX_DAYS} days after from`);
     const row = TENANT_SLUG_RE.test(slug) ? await findTenantBySlug(deps.db, slug) : undefined;

@@ -102,7 +102,11 @@ What the server enforces:
 or departed from a stop of a trip at a time from `from` up to, not including,
 `to`. Give both with an offset (`2026-12-01T00:00:00Z`; write `+` as `%2B`).
 
-- Cancelled trips don't count, nor does a trip that is only planned or
+- Every truck a company runs trips with counts, leased and owner-operators' too.
+- A trip counts for the truck it has now. When a truck is swapped during a trip,
+  the first one isn't counted for it, and an earlier period's answer can change.
+- Cancelled trips don't count, even when the truck had driven to the shipper
+  (a TONU), nor does a trip that is only planned or
   dispatched. A trip nobody closed counts only in the periods its stops have
   times in.
 - It is counted when asked. A time entered or corrected later changes the answer

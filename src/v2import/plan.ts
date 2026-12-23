@@ -153,18 +153,9 @@ const DOCUMENT_WORDS: Array<[RegExp, string]> = [
   [/invoice/, "invoice_backup"],
   [/receipt|expense/, "receipt"],
 ];
-// Paperwork a driver handles anyway. Anything else v2 kept from drivers stays
-// kept from them (typed invoice_backup, which needs rates:read).
-const DRIVER_PAPERS = new Set([
-  "pod",
-  "bol",
-  "lumper_receipt",
-  "scale_ticket",
-  "fuel_receipt",
-  "toll_receipt",
-  "parking_receipt",
-  "receipt",
-]);
+// Delivery papers, which a driver handles anyway. Anything else v2 kept from
+// drivers stays kept from them (typed invoice_backup, which needs rates:read).
+const DRIVER_PAPERS = new Set(["pod", "bol"]);
 
 export function documentType(name: string | null, tags: string[]): string {
   const doctype = tags.find((t) => t.startsWith("doctype:"))?.slice(8);
@@ -423,7 +414,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
           const v = str(c[from]);
           if (v) out[to] = v;
         }
-        return out;
+        // v2 gave drivers every contact with a phone number.
+        return out.phone ? { ...out, forDrivers: true } : out;
       })
       .filter((c) => Object.keys(c).length);
     const normalized = str(f.normalized_address);
@@ -964,8 +956,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         weightLbs: weight !== null && weight >= 0 && weight <= 1_000_000 ? Math.round(weight) : null,
         miles: miles !== null && miles >= 0 && miles < 1e7 ? miles.toFixed(1) : null,
         milesSource: miles !== null && miles >= 0 && miles < 1e7 ? "entered" : null,
-        specialInstructions: str(l.notes),
-        notes: str(l.internal_notes),
+        // v2 never showed a load's notes to drivers; v3 shows them specialInstructions.
+        notes: joined(str(l.notes), str(l.internal_notes)),
         tags: tagsOf(l.tags),
         ...(cancelled
           ? {
@@ -1275,11 +1267,79 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     amount: number;
   };
   const closing: Closed[] = [];
+  const today = dayIn(o.now, fleetZone);
+  const farAhead = dayIn(new Date(o.now.getTime() + 31 * 24 * HOUR), fleetZone);
   let settledV2 = 0;
   // Whether v3 still owes an item of that day; every such item is counted.
   const stillOwed = (on: string) =>
     o.payFrom === "all" || (o.payFrom !== "none" && o.payFrom !== null && on >= o.payFrom);
   for (const t of v2.tables.trips) tripIds.set(t.id as string, idOf("trips", t));
+
+  // Which load stop each trip stop carries. In v3 a load stop is on one live
+  // trip, so the exact matches of every trip go first, the stops the truck
+  // left before the rest. What is left over was moved in v2 on the trip alone
+  // (a diversion): it takes a load stop of its type that no trip carries, and
+  // the load stop moves with it.
+  const carried = new Map<string, LoadStop>();
+  const taken = new Set<string>();
+  const freightStops = v2.tables.trips.flatMap((t) => {
+    const load = loads.get(str(t.load_id) ?? "");
+    const live = t.status !== "cancelled" && t.status !== "tonu";
+    if (!load) return [];
+    return bySequence(jsonList(t.stops)).flatMap(({ s, index }) =>
+      s.stop_type === "pickup" || s.stop_type === "delivery" ? [{ t, load, live, s, index }] : [],
+    );
+  });
+  const siteOfStop = (s: Raw, t: Raw) => {
+    const facility = str(s.facility_id);
+    return facility ? facilityOf(facility, created(t)) : null;
+  };
+  const placeNames = new Map([...sites.values()].map((x) => [x.id, x.name]));
+  const carry = (f: (typeof freightStops)[number], exact: boolean) => {
+    const key = `${f.t.id}:${f.index}`;
+    if (carried.has(key)) return;
+    const at = siteOfStop(f.s, f.t);
+    const mine = (x: LoadStop) => (f.live ? x.id : `${f.t.id}|${x.id}`);
+    const fits = (x: LoadStop) =>
+      x.type === f.s.stop_type && !taken.has(mine(x)) && (!exact || !at || x.facility === at.id);
+    const planned = num(f.s.load_stop_index);
+    const target = f.load.stops.find((x) => x.index === planned && fits(x)) ?? f.load.stops.find(fits);
+    if (!target) return;
+    taken.add(mine(target));
+    carried.set(key, target);
+    if (exact || !at || at.id === target.facility) return;
+    const row = rows.load_stop.find((x) => x.id === target.id) as Rows["load_stop"][number];
+    const zone = zoneFor(f.s.timezone, at);
+    const record = `load ${f.load.number}`;
+    const start = timeIn(f.s.scheduled_arrive, zone, record, f.load.raw.id as string);
+    const end = start ? timeIn(f.s.scheduled_arrive_end, zone, record, f.load.raw.id as string) : null;
+    const from = placeNames.get(target.facility) ?? "another place";
+    Object.assign(row, {
+      facilityId: at.id,
+      timezone: zone,
+      appointmentStart: start,
+      appointmentEnd: end && start && end >= start ? end : null,
+      appointmentKind: !start ? "to_schedule" : end && end >= start ? "fcfs" : "appointment",
+    });
+    target.facility = at.id;
+    target.zone = zone;
+    f.load.row.notes = joined(
+      f.load.row.notes,
+      `The ${target.type} was planned at ${from}; in v2 the trip went to ${at.name}.`,
+    );
+    note(
+      "changed",
+      "moved_stop",
+      `its ${target.type} is now at ${at.name}, where the trip went; the load in v2 still said ${from}`,
+      record,
+      f.load.raw.id as string,
+    );
+  };
+  const wentFirst = [...freightStops].sort(
+    (a, b) => Number(!!b.s.actual_depart) - Number(!!a.s.actual_depart),
+  );
+  for (const f of wentFirst) carry(f, true);
+  for (const f of wentFirst) if (f.live) carry(f, false);
 
   for (const t of v2.tables.trips) {
     const { createdAt, updatedAt } = stamps(t);
@@ -1309,19 +1369,13 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     // Stops.
     type Leg = { row: Rows["trip_stop"][number]; service: boolean; pickup: boolean; free: number | null };
     const legs: Leg[] = [];
-    const used = new Set<string>();
     const early = !["in_transit", "delivered", "completed"].includes(status);
     for (const { s, index } of bySequence(jsonList(t.stops))) {
       const type = str(s.stop_type) ?? "waypoint";
       const facility = str(s.facility_id);
-      const planned = num(s.load_stop_index);
       const freight = type === "pickup" || type === "delivery";
       const at = facility ? facilityOf(facility, createdAt) : null;
-      const matches = (x: LoadStop) => !used.has(x.id) && x.type === type && (!at || x.facility === at.id);
-      const target =
-        freight && load
-          ? (load.stops.find((x) => x.index === planned && matches(x)) ?? load.stops.find(matches))
-          : undefined;
+      const target = freight ? carried.get(`${v2Id}:${index}`) : undefined;
       const site = target ? null : (at ?? namedSite(line(s.name), str(s.address), createdAt));
       const zone = target
         ? zoneFor(s.timezone, { id: "", name: "", zone: target.zone })
@@ -1360,7 +1414,6 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         );
         continue;
       }
-      if (target) used.add(target.id);
       const start = target ? null : timeIn(s.scheduled_arrive, zone, record, v2Id);
       const end = start ? timeIn(s.scheduled_arrive_end, zone, record, v2Id) : null;
       const own = OWN_KINDS.includes(type) ? type : type === "origin" ? "waypoint" : "relay";
@@ -1438,6 +1491,31 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       note("check", "stop_times", `was ${status} in v2 with stops missing their times`, record, v2Id);
     if (dispatchedAt && !isCancelled && (!driver || !onTruck))
       note("check", "crew", `was ${status} in v2 without a ${driver ? "truck" : DRIVER_KIND}`, record, v2Id);
+    // v3 bills a load once its deliveries have been left, so a delivered trip's
+    // deliveries need that time even where v2 has none.
+    const filled = new Set<string>();
+    if (delivered && deliveredAt) {
+      for (const l of legs) {
+        if (!l.row.loadStopId || l.pickup || l.row.actualDeparture) continue;
+        const left =
+          l.row.actualArrival && l.row.actualArrival > deliveredAt ? l.row.actualArrival : deliveredAt;
+        Object.assign(l.row, {
+          actualArrival: l.row.actualArrival ?? left,
+          arrivalSource: "manual",
+          actualDeparture: left,
+          departureSource: "manual",
+        });
+        filled.add(l.row.id);
+      }
+      if (filled.size)
+        note(
+          "check",
+          "delivery_time",
+          "a delivery had no departure time; the time v2 marked the trip delivered is used",
+          record,
+          v2Id,
+        );
+    }
     const ended = last(v2Id, status === "tonu" ? "trip.tonu" : "trip.cancelled");
     const cancelReason = str(ended?.payload?.reason) ?? (load ? str(load.raw.cancellation_reason) : null);
 
@@ -1464,6 +1542,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         record,
         v2Id,
       );
+    if (isCancelled && cancelReason) internal.push(`Cancelled in v2: ${cancelReason}`);
     if (settlementRef && !driver) {
       internal.push(`v2 settlement reference: ${settlementRef}`);
       note(
@@ -1501,8 +1580,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
               cancelledAt: ended?.at ?? updatedAt,
               cancelledBy: me,
               cancelReason: status === "tonu" ? ("tonu" as const) : ("other" as const),
-              cancelNote:
-                cancelReason ?? (status === "tonu" ? null : "Cancelled in v2, which kept no reason"),
+              // The driver sees this note; the reason v2 kept was the office's.
+              cancelNote: status === "tonu" ? null : "Cancelled in OllieFMS v2",
             }
           : {}),
         createdBy: me,
@@ -1557,7 +1636,13 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       const c = cents(amount ?? 0);
       settledV2 += c;
       const from = day(t.pay_period_start) ?? endedOn;
-      const to = day(t.pay_period_end) ?? endedOn;
+      let to = day(t.pay_period_end) ?? endedOn;
+      // v3 starts no statement before a driver's last one has ended, so a
+      // mistyped year would stop their pay.
+      if (to > farAhead) {
+        note("check", "period_end", `its pay period ended ${to} in v2; ${endedOn} is used`, record, v2Id);
+        to = endedOn;
+      }
       const key = `${driver.id}|${settlementRef.toLowerCase()}`;
       const s = statements.get(key) ?? { driver, ref: settlementRef, lines: [] };
       s.lines.push({
@@ -1572,13 +1657,14 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       statements.set(key, s);
       continue;
     }
-    if (status !== "completed" && !(isCancelled && dispatchedAt)) continue;
+    // A delivered trip is owed as much as a completed one: v2 left many there.
+    if (!delivered && !(isCancelled && dispatchedAt)) continue;
     // As v2 worked it out (src/models/pay.rs): kept to compare with v3's.
     const rateNow = (f: (typeof RATE_FIELDS)[number], column: string) =>
       Number(num(t[column]) ?? driver.rates[f] ?? floor?.[f] ?? 0);
     const free = rateNow("freeDwellMinutes", "free_dwell_minutes");
     const wait = legs.reduce((sum, l) => {
-      if (!l.row.actualArrival || !l.row.actualDeparture) return sum;
+      if (!l.row.actualArrival || !l.row.actualDeparture || filled.has(l.row.id)) return sum;
       const dwell = Math.floor((l.row.actualDeparture.getTime() - l.row.actualArrival.getTime()) / 60_000);
       return sum + Math.max(0, dwell - (l.free ?? free));
     }, 0);
@@ -1589,6 +1675,11 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       cents(extra * rateNow("extraStopFee", "extra_stop_fee")) +
       cents((wait / 60) * rateNow("detentionRatePerHour", "detention_rate_per_hour"));
     if (status === "cancelled" && total === 0) {
+      // Nothing to pay: from --pay-from on, v3 works that out itself.
+      if (stillOwed(endedOn)) {
+        v2Pay.push({ tripId: id, tripNumber: number, driverId: driver.id, total: 0 });
+        continue;
+      }
       closing.push({
         driver,
         on: endedOn,
@@ -1900,8 +1991,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         ...c,
         amount: 0,
         detail: { source: "olliefms-v2", v2Amount: c.amount },
-        from: c.on,
-        to: c.on,
+        from: c.on < today ? c.on : today,
+        to: c.on < today ? c.on : today,
       })),
       "Made by the import from OllieFMS v2. Lists what was paid before v3 without a settlement reference in v2, at 0.00, so v3 does not pay it again.",
     );
@@ -1941,25 +2032,33 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     const uploader = str(b.uploaded_by);
     const kept = tags.filter((t) => !/^(trip|load|doctype|source):/.test(t));
     const reachesDriver = links.some((l) =>
-      ["tripId", "loadId", "loadStopId", "expenseId"].includes(l.field),
+      ["tripId", "loadId", "loadStopId", "expenseId", "truckId"].includes(l.field),
     );
-    if (
+    const hidden =
       b.visibility !== DRIVER_KIND &&
       !uploader?.startsWith("driver:") &&
       !(uploader && drivers.has(uploader)) &&
       reachesDriver &&
-      !DRIVER_PAPERS.has(type) &&
-      !["rate_confirmation", "invoice_backup"].includes(type)
-    ) {
+      !["rate_confirmation", "invoice_backup"].includes(type);
+    if (hidden && DRIVER_PAPERS.has(type)) {
+      note(
+        "changed",
+        "shown_document",
+        `was private in v2; as a ${type.toUpperCase()} the trip's driver can open it in v3`,
+        name,
+        v2Id,
+      );
+    } else if (hidden) {
+      const was = type.replaceAll("_", " ");
       note(
         "changed",
         "private_document",
-        `was private in v2 and v3 would show a ${type} document to the trip's driver; it is typed invoice backup, which drivers cannot open`,
+        `was private in v2 and v3 would show a document of type ${was} to the driver or the truck's tablet; it is typed invoice backup, which they cannot open`,
         name,
         v2Id,
       );
       type = "invoice_backup";
-      kept.push("private in v2");
+      kept.push("private in v2", ...(was === "other" ? [] : [was]));
     }
     for (const l of links.filter((x) => x.field === "facility")) {
       kept.push(`facility: ${l.name?.toLowerCase()}`);

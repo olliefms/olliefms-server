@@ -65,7 +65,15 @@ export async function readExport(dir: string): Promise<V2Export> {
       .toString("utf8")
       .split("\n")
       .filter((line) => line !== "")
-      .map((line) => JSON.parse(line) as Raw);
+      .map((line) => {
+        // Postgres keeps no NUL characters; text read out of scanned files can hold some.
+        return JSON.parse(
+          line,
+          line.includes("\\u0000")
+            ? (_, v) => (typeof v === "string" ? v.replaceAll("\0", "") : v)
+            : undefined,
+        ) as Raw;
+      });
     if (rows.length !== entry.rows) throw broken(`the export's ${name} file is incomplete`);
     const seen = new Set<string>();
     for (const row of rows) {

@@ -4,11 +4,13 @@ import { refused } from "../cli/errors.js";
 import { UNLINKED_ISSUER } from "../core/auth/directory.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { accountingBook, blob, principal, trip, v2ImportRecord } from "../db/schema/index.js";
+import { accountingBook, blob, principal, tenant, trip, v2ImportRecord } from "../db/schema/index.js";
 import { queueGeocode } from "../facilities/store.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { payOf } from "../policy/trips.js";
 import { requireTenantId } from "../tenancy/context.js";
+import { rowSecurityBypassed } from "../tenancy/rls.js";
+import { deliveredAtOf } from "../trips/coverage.js";
 import { findTrips } from "../trips/store.js";
 import { buildPlan, derivedId, type Issue, type PersonRef, type Plan, type PlanOptions } from "./plan.js";
 import { line, num, type Raw, V2_TABLES, type V2Export, when } from "./read.js";
@@ -56,20 +58,23 @@ async function insertAll(tx: Tx, table: PgTable, rows: readonly unknown[]) {
 // geocode, calculated miles, late notices.
 function fingerprint(table: ImportedTable): SQL {
   const own = ["updated_at", "crew_since", "late_notified_at", "late_recovered", "late_closed"];
+  let base = sql`to_jsonb(t) - ${sql.param(own)}::text[]`;
   if (table === "facility") {
-    own.push(
+    // A pin or time zone somebody set by hand counts; one the server found does not.
+    const pin = [
       "lat",
       "lng",
       "geocode_status",
       "geocode_source",
       "geocoded_address",
       "geocoded_at",
-      "timezone",
-      "timezone_source",
       "moved_at",
-    );
+    ];
+    const zone = ["timezone", "timezone_source"];
+    base = sql`${base}
+      - (case when t.geocode_status = 'manual' then array[]::text[] else ${sql.param(pin)}::text[] end)
+      - (case when t.timezone_source = 'manual' then array[]::text[] else ${sql.param(zone)}::text[] end)`;
   }
-  const base = sql`to_jsonb(t) - ${sql.param(own)}::text[]`;
   const calculated = (column: string) =>
     sql` - (case when t.${name(`${column}_source`)} = 'calculated' then array[${column}, ${`${column}_source`}] else array[]::text[] end)`;
   // Null miles with no source, and calculated ones, read alike.
@@ -111,7 +116,7 @@ async function dependents(tx: Tx): Promise<string[]> {
       join pg_attribute a on a.attrelid = k.conrelid and a.attnum = k.conkey[1]
       where k.contype = 'f' and array_length(k.conkey, 1) = 1
         and p.relname = any(${sql.param(TABLES)}::text[])
-        and not (c.relname = any(${sql.param([...TABLES, ...Object.keys(KEYLESS), "document_access"])}::text[]))`,
+        and not (c.relname = any(${sql.param([...TABLES, ...Object.keys(KEYLESS), "document_access", "invoice_rendition"])}::text[]))`,
   );
   const found = new Set<string>();
   for (const k of keys) {
@@ -138,6 +143,8 @@ async function changedRows(tx: Tx): Promise<string[]> {
 }
 
 async function removeEarlier(tx: Tx, discardChanges: boolean): Promise<number> {
+  // Nobody edits a record between the check and its removal.
+  await tx.execute(sql`lock table ${sql.join(TABLES.map(name), sql`, `)} in share row exclusive mode`);
   const added = [...(await foreignRows(tx)), ...(await dependents(tx))];
   if (added.length) {
     throw refused(
@@ -154,6 +161,9 @@ async function removeEarlier(tx: Tx, discardChanges: boolean): Promise<number> {
       );
     }
   }
+  // Made by looking at things: who opened a document, an invoice drawn as a PDF.
+  // One that was sent has a delivery, which refused above.
+  await tx.execute(sql`delete from invoice_rendition`);
   await tx.execute(sql`delete from document_access`);
   await tx.execute(sql`delete from invoice_load`);
   await tx.execute(sql`update trip set previous_trip_id = null where previous_trip_id is not null`);
@@ -170,6 +180,14 @@ async function removeEarlier(tx: Tx, discardChanges: boolean): Promise<number> {
 
 // What must hold before anything is written, or any file is stored.
 export async function checkReady(tx: Tx, options: { replace: boolean }) {
+  // Everything here trusts row-level security to keep to one company's rows.
+  if ((await rowSecurityBypassed(tx)) && ((await tx.select({ n: count() }).from(tenant))[0]?.n ?? 0) > 1) {
+    throw refused(
+      "tenants_not_separated",
+      "this server has several companies and its database role ignores row-level security, so an import could " +
+        "reach another company's records; use an ordinary role (docs/operations/tenancy.md, Database role) or a server of its own",
+    );
+  }
   if ((await tx.select({ n: count() }).from(accountingBook))[0]?.n) {
     throw refused(
       "books_open",
@@ -345,6 +363,7 @@ export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promis
 
   await checkTotals(tx, plan);
   await checkStatuses(tx, v2, plan);
+  await checkBillable(tx, v2, plan);
   return { plan, counts, people, payDifferences: await comparePay(tx, plan), replaced };
 }
 
@@ -389,6 +408,31 @@ async function checkStatuses(tx: Tx, v2: V2Export, plan: Plan) {
         record: `trip ${row.tripNumber}`,
         v2Id: from.id,
       } satisfies Issue);
+    }
+  }
+}
+
+// Loads v2 calls delivered that v3's own rule does not, so cannot invoice.
+async function checkBillable(tx: Tx, v2: V2Export, plan: Plan) {
+  const done = new Set(v2.tables.loads.filter((l) => l.status === "delivered").map((l) => l.id as string));
+  const loads = plan.rows.load.filter(
+    (l) => l.kind === "freight" && !l.cancelledAt && done.has(plan.origin.get(l.id)?.id ?? ""),
+  );
+  for (let i = 0; i < loads.length; i += CHUNK) {
+    const part = loads.slice(i, i + CHUNK);
+    const delivered = await deliveredAtOf(
+      tx,
+      part.map((l) => l.id),
+    );
+    for (const l of part) {
+      if (delivered.get(l.id)) continue;
+      plan.issues.push({
+        severity: "check",
+        code: "cannot_invoice",
+        what: "was delivered in v2 but not billed; v3 cannot invoice it until a trip has left each of its deliveries",
+        record: `load ${l.loadNumber}`,
+        v2Id: plan.origin.get(l.id)?.id ?? null,
+      });
     }
   }
 }

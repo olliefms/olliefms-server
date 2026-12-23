@@ -28792,9 +28792,12 @@
                         "properties": {
                           "driverProfileId": {
                             "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
                           }
                         },
-                        "required": ["driverProfileId"]
+                        "required": ["driverProfileId", "name"]
                       },
                       "description": "A device only: the drivers seated in its truck now, in the order they were seated (together: id order)."
                     },

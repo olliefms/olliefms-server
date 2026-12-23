@@ -257,7 +257,7 @@ const Me = z.object({
     .optional()
     .openapi({ description: "A device only: the truck it belongs to" }),
   roster: z
-    .array(z.object({ driverProfileId: z.string() }))
+    .array(z.object({ driverProfileId: z.string(), name: z.string() }))
     .optional()
     .openapi({
       description:

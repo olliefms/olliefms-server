@@ -8,6 +8,7 @@ import { beforeCommit } from "../../src/db/commit.js";
 import { events, notification } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { EVENTS_WRITE_LOCK, writeEvent } from "../../src/events/journal.js";
+import { liveEventReader } from "../../src/events/names.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { createNotification } from "../../src/notifications/create.js";
 import { notificationSource } from "../../src/notifications/routes.js";
@@ -286,11 +287,12 @@ describe("the bus", () => {
     const failing = { findFirst: () => Promise.reject(new Error("injected load failure")) };
     const db = {
       query: {
-        events: table === "events" ? failing : t.db.query.events,
         notification: table === "notification" ? failing : t.db.query.notification,
       },
     } as unknown as Db;
-    const bus = await createEventBus(db, t.pool);
+    const bus = await createEventBus(db, t.pool, (id) =>
+      table === "events" ? failing.findFirst() : liveEventReader({ db: t.db })(id),
+    );
     const gaps = { events: 0, notifications: 0 };
     bus.subscribe(
       () => {},

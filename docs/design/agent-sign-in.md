@@ -47,6 +47,15 @@ without an administrator registering each program.
   own; but "did Dana change this, or did Dana's agent?" has an answer. The id is
   stored, not the name, since a name is the program's own word and may change.
 
+- **AS11. A program's own name is never shown bare in the history.** Whoever
+  reads an event gets `clientName`, so that a dispatcher sees a name without the
+  right to look programs up. A program could call itself "OllieFMS app" or a
+  colleague's name. One known by its address is therefore followed by the
+  address's host, which it cannot choose, and one that registered itself by
+  `(unverified)`; only a name an administrator gave stands alone. This is in the
+  text itself and not a flag beside it, so that an app which just prints it is
+  safe. Drivers and tablets are not told who in the office did what.
+
 Where the draft is not followed to the letter: up to 10 KiB is read, not the 5
 it recommends; and an address that failed is left alone for 10 seconds, so that
 a flood of sign-ins to a dead address is not a flood of fetches.

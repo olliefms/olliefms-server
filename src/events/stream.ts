@@ -1,15 +1,19 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, desc, eq, gt, lt, max, type SQL } from "drizzle-orm";
+import { and, eq, gt, lt, max, type SQL } from "drizzle-orm";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
 import { decodeOrderedNumberCursor, orderedCursor, orderParam } from "../http/listFilters.js";
 import { listParamsSchema, page } from "../http/pagination.js";
+import { Problem } from "../http/problems.js";
+import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { presentEventPayload } from "./changes.js";
 import type { EventRow } from "./journal.js";
+import { type NamedEventRow, namesFor, readEvents } from "./names.js";
 import { eventVisibleTo } from "./policy.js";
+import { hasRelated, historyOf } from "./related.js";
 import { type RowBus, serveStream } from "./sse.js";
 
 const Filter = z.object({
@@ -20,7 +24,7 @@ const Filter = z.object({
 
 // onGap means the bus lost events it cannot redeliver. The subscriber ends,
 // and the client resumes from the events table with Last-Event-ID.
-export type EventBus = RowBus<EventRow>;
+export type EventBus = RowBus<NamedEventRow>;
 
 export function envelope(e: EventRow) {
   return {
@@ -45,11 +49,26 @@ function entityConds(f: { entityKind?: string | undefined; entityId?: string | u
   return conds;
 }
 
+function relatedCond(f: { entityKind?: string | undefined; entityId?: string | undefined }): SQL {
+  if (!hasRelated(f.entityKind) || !f.entityId || !UUID_RE.test(f.entityId))
+    throw new Problem(
+      400,
+      "validation",
+      "Validation Failed",
+      "related needs entityKind trip or load, and the entityId of one",
+    );
+  return historyOf(f.entityKind, f.entityId.toLowerCase());
+}
+
 // A frame carries the envelope and the payload, the payload cut down to the
 // fields this caller sees on the record itself, exactly as GET /v1/events
 // shows it (review D11).
-function frame(principal: SignedIn, e: EventRow) {
-  const data = { ...envelope(e), payload: presentEventPayload(principal, e.entityKind, e.payload) };
+function frame(principal: SignedIn, e: NamedEventRow) {
+  const data = {
+    ...envelope(e),
+    ...namesFor(principal, e),
+    payload: presentEventPayload(principal, e.entityKind, e.payload),
+  };
   return `id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
@@ -69,6 +88,14 @@ const Event = z
       .string()
       .openapi({ description: "system, anonymous, device, user or service; apikey on old rows" }),
     actorId: z.string().nullable(),
+    actorName: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "Who acted, by the name that stands now: the person's or service's display name, or the unit number of " +
+          "the truck a device is in. Null for the system, and for others' events when the caller is a driver or a truck's tablet",
+      }),
     onBehalfOfUserId: z.string().nullable(),
     clientId: z
       .string()
@@ -79,6 +106,17 @@ const Event = z
           "acted for. An https address for a program that signs in by one. Null for a device, the system, and " +
           "events from before this was recorded",
       }),
+    clientName: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "The program's name now, safe to show as it is: a program an administrator registered has the name they " +
+          "gave it; one that signs in by its address is followed by that address's host, such as Claude (claude.ai); " +
+          "one that registered itself is followed by (unverified), since it chose the name. Null when clientId is " +
+          "null, the program gave no name, is no longer registered or is not known to this server, or actorName is " +
+          "withheld. A stream may show a name changed in the last minute as it was",
+      }),
     severity: z.string(),
     payload: z.record(z.string(), z.unknown()).openapi({
       description:
@@ -87,7 +125,18 @@ const Event = z
   })
   .openapi("Event");
 
-const ListQuery = listParamsSchema.merge(Filter).extend({ order: orderParam });
+const ListQuery = listParamsSchema.merge(Filter).extend({
+  order: orderParam,
+  related: z
+    .enum(["true", "false"])
+    .optional()
+    .openapi({
+      description:
+        "true: a trip's or load's whole history. With entityKind trip or load and its entityId, also the events of what " +
+        "is filed under it now: a trip's check calls, expenses, scale tickets and permits; a load's expenses and invoices; and the " +
+        "documents of them all, of their stops and, for a load, of a trip that carries it alone. Each is shown only to a caller who sees that kind's events",
+    }),
+});
 
 const listEventsRoute = classifyRoute(
   createRoute({
@@ -132,19 +181,14 @@ const streamEventsRoute = classifyRoute(
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listEventsRoute, async (c) => {
-    const { limit, cursor, since, order, ...f } = c.req.valid("query");
-    const conds = entityConds(f);
+    const { limit, cursor, since, order, related, ...f } = c.req.valid("query");
+    const conds = related === "true" ? [relatedCond(f)] : entityConds(f);
     if (since !== undefined) conds.push(gt(events.id, since));
     if (cursor) {
       const after = decodeOrderedNumberCursor(cursor, order);
       conds.push(order === "newest" ? lt(events.id, after) : gt(events.id, after));
     }
-    const rows = await deps.db
-      .select()
-      .from(events)
-      .where(and(...conds))
-      .orderBy(order === "newest" ? desc(events.id) : events.id)
-      .limit(limit + 1);
+    const rows = await readEvents(deps, conds, limit + 1, order);
     // nextCursor must reflect the raw (limit+1) page boundary, not what
     // survives visibility filtering. Otherwise a page whose invisible rows
     // land inside the window would falsely report end-of-list.
@@ -157,6 +201,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       .filter((e) => eventVisibleTo(principal, e))
       .map((e) => ({
         ...e,
+        ...namesFor(principal, e),
         occurredAt: e.occurredAt.toISOString(),
         payload: presentEventPayload(principal, e.entityKind, e.payload) as Record<string, unknown>,
       }));
@@ -171,13 +216,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       (principal) => ({
         name: "events",
         bus: deps.eventBus,
-        page: (after, limit) =>
-          deps.db
-            .select()
-            .from(events)
-            .where(and(gt(events.id, after), ...entityConds(f)))
-            .orderBy(events.id)
-            .limit(limit),
+        page: (after, limit) => readEvents(deps, [gt(events.id, after), ...entityConds(f)], limit),
         head: async () => {
           const [row] = await deps.db
             .select({ top: max(events.id) })

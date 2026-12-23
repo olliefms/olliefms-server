@@ -156,7 +156,9 @@ function mount(state: QueryState, eventBus: Bus, principal: Principal = SESSION)
           const rows = state.rows
             .filter((r) => r.id > cursor)
             .sort((a, b) => a.id - b.id)
-            .slice(0, PAGE);
+            .slice(0, PAGE)
+            // The joined names, as a left join gives them for a system event.
+            .map((r) => ({ ...r, personName: null, truckUnit: null }));
           return Promise.resolve(rows);
         },
       };

@@ -86,6 +86,10 @@ export type BuiltinAccounts = {
   // is its roles' and extra scopes'; a service principal's is its enabled
   // client's registered scopes.
   entitlement(tx: Tx, principalId: string): Promise<readonly Scope[] | null>;
+  // The names to show for the programs with these client ids, in the current
+  // tenant (src/events/names.ts). A name a program chose for itself comes with
+  // what tells it from another's. One that is not known is left out.
+  clientNames(clientIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;

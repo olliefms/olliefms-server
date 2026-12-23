@@ -258,7 +258,7 @@ describe("where a trip starts", () => {
     const origin = {
       tripId: before.id,
       tripNumber: before.tripNumber,
-      facility: { name: "Store 9", city: "Atlanta", state: "GA" },
+      facility: { id: store.id, name: "Store 9", city: "Atlanta", state: "GA" },
       timezone: "America/New_York",
       departedAt: null,
     };
@@ -291,11 +291,26 @@ describe("where a trip starts", () => {
     expect((await read(dan, trip.id)).origin).toEqual({
       tripId: null,
       tripNumber: null,
-      facility: { name: "Store 9", city: "Atlanta", state: "GA" },
+      facility: { id: null, name: "Store 9", city: "Atlanta", state: "GA" },
       timezone: "America/New_York",
       departedAt: null,
     });
-    expect((await read(owner, trip.id)).origin?.tripId).toBe(before.id);
+    expect((await read(owner, trip.id)).origin).toMatchObject({
+      tripId: before.id,
+      facility: { id: store.id },
+    });
+  });
+
+  it("gives the facility's id when the trip stops there too", async () => {
+    const { trip: before } = await loadTrip(ottoId);
+    const { trip } = await newTrip({
+      driverId: danId,
+      previousTripId: before.id,
+      stops: [own(store.id), own(plant.id)],
+    });
+    const seen = await read(dan, trip.id);
+    expect(seen.origin).toMatchObject({ tripId: null, facility: { id: store.id } });
+    expect(seen.stops[0]).toMatchObject({ facility: { id: store.id } });
   });
 
   it("is not known after a cancelled trip, or one with no stops", async () => {

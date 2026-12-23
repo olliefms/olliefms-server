@@ -19,7 +19,7 @@ import type { Suggestion } from "../routing/legs.js";
 import type { TripOrigin } from "../trips/origin.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
-import type { FacilityAddress } from "./facilities.js";
+import { canReadFacility, type FacilityAddress } from "./facilities.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 import type { FieldSet } from "./types.js";
@@ -130,11 +130,13 @@ const PERCENT_GROUP: Record<RateItemType, "revenue" | "fuelSurcharge" | "accesso
 
 // Where a chained trip starts. The trip before is given here, to open or to
 // name, only to a caller who may read it (previousTripId alone opens nothing);
-// where it left the truck is shown to whoever drives on from there.
+// where it left the truck is shown to whoever drives on from there. The
+// facility's id only to a caller who has it from elsewhere: the trip before,
+// a stop of this trip, or the facilities themselves.
 export type TripOriginView = {
   tripId: string | null;
   tripNumber: string | null;
-  facility: { name: string; city: string; state: string };
+  facility: { id: string | null; name: string; city: string; state: string };
   timezone: string;
   departedAt: string | null;
 };
@@ -532,12 +534,13 @@ function stopView(s: TripStopRecord, office: boolean, carried: boolean): TripSto
   };
 }
 
-const originView = (p: SignedIn, o: TripOrigin): TripOriginView => {
+const originView = (p: SignedIn, row: TripRecord, o: TripOrigin): TripOriginView => {
   const known = canReadTrip(p, o.owners);
+  const placeKnown = known || canReadFacility(p) || row.stops.some((s) => s.place.id === o.place.id);
   return {
     tripId: known ? o.tripId : null,
     tripNumber: known ? o.tripNumber : null,
-    facility: o.place,
+    facility: { ...o.place, id: placeKnown ? o.place.id : null },
     timezone: o.zone,
     departedAt: o.departedAt ? formatInZone(o.departedAt, o.zone) : null,
   };
@@ -612,7 +615,7 @@ export const presentTrip = (
         row,
         hasScope(p.scopes, SCOPE.loadsRead),
         opts.suggested,
-        opts.origin && originView(p, opts.origin),
+        opts.origin && originView(p, row, opts.origin),
       ),
     ),
     tripFieldMask(p, row, opts.stopsOnly),

@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { recordAudit } from "../../cli/audit.js";
 import type { Tx } from "../../db/client.js";
+import { redeemDemoCode } from "../../demo/codes.js";
 import { problemResponse, singleLine } from "../../http/fields.js";
 import { refuseIdempotencyKey } from "../../http/idempotency.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
@@ -16,6 +17,7 @@ import {
   findPairing,
   PAIRING_MINUTES,
   type PairingRecord,
+  pairingLink,
   pairingStatus,
   principalActive,
   redeemPairing,
@@ -29,10 +31,6 @@ import type { AppDeps } from "./deps.js";
 // Pairing a tablet with a one-time code (src/core/auth/pairing.ts,
 // docs/operations/truck-tablets.md). The office makes, watches and cancels
 // codes; the tablet, holding no credential yet, redeems one.
-
-// What the tablet app opens. Its server is where the app then sends everything.
-const pairingLink = (server: string, code: string) =>
-  `olliefms-cab://pair?server=${encodeURIComponent(server)}&code=${code}`;
 
 const Pairing = z
   .object({
@@ -274,7 +272,28 @@ export function mountDevicePairing(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const done = await deps.db.transaction(
       async (tx) => {
         const out = await redeemPairing(tx, code, makerMay);
-        if (!out) return undefined;
+        if (!out) {
+          // Not a one-time code: a demo company's may be used again and again.
+          const demo = await redeemDemoCode(tx, code);
+          if (!demo) return undefined;
+          await recordAudit(
+            tx,
+            "device pair",
+            {
+              target: demo.device.id,
+              detail: {
+                demoCodeId: demo.codeId,
+                truckId: demo.truck.id,
+                deviceId: demo.device.id,
+                again: demo.device.secretRotatedAt !== null,
+                credentialsDeleted: demo.credentialsDeleted,
+              },
+            },
+            { result: "ok" },
+            { osUser: "(api)", actorPrincipalId: demo.madeBy, actorClientId: null },
+          );
+          return { ...demo, kind: "paired" as const };
+        }
         const { pairing } = out;
         await recordAudit(
           tx,
@@ -301,6 +320,8 @@ export function mountDevicePairing(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       },
       { isolationLevel: "read committed" },
     );
+    // A demo's truck is given a fresh trip.
+    if (done && "codeId" in done) deps.jobs?.wake();
     if (done?.kind !== "paired")
       throw credentialsRejected("The code is wrong, was already used, or has expired. Ask for a new one");
     return c.json(

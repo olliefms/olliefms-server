@@ -1,5 +1,15 @@
 import { eq, sql } from "drizzle-orm";
-import { check, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import type { Db } from "../client.js";
 
@@ -34,6 +44,10 @@ export const tenant = pgTable(
     status: text("status", { enum: ["active", "suspended"] })
       .notNull()
       .default("active"),
+    // A made-up company that anyone with its demo code may look around in
+    // (src/demo). Said when it is made and never changed: a trigger refuses it
+    // (migration 0099), so a real company cannot become one.
+    demo: boolean("demo").notNull().default(false),
     // The tenant's own public URL, where a multi-tenant provider serves it.
     // Null: PUBLIC_BASE_URL.
     baseUrl: text("base_url"),
@@ -85,6 +99,7 @@ export const tenant = pgTable(
         and (${t.deletedAt} is null or (${t.deletedAt} >= ${t.deleteAfter} and ${t.deletedAt} >= ${t.closedFrom}))
         and (${t.deletedAt} is not null or ${t.deletionFinishedAt} is null)`,
     ),
+    check("tenant_default_real", sql`not ${t.demo} or ${t.slug} <> 'default'`),
     check("tenant_default_open", sql`${t.closedFrom} is null or ${t.slug} <> 'default'`),
     check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),
     check("tenant_status", sql`${t.status} in ('active', 'suspended')`),

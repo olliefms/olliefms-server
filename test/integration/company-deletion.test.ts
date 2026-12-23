@@ -26,8 +26,9 @@ import { startTestDb, type TestDb } from "../helpers/db.js";
 
 const EXPORT = fileURLToPath(new URL("../fixtures/v2-export", import.meta.url));
 const DAY = 86_400_000;
-// Tips, factors' notices and corrections of pay: a few of each.
+// Tips, factors' notices, corrections of pay and a demo's trucks: a few of each.
 const FEW_ROWS = [
+  "demo_truck.trip_id",
   "facility_tip.trip_id",
   "facility_tip_vote.trip_id",
   "factor_notice.document_id",

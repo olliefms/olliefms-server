@@ -694,6 +694,13 @@
       "when": 1798064182892,
       "tag": "0098_delete_company",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798067013901,
+      "tag": "0099_demo_company",
+      "breakpoints": true
     }
   ]
 }

@@ -1912,12 +1912,16 @@
             "type": ["string", "null"],
             "description": "null: the server's PUBLIC_BASE_URL"
           },
+          "demo": {
+            "type": "boolean",
+            "description": "A made-up company for showing the apps, never a customer. Made on the server's host only"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
           }
         },
-        "required": ["id", "slug", "name", "status", "closing", "baseUrl", "createdAt"]
+        "required": ["id", "slug", "name", "status", "closing", "baseUrl", "demo", "createdAt"]
       },
       "InstanceTruckActivity": {
         "type": "object",
@@ -39212,7 +39216,7 @@
             }
           },
           "409": {
-            "description": "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended (tenant-suspended), closed (tenant-closed) or has no base URL (no-base-url), the username or address is another user's (username-taken, email-taken), the address is a reserved one (reserved-email), the invited account was disabled (account-inactive), or the server trusts an outside identity provider (external-accounts)",
+            "description": "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended (tenant-suspended), closed (tenant-closed), a demo (demo-tenant) or has no base URL (no-base-url), the username or address is another user's (username-taken, email-taken), the address is a reserved one (reserved-email), the invited account was disabled (account-inactive), or the server trusts an outside identity provider (external-accounts)",
             "content": {
               "application/problem+json": {
                 "schema": {

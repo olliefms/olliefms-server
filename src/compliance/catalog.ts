@@ -48,7 +48,7 @@ const PERMITS: Record<(typeof PERMIT_TYPES)[number], TypeDef> = {
     requiredIn: "NY",
   },
   kyu: {
-    label: "Kentucky KYU licence",
+    label: "Kentucky KYU license",
     holders: FLEET_OR_TRUCK,
     carryInCab: true,
     enforcement: "warn",
@@ -96,7 +96,7 @@ const PERMITS: Record<(typeof PERMIT_TYPES)[number], TypeDef> = {
 const FILINGS: Record<(typeof FILING_TYPES)[number], TypeDef> = {
   ucr: { label: "UCR registration", holders: ["company"], carryInCab: false, enforcement: "block" },
   ifta_license: {
-    label: "IFTA licence",
+    label: "IFTA license",
     holders: FLEET_OR_TRUCK,
     carryInCab: true,
     enforcement: "block",

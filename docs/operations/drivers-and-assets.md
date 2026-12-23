@@ -278,8 +278,10 @@ their own truck, as v2's driver portal allowed. Seats stay the office's.
   the owner (400 `validation`).
 - **A trailer the records place on another truck** is hooked anyway (records
   lag the yard): that truck's hitch ends and dispatch is told
-  (`trailer.moved_by_driver`). Only an archived or out-of-service trailer is
-  refused (409 `asset-unavailable`).
+  (`trailer.moved_by_driver`). An archived trailer is refused, and so is
+  hooking one that is out of service (409 `asset-unavailable`). One that goes
+  out of service while hooked may stay in the list, so the driver can still
+  drop or hook the others.
 - It needs `assets:write:self`, in the `driver` role and the truck device
   bundle. A tablet has it while `trailers` is on for its truck
   ([truck-tablets.md](truck-tablets.md)).

@@ -1456,13 +1456,15 @@ export async function createTrip(
 }
 
 // The trip after the patch, or undefined when there is none. Only the fields
-// given change; a patch that changes nothing writes nothing.
+// given change; a patch that changes nothing writes nothing. onTruck: trailers
+// the truck was already pulling, which need not be in service to be named.
 export async function updateTrip(
   tx: Tx,
   actor: SignedIn,
   id: string,
   patch: TripPatch,
   now = new Date(),
+  onTruck: readonly string[] = [],
 ): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
@@ -1603,8 +1605,15 @@ export async function updateTrip(
   }
   if (row.status === "dispatched" || row.status === "in_transit") {
     if (changed.some((c) => ["truckId", "driverId", "coDriverId", "trailerIds"].includes(c))) {
-      await activeTruck(tx, row.truckId as string, true);
-      await activeTrailers(tx, trailersAfter, true);
+      // Only what is new on the trip must be in service: a trailer that broke
+      // down on the way must not hold up changing the rest.
+      if (changed.includes("truckId")) await activeTruck(tx, row.truckId as string, true);
+      const had = [...trailersBefore, ...onTruck];
+      await activeTrailers(
+        tx,
+        trailersAfter.filter((t) => !had.includes(t)),
+        true,
+      );
       await assertFree(tx, row, trailersAfter);
     }
   }

@@ -199,8 +199,9 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
           expiresOn: i.expiresOn,
           daysLeft,
           path: pathOf(i),
-          // Where the driver reads it: their own papers are in the permit book.
-          ...(i.kind === COMPLIANCE_KIND && i.driverId ? { selfPath: "/me/permit-book" } : {}),
+          // Where the driver reads it: their own papers are in the permit book,
+          // their licence and medical card dates on their profile.
+          ...(i.driverId ? { selfPath: i.kind === COMPLIANCE_KIND ? "/me/permit-book" : "/me/driver" } : {}),
         },
         // Licence and medical card go to the driver too.
         target: { kind: "compliance", driverId: i.driverId },

@@ -20,7 +20,7 @@ import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { scanCompliance } from "../../src/notifications/jobs.js";
 import { raiseNotification } from "../../src/notifications/raise.js";
-import { type PushSender, pushHandler } from "../../src/push/deliver.js";
+import { type PushSender, pushHandler, pushMessage } from "../../src/push/deliver.js";
 import { webhookHandler } from "../../src/webhooks/deliver.js";
 import type { WebhookResponse, WebhookSender } from "../../src/webhooks/send.js";
 import { verify } from "../../src/webhooks/sign.js";
@@ -778,7 +778,21 @@ describe("compliance", () => {
       (x) => x.payload.expiresOn === expires,
     );
     expect(forDan).toHaveLength(1);
-    expect(forDan[0]?.payload.daysLeft).toBe(7);
+    expect(forDan[0]?.payload).toMatchObject({
+      daysLeft: 7,
+      path: `/drivers/${dan.id}`,
+      selfPath: "/me/driver",
+    });
+    // A push says it too; one of a type whose path suits everyone does not.
+    const [row] = await t.db
+      .select()
+      .from(notification)
+      .where(eq(notification.id, forDan[0]?.id as number));
+    if (!row) throw new Error("no notification");
+    expect(pushMessage(row)).toMatchObject({ path: `/drivers/${dan.id}`, selfPath: "/me/driver" });
+    expect(pushMessage({ ...row, type: "trip.dispatched", payload: { tripId: "t1" } })).not.toHaveProperty(
+      "selfPath",
+    );
     expect(
       (await notesOf(dispatcher, "compliance.expiring")).some((x) => x.payload.expiresOn === expires),
     ).toBe(true);

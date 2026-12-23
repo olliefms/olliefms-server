@@ -259,7 +259,8 @@ const hookRoute = route(
     description:
       "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit " +
       "trip takes the new trailers. A trailer the records place on another truck is hooked anyway, and dispatch " +
-      "is told (trailer.moved_by_driver). Refused: an archived or out-of-service trailer (409 asset-unavailable). " +
+      "is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service " +
+      "(409 asset-unavailable); one already on the truck may stay in the list. " +
       `Seats stay the office's. ${IDEMPOTENT}`,
     request: { body: { content: json(HookBody), required: true } },
     responses: {
@@ -269,7 +270,7 @@ const hookRoute = route(
           "owner's trailer has (validation)",
       ),
       409: problemResponse(
-        "Not seated in a truck (no-equipment); an archived or out-of-service trailer (asset-unavailable); or " +
+        "Not seated in a truck (no-equipment); an archived trailer, or a newly hooked one out of service (asset-unavailable); or " +
           "idempotency-in-progress",
       ),
       ...keyResponses,

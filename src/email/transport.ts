@@ -49,6 +49,8 @@ export type SmtpSettings = {
   tls: SmtpTlsMode;
   user: string | null;
   password: string | null;
+  // What the server calls itself (EHLO). Unset: the machine's own host name.
+  clientName?: string;
 };
 
 // nodemailer's error: an SMTP reply code when the server answered.
@@ -61,8 +63,15 @@ export function classifySmtpError(err: unknown): EmailSendError {
   const reply = (e?.response ?? e?.message ?? "send failed").replace(/\p{Cc}/gu, " ").slice(0, 300);
   if (code !== null && code >= 500 && code < 600) {
     // 530/535: our own sign-in failed, not the recipient: retry (and the log
-    // shows why), rather than suppressing a good address.
-    const ours = code === 530 || code === 534 || code === 535 || code === 538;
+    // shows why), rather than suppressing a good address. So is an answer whose
+    // enhanced status (RFC 3463) is about permission (5.7.x: a relay that does
+    // not know this server's address, a policy) or a sending limit (5.4.5).
+    const ours =
+      code === 530 ||
+      code === 534 ||
+      code === 535 ||
+      code === 538 ||
+      /^\d{3}[ -]5\.(7\.\d{1,3}|4\.5)\b/.test(reply);
     return new EmailSendError(`SMTP ${code}: ${reply}`, !ours);
   }
   return new EmailSendError(
@@ -75,6 +84,7 @@ export function smtpTransport(s: SmtpSettings, opts: { pinnedAddress?: string } 
   const mailer = nodemailer.createTransport({
     host: opts.pinnedAddress ?? s.host,
     port: s.port,
+    ...(s.clientName ? { name: s.clientName } : {}),
     secure: s.tls === "implicit",
     requireTLS: s.tls === "starttls",
     ignoreTLS: s.tls === "none",
@@ -139,12 +149,14 @@ export function logTransport(log: (line: string) => void = console.log): EmailTr
 }
 
 // The server's default transport, or null when EMAIL_PROVIDER is off.
-export async function serverTransport(cfg: EmailConfig): Promise<EmailTransport | null> {
+// clientName: the From address's domain. A relay that knows its senders by
+// network address may refuse a container's name for itself, such as "localhost".
+export async function serverTransport(cfg: EmailConfig, clientName?: string): Promise<EmailTransport | null> {
   if (cfg.provider === "log") return logTransport();
   if (cfg.provider !== "smtp" || !cfg.smtp) return null;
   const pw = cfg.smtp.password;
   const password = pw === null ? null : "value" in pw ? pw.value : (await readFile(pw.file, "utf8")).trim();
-  return smtpTransport({ ...cfg.smtp, password });
+  return smtpTransport({ ...cfg.smtp, password, ...(clientName ? { clientName } : {}) });
 }
 
 // The ports a tenant's own SMTP server may use.

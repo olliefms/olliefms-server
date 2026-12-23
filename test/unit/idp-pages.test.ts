@@ -204,6 +204,7 @@ describe("the logo", () => {
     signingAlg: "RS256" as const,
     accessTokenTtlSeconds: 900,
     clientsFile: null,
+    tenantClientsFile: null,
     instanceName: "x",
     logoFile,
     bootstrapOwner: null,

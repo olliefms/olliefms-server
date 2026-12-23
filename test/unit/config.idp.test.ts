@@ -19,6 +19,7 @@ describe("the built-in identity provider's settings", () => {
       signingAlg: "RS256",
       accessTokenTtlSeconds: 900,
       clientsFile: null,
+      tenantClientsFile: null,
       instanceName: "olliefms",
       logoFile: null,
       bootstrapOwner: null,

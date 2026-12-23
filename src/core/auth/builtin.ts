@@ -68,6 +68,19 @@ export type LimitedRoute = {
   refusal?: (retryAfterSeconds: number) => Response;
 };
 
+export type OwnerInvite = {
+  username: string;
+  displayName?: string;
+  email?: string;
+  ttlSeconds: number;
+};
+export type OwnerInvited = {
+  userId: string;
+  // False: the account was there already and only the link is new.
+  created: boolean;
+  link: { linkId: string; url: string; purpose: string; expiresAt: Date };
+};
+
 export type BuiltinAccounts = {
   owners: OwnerGuard;
   // Read per request: each tenant's built-in identity provider is its own
@@ -77,6 +90,11 @@ export type BuiltinAccounts = {
   // readies the tenant's own identity provider (its signing key, made when it
   // has none). Its failure fails that request, and the next one tries again.
   prepareTenant?(): Promise<void>;
+  // The first owner of the current tenant, made or invited again, with the
+  // one-time link that sets the account up (src/idp/ownerInvitation.ts). In the
+  // caller's read-committed transaction, whose connection is the tenant's too.
+  // Refused (a CliError) once an owner's account has been set up.
+  inviteOwner(tx: Tx, input: OwnerInvite): Promise<OwnerInvited>;
   // What a principal is entitled to now, for a write that administers
   // accounts or creates something durable (src/core/auth/authority.ts): null
   // when it is not active or the module does not know it. First in the

@@ -106,8 +106,7 @@ issuer signed is refused at every other tenant as "wrong issuer". The settings
 of the built-in identity provider (`IDP_*`, `AUTH_LOCAL_SIGNIN`,
 `IDP_SIGNING_ALG`, token lifetimes) apply to every tenant alike; the first owner
 from `IDP_BOOTSTRAP_OWNER_*` and `IDP_CLIENTS_FILE` are the default tenant's.
-Make another tenant's first owner with
-`olliefms --tenant <slug> create-owner ...`.
+Another tenant's first owner and app clients are below.
 
 With an external issuer (`OIDC_ISSUER`) there is one issuer and one API
 resource (`API_RESOURCE`, `OIDC_AUDIENCE`) for the whole server, whatever the
@@ -128,6 +127,76 @@ Each instance learns a tenant's base URL when it first serves a request for it,
 runs one of its jobs, or runs a command in it. There is no command to change a
 tenant's base URL: a change would invalidate every token, session and passkey
 its users hold.
+
+## Setting a company up from outside
+
+What a sign-up service, or a script, does for a new company. It needs a service
+account with `instance:write` ([operator access](operator-access.md)) and no
+shell on the host.
+
+1. `POST /v1/instance/tenants` with the slug, name and base URL.
+2. `POST /v1/instance/tenants/{slug}/owner-invitation` with `{"username":
+   "olive", "displayName": "Olive Owner", "email": "olive@acme.example"}`. The
+   answer holds a one-time `url` at the company's own address. Send it to the
+   person: they set a password there (a passkey, with `AUTH_LOCAL_SIGNIN=false`)
+   and can sign in. The server sends no email for this itself.
+
+The link works for 24 hours unless `ttlSeconds` says otherwise (5 minutes to 72
+hours). It is a secret: anyone who has it before its person uses it becomes the
+company's owner. The answer is never stored, so the call refuses an
+`Idempotency-Key`.
+
+If the email is lost or the address was wrong, call it again with the same
+`username`: the new link ends the one before, and a `displayName` or `email` you
+send replaces the account's. Once the person has set a password or a passkey the
+call answers 409 `owner-exists` for good, so it can't be used to get into a
+company that is in use. For that company's owner who is locked out, use the CLI
+on the host. On the host, `olliefms --tenant <slug> create-owner ...` still
+makes a first owner with a password.
+
+**The apps' clients.** `IDP_TENANT_CLIENTS_FILE` names a file in the form of
+[`IDP_CLIENTS_FILE`](../../README.md#clients), applied to every tenant except
+`default`. In its `redirectUris` and `postLogoutRedirectUris`, `{tenant}` is the
+tenant's slug and `{base_url}` its base URL without a trailing slash:
+
+```json
+{
+  "clients": [
+    {
+      "clientId": "office",
+      "name": "OllieFMS",
+      "authMethod": "none",
+      "redirectUris": ["{base_url}/callback"],
+      "postLogoutRedirectUris": ["{base_url}/"],
+      "firstParty": true
+    },
+    {
+      "clientId": "driver",
+      "name": "OllieFMS Driver",
+      "authMethod": "none",
+      "redirectUris": ["https://{tenant}.driver.example.com/callback"],
+      "firstParty": true
+    }
+  ]
+}
+```
+
+The file is read once, at boot, and a bad one stops the server. Each tenant gets
+its clients on its first request to each server process, so a new company has
+them before anyone can sign in, and after you change the file and restart, every
+company follows. A client taken out of the file stays where it was made. If a
+company already uses one of the client ids for a service account or a
+self-registered client, nothing in the file is applied to that company, and the
+server logs `IDP_TENANT_CLIENTS_FILE: nothing applied to <slug>`. A client secret
+in the file is the same for every company, so give the apps `"authMethod":
+"none"`.
+
+**An app at an address of its own.** When a company's app is not at its base URL
+(`https://acme.driver.example.com` calling `https://acme.example.com`), list it in
+`CORS_ORIGINS` with the slug as `{tenant}`:
+`CORS_ORIGINS=https://{tenant}.driver.example.com`. Each company's address may
+then call that company only. `{tenant}` must be the whole first label, over a
+domain with a dot in it (or `localhost`).
 
 ## Admin CLI
 
@@ -150,7 +219,8 @@ Managing tenants themselves:
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
-The operator can also list, add, suspend and resume tenants over the API, with
+The operator can also list, add, suspend and resume tenants, and invite a
+tenant's first owner, over the API, with
 the `instance:read` and `instance:write` scopes
 ([operator access](operator-access.md)).
 
@@ -250,9 +320,7 @@ must carry `tenant_id` and row-level security (`docs/operations/modules.md`,
 "Tenancy"); boot refuses a module whose tables don't.
 
 Set `RATE_LIMIT_STORE=postgres` on a multi-instance server so the per-network
-limits hold across instances; buckets are per tenant either way. A per-tenant
-built-in identity provider comes in a later release; until then the built-in
-accounts serve the default tenant.
+limits hold across instances; buckets are per tenant either way.
 
 ## Looking at it
 

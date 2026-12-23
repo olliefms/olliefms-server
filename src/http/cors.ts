@@ -20,17 +20,17 @@ const ALLOW_HEADERS = [
 export const EXPOSE_HEADERS = ["WWW-Authenticate", "Retry-After", "Location", "Content-Disposition"];
 const PREFLIGHT_MAX_AGE_SECONDS = 600;
 
-// CORS for the listed origins only, matched exactly against the Origin header.
+// CORS for the listed origins only (read per request: a tenant's apps have
+// their own, src/tenancy/urls.ts), matched exactly against the Origin header.
 // Credentials are never allowed: the API's callers send a bearer token. It
 // authorises nothing; it only lets a browser page read what it is answered. A
 // preflight ends here, whatever its origin, so it is never authenticated. An
 // unlisted origin gets no CORS header, so its browser blocks the answer. Every
 // answer on these paths varies on Origin, so a cache keeps them apart.
-export function corsFor(origins: readonly string[], exposeHeaders: readonly string[] = EXPOSE_HEADERS) {
-  const listed = new Set(origins);
+export function corsFor(origins: () => readonly string[], exposeHeaders: readonly string[] = EXPOSE_HEADERS) {
   const grant = cors({
     // Reached only with a listed origin, so what is reflected is a configured value.
-    origin: (origin) => (listed.has(origin) ? origin : null),
+    origin: (origin) => (origins().includes(origin) ? origin : null),
     allowMethods: ALLOW_METHODS,
     allowHeaders: ALLOW_HEADERS,
     exposeHeaders: [...exposeHeaders],
@@ -41,7 +41,7 @@ export function corsFor(origins: readonly string[], exposeHeaders: readonly stri
   // is kept away from it.
   return createMiddleware(async (c, next) => {
     const origin = c.req.header("origin");
-    if (origin !== undefined && listed.has(origin)) return grant(c, next);
+    if (origin !== undefined && origins().includes(origin)) return grant(c, next);
     const preflight =
       c.req.method === "OPTIONS" &&
       origin !== undefined &&

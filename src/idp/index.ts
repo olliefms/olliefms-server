@@ -1,5 +1,5 @@
 import type { Config } from "../config.js";
-import { type BuiltinAccounts, tenantConfig, trustedProxySet } from "../core/auth/public.js";
+import { type BuiltinAccounts, tenantConfig, tenantSlug, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import type { DocumentFetcher } from "../http/publicDocument.js";
 import { mountIdpClients } from "./admin/clients.js";
@@ -12,13 +12,19 @@ import { builtinUserCommands } from "./cli/builtin.js";
 import { metadataClients, syncMetadataScopes } from "./clientMetadata.js";
 import { clientNames } from "./clientNames.js";
 import { linkClients } from "./clients.js";
-import { applyClientsFile, readClientsFile } from "./clientsFile.js";
+import {
+  applyClientsFile,
+  ClientsFileProblem,
+  readClientsFile,
+  readTenantClientsFile,
+} from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
 import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
+import { inviteOwner } from "./ownerInvitation.js";
 import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
 import { mountIdpPages } from "./pages.js";
 
@@ -50,6 +56,10 @@ export function createBuiltinAccounts(options: {
   const deps = { db, config, proxies };
   // Read now, so a bad logo fails boot.
   const logo = loadLogo(idp);
+  // Too, and for the same reason. Only a tenant other than the default one uses it.
+  const tenantClients = idp.tenantClientsFile
+    ? readTenantClientsFile(idp.tenantClientsFile, config.scopePrefix)
+    : null;
   const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
   const documents = metadataClients({
     db,
@@ -65,6 +75,29 @@ export function createBuiltinAccounts(options: {
         `the API's address is now ${config.apiResource}: ${linked} client(s) may ask for it. ` +
           "Sign-ins and tokens from the old address do not carry over (docs/operations/changing-address.md)",
       );
+    }
+  };
+  // The tenant's own copies of the clients IDP_TENANT_CLIENTS_FILE declares. A
+  // client id the tenant already uses for something else is the tenant's to sort
+  // out, and must not take it offline: logged, and the rest of it works.
+  const seedTenantClients = async () => {
+    if (!tenantClients) return;
+    const slug = tenantSlug();
+    try {
+      const seeded = await applyClientsFile(
+        db,
+        config,
+        tenantClients({ slug, baseUrl: config.publicBaseUrl.replace(/\/$/, "") }),
+      );
+      if (seeded.created.length + seeded.changed.length > 0) {
+        console.log(
+          `IDP_TENANT_CLIENTS_FILE: ${slug}: ${seeded.created.length} client(s) created, ` +
+            `${seeded.changed.length} updated`,
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof ClientsFileProblem)) throw err;
+      console.error(`IDP_TENANT_CLIENTS_FILE: nothing applied to ${slug}: ${err.message}`);
     }
   };
   // Clients nobody registered, brought in line with what the settings now let
@@ -90,8 +123,10 @@ export function createBuiltinAccounts(options: {
     prepareTenant: async () => {
       await checkSigningKey(authServer, config);
       await followAddress();
+      await seedTenantClients();
       await syncStrangers();
     },
+    inviteOwner: (tx, input) => inviteOwner(tx, config, input),
     // At boot, after the migrations: the signing key (made on first boot), the
     // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
     // the clients IDP_CLIENTS_FILE declares. Any of them failing fails boot.

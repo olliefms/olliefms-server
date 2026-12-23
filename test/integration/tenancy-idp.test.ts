@@ -11,7 +11,7 @@ import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { createTenant } from "../../src/tenancy/store.js";
-import { noteTenantBaseUrl, tenantAddressKey, tenantConfig } from "../../src/tenancy/urls.js";
+import { noteTenant, tenantAddressKey, tenantConfig } from "../../src/tenancy/urls.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 // Decision T18: on a multi-tenant server each tenant's built-in identity
@@ -147,7 +147,7 @@ describe("the built-in identity provider per tenant", () => {
   });
 
   it("takes a tenant's own MCP address as its API, and no other tenant's", async () => {
-    noteTenantBaseUrl(tenantB, "https://b.test");
+    noteTenant({ id: tenantB, slug: "b", baseUrl: "https://b.test" });
     const token = await serviceToken(tenantB, "https://b.test", "https://b.test/mcp");
     const me = await app.request("http://b.test/v1/terminals", {
       headers: { authorization: `Bearer ${token}` },
@@ -159,7 +159,7 @@ describe("the built-in identity provider per tenant", () => {
   });
 
   it("keeps a program known by its address apart in each tenant", async () => {
-    noteTenantBaseUrl(tenantB, "https://b.test");
+    noteTenant({ id: tenantB, slug: "b", baseUrl: "https://b.test" });
     const clientId = "https://agent.test/client.json";
     const authorize = (base: string) =>
       app.request(
@@ -195,7 +195,7 @@ describe("the built-in identity provider per tenant", () => {
   });
 
   it("accepts a tenant's token at that tenant only", async () => {
-    noteTenantBaseUrl(tenantB, "https://b.test");
+    noteTenant({ id: tenantB, slug: "b", baseUrl: "https://b.test" });
     const tokenB = await serviceToken(tenantB, "https://b.test");
     const tokenA = await serviceToken(DEFAULT_TENANT_ID, "http://localhost:3000");
     const me = (host: string, token: string) =>
@@ -210,7 +210,7 @@ describe("the built-in identity provider per tenant", () => {
   it("keeps a tenant with no base URL of its own apart from the default", async () => {
     const tenantC = (await asSystem(() => createTenant(t.db, { slug: "c", name: "Fleet C" }))).id;
     hosts.set("c.test", tenantC);
-    noteTenantBaseUrl(tenantC, null);
+    noteTenant({ id: tenantC, slug: "c", baseUrl: null });
     // Same addresses as the default tenant, but its own verifier and keys.
     expect(runInTenant(tenantC, tenantAddressKey)).not.toBe(runInTenant(DEFAULT_TENANT_ID, tenantAddressKey));
     const tokenA = await serviceToken(DEFAULT_TENANT_ID, "http://localhost:3000");

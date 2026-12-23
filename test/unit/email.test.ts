@@ -62,6 +62,12 @@ describe("SMTP answers", () => {
       classifySmtpError(Object.assign(new Error("x"), { responseCode: 535, response: "535 auth" })).permanent,
     ).toBe(false);
     expect(classifySmtpError(Object.assign(new Error("x"), { responseCode: 421 })).permanent).toBe(false);
+    const permanent = (response: string) =>
+      classifySmtpError(Object.assign(new Error("x"), { responseCode: 550, response })).permanent;
+    expect(permanent("550-5.7.1 Invalid credentials for relay [203.0.113.9].")).toBe(false);
+    expect(permanent("550 5.7.1 Mail relay denied")).toBe(false);
+    expect(permanent("550 5.4.5 Daily sending limit exceeded")).toBe(false);
+    expect(permanent("550 5.1.1 No such user, see 5.7.1")).toBe(true);
     expect(classifySmtpError(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })).message).toBe(
       "ETIMEDOUT: timeout",
     );

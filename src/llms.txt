@@ -283,7 +283,10 @@ seconds.
 
 `system:admin` reaches one company. The tenants a server serves are its operator's: GET /v1/instance/tenants (cursor
 pages) and /v1/instance/tenants/{slug} need `instance:read`; POST `{slug, name, baseUrl?}` (201; 409
-`tenant-exists`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
+`tenant-exists`), POST /v1/instance/tenants/{slug}/owner-invitation `{username, displayName?, email?, ttlSeconds?}`
+(201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
+set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no
+`Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
 `instance:write`. A tenant: `{id, slug, name, status: active|suspended, baseUrl, createdAt}`. Only a service account
 of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
 them.

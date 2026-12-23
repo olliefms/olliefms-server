@@ -101,7 +101,7 @@ export async function setAccountStatus(tx: Tx, user: UserRecord, status: Princip
 }
 
 const usernameTaken = () => refused("username-taken", "that username is already taken");
-const emailTaken = () => refused("email-taken", "that email address belongs to another user");
+export const emailTaken = () => refused("email-taken", "that email address belongs to another user");
 
 // A user another transaction committed between the checks and the insert.
 function duplicate(err: unknown): unknown {

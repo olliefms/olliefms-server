@@ -55,10 +55,11 @@ export async function emailAvailable(db: Pick<Db, "select">, config: EmailDeps["
 
 let cachedServer: Promise<EmailTransport | null> | null = null;
 let cachedFor: EmailDeps["config"]["email"] | null = null;
-function defaultServerTransport(cfg: EmailDeps["config"]["email"]) {
+function defaultServerTransport(config: EmailDeps["config"]) {
+  const cfg = config.email;
   if (!cachedServer || cachedFor !== cfg) {
     cachedFor = cfg;
-    cachedServer = serverTransport(cfg);
+    cachedServer = serverTransport(cfg, emailDomain(config));
   }
   return cachedServer;
 }
@@ -105,7 +106,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
       fromAddress = own.fromAddress;
       which = "tenant";
     } else {
-      transport = await (deps.serverTransport ?? (() => defaultServerTransport(cfg)))();
+      transport = await (deps.serverTransport ?? (() => defaultServerTransport(deps.config)))();
       fromAddress = cfg.from ?? "";
       which = "server";
     }

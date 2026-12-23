@@ -3,7 +3,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
-import { isScope, toWire } from "../core/auth/public.js";
+import { isScope, TENANT_PLACEHOLDER, toWire } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
@@ -40,6 +40,12 @@ import { hashSecret } from "./secrets.js";
 //       "clientSecretFile": "reports.secret", "redirectUris": ["https://reports.example.com/cb"] }
 //   ]
 // }
+//
+// IDP_TENANT_CLIENTS_FILE has the same form and is every tenant's but the
+// default one's: applied to each on its first request to a process, in its own
+// identity provider. A redirect or post-logout URI there may hold {tenant} (the
+// tenant's slug) or {base_url} (where it is reached), so one file gives each
+// company its own copy of an app's client.
 
 export class ClientsFileProblem extends Error {}
 
@@ -77,31 +83,91 @@ export function clientScope(value: string, prefix: string): string | null {
   return isScope(name) ? toWire(name, prefix) : null;
 }
 
+export function readClientsFile(path: string, prefix: string): SeedEntry[] {
+  return readFile("IDP_CLIENTS_FILE", path, prefix, (uri) => uri);
+}
+
+export type TenantPlace = { slug: string; baseUrl: string };
+const BASE_URL_PLACEHOLDER = "{base_url}";
+
+// The entries for one tenant. The file is read once, here, and checked with an
+// example tenant, so a bad file or a bad URI fails boot.
+export function readTenantClientsFile(path: string, prefix: string): (place: TenantPlace) => SeedEntry[] {
+  const templates = new Map<string, Pick<ClientSpec, "redirectUris" | "postLogoutRedirectUris">>();
+  const fill = (uri: string, place: TenantPlace) =>
+    uri.replaceAll(TENANT_PLACEHOLDER, place.slug).replaceAll(BASE_URL_PLACEHOLDER, place.baseUrl);
+  const example: TenantPlace = { slug: "example", baseUrl: "https://example.com" };
+  const entries = readFile(
+    "IDP_TENANT_CLIENTS_FILE",
+    path,
+    prefix,
+    (uri) => {
+      const filled = fill(uri, example);
+      // A misspelled placeholder would otherwise be registered as it stands.
+      if (/[{}]/.test(filled)) {
+        throw new ClientsFileProblem(
+          "IDP_TENANT_CLIENTS_FILE: {tenant} and {base_url} are the only placeholders a URI may hold",
+        );
+      }
+      return filled;
+    },
+    (clientId, uris) => templates.set(clientId, uris),
+  );
+  return (place) =>
+    entries.map((entry) => {
+      const uris = templates.get(entry.clientId);
+      if (!uris) throw new Error("a client with no redirect URIs");
+      const spec: ClientSpec = {
+        ...entry.spec,
+        redirectUris: uris.redirectUris.map((uri) => fill(uri, place)),
+        postLogoutRedirectUris: uris.postLogoutRedirectUris.map((uri) => fill(uri, place)),
+      };
+      try {
+        specColumns(spec);
+      } catch (err) {
+        if (!(err instanceof ClientSpecProblem)) throw err;
+        throw new ClientsFileProblem(
+          `IDP_TENANT_CLIENTS_FILE: ${entry.clientId} for ${place.slug}: ${err.message}`,
+        );
+      }
+      return { ...entry, spec };
+    });
+}
+
 // Parsed and checked in full before anything is written. Messages name the
 // entry by position and never quote a secret.
-export function readClientsFile(path: string, prefix: string): SeedEntry[] {
+function readFile(
+  setting: string,
+  path: string,
+  prefix: string,
+  uriFor: (uri: string) => string,
+  asWritten: (
+    clientId: string,
+    uris: Pick<ClientSpec, "redirectUris" | "postLogoutRedirectUris">,
+  ) => void = () => {},
+): SeedEntry[] {
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
   } catch {
-    throw new ClientsFileProblem("IDP_CLIENTS_FILE cannot be read");
+    throw new ClientsFileProblem(`${setting} cannot be read`);
   }
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch {
-    throw new ClientsFileProblem("IDP_CLIENTS_FILE is not JSON");
+    throw new ClientsFileProblem(`${setting} is not JSON`);
   }
   const parsed = ClientsFile.safeParse(json);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw new ClientsFileProblem(
-      `IDP_CLIENTS_FILE: ${issue?.path.join(".") ?? ""} ${issue?.message ?? "is invalid"}`,
+      `${setting}: ${issue?.path.join(".") ?? ""} ${issue?.message ?? "is invalid"}`,
     );
   }
   const seen = new Set<string>();
   return parsed.data.clients.map((entry, at) => {
-    const where = `IDP_CLIENTS_FILE: clients.${at}`;
+    const where = `${setting}: clients.${at}`;
     if (seen.has(entry.clientId)) throw new ClientsFileProblem(`${where}: clientId is listed twice`);
     seen.add(entry.clientId);
     let secret: string | null = null;
@@ -131,10 +197,11 @@ export function readClientsFile(path: string, prefix: string): SeedEntry[] {
         return scope;
       });
     }
+    asWritten(entry.clientId, entry);
     const spec: ClientSpec = {
       name: entry.name,
-      redirectUris: entry.redirectUris,
-      postLogoutRedirectUris: entry.postLogoutRedirectUris,
+      redirectUris: entry.redirectUris.map(uriFor),
+      postLogoutRedirectUris: entry.postLogoutRedirectUris.map(uriFor),
       authMethod: entry.authMethod,
       scopes,
       firstParty: entry.firstParty,
@@ -171,7 +238,7 @@ export async function applyClientsFile(
         // rewrite: its grant types would change and its principal stay behind.
         if (stored && stored.kind !== "interactive") {
           throw new ClientsFileProblem(
-            `IDP_CLIENTS_FILE: clients.${entries.indexOf(entry)} names a service account or a dynamic client`,
+            `clients file: clients.${entries.indexOf(entry)} names a service account or a dynamic client`,
           );
         }
         const audit = (fields: Record<string, unknown>) =>

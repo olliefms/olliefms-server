@@ -19,6 +19,7 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       signingAlg: "RS256",
       accessTokenTtlSeconds: DEFAULT_IDP_ACCESS_TOKEN_TTL_SECONDS,
       clientsFile: null,
+      tenantClientsFile: null,
       instanceName: "olliefms",
       logoFile: null,
       bootstrapOwner: null,

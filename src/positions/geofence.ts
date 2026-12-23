@@ -66,9 +66,9 @@ export function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: n
   return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-type Point = { recordedAt: Date; lat: number; lng: number };
+type Point = LatLng & { recordedAt: Date };
 type Zone = "in" | "edge" | "out";
-const zoneOf = (p: Point, fence: Fence): Zone => {
+const zoneOf = (p: LatLng, fence: Fence): Zone => {
   if ("polygon" in fence) {
     const outside = metersOutside(fence.polygon, p);
     return outside === 0 ? "in" : outside > POLYGON_EXIT_METERS ? "out" : "edge";
@@ -77,7 +77,20 @@ const zoneOf = (p: Point, fence: Fence): Zone => {
   return d <= fence.radius ? "in" : d > fence.radius * EXIT_MARGIN ? "out" : "edge";
 };
 
-type Fence = { lat: number; lng: number; radius: number } | { polygon: LatLng[] };
+export type Fence = { lat: number; lng: number; radius: number } | { polygon: LatLng[] };
+
+// A facility's fence; null with neither coordinates nor a polygon.
+export const fenceOf = (
+  f: { lat: number | null; lng: number | null; radius: number | null; polygon: LatLng[] | null },
+  defaultRadius: number,
+): Fence | null =>
+  f.polygon
+    ? { polygon: f.polygon }
+    : f.lat !== null && f.lng !== null
+      ? { lat: f.lat, lng: f.lng, radius: f.radius ?? defaultRadius }
+      : null;
+
+export const insideFence = (p: LatLng, fence: Fence) => zoneOf(p, fence) === "in";
 
 // The first run of points in zone `want` that lasts at least dwellMs, among
 // points at or after `from`: the time of its first point, or undefined. A
@@ -212,11 +225,7 @@ async function currentStops(
     const index = own.findIndex((s) => s.departure === null && s.skippedAt === null);
     const s = own[index];
     if (!s || s.paused || !t.dispatchedAt) continue;
-    const fence: Fence | null = s.polygon
-      ? { polygon: s.polygon }
-      : s.lat !== null && s.lng !== null
-        ? { lat: s.lat, lng: s.lng, radius: s.radius ?? config.geofenceRadiusMeters }
-        : null;
+    const fence = fenceOf(s, config.geofenceRadiusMeters);
     if (!fence) continue;
     const before = own
       .slice(0, index)

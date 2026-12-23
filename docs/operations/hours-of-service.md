@@ -121,13 +121,17 @@ booked yet. Where a plan's figures come from:
 - **Progress:** under way, from the truck's position of the last two hours:
   within 5 miles of the routed line, the same miles left as the trip's map shows
   (`milesToNextStop`), else a straight line plus a share for bends. With no such position, by the time since the last stop was left, less any rest entered
-  (`progress_estimated`; the verdict is then `unknown` at best).
+  (`progress_estimated`; the verdict is then `unknown` at best). A truck inside
+  its next stop's geofence is there: no miles left, though the arrival is only
+  written after `GEOFENCE_DWELL_SECONDS`. Not while that stop's `geofencePaused` is set.
 - **Inspection:** `HOS_PRE_TRIP_MINUTES` before driving, unless the truck is
   already on the road: it has left a stop, or its own positions since dispatch
   show it over a mile on, or the last one at 10 mph or more. After its drivers
   were entered as at rest only later positions count, and the plan then says
   `truck_moved` and is `unknown` at best: enter their hours again. `leaveBy` is
-  null once the truck is on the road.
+  null once the truck is on the road, or at its first stop. A truck that drove
+  to the stop it is at needs none to go on, unless its drivers rest or change
+  there, or it has been there 7 hours.
 - **Trips before it:** the trips it follows and the one its driver is on are
   planned first, each with its own drivers. When a co-driver or the truck is on
   some other trip, the plan says so (`busy_elsewhere`) and is `unknown`.

@@ -163,6 +163,9 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
+`facility_tip.hazard` (`tripId`, `tripNumber`, `facilityId`, `facilityName`, `text`; to the drivers of other dispatched
+trips not yet there); `facility_tip.review` (`tipId`, `facilityId`, `facilityName`, `topic`, `reason`
+hazard|reported|conflicting, `text`; to `facilities:write` holders);
 `trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders);
 `scale_ticket.overweight` (`scaleTicketId`, `truckNumber`, `tripId`, `tripNumber`, `over` gross or the axle groups,
 `weightLbs`, `limitLbs`, `overLbs`; weighed in the last 24 hours, once per ticket, to `scale-tickets:read` holders);
@@ -428,6 +431,25 @@ true (needs a phone) show on every trip stop here, to drivers too; `notes` and o
 terminal or a load's stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
 cannot be archived either (409 `facility-in-use`).
 
+### Tips from drivers
+
+What drivers tell each other about a facility. GET /v1/trips/{id}/tips (whoever reads the trip's stops; a driver's or
+tablet's own trips) answers `items` `{facilityId, facilityName, stopIds, tips}`, hazards first. POST
+/v1/trips/{id}/stops/{stopId}/tips `{topic, answer?, text?, place? {lat, lng}}` (at least one of the last three) leaves
+one: the trip's crew with `stops:write:self`, else `facilities:write`. 201; or 200 when a bare `answer` was already there,
+which confirms that tip (or checks it, from the office). Topics and answers: hazard, entrance, other and the rest as the `answer` field in openapi.json
+lists them. POST /v1/trips/{id}/stops/{stopId}/tips/{tipId}/votes `{verdict: confirm|outdated, note?}` (note: office
+only). Both are 409 `tip-state` for a trip never dispatched, a skipped stop, or over 30 days after the visit, and 429
+past 60 an hour. A tip has `status` current|disputed|outdated, `doubts` (reported, conflicting, moved),
+`confirmations`, `reports`, `lastConfirmedAt` (its age: show it), `mine`, `canChange`, `myVote`, `photoIds`, `source`
+crew|office. Who left it, votes and `hidden` show only with `facilities:read`. Show `status` with the tip, and never
+state a disputed or outdated one as fact.
+GET /v1/facility-tips (`facilities:read`; `facilityId`, `topic`, `hidden=true`, `needsReview=true`), GET
+/v1/facility-tips/{id}; POST /v1/facility-tips `{facilityId, ...}` and PATCH /v1/facility-tips/{id} `{topic?, answer?,
+text?, place?, checked?: true, hidden?, hiddenReason?}` (`facilities:write`; the one who left it may reword or hide it
+for 24 hours, until it is checked). Never deleted. Events `facility_tip.created|updated|confirmed|reported`, shown to
+`facilities:read`.
+
 ## Customers
 
 A customer is a bill-to party: the shipper, broker or agent a load is invoiced to. GET /v1/customers (cursor pages,
@@ -648,7 +670,7 @@ GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET 
 A document is one paper (`type`: rate_confirmation, bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
 toll_receipt, parking_receipt, receipt, accessorial, invoice_backup, permit, registration, insurance, inspection,
 ifta, license, medical_card, manual, policy, other) with ordered `pages` and `links` to what it is about
-(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance, scaleTicket). POST /v1/documents is
+(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance, scaleTicket, facilityTip). POST /v1/documents is
 multipart: a `metadata` part (JSON `{type, title?, notes?, tags?, expiresOn?, links?, audience?}`) and one `file`
 part per page, in order (PDF, JPEG, PNG, HEIC, WebP, TIFF, judged by their bytes, else 415
 `unsupported-media-type`; at most 50 pages and DOCUMENT_MAX_MB in all, else 413). GET /v1/documents (cursor pages,
@@ -663,7 +685,8 @@ archived document leaves the lists unless `archived=true`, and a `:self` caller 
 absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not
 cancelled (and their trip stops, and the loads and load stops they carry on stops not skipped) or its own scale tickets, and driver
 resources whose audience reaches it; it uploads bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
-toll_receipt, parking_receipt, receipt and other to those trips and scale tickets it entered only, and a device's upload records `onBehalfOf`.
+toll_receipt, parking_receipt, receipt, photo and other to those trips and scale tickets it entered only, and a device's upload records `onBehalfOf`.
+A tip's photos (type photo, link `facilityTip`; added by the one who left it or `blobs:write`) are read by whoever has a trip to that facility, while the tip is not hidden; to them `uploadedBy`, title, notes and file names are null.
 `audience` (`blobs:write` holders only) is a list of `{kind: allDrivers}`, `{kind: driver|terminal|truck|trailer,
 id}`: a terminal reaches its drivers, a truck the drivers seated in it now and its device, a trailer the drivers
 whose truck has it hitched now. `expired` is true past `expiresOn`; the document stays visible.

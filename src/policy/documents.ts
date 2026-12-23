@@ -7,6 +7,7 @@ import {
   type DocumentType,
   DRIVER_UPLOAD_TYPES,
   expense,
+  facilityTip,
   MONEY_DOCUMENT_TYPES,
   maintenanceDefect,
   scaleTicket,
@@ -21,6 +22,7 @@ import {
   tripsOfLinks,
 } from "../documents/store.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { mayStillChange, personOf, tellerOf } from "../facilityTips/store.js";
 import { OWN_TICKET_WINDOW_MS } from "../scaleTickets/reach.js";
 import { fields, internal, present } from "./present.js";
 
@@ -127,6 +129,15 @@ async function linksAreOwn(
       if (row.voidedAt || Date.now() - row.createdAt.getTime() > OWN_TICKET_WINDOW_MS) return false;
       continue;
     }
+    // The photo of a tip the caller left, while it may still change it.
+    if (link.kind === "facilityTip") {
+      const [row] = await db.select().from(facilityTip).where(eq(facilityTip.id, link.id));
+      const { person } = await tellerOf(db, p);
+      if (!row || personOf(row) !== person) return false;
+      if (before.some((l) => l.kind === link.kind && l.id === link.id)) continue;
+      if (!mayStillChange(row, person)) return false;
+      continue;
+    }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
     const crews = await tripsOfLinks(db, [link]);
     const mine = crews.some((t) =>
@@ -150,6 +161,8 @@ export async function mayCreateDocument(
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
   if (reach.kind === "none" || audience.length > 0) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
+  // Other drivers see what goes with a tip, so only a photo does.
+  if (type !== "photo" && links.some((l) => l.kind === "facilityTip")) return false;
   return linksAreOwn(db, p, links);
 }
 
@@ -170,6 +183,7 @@ export async function mayUpdateDocument(
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
   if (reach.kind === "none" || audienceChanged || !ownRecent(p, before, now)) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
+  if (type !== "photo" && links.some((l) => l.kind === "facilityTip")) return false;
   return linksAreOwn(db, p, links, before.links);
 }
 
@@ -199,7 +213,7 @@ export type DocumentView = {
   pages: DocumentPageView[];
   links: LinkRef[];
   audience: AudienceRef[];
-  uploadedBy: string;
+  uploadedBy: string | null;
   onBehalfOf: string[] | null;
   archivedAt: string | null;
   archivedBy: string | null;
@@ -255,9 +269,19 @@ function viewOf(row: DocumentRecord, now: Date): DocumentView {
   };
 }
 
-// Called only for a document the caller may read: all of it is shown.
-export const presentDocument = (_p: SignedIn, row: DocumentRecord, now = new Date()) =>
-  present(internal(viewOf(row, now)), SHOWN);
+// Called only for a document the caller may read: all of it is shown, except
+// that a driver is not told who took the photo of a tip, nor what was written about it
+// in the office or in its file name.
+export function presentDocument(p: SignedIn, row: DocumentRecord, now = new Date()) {
+  const view = viewOf(row, now);
+  const tipPhoto = row.links.some((l) => l.kind === "facilityTip");
+  if (tipPhoto && documentReadReach(p).kind !== "all" && row.uploadedBy !== p.principalId) {
+    Object.assign(view, { uploadedBy: null, onBehalfOf: null, title: null, notes: null, tags: [] });
+    view.pages = view.pages.map((pg) => ({ ...pg, filename: null }));
+    view.links = view.links.filter((l) => l.kind === "facilityTip");
+  }
+  return present(internal(view), SHOWN);
+}
 
 // A document's events: blobs:read sees them (money types only with
 // rates:read); an own reach sees those of the documents it wrote itself.

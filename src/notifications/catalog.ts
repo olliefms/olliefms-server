@@ -175,6 +175,27 @@ export const NOTIFICATION_TYPES = {
     },
     path: (e) => `/scale-tickets/${e.id}`,
   },
+  "facility_tip.hazard": {
+    scopes: [SCOPE.tripsReadSelf],
+    webhook: true,
+    urgency: "high",
+    title: (d) => `Warning about ${str(d.facilityName, "a stop")}`,
+    body: (d) => str(d.text, "Someone marked a danger there; open the trip"),
+    path: tripPath,
+  },
+  "facility_tip.review": {
+    scopes: [SCOPE.facilitiesWrite],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.reason === "hazard"
+        ? `A driver warns of a danger at ${str(d.facilityName, "a facility")}`
+        : d.reason === "conflicting"
+          ? `Drivers disagree about ${str(d.facilityName, "a facility")}`
+          : `A tip about ${str(d.facilityName, "a facility")} may be out of date`,
+    body: (d) => `${str(d.topic).replaceAll("_", " ")}${d.text ? `: ${str(d.text)}` : ""}`,
+    path: (_e, d) => `/facilities/${str(d.facilityId)}`,
+  },
   "trailer.added_by_driver": {
     scopes: [SCOPE.assetsWrite],
     webhook: true,

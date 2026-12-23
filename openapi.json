@@ -98,7 +98,8 @@
               "maintenance",
               "defect",
               "complianceRecord",
-              "scaleTicket"
+              "scaleTicket",
+              "facilityTip"
             ]
           },
           "id": {
@@ -15428,6 +15429,510 @@
         "required": ["reason"],
         "additionalProperties": false
       },
+      "TripTips": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "facilityId": {
+                  "type": "string"
+                },
+                "facilityName": {
+                  "type": "string"
+                },
+                "stopIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The trip's stops there, in order"
+                },
+                "tips": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FacilityTip"
+                  },
+                  "description": "Hazards first, then current before disputed before outdated, by topic; at most 100"
+                }
+              },
+              "required": ["facilityId", "facilityName", "stopIds", "tips"]
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "FacilityTip": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "facilityId": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "hazard",
+              "entrance",
+              "check_in",
+              "waiting",
+              "backing",
+              "restroom",
+              "overnight_parking",
+              "lumper",
+              "scale",
+              "safety_gear",
+              "other"
+            ]
+          },
+          "answer": {
+            "type": ["string", "null"],
+            "enum": [
+              "on_site",
+              "nearby",
+              "none",
+              "easy",
+              "tight",
+              "blind_side",
+              "inside",
+              "portable",
+              "yes",
+              "ask_first",
+              "no",
+              "required",
+              "optional",
+              null
+            ],
+            "description": "The quick answer, by topic. hazard: none, text only. entrance: none, text only. check_in: none, text only. waiting: on_site, nearby, none. backing: easy, tight, blind_side. restroom: inside, portable, none. overnight_parking: yes, ask_first, no. lumper: required, optional, none. scale: yes, no. safety_gear: none, text only. other: none, text only"
+          },
+          "text": {
+            "type": ["string", "null"]
+          },
+          "place": {
+            "$ref": "#/components/schemas/FacilityTipPlace"
+          },
+          "photoIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Documents (type photo) to read with GET /v1/documents/{id}/pages/{page}/content"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["crew", "office"],
+            "description": "Left by a driver (or a truck's tablet) or the office"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The caller left it"
+          },
+          "canChange": {
+            "type": "boolean",
+            "description": "The caller may reword or withdraw it now"
+          },
+          "myVote": {
+            "type": ["string", "null"],
+            "enum": ["confirm", "outdated", null],
+            "description": "What the caller last said of it"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["current", "disputed", "outdated"],
+            "description": "current: nobody doubts it. disputed: see doubts; check before relying on it. outdated: two people since it was last confirmed, or the one who left it while nobody else vouches for it, say it is no longer so. A hazard is never outdated by votes, only disputed"
+          },
+          "doubts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["reported", "conflicting", "moved"]
+            },
+            "description": "reported: someone says it is out of date. conflicting: another tip gives a different answer. moved: the facility's address changed since"
+          },
+          "confirmations": {
+            "type": "integer",
+            "description": "Other people who say it is right"
+          },
+          "reports": {
+            "type": "integer",
+            "description": "People who say it is out of date"
+          },
+          "lastConfirmedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When someone last vouched for it: its age, for a driver"
+          },
+          "checkedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the office last checked it"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "facilityName": {
+            "type": "string",
+            "description": "This and what follows: with facilities:read"
+          },
+          "needsReview": {
+            "type": "boolean",
+            "description": "It is disputed or outdated, or a hazard the office has not checked"
+          },
+          "tripId": {
+            "type": ["string", "null"]
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "onBehalfOf": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            },
+            "description": "A truck device's tip: the drivers seated then"
+          },
+          "checkedBy": {
+            "type": ["string", "null"]
+          },
+          "hidden": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "at", "by"]
+          },
+          "votes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "verdict": {
+                  "type": "string",
+                  "enum": ["confirm", "outdated"]
+                },
+                "note": {
+                  "type": ["string", "null"]
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "counts": {
+                  "type": "boolean",
+                  "description": "false: said before the tip was last written or checked, or that person said otherwise since"
+                },
+                "driverId": {
+                  "type": ["string", "null"]
+                },
+                "createdBy": {
+                  "type": "string"
+                },
+                "onBehalfOf": {
+                  "type": ["array", "null"],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tripId": {
+                  "type": ["string", "null"]
+                }
+              },
+              "required": ["verdict", "note", "at", "counts", "driverId", "createdBy", "onBehalfOf", "tripId"]
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "facilityId",
+          "topic",
+          "answer",
+          "text",
+          "place",
+          "photoIds",
+          "source",
+          "mine",
+          "canChange",
+          "myVote",
+          "status",
+          "doubts",
+          "confirmations",
+          "reports",
+          "lastConfirmedAt",
+          "checkedAt",
+          "createdAt"
+        ]
+      },
+      "FacilityTipPlace": {
+        "type": ["object", "null"],
+        "properties": {
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          }
+        },
+        "required": ["lat", "lng"],
+        "description": "The spot it is about, such as the gate"
+      },
+      "FacilityTipCreate": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "hazard",
+              "entrance",
+              "check_in",
+              "waiting",
+              "backing",
+              "restroom",
+              "overnight_parking",
+              "lumper",
+              "scale",
+              "safety_gear",
+              "other"
+            ],
+            "description": "hazard: something dangerous, such as a low wire or a gate trucks can't use; it is shown first, told to the office and to every driver on the way there"
+          },
+          "answer": {
+            "type": ["string", "null"],
+            "enum": [
+              "on_site",
+              "nearby",
+              "none",
+              "easy",
+              "tight",
+              "blind_side",
+              "inside",
+              "portable",
+              "yes",
+              "ask_first",
+              "no",
+              "required",
+              "optional",
+              null
+            ],
+            "description": "By topic. hazard: none, text only. entrance: none, text only. check_in: none, text only. waiting: on_site, nearby, none. backing: easy, tight, blind_side. restroom: inside, portable, none. overnight_parking: yes, ask_first, no. lumper: required, optional, none. scale: yes, no. safety_gear: none, text only. other: none, text only"
+          },
+          "text": {
+            "type": ["string", "null"],
+            "maxLength": 1000,
+            "description": "Read by every driver sent there"
+          },
+          "place": {
+            "type": ["object", "null"],
+            "properties": {
+              "lat": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "lng": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "required": ["lat", "lng"],
+            "additionalProperties": false,
+            "description": "The spot it is about, such as the gate"
+          }
+        },
+        "required": ["topic"],
+        "additionalProperties": false
+      },
+      "FacilityTipVote": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["confirm", "outdated"],
+            "description": "confirm: still so. outdated: wrong, or no longer so"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What is different, for the office only"
+          }
+        },
+        "required": ["verdict"],
+        "additionalProperties": false
+      },
+      "FacilityTipOfficeCreate": {
+        "type": "object",
+        "properties": {
+          "facilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "hazard",
+              "entrance",
+              "check_in",
+              "waiting",
+              "backing",
+              "restroom",
+              "overnight_parking",
+              "lumper",
+              "scale",
+              "safety_gear",
+              "other"
+            ],
+            "description": "hazard: something dangerous, such as a low wire or a gate trucks can't use; it is shown first, told to the office and to every driver on the way there"
+          },
+          "answer": {
+            "type": ["string", "null"],
+            "enum": [
+              "on_site",
+              "nearby",
+              "none",
+              "easy",
+              "tight",
+              "blind_side",
+              "inside",
+              "portable",
+              "yes",
+              "ask_first",
+              "no",
+              "required",
+              "optional",
+              null
+            ],
+            "description": "By topic. hazard: none, text only. entrance: none, text only. check_in: none, text only. waiting: on_site, nearby, none. backing: easy, tight, blind_side. restroom: inside, portable, none. overnight_parking: yes, ask_first, no. lumper: required, optional, none. scale: yes, no. safety_gear: none, text only. other: none, text only"
+          },
+          "text": {
+            "type": ["string", "null"],
+            "maxLength": 1000,
+            "description": "Read by every driver sent there"
+          },
+          "place": {
+            "type": ["object", "null"],
+            "properties": {
+              "lat": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "lng": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "required": ["lat", "lng"],
+            "additionalProperties": false,
+            "description": "The spot it is about, such as the gate"
+          }
+        },
+        "required": ["facilityId", "topic"],
+        "additionalProperties": false
+      },
+      "FacilityTipPatch": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "hazard",
+              "entrance",
+              "check_in",
+              "waiting",
+              "backing",
+              "restroom",
+              "overnight_parking",
+              "lumper",
+              "scale",
+              "safety_gear",
+              "other"
+            ],
+            "description": "facilities:write only"
+          },
+          "answer": {
+            "type": ["string", "null"],
+            "enum": [
+              "on_site",
+              "nearby",
+              "none",
+              "easy",
+              "tight",
+              "blind_side",
+              "inside",
+              "portable",
+              "yes",
+              "ask_first",
+              "no",
+              "required",
+              "optional",
+              null
+            ],
+            "description": "By topic. hazard: none, text only. entrance: none, text only. check_in: none, text only. waiting: on_site, nearby, none. backing: easy, tight, blind_side. restroom: inside, portable, none. overnight_parking: yes, ask_first, no. lumper: required, optional, none. scale: yes, no. safety_gear: none, text only. other: none, text only"
+          },
+          "text": {
+            "type": ["string", "null"],
+            "maxLength": 1000,
+            "description": "Read by every driver sent there"
+          },
+          "place": {
+            "type": ["object", "null"],
+            "properties": {
+              "lat": {
+                "type": "number",
+                "minimum": -90,
+                "maximum": 90
+              },
+              "lng": {
+                "type": "number",
+                "minimum": -180,
+                "maximum": 180
+              }
+            },
+            "required": ["lat", "lng"],
+            "additionalProperties": false,
+            "description": "The spot it is about, such as the gate"
+          },
+          "checked": {
+            "type": "boolean",
+            "enum": [true],
+            "description": "The office vouches for it as it is: earlier votes no longer count. facilities:write only"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "true takes it from drivers; false brings it back (facilities:write only)"
+          },
+          "hiddenReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why; required with facilities:write"
+          }
+        },
+        "additionalProperties": false
+      },
       "AccountingBooks": {
         "type": "object",
         "properties": {
@@ -20980,8 +21485,8 @@
             }
           },
           "uploadedBy": {
-            "type": "string",
-            "description": "The principal that uploaded it"
+            "type": ["string", "null"],
+            "description": "The principal that uploaded it; null on the photo of another driver's tip"
           },
           "onBehalfOf": {
             "type": ["array", "null"],
@@ -80815,6 +81320,1587 @@
         "x-idempotent": true
       }
     },
+    "/v1/trips/{id}/tips": {
+      "get": {
+        "tags": ["facility tips"],
+        "operationId": "trips.tips",
+        "summary": "Read what drivers say of the places a trip goes to",
+        "description": "For whoever reads the trip's stops: drivers on their own trips, a truck device on its truck's. Who left a tip is shown only with facilities:read. Facilities with no tips are listed with none.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tips by facility, in the order of the stops",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripTips"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip, or its stops are not the caller's to read (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:read"]
+          },
+          {
+            "oidc": ["olliefms:stops:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"]
+      }
+    },
+    "/v1/trips/{id}/stops/{stopId}/tips": {
+      "post": {
+        "tags": ["facility tips"],
+        "operationId": "trips.leaveTip",
+        "summary": "Leave a tip about a stop's facility for the drivers after you",
+        "description": "Give an answer, a text, a place, or several. An answer alone that is already there confirms that tip, and a different answer from the same person takes their old one back. Add a photo after: POST /v1/documents with type photo and the link {kind: facilityTip, id}. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "stopId",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityTipCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tip already there, now confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new tip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or an answer the topic does not take (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Someone other than the trip's driver or truck, without facilities:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip or stop, or not the caller's trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip was never dispatched, skipped the stop, or was there over 30 days ago (tip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller left 60 tips and votes in the last hour, or made too many writes (too-many-requests)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:write"]
+          },
+          {
+            "oidc": ["olliefms:stops:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/trips/{id}/stops/{stopId}/tips/{tipId}/votes": {
+      "post": {
+        "tags": ["facility tips"],
+        "operationId": "trips.voteOnTip",
+        "summary": "Confirm a tip about a stop's facility, or say it is out of date",
+        "description": "A person's last vote counts; the same one again within a day changes nothing, unless someone disagreed or the facility moved since. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "stopId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "tipId",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityTipVote"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tip as it stands now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Someone other than the trip's driver or truck, without facilities:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip or stop, or not the caller's trip (not-found); or no such tip there",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip was never dispatched, skipped the stop, or was there over 30 days ago (tip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller left 60 tips and votes in the last hour, or made too many writes (too-many-requests)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:write"]
+          },
+          {
+            "oidc": ["olliefms:stops:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/facility-tips": {
+      "get": {
+        "tags": ["facility tips"],
+        "operationId": "facilityTips.list",
+        "summary": "List tips, oldest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "facilityId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hazard",
+                "entrance",
+                "check_in",
+                "waiting",
+                "backing",
+                "restroom",
+                "overnight_parking",
+                "lumper",
+                "scale",
+                "safety_gear",
+                "other"
+              ]
+            },
+            "required": false,
+            "name": "topic",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: only hidden tips, which are left out otherwise"
+            },
+            "required": false,
+            "description": "true: only hidden tips, which are left out otherwise",
+            "name": "hidden",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true"],
+              "description": "Only tips that wait for the office"
+            },
+            "required": false,
+            "description": "Only tips that wait for the office",
+            "name": "needsReview",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tips",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FacilityTip"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:facilities:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:facilities:read"]
+      },
+      "post": {
+        "tags": ["facility tips"],
+        "operationId": "facilityTips.create",
+        "summary": "Leave a tip from the office",
+        "description": "Counts as checked. An answer alone that is already there checks that tip (200). A facility's own driverInstructions are the place for what the office tells every driver at length. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityTipOfficeCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tip already there, now confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new tip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or an answer the topic does not take (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such facility (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:facilities:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:facilities:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/facility-tips/{id}": {
+      "get": {
+        "tags": ["facility tips"],
+        "operationId": "facilityTips.get",
+        "summary": "Read one tip",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:facilities:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:facilities:read"]
+      },
+      "patch": {
+        "tags": ["facility tips"],
+        "operationId": "facilityTips.update",
+        "summary": "Correct, check, hide or restore a tip",
+        "description": "facilities:write changes any tip, and a correction counts as a check. The one who left a tip rewords it or withdraws it (hidden: true) for 24 hours, until the office checks it (canChange). New words start with no votes. A tip is never deleted. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FacilityTipPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FacilityTip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or no hiddenReason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller left it but may no longer change it (forbidden), or a field that needs facilities:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tip, or not one the caller left (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:facilities:write"]
+          },
+          {
+            "oidc": ["olliefms:stops:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:facilities:write", "olliefms:stops:write:self"],
+        "x-idempotent": true
+      }
+    },
     "/v1/accounting/books": {
       "get": {
         "tags": ["accounting"],
@@ -98113,7 +100199,7 @@
         "tags": ["documents"],
         "operationId": "documents.create",
         "summary": "Upload a document",
-        "description": "multipart/form-data: a `metadata` part (JSON, DocumentCreate) and one `page` part per page, in order (at most 50). Each page must be a PDF, JPEG, PNG, HEIC, WebP or TIFF, told by its bytes; the whole upload is limited by DOCUMENT_MAX_MB. blobs:write:self uploads a driver's paper types (bol, pod, lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, other) linked only to its own trips, trip stops, or the loads and load stops they carry. Money documents need rates:read as well. Accepts Idempotency-Key.",
+        "description": "multipart/form-data: a `metadata` part (JSON, DocumentCreate) and one `page` part per page, in order (at most 50). Each page must be a PDF, JPEG, PNG, HEIC, WebP or TIFF, told by its bytes; the whole upload is limited by DOCUMENT_MAX_MB. blobs:write:self uploads a driver's paper types (bol, pod, lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, photo, other) linked only to its own trips, trip stops, or the loads and load stops they carry, or a photo to a tip it left. Money documents need rates:read as well. Accepts Idempotency-Key.",
         "responses": {
           "201": {
             "description": "The document",

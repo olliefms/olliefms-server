@@ -106,6 +106,9 @@ export const facility = pgTable(
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     contacts: jsonb("contacts").$type<FacilityContact[]>().notNull().default([]),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    // When its address last changed (line 2 aside): tips from before are of the
+    // old place.
+    movedAt: timestamp("moved_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => principal.id),

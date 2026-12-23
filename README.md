@@ -469,6 +469,12 @@ phone numbers you mark for drivers, show on each stop of a driver's own trips.
 Nothing is refused for them, and no setting is needed:
 [docs/operations/facilities.md](docs/operations/facilities.md).
 
+Drivers can leave tips about a stop for the next driver: the right gate,
+restrooms, overnight parking, a low wire. Others confirm them or say they are out
+of date, a hazard is pushed to trucks already on the way, and the office can
+correct or hide any. Tips stay inside the company:
+[docs/operations/stop-tips.md](docs/operations/stop-tips.md).
+
 Every create, change and delete is checked against the caller's account as it
 is now, not just the access token, so taking a role away or disabling an
 account stops that person's terminal and facility changes at once, even with

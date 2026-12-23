@@ -106,7 +106,9 @@ const Document = z
     pages: z.array(Page),
     links: z.array(Link),
     audience: z.array(Audience),
-    uploadedBy: z.string().openapi({ description: "The principal that uploaded it" }),
+    uploadedBy: z.string().nullable().openapi({
+      description: "The principal that uploaded it; null on the photo of another driver's tip",
+    }),
     onBehalfOf: z
       .array(z.string())
       .nullable()
@@ -193,8 +195,8 @@ const uploadRoute = classifyRoute(
       "multipart/form-data: a `metadata` part (JSON, DocumentCreate) and one `page` part per page, in order " +
       `(at most ${MAX_PAGES}). Each page must be a PDF, JPEG, PNG, HEIC, WebP or TIFF, told by its bytes; the ` +
       "whole upload is limited by DOCUMENT_MAX_MB. blobs:write:self uploads a driver's paper types (bol, pod, " +
-      "lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, other) linked only to its own trips, trip " +
-      "stops, or the loads and load stops they carry. Money documents need rates:read as well. " +
+      "lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, photo, other) linked only to its own trips, trip " +
+      "stops, or the loads and load stops they carry, or a photo to a tip it left. Money documents need rates:read as well. " +
       IDEMPOTENT,
     middleware: [requireScope(...writeScopes)],
     responses: {
@@ -566,7 +568,9 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       principalId: access.principalId,
       via: access.via,
     });
-    const filename = pg.filename ?? `page-${pageNumber}`;
+    // The name of a tip's photo may say who took it.
+    const shared = row.links.some((l) => l.kind === "facilityTip");
+    const filename = (shared ? null : pg.filename) ?? `page-${pageNumber}`;
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
       ...headers,
       "content-type": pg.mediaType,

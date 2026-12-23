@@ -1165,7 +1165,7 @@ defects stays out of service until the last is resolved.
 Inspection reports (DVIR, 49 CFR 396.11 and 396.13), signed by a driver: GET /v1/me/inspections/form
 (`maintenance:read:self`) gives `units` (own truck, then trailers, each with `openDefects`), `items` to answer per kind,
 `toReview`, `ask` and the `statements` signed. POST /v1/me/inspections (`maintenance:write:self`) `{submissionId (a UUID
-made once per report; sent again it is saved once, 200), kind pre_trip|post_trip, truckId, inspectedAt, startedAt?,
+made once per report; sent again it is saved once, 200; an MCP agent leaves it out, its server makes it), kind pre_trip|post_trip, truckId, inspectedAt, startedAt?,
 odometer?, notes?, signedName, driverId? (tablets only, required there), truck?: {items: [{key, result
 ok|defect|not_applicable}], defects?}, trailers?: [{trailerId, items, defects?}]}`; a defect is new `{itemKey,
 description, unsafe?, documentIds?}` or known `{defectId, itemKey?, note?, unsafe?}`. Every `required` item is answered and

@@ -816,7 +816,7 @@ look into a stop that did not arrive by itself:
 
 The server tells people what they need to know: the office when a stop is
 running late or a check call reports a delay or an issue, a driver when a
-trip is dispatched to them or changes, and safety staff (and each driver, for
+trip is dispatched to them or changes (and what changed), and safety staff (and each driver, for
 their own licence and medical card) when a compliance date is coming up, and
 whoever keeps the maintenance when a truck or trailer's service falls due.
 Each person reads theirs in the app (`/v1/notifications`), chooses per type
@@ -2038,6 +2038,7 @@ geocoding off; facilities without coordinates then stay `pending`.
 Settings, egress, several instances, the upgrade to migration 0032, and how to
 look at jobs and fix a facility that did not geocode:
 [docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
+Telling crews of a change made on a load or facility (`trip.plan`) is a job.
 The geofence (`trip.geofence`), position pruning (`positions.prune`) and
 document access log pruning (`documents.access-prune`) are jobs too: [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
 So are notifications and their delivery (`notifications.fanout`, `push.deliver`,

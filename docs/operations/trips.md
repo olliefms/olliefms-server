@@ -155,6 +155,34 @@ set its times.
 - **Archiving**: a driver, truck or trailer on a trip that is not completed
   or cancelled cannot be archived (409 `driver-in-use`, `asset-in-use`).
 
+## Changes a driver has to confirm
+
+When a dispatched trip changes, each of its drivers is told what is new, sees the
+old beside the new in the driver app or on the truck's tablet, and confirms. This
+covers the stops, their appointments, places, numbers and instructions, the
+truck, trailers and drivers, and the trip's notes for the driver. It does not
+matter whether the change was made on the trip, on its load or on the facility.
+Changes to pay, office notes and load notes ask nothing.
+
+- **Who has not confirmed**: `confirmations` on each trip lists its drivers, what
+  waits for each and since when, and what they last confirmed. After ten minutes
+  the needs-attention list says so too (`trip_unconfirmed`,
+  [attention.md](attention.md)).
+- **You told them by phone**: `PUT /v1/trips/{id}/confirmations/{driverId}` with
+  the trip's `planVersion` records it, as told by the office.
+- **You changed it again**: only what they have not seen waits. Changing it back
+  takes the question away.
+- **A driver taken off the trip** is told so and asked to confirm that. An ended
+  trip stops asking after 7 days.
+
+There is nothing to set up and no new permission. Migration 0092 adds two tables
+and changes no existing row. A trip under way during the upgrade is followed from its
+next change; if that is a change to its load or a facility, tell the driver of
+that one yourself. After it, everything is told as described. Changes on a load or
+facility are passed on by a background job (`trip.plan`,
+[jobs-and-geocoding.md](jobs-and-geocoding.md)), usually within seconds. The
+decisions are in [design/trip-changes.md](../design/trip-changes.md).
+
 ## Pay
 
 Pay is shown with `pay:read` only, per driver. Rates are fixed at dispatch:

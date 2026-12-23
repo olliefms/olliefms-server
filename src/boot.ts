@@ -42,6 +42,7 @@ import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
+import { planHandler } from "./trips/planJob.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -66,6 +67,7 @@ export function jobHandlers(
   const builtin = opts.builtin;
   const entitlement: Entitlement | undefined = builtin && ((tx, id) => builtin.entitlement(tx, id));
   handlers.push(
+    planHandler(db, opts.wake),
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),

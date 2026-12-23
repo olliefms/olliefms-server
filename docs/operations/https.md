@@ -57,6 +57,8 @@ logs.
    PROXY_HTTP_BIND=127.0.0.1
    ```
 
+   Sign-in from the apps works only when the first two match the https address.
+
    If people already use the server at another address, read
    [Changing the address](changing-address.md) first: passkeys belong to the old
    name.

@@ -410,7 +410,10 @@ describe("hours told in a check call", () => {
     });
     // The recap the office entered outlives the tablet's four clocks.
     const recapMinutes = [600, 540];
-    const at = { driverId: who.id, ...told, cycleMinutes: 2000 };
+    // Not within a quarter of an hour after a midnight, when nothing is kept (src/hos/carry.ts).
+    const now = new Date();
+    const asOf = new Date(now.getTime() - (now.getUTCMinutes() < 16 ? 20 * 60_000 : 0)).toISOString();
+    const at = { driverId: who.id, ...told, cycleMinutes: 2000, asOf };
     await ok(enter(dispatcher, { ...at, recapMinutes }), 201);
     const kept = await ok(enter(headers, at), 201);
     expect(kept).toMatchObject({ source: "device" });

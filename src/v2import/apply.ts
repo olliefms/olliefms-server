@@ -340,9 +340,7 @@ export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promis
   // The tables were as good as empty when Postgres last looked, after a trial
   // run above all: planned for that, the queries below can take many minutes.
   // This holds up no other write, only a vacuum or another import's analyze.
-  await tx.execute(
-    sql`analyze ${sql.join([...TABLES, ...Object.keys(KEYLESS)].map(name), sql`, `)}`,
-  );
+  await tx.execute(sql`analyze ${sql.join([...TABLES, ...Object.keys(KEYLESS)].map(name), sql`, `)}`);
   // Raw, so the trips keep the update time v2 gave them.
   for (const p of plan.previousTrips) {
     await tx.execute(sql`update trip set previous_trip_id = ${p.previousTripId} where id = ${p.id}`);

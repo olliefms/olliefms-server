@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
-import { declareRoute, type PrincipalEnv } from "../core/auth/public.js";
+import { declareRoute, type PrincipalEnv, publicBrand } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
@@ -336,11 +336,13 @@ export function readsAsInstance(name: string, instance: string): boolean {
   return theirs.length >= CONTAINS_MIN ? mine.includes(theirs) : mine === theirs;
 }
 
-// A name that reads as this server, or as one of the operator's own clients
+// A name that reads as this server, as the company it is for, or as one of the operator's own clients
 // (any kind an admin made), compared by skeleton. The operator's clients are
 // few, so they are read and compared here.
 export async function impersonates(db: Db | Tx, name: string, instance: string) {
   if (readsAsInstance(name, instance)) return true;
+  const company = await publicBrand(db);
+  if (company && readsAsInstance(name, company.name)) return true;
   const mine = nameSkeleton(name);
   const names = await db
     .select({ name: oauthClient.name })

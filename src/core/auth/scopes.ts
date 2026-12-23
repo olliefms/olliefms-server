@@ -141,13 +141,13 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
       "accounts, everyone's webhooks, and who is an owner",
     reach: "all",
   },
-  [SCOPE.companyImport]: {
-    description: "Bring all of a company's records in from OllieFMS v2, or replace an earlier import",
-    reach: "all",
-  },
   [SCOPE.companyExport]: {
     description:
       "Download all of the company's records and documents at once, pay, licences and medical cards included",
+    reach: "all",
+  },
+  [SCOPE.companyImport]: {
+    description: "Bring all of a company's records in from OllieFMS v2, or replace an earlier import",
     reach: "all",
   },
   [SCOPE.instanceRead]: {

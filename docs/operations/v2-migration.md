@@ -140,12 +140,13 @@ the report names it. A larger company needs whoever runs the server.
   says so, and the server goes on.
 - A server restarted in the middle of a run starts it over within about five
   minutes. Nothing is imported twice.
-- The proxy in front must let bodies of 25 MB through. The tool sends records in
+- The proxy in front must let bodies of 25 MB through on `PUT /v1/imports/v2/*`.
+  The shipped `Caddyfile` and `nginx.conf.example` do. The tool sends records in
   parts of 8 MB, and each file whole.
 - Exports are in the document store until they are deleted, up to 20 GB for each
   company. `document purge` leaves them alone.
 - Each import is in the admin audit log with who asked for it.
-- Migration 0097 adds three empty tables and is quick.
+- Migration 0098 adds three empty tables and is quick.
 
 ## 2. Trial run
 

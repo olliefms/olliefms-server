@@ -200,7 +200,7 @@ From this version points closer together than 5 seconds are thinned out. Set
   `GEOFENCE_DWELL_SECONDS`, or shrink the facility's radius. Clear the time;
   that pauses the geofence on the stop.
 - **Check where trucks are:** `GET /v1/positions/latest` gives each active
-  truck's newest point.
+  truck's newest point and the town it is near.
 
 ## Inspecting
 

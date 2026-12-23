@@ -12,9 +12,43 @@ import {
 } from "../../src/core/http/clientAddress.js";
 import { signInKeys } from "../../src/idp/accountLimit.js";
 import { LOGO_MAX_BYTES, loadLogo, sniffImage } from "../../src/idp/branding.js";
+import { colorStyle, wordsOn } from "../../src/idp/company.js";
 import { Csrf, originAllowed } from "../../src/idp/csrf.js";
 import { errorCodeOf } from "../../src/idp/errors.js";
 import { escapeHtml, html, leavingPage } from "../../src/idp/html.js";
+
+describe("a company's color", () => {
+  it("carries words that can be read, on any color", () => {
+    expect(wordsOn("#0a7b55")).toBe("#ffffff");
+    expect(wordsOn("#ffd400")).toBe("#000000");
+    expect(wordsOn("#ffffff")).toBe("#000000");
+    const light = (hex: string) =>
+      [1, 3, 5]
+        .map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, c, i) => sum + c * ([0.2126, 0.7152, 0.0722][i] as number), 0);
+    for (let n = 0; n < 16 ** 3; n++) {
+      const color = `#${n.toString(16).padStart(3, "0").replace(/./g, "$&$&")}`;
+      const [a, b] = [light(color), light(wordsOn(color))];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      if (ratio < 4.5) expect.fail(`${color} ${ratio}`);
+    }
+  });
+
+  it("makes a stylesheet of a color and of nothing else", () => {
+    expect(colorStyle("0a7b55.css")).toContain("--band: #0a7b55; --accent: #0a7b55; --on-accent: #ffffff;");
+    for (const file of [
+      "0a7b55",
+      "0A7B55.css",
+      "red.css",
+      "0a7b5.css",
+      "0a7b55;}*{.css",
+      "0a7b55.css.css",
+      "",
+    ])
+      expect(colorStyle(file), file).toBeNull();
+  });
+});
 
 describe("the client address", () => {
   const none = trustedProxySet([]);
@@ -142,7 +176,7 @@ describe("the html tag", () => {
 
   it("leaves for a client by a page, whose address cannot break out of it", async () => {
     const to = `https://app.example.com/cb?code=a&state=${encodeURIComponent('"><script>')};'x`;
-    const res = leavingPage({ instanceName: "Fleet", hasLogo: false }, to, ["a=1", "b=2"]);
+    const res = leavingPage({ instanceName: "Fleet", hasLogo: false, company: null }, to, ["a=1", "b=2"]);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain("form-action 'self';");
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");

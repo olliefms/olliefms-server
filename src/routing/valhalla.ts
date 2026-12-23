@@ -1,5 +1,6 @@
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
+import { kmhOf, OPEN_ROAD_KMH, paceOf, type Step, stepsOf } from "./pace.js";
 import {
   askService,
   milesOf,
@@ -19,8 +20,17 @@ const NO_ROUTE = new Set([154, 170, 171, 442]);
 
 type Answer = {
   error_code?: unknown;
-  trip?: { units?: unknown; summary?: { length?: unknown }; legs?: Array<{ shape?: unknown }> };
+  trip?: {
+    units?: unknown;
+    summary?: { length?: unknown };
+    legs?: Array<{ shape?: unknown; maneuvers?: unknown }>;
+  };
 } | null;
+
+// It has trucks do up to 120 km/h. Told a lower top speed it would also keep them
+// off the freeways, so its time is held to that here instead.
+const held = (s: Step): Step =>
+  kmhOf(s) > OPEN_ROAD_KMH ? { ...s, seconds: (s.seconds * kmhOf(s)) / OPEN_ROAD_KMH } : s;
 
 export function valhallaRouter(opts: RouterOptions): TruckRouter {
   const place = (p: Point) => ({ lat: p.lat, lon: p.lng, search_cutoff: OFF_ROAD_METERS });
@@ -44,7 +54,7 @@ export function valhallaRouter(opts: RouterOptions): TruckRouter {
             },
           },
           units: "miles",
-          directions_type: "none",
+          directions_type: "maneuvers",
         },
       });
       const answer = body as Answer;
@@ -53,9 +63,13 @@ export function valhallaRouter(opts: RouterOptions): TruckRouter {
         throw refused(res, "Valhalla", answer?.error_code);
       }
       if (answer?.trip?.units !== "miles") throw unreadable();
+      const leg = answer.trip.legs?.[0];
       return {
         miles: milesOf(answer.trip.summary?.length),
-        line: lineOf(answer.trip.legs?.[0]?.shape, 6),
+        line: lineOf(leg?.shape, 6),
+        pace: paceOf(
+          stepsOf(leg?.maneuvers, (m) => held({ miles: Number(m.length), seconds: Number(m.time) })),
+        ),
       };
     },
   };

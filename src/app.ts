@@ -449,10 +449,16 @@ export function buildApp(given: AppDeps) {
   // their bodies with no credential too.
   app.use(`${TRACKING_PAGE_PATH}/*`, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
-  app.put(V2_IMPORT_PATHS.upload, limitV2Export(V2_MANIFEST_MAX));
-  app.put(honoPath(V2_IMPORT_PATHS.part), limitV2Export(PART_MAX));
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
+  // After the resolver, unlike the other limits: these hold a whole file in
+  // memory, which only a signed-in caller may ask for.
+  const signedIn = createMiddleware<PrincipalEnv>(async (c, next) => {
+    if (c.get("principal").kind === "anonymous") throw signInRequired(c);
+    return next();
+  });
+  app.post(DOCUMENT_UPLOAD_PATH, signedIn, limitDocumentUpload(deps.config.documents.maxBytes));
+  app.put(V2_IMPORT_PATHS.upload, signedIn, limitV2Export(V2_MANIFEST_MAX));
+  app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitV2Export(PART_MAX));
   mountWriteLimit(app, deps);
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.

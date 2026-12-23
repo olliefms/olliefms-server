@@ -14,7 +14,7 @@ const PASSWORD = "correct horse battery";
 type H = Record<string, string>;
 type Rec = { id: string; [k: string]: unknown };
 type RouteRec = {
-  truck: { milesToNextStop: number | null } | null;
+  truck: { milesToNextStop: number | null; minutesToNextStop: number | null } | null;
   legs: Array<{ miles: number | null; progress: string; driven: unknown }>;
 };
 type Latest = { items: Array<{ truck: { id: string }; position: { lat: number; recordedAt: string } }> };
@@ -87,7 +87,15 @@ beforeAll(async () => {
     await keepLeg(
       t.db,
       { from: l.from, to: l.to, hazmat: false },
-      { miles: 100, line: [l.from, l.to] },
+      {
+        miles: 100,
+        line: [l.from, l.to],
+        pace: [
+          [0, 0],
+          [10, 1200],
+          [100, 6600],
+        ],
+      },
       "valhalla",
     );
   }
@@ -125,6 +133,8 @@ it("shows the truck to both drivers and its tablet while under way, and to no on
   await pointAt(truck.id, 32.5, "10 minutes");
   const office = await route(owner);
   expect(office.truck?.milesToNextStop).toBeCloseTo(50, 0);
+  // The slow last ten miles, and forty at 60 mph.
+  expect(office.truck?.minutesToNextStop).toBe(60);
   for (const h of [...drivers(), tablet]) {
     const seen = await route(h);
     expect(seen.truck).toEqual(office.truck);
@@ -133,7 +143,10 @@ it("shows the truck to both drivers and its tablet while under way, and to no on
   }
   for (const h of drivers()) {
     const { items } = await latest(h);
-    expect(items).toMatchObject([{ truck: { id: truck.id, unitNumber: "LP-1" }, position: { lat: 32.5 } }]);
+    expect(items).toMatchObject([
+      { truck: { id: truck.id, unitNumber: "LP-1" }, position: { lat: 32.5 }, near: "Red Oak, TX" },
+    ]);
+    expect(items).toEqual((await latest(owner, `?truckId=${truck.id}`)).items);
   }
   const [dan] = drivers() as [H];
   expect((await latest(dan, `?truckId=${truck.id}`)).items).toHaveLength(1);

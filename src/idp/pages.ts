@@ -196,9 +196,14 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   // mayRedirectTo); otherwise our error page, still setting the new session.
   const offServer = (location: string) => new URL(location, issuerOrigin()).origin !== issuerOrigin();
 
-  // The answer to one of our forms that moves the browser on.
-  const moveOn = (location: string, setCookies: readonly string[]) =>
-    offServer(location) ? leavingPage(branding, location, setCookies) : seeOther(location, setCookies);
+  // The answer to one of our forms that moves the browser on: a redirect only
+  // to another of these pages, since a client can live on this origin too.
+  const moveOn = (location: string, setCookies: readonly string[]) => {
+    const url = new URL(location, issuerOrigin());
+    return url.origin === issuerOrigin() && url.pathname.startsWith("/idp/")
+      ? seeOther(location, setCookies)
+      : leavingPage(branding, url.href, setCookies);
+  };
 
   const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
     if (!isStranger(client) || !offServer(location)) return moveOn(location, setCookies);

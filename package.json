@@ -57,6 +57,7 @@
     "@types/web-push": "3.6.4",
     "drizzle-kit": "^0.31",
     "oidc-provider": "9.15.0",
+    "playwright-core": "^1.66.1",
     "testcontainers": "^11.0",
     "tsx": "^4.20",
     "typescript": "^5.9",

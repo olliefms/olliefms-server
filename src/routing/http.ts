@@ -26,7 +26,7 @@ const Leg = z
         description:
           "Null for a trip's first leg. It starts where the trip before ended; with none named, or a cancelled one, and " +
           "while the trip is dispatched or in transit, where the truck was first seen after dispatch (or after a change " +
-          "of truck or driver), to about 100 yards, for a caller shown truck",
+          "of truck or driver), to about a kilometer, for a caller shown truck",
       }),
     stopId: z.string().openapi({ description: "The stop this leg ends at" }),
     loaded: z.boolean().openapi({ description: "Freight is aboard" }),

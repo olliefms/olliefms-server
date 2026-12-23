@@ -1125,11 +1125,12 @@ describe("a route to draw", () => {
 
     // Nor does a fix that may be miles off.
     await seen(30, "130 minutes", 40_000);
-    await seen(32.00004, "2 hours", 12);
+    await seen(32.0048, "2 hours", 12);
     await seen(32.5, "1 hour");
     expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
     answer = () => 80;
     await route();
+    // To about a kilometer: it may be where a driver lives.
     expect(asked.at(-1)).toMatchObject({ from: { lat: 32, lng: -96.8 }, to: { lat: 33 } });
     // The truck driving on asks for nothing more.
     await seen(32.6, "10 minutes");

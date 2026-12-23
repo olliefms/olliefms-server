@@ -210,7 +210,7 @@ export async function boot(
     console.log(
       config.routing.provider === "highways"
         ? "routing: by the built-in highway map; stops' coordinates are sent nowhere"
-        : `routing: stops' coordinates are sent to ${config.routing.provider} at ${new URL(config.routing.url).host}`,
+        : `routing: coordinates of stops, and roughly of where a first trip sets off, are sent to ${config.routing.provider} at ${new URL(config.routing.url).host}`,
     );
     await queueRouteTick(db);
   }

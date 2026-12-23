@@ -101,14 +101,20 @@ yourself see `scripts/build-highways.ts`.
 ## What is sent, and to whom
 
 With the built-in map, nothing. To a routing service, one leg at a
-time: the coordinates of its two ends (its stops, or for a trip with none named before it
-where the truck set off from, to about 100 yards; that road is deleted with positions as
-old, by `POSITION_RETENTION_DAYS`), the truck's size, and (but
+time: the coordinates of its two ends, the truck's size, and (but
 to OSRM) whether it carries hazardous materials. Never a name, an address, a
-customer, a load or a time.
+customer, a load, a truck, a driver or a time.
+
+The ends are stops, with one exception. A trip that names no trip before it starts where its
+truck was first seen after dispatch, or after a change of truck or driver. That can be
+near a driver's home, so it is rounded to two decimals of a degree, about a kilometer, before it is sent
+or kept. It is sent when the trip is under way, again only if the road is asked for again (after 180
+days, or from another service), and no other position of the truck ever is. The kept road is
+deleted with positions as old, by `POSITION_RETENTION_DAYS`. To send none, name the
+trip before (`previousTripId`), use the built-in map, or run the service yourself.
 
 Valhalla, OSRM and your own openrouteservice keep that on your machines. **With
-`ORS_API_KEY` alone, the coordinates of your stops go to HeiGIT in Germany.**
+`ORS_API_KEY` alone, the coordinates of your stops, and those rounded starts, go to HeiGIT in Germany.**
 
 ### openrouteservice's limits and terms
 

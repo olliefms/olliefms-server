@@ -166,17 +166,17 @@ async function pathsOf(db: Pick<Tx, "select">, ids: string[]): Promise<Map<strin
   return out;
 }
 
-// A truck's position as a leg is kept by it: to about a hundred yards, so trucks
-// leaving one yard share an answer. pruneSeenStarts knows these legs by it. One
+// A truck's position as a leg is asked for and kept by it: to about a kilometer,
+// as it may be where a driver lives, and so trucks leaving one yard share an answer. pruneSeenStarts knows these legs by it. One
 // already at its first stop starts there, with nothing to ask.
-const AT_STOP_MILES = 0.1;
+const AT_STOP_MILES = 0.5;
 const nearby = (p: Point, stop: Point | null | undefined): Point =>
   stop && haversineMiles(p.lat, p.lng, stop.lat, stop.lng) < AT_STOP_MILES
     ? stop
-    : { lat: Math.round(p.lat * 1e3) / 1e3 + 0, lng: Math.round(p.lng * 1e3) / 1e3 + 0 };
+    : { lat: Math.round(p.lat * 100) / 100 + 0, lng: Math.round(p.lng * 100) / 100 + 0 };
 
 // Where a truck set off from is a position too, so it is kept no longer than
-// those are. A facility that happens to lie on three decimals loses its answers
+// those are. A facility that happens to lie on two decimals loses its answers
 // with them, and is asked about again if a trip still needs it.
 export async function pruneSeenStarts(db: Pick<Db, "delete">, before: Date): Promise<void> {
   await db
@@ -184,8 +184,8 @@ export async function pruneSeenStarts(db: Pick<Db, "delete">, before: Date): Pro
     .where(
       and(
         lt(routeLeg.answeredAt, before),
-        sql`round(${routeLeg.fromLat}::numeric, 3) = ${routeLeg.fromLat}::numeric`,
-        sql`round(${routeLeg.fromLng}::numeric, 3) = ${routeLeg.fromLng}::numeric`,
+        sql`round(${routeLeg.fromLat}::numeric, 2) = ${routeLeg.fromLat}::numeric`,
+        sql`round(${routeLeg.fromLng}::numeric, 2) = ${routeLeg.fromLng}::numeric`,
       ),
     );
 }

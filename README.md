@@ -2038,7 +2038,8 @@ rules. For routes that do, or outside the US, name a routing service with one of
 `ORS_API_KEY` (openrouteservice, hosted: recommended for most, with a free key,
 2,000 routes a day) or `ORS_URL` (your own), `VALHALLA_URL` (your own Valhalla, for
 a large fleet or to keep stops on your machines) or `OSRM_URL` (your own OSRM, its map built
-with `deploy/osrm/truck.lua`). The service is sent coordinates of trips' and loads' stops,
+with `deploy/osrm/truck.lua`). The service is sent coordinates of trips' and loads' stops (and, to about a kilometer,
+of where a truck set off on a trip with none named before it),
 the truck's size and whether the freight is hazardous, and nothing else.
 Comparing them, running one (on a Mac too), egress and upgrade notes:
 [docs/operations/routing.md](docs/operations/routing.md).

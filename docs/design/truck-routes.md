@@ -108,8 +108,9 @@ It is a paid navigation product on Samsara's own hardware and maps.
   starts where the truck was first seen after dispatch. Not from where the truck is now: that
   would ask the routing service again with every position. The first position to
   arrive counts, so older ones sent late don't move the start, and none from after the first
-  stop was reached. Another truck or driver starts it again. It is rounded to about 100
-  yards, so one yard is asked about once, and the kept road is deleted when positions
+  stop was reached. Another truck or driver starts it again. Drivers
+  often set off from home, so what is sent to the service and kept is rounded to
+  about a kilometer, off by half a mile at most on hundreds of miles. That also has one yard asked about once. The kept road is deleted when positions
   that old are. A trip before whose last stop has no coordinates still says
   `no_coordinates`: that is the office's to fix. It
   gives no deadhead miles, which are paid by, and is shown only to who may see the truck.

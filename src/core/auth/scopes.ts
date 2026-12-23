@@ -399,11 +399,12 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.maintenanceReadSelf]: {
-    description: "Read open defects and maintenance due on own equipment, without costs",
+    description: "Read open defects, inspection reports and maintenance due on own equipment, without costs",
     reach: "own",
   },
   [SCOPE.maintenanceWriteSelf]: {
-    description: "Report a defect on own truck or a trailer hooked to it, and acknowledge open ones",
+    description:
+      "Sign inspection reports and report defects on own truck or a trailer hooked to it, and review the last ones",
     reach: "own",
   },
   [SCOPE.complianceRead]: {

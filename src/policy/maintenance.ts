@@ -230,6 +230,8 @@ export type DefectView = {
   outOfService: boolean;
   documentIds: string[];
   acknowledgements: Array<{ principalId: string; driverId: string | null; at: string }>;
+  inspectionIds: string[];
+  repeatOfId: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -252,6 +254,8 @@ const DEFECT = fields<DefectView>()(
   "outOfService",
   "documentIds",
   "acknowledgements",
+  "inspectionIds",
+  "repeatOfId",
   "createdAt",
   "updatedAt",
 );
@@ -287,6 +291,8 @@ function defectViewOf(row: DefectRecord): DefectView {
       driverId: a.driverId,
       at: a.at.toISOString(),
     })),
+    inspectionIds: row.inspectionIds,
+    repeatOfId: row.repeatOfId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -323,7 +323,7 @@ describe("a device's truck", () => {
     const res = await t.app.request(`/v1/trucks/${truckId}`, { method: "DELETE", headers: ownerH });
     const body = await problem(res, 409, "asset-in-use");
     expect(body.detail).toBe(
-      "The truck has history (a seat, a hitch, a device or a trip); archive it instead",
+      "The truck has history (a seat, a hitch, a device, an inspection report or a trip); archive it instead",
     );
   });
 

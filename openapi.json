@@ -559,6 +559,10 @@
             "type": "boolean",
             "description": "Reporting defects on the truck or a trailer, and what maintenance is due"
           },
+          "inspections": {
+            "type": "boolean",
+            "description": "Pre-trip and post-trip inspection reports, signed by a driver seated in the truck"
+          },
           "scaleTickets": {
             "type": "boolean",
             "description": "Entering scale tickets"
@@ -592,6 +596,7 @@
           "hours",
           "permitBook",
           "defects",
+          "inspections",
           "scaleTickets",
           "photos",
           "locationSeconds",
@@ -626,6 +631,10 @@
           "defects": {
             "type": "boolean",
             "description": "Reporting defects on the truck or a trailer, and what maintenance is due"
+          },
+          "inspections": {
+            "type": "boolean",
+            "description": "Pre-trip and post-trip inspection reports, signed by a driver seated in the truck"
           },
           "scaleTickets": {
             "type": "boolean",
@@ -681,6 +690,10 @@
           "defects": {
             "type": ["boolean", "null"],
             "description": "Reporting defects on the truck or a trailer, and what maintenance is due. null goes back to the default above it"
+          },
+          "inspections": {
+            "type": ["boolean", "null"],
+            "description": "Pre-trip and post-trip inspection reports, signed by a driver seated in the truck. null goes back to the default above it"
           },
           "scaleTickets": {
             "type": ["boolean", "null"],
@@ -4623,6 +4636,17 @@
             },
             "description": "Drivers who confirmed they saw it before driving (49 CFR 396.13)"
           },
+          "inspectionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The inspection reports that list it, first to last"
+          },
+          "repeatOfId": {
+            "type": ["string", "null"],
+            "description": "An earlier defect, certified as dealt with, that an inspection found was still there"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -4650,6 +4674,8 @@
           "outOfService",
           "documentIds",
           "acknowledgements",
+          "inspectionIds",
+          "repeatOfId",
           "createdAt",
           "updatedAt"
         ]
@@ -4975,7 +5001,7 @@
           },
           "equipment": {
             "type": ["string", "null"],
-            "description": "The truck and the trailers hooked, their open defects and, once a day, the maintenance due. Read GET /v1/me/equipment again"
+            "description": "The truck and the trailers hooked, their open defects and, once a day, the maintenance due. Read GET /v1/me/equipment again, and GET /v1/me/inspections/form where the tablet does inspections"
           },
           "brand": {
             "type": ["string", "null"],
@@ -12671,6 +12697,908 @@
           }
         },
         "required": ["category", "description"],
+        "additionalProperties": false
+      },
+      "InspectionForm": {
+        "type": "object",
+        "properties": {
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["truck", "trailer"]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                },
+                "outOfService": {
+                  "type": "boolean"
+                },
+                "outOfServiceReason": {
+                  "type": ["string", "null"]
+                },
+                "openDefects": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Defect"
+                  },
+                  "description": "Defects not dealt with yet, newest first. Ask whether each is still there and send it by defectId"
+                }
+              },
+              "required": ["kind", "id", "unitNumber", "outOfService", "outOfServiceReason", "openDefects"]
+            },
+            "description": "The truck you are in, then its trailers front to back. Empty: not in a truck"
+          },
+          "items": {
+            "type": "object",
+            "properties": {
+              "truck": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InspectionItem"
+                }
+              },
+              "trailer": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InspectionItem"
+                }
+              }
+            },
+            "required": ["truck", "trailer"]
+          },
+          "toReview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InspectionReport"
+            },
+            "description": "Reports to review and sign before driving, for these units (POST /v1/me/inspections/{id}/review)"
+          },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "preTrip": {
+                "type": "boolean"
+              },
+              "postTrip": {
+                "type": "boolean"
+              }
+            },
+            "required": ["preTrip", "postTrip"],
+            "description": "Which reports the company wants every day, even with nothing wrong. A defect found is always to be reported"
+          },
+          "statements": {
+            "type": "object",
+            "properties": {
+              "pre_trip": {
+                "type": "string"
+              },
+              "post_trip": {
+                "type": "string"
+              },
+              "review": {
+                "type": "string"
+              }
+            },
+            "required": ["pre_trip", "post_trip", "review"],
+            "description": "What the driver signs. Show it above the signature"
+          }
+        },
+        "required": ["units", "items", "toReview", "ask", "statements"]
+      },
+      "InspectionItem": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "preventive_maintenance",
+              "inspection",
+              "oil_change",
+              "tires",
+              "brakes",
+              "engine",
+              "electrical",
+              "body",
+              "reefer",
+              "recall",
+              "repair",
+              "other"
+            ]
+          },
+          "required": {
+            "type": "boolean",
+            "description": "A part 49 CFR 396.11(a)(1) names: it must be answered"
+          }
+        },
+        "required": ["key", "label", "category", "required"]
+      },
+      "InspectionReport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "submissionId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["pre_trip", "post_trip"]
+          },
+          "truckId": {
+            "type": "string",
+            "description": "The truck driven, whether or not the report covers it"
+          },
+          "truckUnitNumber": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "inspectedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was signed, by the driver's clock"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it reached the server: later when there was no signal"
+          },
+          "odometer": {
+            "type": ["integer", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "driverIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The drivers in the truck then"
+          },
+          "signature": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "As the driver typed it"
+              },
+              "driverId": {
+                "type": "string"
+              },
+              "driverName": {
+                "type": "string"
+              },
+              "principalId": {
+                "type": "string",
+                "description": "The sign-in, or the tablet, it came through"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "viaTablet": {
+                "type": "boolean",
+                "description": "Signed on the truck's tablet, which nobody signs in to: the driver was picked by name"
+              },
+              "statement": {
+                "type": "string",
+                "description": "The words signed"
+              }
+            },
+            "required": ["name", "driverId", "driverName", "principalId", "at", "viaTablet", "statement"]
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["truck", "trailer"]
+                },
+                "unitId": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                },
+                "plate": {
+                  "type": ["string", "null"]
+                },
+                "plateState": {
+                  "type": ["string", "null"]
+                },
+                "condition": {
+                  "type": "string",
+                  "enum": ["satisfactory", "defects", "unsafe"],
+                  "description": "As it was reported"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "result": {
+                        "type": "string",
+                        "enum": ["ok", "defect", "not_applicable", "not_answered"],
+                        "description": "not_answered: the company added the item, and the driver's app did not ask it yet"
+                      }
+                    },
+                    "required": ["key", "label", "required", "result"]
+                  }
+                },
+                "defects": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "defectId": {
+                        "type": "string"
+                      },
+                      "itemKey": {
+                        "type": ["string", "null"]
+                      },
+                      "itemLabel": {
+                        "type": ["string", "null"]
+                      },
+                      "category": {
+                        "type": "string",
+                        "enum": [
+                          "preventive_maintenance",
+                          "inspection",
+                          "oil_change",
+                          "tires",
+                          "brakes",
+                          "engine",
+                          "electrical",
+                          "body",
+                          "reefer",
+                          "recall",
+                          "repair",
+                          "other"
+                        ]
+                      },
+                      "description": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": ["string", "null"]
+                      },
+                      "unsafe": {
+                        "type": "boolean",
+                        "description": "As the driver judged it then"
+                      },
+                      "seenAgain": {
+                        "type": "boolean",
+                        "description": "Reported before, and still there"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": ["open", "scheduled", "resolved"],
+                        "description": "As it is now"
+                      },
+                      "certification": {
+                        "type": ["object", "null"],
+                        "properties": {
+                          "resolution": {
+                            "type": "string",
+                            "enum": ["repaired", "no_repair_needed"]
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "byName": {
+                            "type": ["string", "null"]
+                          },
+                          "note": {
+                            "type": ["string", "null"]
+                          },
+                          "maintenanceId": {
+                            "type": ["string", "null"]
+                          },
+                          "vendor": {
+                            "type": ["string", "null"]
+                          }
+                        },
+                        "required": ["resolution", "at", "by", "byName", "note", "maintenanceId", "vendor"],
+                        "description": "The carrier's certification that it was repaired or needs no repair (49 CFR 396.11(a)(3)): who completed the work order or closed the defect. Null: none yet"
+                      },
+                      "documentIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "defectId",
+                      "itemKey",
+                      "itemLabel",
+                      "category",
+                      "description",
+                      "note",
+                      "unsafe",
+                      "seenAgain",
+                      "status",
+                      "certification",
+                      "documentIds"
+                    ]
+                  }
+                },
+                "reviews": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "driverId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "viaTablet": {
+                        "type": "boolean"
+                      },
+                      "certified": {
+                        "type": "boolean",
+                        "description": "Every defect was certified when they signed"
+                      },
+                      "uncertifiedDefectIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "statement": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "driverId",
+                      "name",
+                      "at",
+                      "viaTablet",
+                      "certified",
+                      "uncertifiedDefectIds",
+                      "statement"
+                    ]
+                  },
+                  "description": "Drivers who signed that they reviewed it (49 CFR 396.13), first to last"
+                },
+                "awaitsReview": {
+                  "type": "boolean",
+                  "description": "It lists defects, and no driver has signed since the last of them was certified"
+                }
+              },
+              "required": [
+                "kind",
+                "unitId",
+                "unitNumber",
+                "plate",
+                "plateState",
+                "condition",
+                "items",
+                "defects",
+                "reviews",
+                "awaitsReview"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "submissionId",
+          "kind",
+          "truckId",
+          "truckUnitNumber",
+          "startedAt",
+          "inspectedAt",
+          "receivedAt",
+          "odometer",
+          "notes",
+          "driverIds",
+          "signature",
+          "units"
+        ]
+      },
+      "InspectionSubmission": {
+        "type": "object",
+        "properties": {
+          "submissionId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "A UUID the app makes once per report. Sent again, however late, the report is saved once"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["pre_trip", "post_trip"]
+          },
+          "truckId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The truck you drive, even when the report covers only a trailer"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "inspectedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the driver signed, not when it is sent; at most 30 days ago"
+          },
+          "odometer": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "signedName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The driver's name, typed as their signature"
+          },
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "Which driver signed. For a truck's tablet only, where it is required"
+          },
+          "truck": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": ["ok", "defect", "not_applicable"]
+                    }
+                  },
+                  "required": ["key", "result"],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "defects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "itemKey": {
+                          "type": "string",
+                          "maxLength": 60
+                        },
+                        "description": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "unsafe": {
+                          "type": "boolean",
+                          "description": "Unsafe to drive: the unit goes out of service"
+                        },
+                        "documentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                          },
+                          "maxItems": 20,
+                          "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
+                        }
+                      },
+                      "required": ["itemKey", "description"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "defectId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                          "description": "One reported before on this unit"
+                        },
+                        "itemKey": {
+                          "type": "string",
+                          "maxLength": 60
+                        },
+                        "note": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "unsafe": {
+                          "type": "boolean",
+                          "description": "true when it has become unsafe. An unsafe defect stays so"
+                        },
+                        "documentIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                          },
+                          "maxItems": 20,
+                          "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
+                        }
+                      },
+                      "required": ["defectId"],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "maxItems": 40,
+                "description": "Every item answered as a defect needs at least one here naming its itemKey"
+              }
+            },
+            "required": ["items"],
+            "additionalProperties": false
+          },
+          "trailers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "trailerId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "maxLength": 60
+                      },
+                      "result": {
+                        "type": "string",
+                        "enum": ["ok", "defect", "not_applicable"]
+                      }
+                    },
+                    "required": ["key", "result"],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 100
+                },
+                "defects": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "itemKey": {
+                            "type": "string",
+                            "maxLength": 60
+                          },
+                          "description": {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          "unsafe": {
+                            "type": "boolean",
+                            "description": "Unsafe to drive: the unit goes out of service"
+                          },
+                          "documentIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                            },
+                            "maxItems": 20,
+                            "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
+                          }
+                        },
+                        "required": ["itemKey", "description"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "defectId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                            "description": "One reported before on this unit"
+                          },
+                          "itemKey": {
+                            "type": "string",
+                            "maxLength": 60
+                          },
+                          "note": {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          "unsafe": {
+                            "type": "boolean",
+                            "description": "true when it has become unsafe. An unsafe defect stays so"
+                          },
+                          "documentIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                            },
+                            "maxItems": 20,
+                            "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
+                          }
+                        },
+                        "required": ["defectId"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "maxItems": 40,
+                  "description": "Every item answered as a defect needs at least one here naming its itemKey"
+                }
+              },
+              "required": ["trailerId", "items"],
+              "additionalProperties": false
+            },
+            "maxItems": 3
+          }
+        },
+        "required": ["submissionId", "kind", "truckId", "inspectedAt", "signedName"],
+        "additionalProperties": false
+      },
+      "InspectionReview": {
+        "type": "object",
+        "properties": {
+          "signedName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "For a truck's tablet only: which driver signed"
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they signed. Left out: now"
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the app last read the report, if it was signed without signal: a repair certified after that was not seen. Left out: reviewedAt"
+          }
+        },
+        "required": ["signedName"],
+        "additionalProperties": false
+      },
+      "InspectionChecklist": {
+        "type": "object",
+        "properties": {
+          "standard": {
+            "type": "object",
+            "properties": {
+              "truck": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InspectionItem"
+                }
+              },
+              "trailer": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InspectionItem"
+                }
+              }
+            },
+            "required": ["truck", "trailer"],
+            "description": "Asked for in every company, and not changeable"
+          },
+          "truck": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "preventive_maintenance",
+                    "inspection",
+                    "oil_change",
+                    "tires",
+                    "brakes",
+                    "engine",
+                    "electrical",
+                    "body",
+                    "reefer",
+                    "recall",
+                    "repair",
+                    "other"
+                  ],
+                  "description": "What a defect on it is filed under"
+                }
+              },
+              "required": ["key", "label", "category"]
+            },
+            "description": "Your own items, after the standard ones"
+          },
+          "trailer": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "preventive_maintenance",
+                    "inspection",
+                    "oil_change",
+                    "tires",
+                    "brakes",
+                    "engine",
+                    "electrical",
+                    "body",
+                    "reefer",
+                    "recall",
+                    "repair",
+                    "other"
+                  ],
+                  "description": "What a defect on it is filed under"
+                }
+              },
+              "required": ["key", "label", "category"]
+            }
+          },
+          "askPreTrip": {
+            "type": "boolean",
+            "description": "Apps ask for a pre-trip report every day"
+          },
+          "askPostTrip": {
+            "type": "boolean",
+            "description": "Apps ask for a post-trip report every day"
+          }
+        },
+        "required": ["standard", "truck", "trailer", "askPreTrip", "askPostTrip"]
+      },
+      "InspectionChecklistPatch": {
+        "type": "object",
+        "properties": {
+          "truck": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "Of an item you have, to keep it; left out, it is new. With other words it is another item and gets a new key"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "preventive_maintenance",
+                    "inspection",
+                    "oil_change",
+                    "tires",
+                    "brakes",
+                    "engine",
+                    "electrical",
+                    "body",
+                    "reefer",
+                    "recall",
+                    "repair",
+                    "other"
+                  ]
+                }
+              },
+              "required": ["label"],
+              "additionalProperties": false
+            },
+            "maxItems": 30,
+            "description": "Replaces your truck items; one left out is no longer asked"
+          },
+          "trailer": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "Of an item you have, to keep it; left out, it is new. With other words it is another item and gets a new key"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "preventive_maintenance",
+                    "inspection",
+                    "oil_change",
+                    "tires",
+                    "brakes",
+                    "engine",
+                    "electrical",
+                    "body",
+                    "reefer",
+                    "recall",
+                    "repair",
+                    "other"
+                  ]
+                }
+              },
+              "required": ["label"],
+              "additionalProperties": false
+            },
+            "maxItems": 30
+          },
+          "askPreTrip": {
+            "type": "boolean"
+          },
+          "askPostTrip": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       },
       "ComplianceType": {
@@ -73565,15 +74493,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "A truck's tablet whose company switched defects off (tablet-feature-off), or insufficient_scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -73590,15 +74510,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -74697,6 +75608,1814 @@
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
         "x-idempotent": true
+      }
+    },
+    "/v1/me/inspections/form": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "me.inspectionForm",
+        "summary": "Everything needed to inspect the truck you are in and its trailers",
+        "description": "The units, what to go through on each, the defects already open, the reports to review before driving and the words to sign. Keep it on the phone: an inspection can then be done and signed without signal.",
+        "responses": {
+          "200": {
+            "description": "The form",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionForm"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read:self"]
+      }
+    },
+    "/v1/me/inspections": {
+      "post": {
+        "tags": ["maintenance"],
+        "operationId": "me.submitInspection",
+        "summary": "Sign a pre-trip or post-trip inspection report",
+        "description": "One report covers the truck, its trailers or both (49 CFR 396.11). Each new defect becomes a defect record as POST /v1/me/defects makes; one reported before is named by defectId and not made twice; one certified as repaired that is still there is opened again as a new defect (repeatOfId). An unsafe defect puts its unit out of service at once. A report with nothing wrong is welcome and, under federal rules, not required. It may be sent long after it was signed: the truck and trailers are judged as they were then. A signed report never changes; sign another to correct one. The office is told of new defects, once per report. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionSubmission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved already, as it was first sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionReport"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An item missing, unknown or answered as a defect with no defect named; a time in the future or too old (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Your sign-in has no driver profile (not-a-driver), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck or trailer you did not have then, a driver not in the truck, a defect of another unit or a document you may not read (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "30 in the last hour, or too many writes (too-many-requests); wait Retry-After seconds",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      },
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "me.inspections",
+        "summary": "The inspection reports you signed, newest first",
+        "description": "For a truck's tablet, its truck's.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InspectionReport"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read:self"]
+      }
+    },
+    "/v1/me/inspections/{id}/pdf": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "me.inspectionPdf",
+        "summary": "A report as a PDF, to show at the roadside",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report, or neither yours nor on equipment you drive (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read:self"]
+      }
+    },
+    "/v1/me/inspections/{id}": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "me.getInspection",
+        "summary": "Read a report you signed, or one on equipment you drive now",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report, or neither yours nor on equipment you drive (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read:self"]
+      }
+    },
+    "/v1/me/inspections/{id}/review": {
+      "post": {
+        "tags": ["maintenance"],
+        "operationId": "me.reviewInspection",
+        "summary": "Sign that you reviewed the last report before driving",
+        "description": "The driver taking the equipment signs for what the report says of the truck and trailers they have (49 CFR 396.13). Each defect's certification is kept as it stood. Signing before every defect is certified is recorded as such, and the report asks for a signature again once they are. The same signature sent again changes nothing. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A time in the future, too old, or before the report was signed (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched inspections off (tablet-feature-off), or insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report, or neither yours nor on equipment you drive (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Your sign-in has no driver profile (not-a-driver), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/maintenance/inspections": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance.inspections.list",
+        "summary": "List inspection reports, newest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["pre_trip", "post_trip"]
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "The truck driven"
+            },
+            "required": false,
+            "description": "The truck driven",
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "A trailer the report covers"
+            },
+            "required": false,
+            "description": "A trailer the report covers",
+            "name": "trailerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "The driver who signed"
+            },
+            "required": false,
+            "description": "The driver who signed",
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: only those that list a defect; false: those that list none"
+            },
+            "required": false,
+            "description": "true: only those that list a defect; false: those that list none",
+            "name": "withDefects",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Signed on or after, where the fleet is (YYYY-MM-DD)"
+            },
+            "required": false,
+            "description": "Signed on or after, where the fleet is (YYYY-MM-DD)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Signed on or before, where the fleet is (YYYY-MM-DD)"
+            },
+            "required": false,
+            "description": "Signed on or before, where the fleet is (YYYY-MM-DD)",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InspectionReport"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read"]
+      }
+    },
+    "/v1/maintenance/inspections/checklist": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance.inspections.getChecklist",
+        "summary": "What drivers are asked to inspect",
+        "responses": {
+          "200": {
+            "description": "The checklist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionChecklist"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read"]
+      },
+      "patch": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance.inspections.updateChecklist",
+        "summary": "Add items of your own, or choose which reports are asked for",
+        "description": "Changes what is named. Reports signed before keep the items they had, and one saved without signal before the change is still taken. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionChecklistPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The checklist, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionChecklist"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A key that is not an item of yours, or an invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/maintenance/inspections/{id}/pdf": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance.inspections.pdf",
+        "summary": "An inspection report as a PDF, for an audit",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read"]
+      }
+    },
+    "/v1/maintenance/inspections/{id}": {
+      "get": {
+        "tags": ["maintenance"],
+        "operationId": "maintenance.inspections.get",
+        "summary": "Read one inspection report",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectionReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such report (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:maintenance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:maintenance:read"]
       }
     },
     "/v1/compliance/types": {

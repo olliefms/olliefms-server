@@ -1654,12 +1654,12 @@ Since migration 0053 (decision MA6; operations: docs/operations/maintenance.md#d
 Invariants:
 
 - **DF1.** A defect's unit never changes, and a record names only defects on its own unit (422 `link-unavailable`).
-- **DF2.** An unsafe defect sets its unit's out-of-service flag (reason "Defect: <description>") and stores the moment in `out_of_service_set_at`. Resolving it clears the flag only while the unit's `out_of_service_at` is still that moment (as M2): an office change in between wins.
+- **DF2.** An unsafe defect sets its unit's out-of-service flag (reason "Defect: <description>") and stores the moment in `out_of_service_set_at`. Resolving it clears the flag only while the unit's `out_of_service_at` is still that moment (as M2): an office change in between wins. While the unit has another unresolved unsafe defect, that one (the oldest) takes the hold over, with the same moment and its own reason, and the unit stays out (`releaseOutOfService`; a maintenance record releasing its unit does the same).
 - **DF3.** `no_repair_needed` needs a note (CHECK `maintenance_defect_no_repair_reason`) and records who decided (`resolved_by`), as 49 CFR 396.11(a)(3) asks.
 - **DF4.** `reported_by_driver_ids` are the drivers in the truck when reported (the device's roster, or the reporting driver). An acknowledgement (`maintenance_defect_ack`, unique per defect and principal) records the driver profile of who confirmed it (396.13(b)).
 - **DF5.** Defects are never deleted; a deleted maintenance record leaves its defects open (`maintenance_id` set null).
-- **DF6.** Events `maintenance_defect.reported`, `.acknowledged`, `.scheduled`, `.unscheduled`, `.resolved`, `.reopened` are shown to `maintenance:read`. `maintenance.defect_reported` (section 17) is raised by every report, dedupe key `maintenance.defect_reported:<id>`.
-- **DF7.** Who reads a defect: `maintenance:read`, every defect; `maintenance:read:self`, those on equipment it drives now (`GET /v1/me/defects/{id}`, `GET /v1/me/equipment`); a driver who leaves the truck stops seeing them. A photo is a document linked with kind `defect`, which the reporter may read (`linksAreOwn`).
+- **DF6.** Events `maintenance_defect.reported`, `.acknowledged`, `.scheduled`, `.unscheduled`, `.resolved`, `.reopened`, `.marked_unsafe` are shown to `maintenance:read`. `maintenance.defect_reported` (section 17) is raised by every defect reported alone (one on an inspection report is told of with the report, section 56), dedupe key `maintenance.defect_reported:<id>`.
+- **DF7.** Who reads a defect: `maintenance:read`, every defect; `maintenance:read:self`, those on equipment it drives now (`GET /v1/me/defects/{id}`, `GET /v1/me/equipment`); a driver who leaves the truck stops seeing them. A photo is a document linked with kind `defect`, which the reporter may read (`linksAreOwn`). A driver also reads the photos of defects on the truck they are in and its trailers (`ownDocuments`).
 
 ## 41. Settlement statement
 
@@ -2113,3 +2113,35 @@ Invariants:
 - **PV5.** A tablet confirms for one driver now on its truck's trip, named when there are two.
 - **PV6.** `confirmations` needs `trips:read` and `stops:read`; `planVersion` goes to whoever reads the trip.
 - **PV7.** A notification names notes, instructions and reference numbers without their text.
+
+## 56. Inspection report
+
+Since migration 0093 (`inspection_report`, `inspection_unit`, `inspection_defect`, `inspection_review`; operations: docs/operations/inspection-reports.md; decisions IR1 to IR16: docs/design/inspection-reports.md). A driver's signed pre-trip or post-trip report on a truck, its trailers or both. The code is `src/inspections/`. A report has no stored state: it is written once. What is derived, for each unit on it (`awaitsReview`, src/inspections/store.ts):
+
+| A unit on a report | When |
+| --- | --- |
+| nothing to review | it lists no defect |
+| awaits certification | a defect it lists is not resolved (section 40) |
+| awaits review | all are resolved, and no `certified` review holds every defect's `resolved_at` as it is now |
+| reviewed | one does |
+
+| Event | Effect |
+| --- | --- |
+| `POST /v1/me/inspections` | the report; each new defect Open (section 40), *unsafe: the unit out of service* |
+| the same `submissionId` from the same principal | the report as first saved (200), whatever the body says |
+| a defect named by `defectId`, not resolved, or resolved after `inspected_at` | listed as `seen_again`; one not resolved that the driver says is unsafe is marked so and *holds the unit*, also when the office had put it back |
+| a defect named by `defectId`, resolved at or before `inspected_at` | a new defect, Open, with `repeat_of_id` |
+| a defect named by `defectId` that has a repeat | taken as its latest repeat, by the two rows above |
+| `POST /v1/me/inspections/{id}/review` | a review row for each unit with defects the signer has had since `reviewed_at`; its open defects acknowledged; the same signature with nothing changed adds none |
+
+Invariants:
+
+- **IN1.** Reports, units, listed defects and reviews are added, never changed or deleted. Items keep their labels and a signature its statement as they were.
+- **IN2.** `(tenant, signed_by, submission_id)` is unique. Every write takes `FLEET_WRITE_LOCK`, after the rate limit's lock and before any row, and looks for the submission again under it.
+- **IN3.** A report is judged by `inspected_at`, not by when it came: the truck is one the signer was seated in, and a trailer one hooked to it while they were, at some time from 24 hours before it to 48 hours after (422 `link-unavailable`); for a review, from `reviewed_at` to 48 hours after. A document gone since and a `startedAt` after it are left out. `inspected_at` is at most 5 minutes ahead (then stored as now) and 30 days old.
+- **IN4.** The signer is the caller's own driver profile (409 `not-a-driver` without one); for a truck device, a driver seated in its truck in that time, and `via_tablet` is set.
+- **IN5.** Every `required` item of a unit is answered, and every item answered `defect` has a defect naming it. An item the company retired (the last 200; one worded differently is retired too) is still taken; one it added that was not answered is stored `not_answered`.
+- **IN6.** A review is `certified` when every defect was resolved by `readAt`, the moment the app last read the report (`reviewed_at` when left out).
+- **IN7.** Who reads a report: `maintenance:read`, every one; `maintenance:read:self`, those it signed (a device: its truck's) and those covering a unit it drives now (`ownReport`).
+- **IN8.** `maintenance.inspection_defects` (section 17) is raised once per report, and only when it has a new defect, one that came back or one that became unsafe. Events `inspection_report.submitted`, `.reviewed` and `inspection_checklist.updated` are shown to `maintenance:read`.
+- **IN9.** The company's own items are the tenant setting `inspection_checklist`, written only by `setChecklist` under its lock.

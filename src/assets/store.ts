@@ -324,7 +324,7 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
     if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
       const deviceNote = kind === "truck" ? ", a device" : "";
       throw assetInUse(
-        `The ${label(kind)} has history (a seat, a hitch${deviceNote} or a trip); archive it instead`,
+        `The ${label(kind)} has history (a seat, a hitch${deviceNote}, an inspection report or a trip); archive it instead`,
       );
     }
     throw err;

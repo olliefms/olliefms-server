@@ -63,7 +63,8 @@ live, and how to look into one.
   uploaded and those linked to its own trips (as a driver on the trip, or the
   device's truck), to the loads and load stops those trips carry (trips not
   cancelled, stops not skipped), or to its own [scale tickets](scale-tickets.md), and the
-  photos of tips about the places its trips go to. It never sees a money document. It uploads
+  photos of tips about the places its trips go to, and of defects on the truck
+  it is in and the trailers behind it. It never sees a money document. It uploads
   `bol`, `pod`, `lumper_receipt`, `scale_ticket`, `fuel_receipt`,
   `toll_receipt`, `parking_receipt`, `receipt`, `photo` and `other`, linked only to its
   own trips, trip stops, the loads and load stops they carry, a defect it

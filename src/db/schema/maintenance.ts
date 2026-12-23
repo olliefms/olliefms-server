@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -282,6 +283,8 @@ export const maintenanceDefect = pgTable(
     // When this defect put its unit out of service, so resolving it puts the
     // unit back only if nobody changed the flag since (as MA4).
     outOfServiceSetAt: timestamp("out_of_service_set_at", { withTimezone: true }),
+    // A defect certified as dealt with that a later inspection found again.
+    repeatOfId: uuid("repeat_of_id").references((): AnyPgColumn => maintenanceDefect.id),
     status: text("status", { enum: DEFECT_STATUSES })
       .notNull()
       .generatedAlwaysAs(

@@ -451,7 +451,7 @@ describe("the per-account sign-in limiter", () => {
     // failure set the identifier's two-second pace; step past it.
     setLimiterClock(() => new Date(Date.now() + 10_000));
     const b = await passwordAttempt(t, "ops", PASSWORD, { peer: freshPeer() });
-    expect(b.res.status).toBe(303);
+    expect(b.res.status).toBe(200);
     expect(compared).toBeGreaterThan(0);
   });
 });

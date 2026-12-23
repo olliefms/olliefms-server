@@ -50,7 +50,7 @@ const NET_A = "203.0.113.5";
 const NET_B = "198.51.100.7";
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-  "form-action 'self' https://app.example.com; base-uri 'none'; frame-ancestors 'none'";
+  "form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 type App = { request: TestApp["app"]["request"] };
 
@@ -177,7 +177,7 @@ async function password(b: Browser, s: { oauthQuery: string; csrf: string }, use
 }
 
 // One password attempt at the page from a peer, with no limiter clock moved:
-// 303 signs in, 401 is a wrong password, 429 waits.
+// 200 signs in, 401 is a wrong password, 429 waits.
 async function pageAttempt(peer: string, username: string, pw: string) {
   const b = new Browser(t.app, peer);
   const s = await toSignIn(b);
@@ -211,7 +211,7 @@ async function exchange(code: string, verifier: string, clientId = firstParty) {
 async function signedIn(b: Browser, username = "dana") {
   const s = await toSignIn(b);
   const res = await password(b, s, username, SECRETS.first);
-  expect(res.status).toBe(303);
+  expect(res.status).toBe(200);
   const code = queryOf(res.headers.get("location") ?? "").get("code") ?? "";
   const { res: tokenRes, body } = await exchange(code, s.verifier);
   expect(tokenRes.status).toBe(200);
@@ -362,7 +362,7 @@ describe("the code flow through the pages", () => {
     const b = new Browser();
     const s = await toSignIn(b);
     const res = await password(b, s, "dana", SECRETS.first);
-    expect(res.status).toBe(303);
+    expect(res.status).toBe(200);
     const location = res.headers.get("location") ?? "";
     expect(location.startsWith(REDIRECT)).toBe(true);
     expect(queryOf(location).get("state")).toBe("st-1");
@@ -401,7 +401,7 @@ describe("the code flow through the pages", () => {
     };
     expect(form.scope).toBe("openid olliefms:trips:read");
     const no = await b.post("/idp/consent", { ...form, decision: "deny" });
-    expect(no.status).toBe(303);
+    expect(no.status).toBe(200);
     expect(queryOf(no.headers.get("location") ?? "").get("error")).toBe("access_denied");
     const yes = await b.post("/idp/consent", { ...form, decision: "accept" });
     const code = queryOf(yes.headers.get("location") ?? "").get("code") ?? "";
@@ -490,7 +490,7 @@ describe("consent stores only what the page showed", () => {
     expect(consent).toContain("<code>olliefms:trips:read</code>");
     expect(consent).not.toContain("olliefms:devices:write</code>");
     const yes = await b.post("/idp/consent", { ...form, decision: "accept" });
-    expect(yes.status).toBe(303);
+    expect(yes.status).toBe(200);
     expect(queryOf(yes.headers.get("location") ?? "").get("code")).not.toBeNull();
     const [row] = await consentRows(erin.id);
     expect(row?.scopes.sort()).toEqual(["olliefms:trips:read", "openid"]);
@@ -572,7 +572,7 @@ describe("CSRF and Origin", () => {
     expect(await t.db.select().from(sessionTable).where(eq(sessionTable.userId, danaId))).toHaveLength(
       before,
     );
-    expect((await attempt({})).status).toBe(303);
+    expect((await attempt({})).status).toBe(200);
   });
 
   it("bind a consent token to its session and its request", async () => {
@@ -602,7 +602,7 @@ describe("CSRF and Origin", () => {
     expect((await b.post("/idp/consent", { ...form, oauth_query: laterQuery })).status).toBe(403);
     expect((await b.post("/idp/consent", form, { origin: "" })).status).toBe(403);
     expect((await b.post("/idp/consent", { ...form, csrf: "x" })).status).toBe(403);
-    expect((await b.post("/idp/consent", form)).status).toBe(303);
+    expect((await b.post("/idp/consent", form)).status).toBe(200);
   });
 });
 
@@ -743,7 +743,7 @@ describe("the sign-in limiter", () => {
     advanceLimiter(-900);
     expect((await attempt(NET_A, SECRETS.first)).status).toBe(429);
     advanceLimiter(3);
-    expect((await attempt(NET_B, SECRETS.first)).status).toBe(303);
+    expect((await attempt(NET_B, SECRETS.first)).status).toBe(200);
     // An address in A's /24 is A.
     advanceLimiter(3);
     expect((await attempt("203.0.113.99", SECRETS.first)).status).toBe(429);
@@ -758,7 +758,7 @@ describe("the sign-in limiter", () => {
     // The refused attempt charged nothing on B.
     expect(await t.db.select().from(authFailure).where(like(authFailure.key, "%198.51.100%"))).toEqual([]);
     advanceLimiter(2);
-    expect((await attempt(NET_B, SECRETS.first)).status).toBe(303);
+    expect((await attempt(NET_B, SECRETS.first)).status).toBe(200);
   });
 
   it("believes X-Forwarded-For only from TRUSTED_PROXIES", async () => {
@@ -836,7 +836,7 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
         spy.mockRestore();
       }
       expect(await paceRows()).toEqual([]);
-      expect(await fromB()).toBe(303);
+      expect(await fromB()).toBe(200);
       await t.db.delete(authFailure);
     }
   });
@@ -860,11 +860,11 @@ describe("a network the identifier signed in from with a password", () => {
     const rows = await t.db.select({ key: authKnownNetwork.key }).from(authKnownNetwork);
     return rows.map((row) => row.key).sort();
   };
-  // The page's answers: 303 signs in, 401 is a wrong password, 429 waits.
+  // The page's answers: 200 signs in, 401 is a wrong password, 429 waits.
   const viaUsername = (peer: string, pw: string) => pageAttempt(peer, "dana", pw);
 
   it("is remembered, skips the pace, and stays under its own exponential wait", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
     expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
     advanceLimiter(3);
     // A stranger on a new network takes the pace.
@@ -880,11 +880,11 @@ describe("a network the identifier signed in from with a password", () => {
     // Once its own wait has passed, the known network signs in though a stranger holds the pace.
     advanceLimiter(2);
     expect(await viaUsername(NET_C, SECRETS.second)).toBe(401);
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
   });
 
   it("is forgotten after 90 days", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
     await t.db.execute(
       sql`update auth_known_network set last_sign_in_at = ${new Date(limiterNow - 91 * 86_400_000).toISOString()}::timestamptz`,
     );
@@ -894,7 +894,7 @@ describe("a network the identifier signed in from with a password", () => {
   });
 
   it("is forgotten when the user's credentials are revoked, and kept by `user unlock`", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
     expect((await cli(t, ["user", "unlock", "dana"])).code).toBe(0);
     expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
     expect((await cli(t, ["user", "sessions", "revoke", "dana"])).code).toBe(0);
@@ -912,7 +912,7 @@ describe("smaller review fixes", () => {
     expect(keys).toEqual(["name:dana net:203.0.113.0/24", "pace:name:dana"]);
     advanceLimiter(10);
     const right = await password(b, s, "Dana", SECRETS.first);
-    expect(right.status).toBe(303);
+    expect(right.status).toBe(200);
     expect((await sessionByToken(idpSessionToken(b)))?.userId).toBe(danaId);
   });
 
@@ -937,7 +937,7 @@ describe("known networks and account changes", () => {
       (await t.db.select().from(authKnownNetwork).where(eq(authKnownNetwork.userId, quinn.id))).length;
     const learn = async () => {
       advanceLimiter(3);
-      expect(await pageAttempt(NET_A, "quinn", SECRETS.first)).toBe(303);
+      expect(await pageAttempt(NET_A, "quinn", SECRETS.first)).toBe(200);
     };
     await learn();
     await t.db
@@ -1049,7 +1049,7 @@ describe("passkey sign-in", () => {
     const b = new Browser();
     const { s, answer } = await ceremony(b, { counter: 1 });
     const res = await submit(b, s, answer);
-    expect(res.status).toBe(303);
+    expect(res.status).toBe(200);
     const code = queryOf(res.headers.get("location") ?? "").get("code") ?? "";
     const { body } = await exchange(code, s.verifier);
     expect(decodeJwt(body.access_token ?? "").sub).toBe(danaId);
@@ -1062,7 +1062,7 @@ describe("passkey sign-in", () => {
     await setCounter(0);
     const b = new Browser();
     const { s, answer } = await ceremony(b, { counter: 0 });
-    expect((await submit(b, s, answer)).status).toBe(303);
+    expect((await submit(b, s, answer)).status).toBe(200);
     const replay = new Browser();
     const again = await toSignIn(replay);
     expect((await submit(replay, again, answer)).status).toBe(401);
@@ -1111,7 +1111,7 @@ describe("passkey sign-in", () => {
     const off = appFor({ AUTH_LOCAL_SIGNIN: "false" });
     const b = new Browser(off.app);
     const { s, answer } = await ceremony(b, { counter: 2 }, off.app);
-    expect((await submit(b, s, answer)).status).toBe(303);
+    expect((await submit(b, s, answer)).status).toBe(200);
   });
 
   it("refuses the challenge request without Origin or CSRF token", async () => {
@@ -1173,7 +1173,7 @@ describe("sign-out confirmation", () => {
     expect(await sessionByToken(idpSessionToken(other))).toBeDefined();
     expect(await sessionByToken(token)).toBeDefined();
     const done = await b.post("/idp/oauth2/end-session/confirm", { csrf });
-    expect(done.status).toBe(303);
+    expect(done.status).toBe(200);
     expect(done.headers.get("location")).toBe(`${LOGOUT}?state=s1`);
     expect(await sessionByToken(token)).toBeUndefined();
     expect(b.cookies.has("olliefms-idp.session_token")).toBe(false);
@@ -1193,7 +1193,7 @@ describe("sign-out confirmation", () => {
     vi.useRealTimers();
     expect(await sessionByToken(token)).toBeDefined();
     const done = await b.post("/idp/oauth2/end-session/confirm", { csrf });
-    expect(done.status).toBe(303);
+    expect(done.status).toBe(200);
     expect(done.headers.get("location")).toBe(LOGOUT);
     expect(await sessionByToken(token)).toBeUndefined();
   });
@@ -1324,7 +1324,7 @@ describe("on HTTPS", () => {
       username: "dana",
       password: SECRETS.first,
     });
-    expect(res.status).toBe(303);
+    expect(res.status).toBe(200);
     const sessionLine = res.headers
       .getSetCookie()
       .find((line) => line.startsWith("__Host-olliefms-idp.session_token="));

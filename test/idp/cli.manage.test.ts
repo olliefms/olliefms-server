@@ -39,7 +39,7 @@ const freshScopes = async (username: string) => myScopes((await accessTokenFor(t
 // A password sign-in at the authorization server's page: 200 when it signs in.
 const signIn = async (username: string, password: string) => {
   const { res } = await passwordAttempt(t, username, password);
-  return { status: res.status === 303 ? 200 : res.status };
+  return { status: res.status };
 };
 
 const sessionsOf = (userId: string) =>

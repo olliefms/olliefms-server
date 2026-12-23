@@ -58,7 +58,7 @@ async function consentVia(location: string, cookie: string, decision: "accept" |
       decision,
     }).toString(),
   });
-  expect(res.status).toBe(303);
+  expect(res.status).toBe(200);
   return res.headers.get("location") ?? "";
 }
 

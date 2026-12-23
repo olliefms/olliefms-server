@@ -10,6 +10,7 @@ import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { metadataClients, syncMetadataScopes } from "./clientMetadata.js";
+import { clientNames } from "./clientNames.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
@@ -66,6 +67,7 @@ export function createBuiltinAccounts(options: {
   return {
     owners: ownerGuard,
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
+    clientNames: (clientIds) => clientNames(db, clientIds),
     issuer: {
       get issuer() {
         return builtinIssuer(config);

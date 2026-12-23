@@ -5,6 +5,7 @@ import { beforeCommit } from "../../src/db/commit.js";
 import { events } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
+import { liveEventReader } from "../../src/events/names.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -173,17 +174,10 @@ describe("event ids are a resumable cursor", () => {
 // policy cannot slow the real bus's query.)
 async function busWithLoads(before: (call: number) => Promise<void>) {
   let calls = 0;
-  const db = {
-    query: {
-      events: {
-        findFirst: async (args: Parameters<typeof t.db.query.events.findFirst>[0]) => {
-          await before(calls++);
-          return t.db.query.events.findFirst(args);
-        },
-      },
-    },
-  } as unknown as Db;
-  const bus = await createEventBus(db, t.pool);
+  const bus = await createEventBus(t.db, t.pool, async (id) => {
+    await before(calls++);
+    return liveEventReader({ db: t.db })(id);
+  });
   const seen: (number | "gap")[] = [];
   bus.subscribe(
     (e) => {

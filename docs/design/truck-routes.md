@@ -103,6 +103,17 @@ It is a paid navigation product on Samsara's own hardware and maps.
   speeds, and goes by the kind of road: 58 mph on a freeway, 48 and 40 on
   highways, 20 on streets. None of this has been compared with a fleet's real drives.
 
+- **TR23. A trip with none before it starts where its truck does.** Its first leg had no
+  start, so on a truck's first trip the driver was shown no road and no time. It
+  starts where the truck was first seen after dispatch. Not from where the truck is now: that
+  would ask the routing service again with every position. The first position to
+  arrive counts, so older ones sent late don't move the start, and none from after the first
+  stop was reached. Another truck or driver starts it again. It is rounded to about 100
+  yards, so one yard is asked about once, and the kept road is deleted when positions
+  that old are. A trip before whose last stop has no coordinates still says
+  `no_coordinates`: that is the office's to fix. It
+  gives no deadhead miles, which are paid by, and is shown only to who may see the truck.
+
 *Where we do better*: the ETA a client makes of it counts the driver's own breaks
 and rests, which a navigator's does not. And the route says what it does not know. Each leg says whether
 its line is a road, why not, and whether hazardous freight was taken into account,

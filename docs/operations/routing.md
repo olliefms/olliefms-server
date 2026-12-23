@@ -30,7 +30,7 @@ navigator, a permit's route or the signs on the road.
 | Roads | Interstates, US and state highways, ramps | Every road |
 | Low bridges, weight limits, hazmat | **Not known**: hazardous legs say `not_checked` | Known where the map has them (but see OSRM) |
 | Miles | Close on long runs, rougher across town | As good as the map |
-| Stops' coordinates | Never leave the server | Go to the service |
+| Coordinates of stops, and of where a truck set off | Never leave the server | Go to the service |
 
 The three services are free software on OpenStreetMap data. Set up one: two URLs
 fail boot.
@@ -101,7 +101,9 @@ yourself see `scripts/build-highways.ts`.
 ## What is sent, and to whom
 
 With the built-in map, nothing. To a routing service, one leg at a
-time: the coordinates of its two ends, the truck's size, and (but
+time: the coordinates of its two ends (its stops, or for a trip with none named before it
+where the truck set off from, to about 100 yards; that road is deleted with positions as
+old, by `POSITION_RETENTION_DAYS`), the truck's size, and (but
 to OSRM) whether it carries hazardous materials. Never a name, an address, a
 customer, a load or a time.
 
@@ -330,7 +332,11 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
 A trip's route goes to whoever reads its stops (`stops:read`, or
 `stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
 is not shown the legs' miles, only what is left to the next stop. The first leg starts where the trip before ended, even
-when another driver drove that one.
+when another driver drove that one. When no trip before is named, as on a truck's first, it starts
+where the truck was first seen after dispatch, or after a change of truck or driver, while
+the trip is dispatched or in transit. So there is a road and a time to the first
+stop a minute or two after that. Only callers shown the truck see that start, and deadhead is
+not filled in from it: it is paid, so a person enters it or names the trip before.
 
 ## Drive times
 
@@ -388,7 +394,7 @@ road is asked for again.
 | `issue` | Meaning | What to do |
 | --- | --- | --- |
 | `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
-| `no_previous_trip` | Where the truck comes from is not known | Name the trip this one follows (`previousTripId`) |
+| `no_previous_trip` | Where the truck comes from is not known: the trip names none before it, and its truck sent no position between dispatch and its first stop, or the trip is delivered | Name the trip this one follows (`previousTripId`), or see that the truck's tablet or its driver's app sends positions |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
 | `no_route` | No truck route joins the two: a place more than 5 km from a road (10 miles from a main road on the built-in map), outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |

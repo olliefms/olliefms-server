@@ -16,6 +16,7 @@ import {
 import type { Point } from "../../src/routing/legs.js";
 import { paceOf } from "../../src/routing/pace.js";
 import { RouterUnavailable, type TruckRouter } from "../../src/routing/router.js";
+import { pruneSeenStarts } from "../../src/routing/store.js";
 import { runInTenant } from "../../src/tenancy/context.js";
 import { forgetTunables, instanceTunables, setInstanceTunables } from "../../src/tenancy/settings.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -1086,5 +1087,97 @@ describe("a route to draw", () => {
     expect((await read(made.id)).origin).toMatchObject({ tripId: elsewhere.id });
     expect((await send("GET", `/v1/trips/${elsewhere.id}/route`, undefined, driverUser)).status).toBe(404);
     expect((await send("GET", `/v1/loads/${loadId}/route`, undefined, driverUser)).status).toBe(403);
+  });
+
+  it("starts a truck's first trip where the truck was seen setting off, and pays no miles for it", async () => {
+    await createUser(t, { username: "mi-billing", password: PASSWORD, roles: ["billing"] });
+    const billing = (await accessTokenFor(t, "mi-billing")).headers;
+    const [a, b] = [await place(33), await place(34)];
+    const { id: principalId } = await createUser(t, {
+      username: "mi-first",
+      password: PASSWORD,
+      roles: ["driver"],
+    });
+    const firstDriver = (await accessTokenFor(t, "mi-first")).headers;
+    const driverId = (await ok(send("POST", "/v1/drivers", { name: "Fay", principalId }), 201)).id;
+    const truck = await ok(send("POST", "/v1/trucks", { unitNumber: `S${n}` }), 201);
+    const made = await newTrip(await loadOf(a, b), { driverId, truckId: truck.id });
+    await ok(send("PUT", `/v1/trips/${made.id}/dispatch`));
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: sql`now() - interval '3 hours'`, crewSince: sql`now() - interval '3 hours'` })
+      .where(eq(tripTable.id, made.id));
+    const seen = (lat: number, ago: string, accuracy: number | null = null) =>
+      t.db.execute(sql`
+        insert into position (truck_id, recorded_at, lat, lng, accuracy_meters, source, reported_by)
+        select ${truck.id}::uuid, now() - ${ago}::interval, ${lat}, -96.8, ${accuracy}::real, 'device', id
+        from principal limit 1`);
+    const first = async (h?: H) => {
+      const r = await routeOf(`/v1/trips/${made.id}`, h);
+      return { ...r.legs[0], truck: r.truck };
+    };
+    // Where it was before the trip says nothing.
+    await seen(31, "5 hours");
+    asked.length = 0;
+    await route();
+    expect(asked.map((l) => l.from.lat)).toEqual([33]);
+    expect(await first()).toMatchObject({ kind: null, issue: "no_previous_trip", truck: null });
+
+    // Nor does a fix that may be miles off.
+    await seen(30, "130 minutes", 40_000);
+    await seen(32.00004, "2 hours", 12);
+    await seen(32.5, "1 hour");
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
+    answer = () => 80;
+    await route();
+    expect(asked.at(-1)).toMatchObject({ from: { lat: 32, lng: -96.8 }, to: { lat: 33 } });
+    // The truck driving on asks for nothing more.
+    await seen(32.6, "10 minutes");
+    // Nor does an older point that arrives late.
+    await seen(31.9, "125 minutes");
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
+
+    const office = await first();
+    expect(office).toMatchObject({ kind: "road", issue: null, progress: "current", miles: 80 });
+    expect(office.truck?.minutesToNextStop).toBe(Math.round(office.truck?.milesToNextStop ?? 0));
+    expect(office.truck?.milesToNextStop).toBeGreaterThan(20);
+    const own = await first(firstDriver);
+    expect(own).toMatchObject({ kind: "road", miles: null, truck: office.truck });
+    const planned = await ok<{ miles: number }>(send("GET", `/v1/trips/${made.id}/hours-plan`));
+    expect(planned.miles).toBeGreaterThan(office.truck?.milesToNextStop ?? 0);
+    // Whoever may not see the truck is not told where it was.
+    expect(await first(billing)).toMatchObject({ kind: null, issue: "no_previous_trip", truck: null });
+
+    await fill();
+    expect(await read(made.id)).toMatchObject({
+      deadheadMiles: null,
+      suggestedMiles: { deadhead: null, issues: ["no_previous_trip"] },
+    });
+    // Another crew is not shown where the one before it was.
+    await t.db.execute(sql`update trip set crew_since = now() - interval '5 minutes' where id = ${made.id}`);
+    expect(await first(firstDriver)).toMatchObject({ kind: null, issue: "no_previous_trip" });
+
+    // Seen by its new crew only after the first stop: that leg is not theirs, nor
+    // drawn backwards from where they are.
+    const arrived = (ago: string) =>
+      t.db.execute(sql`
+        update trip_stop set actual_arrival = now() - ${ago}::interval, arrival_source = 'manual'
+        where trip_id = ${made.id} and position = (select min(position) from trip_stop where trip_id = ${made.id})`);
+    await arrived("20 minutes");
+    await seen(33.5, "1 minute");
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
+    expect(await first()).toMatchObject({ kind: null, issue: "no_previous_trip", progress: "done" });
+    // The crew that drove it still sees it.
+    await t.db.execute(sql`update trip set crew_since = dispatched_at where id = ${made.id}`);
+    expect(await first(firstDriver)).toMatchObject({ kind: "road", progress: "done" });
+
+    // The road from where a truck was goes when positions as old do.
+    const roads = async () =>
+      (await t.db.execute(sql`select from_lat from route_leg where to_lat = 33 and from_lat = 32`)).rows
+        .length;
+    await pruneSeenStarts(t.db, new Date(Date.now() - 3_600_000));
+    expect(await roads()).toBe(1);
+    await pruneSeenStarts(t.db, new Date(Date.now() + 60_000));
+    expect(await roads()).toBe(0);
   });
 });

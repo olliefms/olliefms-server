@@ -1315,7 +1315,9 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const id = idOf(c.req.valid("param").id);
     const row = id ? await findTrip(deps.db, id) : undefined;
     if (!row || !canReadTripRoute(p, ownersOfTrip(row))) throw noSuchTrip();
-    const legs = (await routesOf(deps.db, [row], { lines: true })).get(row.id) ?? [];
+    // A first leg that starts where the truck was seen shows where it was.
+    const seen = canReadTruckOnTrip(p, row) ? [row] : [];
+    const legs = (await routesOf(deps.db, [row], { lines: true, seen })).get(row.id) ?? [];
     const stops = row.stops
       .filter((s) => s.skippedAt === null)
       .map((s) => ({ id: s.id, arrivedAt: s.actualArrival, departedAt: s.actualDeparture }));

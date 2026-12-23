@@ -97,9 +97,14 @@ booked yet. Where a plan's figures come from:
   road miles, or the deadhead entered if that is less. Finally, miles not entered, or calculated, are the road's leg by leg. With routing
   off, or until it has answered, they are estimated as the straight line
   between facilities plus a fifth (`miles_estimated`).
-- **Progress:** under way, from the truck's position of the last two hours,
-  else by the time since the last stop was left, less any rest entered
+- **Progress:** under way, from the truck's position of the last two hours:
+  within 5 miles of the routed line, the same miles left as the trip's map shows
+  (`milesToNextStop`), else a straight line plus a share for bends. With no such position, by the time since the last stop was left, less any rest entered
   (`progress_estimated`; the verdict is then `unknown` at best).
+- **Inspection:** `HOS_PRE_TRIP_MINUTES` before driving, unless the truck is
+  already on the road: it has left a stop, or since dispatch (and since its
+  drivers were entered as at rest) its positions of the last two hours show it
+  over a mile on, or its last one at 10 mph or more.
 - **Trips before it:** the trips it follows and the one its driver is on are
   planned first, each with its own drivers. When a co-driver or the truck is on
   some other trip, the plan says so (`busy_elsewhere`) and is `unknown`.

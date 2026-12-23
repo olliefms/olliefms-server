@@ -80,6 +80,16 @@ export function currentLeg(
   return at < 0 || since === null ? null : { at, since };
 }
 
+// Where along a leg by road a truck is; null when no road is known. miles: left
+// by road to its stop, null when it is too far off the line to say.
+export function alongLeg(leg: RoutedLeg, at: Point) {
+  if (!leg.line) return null;
+  const cut = splitLine(leg.line, at);
+  const off = cut.metersOff / METERS_PER_MILE;
+  const near = off <= NEAR_ROUTE_MILES;
+  return { cut, off, near, miles: near && leg.miles !== null ? tenth(leg.miles * cut.left) : null };
+}
+
 export function routeView(input: {
   provider: RouteProvider | null;
   legs: readonly RoutedLeg[];
@@ -104,15 +114,14 @@ export function routeView(input: {
     const miles = provider === null || leg.miles === null ? null : tenth(leg.miles);
     let parts: { driven: readonly Point[] | null; ahead: readonly Point[] | null } =
       progress === "done" ? { driven: line, ahead: null } : { driven: null, ahead: line };
-    if (progress === "current" && road && fix) {
-      const cut = splitLine(road, fix);
-      const off = cut.metersOff / METERS_PER_MILE;
-      const near = off <= NEAR_ROUTE_MILES;
+    const along = progress === "current" && road && fix ? alongLeg(leg, fix) : null;
+    if (along && fix) {
+      const { cut, off, near } = along;
       truck = {
         recordedAt: fix.recordedAt.toISOString(),
         onRoute: off <= ON_ROUTE_MILES,
         milesFromRoute: tenth(off),
-        milesToNextStop: near && leg.miles !== null ? tenth(leg.miles * cut.left) : null,
+        milesToNextStop: along.miles,
       };
       if (near) parts = { driven: cut.driven, ahead: cut.ahead };
     }

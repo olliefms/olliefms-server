@@ -20,6 +20,7 @@ import { facilityUnavailable, hoursPlan, Problem, tripState } from "../http/prob
 import { haversineMiles } from "../ifta/distance.js";
 import { latestTruckPositions } from "../positions/store.js";
 import type { RoutedLeg } from "../routing/legs.js";
+import { alongLeg } from "../routing/route.js";
 import { routesOf } from "../routing/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { findTrip, findTrips, type TripRecord } from "../trips/store.js";
@@ -50,6 +51,9 @@ const START_FRESH = 24 * HOUR;
 const MAX_EARLIER_TRIPS = 5;
 // Miles a truck goes before its drivers' rest is doubted.
 const MOVED = 5;
+// What shows a truck to be on its way: farther than across a yard, or at speed.
+const SET_OFF_MILES = 1;
+const SET_OFF_MPH = 10;
 // A stop that is not freight work: fuel, a terminal, maintenance.
 const OTHER_STOP = 30 * MINUTE;
 // Past stops at a facility needed before their usual time there is used.
@@ -136,7 +140,7 @@ export type Planned = {
 
 type Point = { lat: number; lng: number };
 type Coords = Map<string, Point>;
-type Truck = Point & { at: number };
+type Truck = Point & { at: number; mph: number | null };
 
 const REASON = {
   none: "no hours have been entered",
@@ -191,6 +195,20 @@ async function movedSince(db: Pick<Tx, "select">, truckId: string, at: Date, tru
   return (
     !!then && truck.at > at.getTime() && haversineMiles(then.lat, then.lng, truck.lat, truck.lng) > MOVED
   );
+}
+
+// Whether a truck's positions since a moment show it on its way, and so
+// inspected: its last one at speed, or away from the first.
+async function setOff(db: Pick<Tx, "select">, truckId: string, since: number, truck: Truck) {
+  if (truck.at < since) return false;
+  if ((truck.mph ?? 0) >= SET_OFF_MPH) return true;
+  const [first] = await db
+    .select({ lat: position.lat, lng: position.lng })
+    .from(position)
+    .where(and(eq(position.truckId, truckId), gte(position.recordedAt, new Date(since))))
+    .orderBy(position.recordedAt)
+    .limit(1);
+  return !!first && haversineMiles(first.lat, first.lng, truck.lat, truck.lng) > SET_OFF_MILES;
 }
 
 // Hours given with the request itself rather than on file.
@@ -502,12 +520,14 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
 }
 
 // The trip's stops still to be made, with the miles left to each.
-// `stopped`: since when its drivers have been at rest.
+// `stopped`: since when its drivers have been at rest. `moving`: its positions
+// show it on the way to its first stop.
 function stopsLeft(
   row: TripRecord,
   truck: Truck | null,
   from: Point | undefined,
   stopped: number | null,
+  moving: boolean,
   ctx: Ctx,
 ) {
   const { stops, straight, miles, estimated } = legMiles(row, from, ctx);
@@ -522,8 +542,16 @@ function stopsLeft(
   if (current.actualArrival) first = 0;
   else if (row.dispatchedAt !== null) {
     const since = Math.max(left ?? row.dispatchedAt.getTime(), ctx.now - MOVING_FRESH);
-    const line = truck && truck.at >= since ? between(truck, toNext) : null;
-    if (line !== null) {
+    const seen = truck && truck.at >= since ? truck : null;
+    const line = seen ? between(seen, toNext) : null;
+    // By the road, the miles the trip's map shows (milesToNextStop).
+    const leg = ctx.routes.get(row.id)?.find((l) => l.stopId === current.id);
+    const road = seen && leg ? (alongLeg(leg, seen)?.miles ?? null) : null;
+    if (road !== null) {
+      first = road;
+      measured = true;
+      rolling = left !== null || moving;
+    } else if (line !== null) {
       // As winding as the whole leg is, when that is known.
       const whole = straight[next];
       const factor =
@@ -532,7 +560,7 @@ function stopsLeft(
           : ROAD_FACTOR;
       first = line * factor;
       measured = true;
-      rolling = left !== null;
+      rolling = left !== null || moving;
     } else if (left !== null && first !== null) {
       const until = Math.max(left, Math.min(ctx.now, stopped ?? ctx.now));
       first = Math.max(0, first - ctx.mph * Math.min(11, (until - left) / HOUR));
@@ -788,6 +816,10 @@ export async function planTrip(
   }
   const coords: Coords = new Map([...places].flatMap(([id, p]) => (p.at ? [[id, p.at] as const] : [])));
   const routes = await routesOf(db, all);
+  // The first of them alone may have a truck on its way: its lines, to place it.
+  if (all[0]?.dispatchedAt) {
+    for (const [id, legs] of await routesOf(db, [all[0]], { lines: true })) routes.set(id, legs);
+  }
   const mph = options.mph ?? tunables.hosAverageSpeedMph;
   const usual = await usualService(db, places, now);
   const service = tunables.hosServiceMinutes * MINUTE;
@@ -878,12 +910,19 @@ export async function planTrip(
     }
     const stopped = stoppedSince(who);
     let truck: Truck | null = null;
+    let moving = false;
     if (i === 0 && row.truckId !== null) {
       const [p] = await latestTruckPositions(db, [row.truckId]);
-      if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
+      if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime(), mph: p.speed_mph };
       if (truck && now - truck.at <= START_FRESH) from = truck;
+      const saidAt = Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now));
+      if (truck && row.dispatchedAt) {
+        // Drivers entered as at rest: only what it did after that counts.
+        const since = Math.max(row.dispatchedAt.getTime(), now - MOVING_FRESH, stopped === null ? 0 : saidAt);
+        moving = await setOff(db, row.truckId, since, truck);
+      }
       if (truck && stopped !== null) {
-        const said = new Date(Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now)));
+        const said = new Date(saidAt);
         if (await movedSince(db, row.truckId, said, truck)) {
           warn({
             code: "truck_moved",
@@ -916,7 +955,7 @@ export async function planTrip(
     };
     let part: ReturnType<typeof stopsLeft> | null = null;
     try {
-      part = stopsLeft(row, truck, from, stopped, ctx);
+      part = stopsLeft(row, truck, from, stopped, moving, ctx);
     } catch (err) {
       // An earlier trip that can't be planned leaves its hours out, and says so.
       if (own || !(err instanceof Problem)) throw err;
@@ -928,10 +967,11 @@ export async function planTrip(
     }
     if (i === 0) started = !!part?.rolling || row.stops.some((s) => s.actualArrival !== null);
     // Straight on from the trip before with the same drivers, or already
-    // moving: no pre-trip. Drivers at rest inspect the truck first.
+    // moving: no pre-trip. Drivers at rest inspect the truck first, unless its
+    // positions show it has set off since.
     const goesOn: boolean =
       i === 0
-        ? !!part?.rolling && stopped === null
+        ? !!part?.rolling && (stopped === null || moving)
         : before !== null && !before.inspect && sameCrew(before.who, who);
     before = null;
     if (own) {

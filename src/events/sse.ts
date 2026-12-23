@@ -36,11 +36,11 @@ export const HIDDEN_PAGE_LIMIT = 10;
 // this slowly is ended, and resumes from Last-Event-ID (#26).
 export const PENDING_WRITE_LIMIT = 100;
 // Open streams per principal on this instance when the config says nothing.
-export const DEFAULT_STREAMS_PER_PRINCIPAL = 5;
+export const DEFAULT_STREAMS_PER_PRINCIPAL = 20;
 
-// Open streams per principal, per app (keyed by its deps object, so apps in
-// one process, as tests build them, count apart).
-const openStreams = new WeakMap<object, Map<string, number>>();
+// How to end each of a principal's open streams, oldest first, per app (keyed
+// by its deps object, so apps in one process, as tests build them, count apart).
+const openStreams = new WeakMap<object, Map<string, Set<() => void>>>();
 // How to end the open stream of a single source, by principal and name.
 const singles = new WeakMap<object, Map<string, () => void>>();
 
@@ -133,34 +133,34 @@ export function serveStream<R extends { id: number }>(
   }
   const single = src.single ? `${principal.principalId} ${src.name}` : undefined;
   if (single) holders.get(single)?.();
-  // At most so many streams per principal on this instance; the count is
-  // taken now and given back when the stream ends.
+  // At most so many streams per principal on this instance: one more ends the
+  // oldest. A proxy in front (Cloud Run's does) may not say that a client has
+  // gone, so the oldest is likely a closed page, and refusing the new one
+  // would keep a live page out until the dead streams' tokens expire.
   const limit = deps.config?.streamsPerPrincipal ?? DEFAULT_STREAMS_PER_PRINCIPAL;
-  let counts = openStreams.get(deps);
-  if (!counts) {
-    counts = new Map();
-    openStreams.set(deps, counts);
+  let byPrincipal = openStreams.get(deps);
+  if (!byPrincipal) {
+    byPrincipal = new Map();
+    openStreams.set(deps, byPrincipal);
   }
-  const open = counts.get(principal.principalId) ?? 0;
-  if (open >= limit) {
-    throw new Problem(
-      429,
-      "too-many-streams",
-      "Too Many Streams",
-      `at most ${limit} open streams per caller`,
-    );
+  const open = byPrincipal.get(principal.principalId) ?? new Set<() => void>();
+  for (const endOldest of open) {
+    if (open.size < limit) break;
+    endOldest();
   }
-  counts.set(principal.principalId, open + 1);
+  // Set after the loop: ending the last one drops the emptied set.
+  byPrincipal.set(principal.principalId, open);
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     if (single && holders.get(single) === replace) holders.delete(single);
-    const n = (counts.get(principal.principalId) ?? 1) - 1;
-    if (n <= 0) counts.delete(principal.principalId);
-    else counts.set(principal.principalId, n);
+    open.delete(replace);
+    if (open.size === 0 && byPrincipal.get(principal.principalId) === open) {
+      byPrincipal.delete(principal.principalId);
+    }
   };
-  // Replaced by a newer stream, maybe before the callback below has run.
+  // Ended for a newer stream, maybe before the callback below has run.
   let replaced = false;
   let endNow: (() => void) | undefined;
   const replace = () => {
@@ -168,6 +168,7 @@ export function serveStream<R extends { id: number }>(
     release();
     endNow?.();
   };
+  open.add(replace);
   if (single) holders.set(single, replace);
   const writeFrame = (stream: SSEStreamingApi, r: R) => stream.write(src.frame(r));
 

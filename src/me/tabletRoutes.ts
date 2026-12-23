@@ -80,9 +80,6 @@ const streamRoute = route(
     responses: {
       200: { description: "Server-sent events", content: { "text/event-stream": { schema: z.string() } } },
       403: notDevice,
-      429: problemResponse(
-        "The caller has too many streams open on this server (too-many-streams): ask GET /v1/me/changes instead",
-      ),
     },
   },
   SCOPE.meRead,

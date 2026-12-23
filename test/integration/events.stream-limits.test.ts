@@ -55,26 +55,39 @@ async function readToEnd(res: Response, timeoutMs = 10_000): Promise<{ text: str
 }
 
 describe("event stream limits", () => {
-  it("refuses a caller's stream past STREAMS_PER_PRINCIPAL, and gives the slot back when one ends", async () => {
-    const a = await t.app.request("/v1/events/stream", { headers: ownerH });
-    const b = await t.app.request("/v1/events/stream", { headers: ownerH });
-    expect([a.status, b.status]).toEqual([200, 200]);
-    const c = await t.app.request("/v1/events/stream", { headers: ownerH });
-    expect(c.status).toBe(429);
-    expect(await c.json()).toMatchObject({ type: expect.stringContaining("too-many-streams") });
-    // HEAD opens no stream, so it is not counted or refused.
-    const head = await t.app.request("/v1/events/stream", { method: "HEAD", headers: ownerH });
-    expect(head.status).toBe(200);
-    await a.body?.cancel();
-    expect(
-      await waitFor(async () => {
-        const d = await t.app.request("/v1/events/stream", { headers: ownerH });
-        if (d.status !== 200) return false;
-        await d.body?.cancel();
-        return true;
-      }),
-    ).toBe(true);
-    await b.body?.cancel();
+  it("ends a caller's oldest stream for one past STREAMS_PER_PRINCIPAL, and no other", async () => {
+    const open = async () => {
+      const res = await t.app.request("/v1/events/stream", { headers: ownerH });
+      expect(res.status).toBe(200);
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("no response body");
+      const stream = { ended: false, close: () => reader.cancel() };
+      void (async () => {
+        while (!(await reader.read()).done);
+        stream.ended = true;
+      })();
+      return stream;
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 100));
+    const a = await open();
+    const b = await open();
+    // HEAD opens no stream, so it ends none.
+    await t.app.request("/v1/events/stream", { method: "HEAD", headers: ownerH });
+    await settle();
+    expect([a.ended, b.ended]).toEqual([false, false]);
+    // Nobody told the server that a's page is gone, as behind some proxies.
+    const c = await open();
+    expect(await waitFor(async () => a.ended)).toBe(true);
+    await settle();
+    expect([b.ended, c.ended]).toEqual([false, false]);
+    // One that its client closes gives its place back, so the next ends none.
+    await c.close();
+    await settle();
+    const d = await open();
+    await settle();
+    expect([b.ended, d.ended]).toEqual([false, false]);
+    await b.close();
+    await d.close();
   });
 
   it("ends a replay over rows the caller cannot see with an id-only frame past them", async () => {

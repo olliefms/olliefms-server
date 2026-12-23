@@ -36,7 +36,17 @@ export type Issue = { severity: Severity; code: string; what: string; record: st
 
 export type PersonRef = { kind: "fleet_user" | typeof DRIVER_KIND | "importer"; id: string };
 // A file as v3 keeps it. A text file becomes a PDF, so its checksum changes.
-export type V2File = { sha256: string; mediaType: string; size: number; fromText: boolean };
+// `unshown`: the share of a text file's characters that PDF cannot show.
+export type V2File = { sha256: string; mediaType: string; size: number; fromText: boolean; unshown?: number };
+
+const LEFT_OUT = {
+  missing: "its file is not in v2's folder, or is not what v2 stored",
+  unsupported: "v3 keeps PDF, JPEG, PNG, HEIC, WebP and TIFF files, and plain text as a PDF",
+  text_empty: "it is a text file with nothing in it",
+  text_encoded: "it is called text but holds something else, such as an encoded attachment",
+  text_long: "it is a text file too long to make a PDF of (512 KB or 200 pages)",
+};
+export type LeftOut = keyof typeof LEFT_OUT;
 
 export type PlanOptions = {
   // The tenant: a rehearsal in one tenant shares no id with another.
@@ -51,7 +61,7 @@ export type PlanOptions = {
   // The v3 principal for a v2 person, and for the import itself.
   principalOf(person: PersonRef): string;
   // What became of each file, by its checksum in v2.
-  files: ReadonlyMap<string, V2File | "missing" | "unsupported">;
+  files: ReadonlyMap<string, V2File | LeftOut>;
 };
 
 export type Money = { label: string; v2: number; v3: number };
@@ -2080,14 +2090,12 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     const sha = str(b.checksum)?.toLowerCase() ?? "";
     const name = line(b.name) ?? "document";
     const file = o.files.get(sha) ?? "missing";
-    if (file === "missing" || file === "unsupported") {
+    if (typeof file === "string") {
       missing.count += 1;
       note(
         "check",
         file === "missing" ? "file_missing" : "file_type",
-        file === "missing"
-          ? "its file is not in v2's folder, or is not what v2 stored; it was not imported"
-          : `v3 keeps PDF, JPEG, PNG, HEIC, WebP and TIFF files, and plain text as a PDF; it was not imported (${sha})`,
+        `${LEFT_OUT[file]}; it was not imported${file === "missing" ? "" : ` (${sha})`}`,
         name,
         v2Id,
       );
@@ -2150,6 +2158,14 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         "changed",
         "text_file",
         "was a text file; it is now a PDF, with the original attached inside it",
+        name,
+        v2Id,
+      );
+    if ((file.unshown ?? 0) > 0.1)
+      note(
+        "check",
+        "text_letters",
+        "is a text file partly in letters its PDF shows as ?; the original attached inside it has them",
         name,
         v2Id,
       );

@@ -61,7 +61,9 @@ as a name typed on each load, and pay worked out when asked for.
   data, where nine receipts and a rate confirmation were forwarded emails
   saved as text). v3 keeps documents people can open and send, so the import
   prints plain text and Markdown to a PDF and attaches the original inside
-  it: nothing is lost where the font lacks a character. Word files and web
+  it, so the words are still there where the font lacks a letter. The PDF
+  carries no file name, because v2 kept equal files once and one of their
+  names may be private. Word files and web
   pages are left out, because printing them faithfully needs an office
   program or a browser.
 

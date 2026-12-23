@@ -88,6 +88,23 @@ A trial run does the whole import and then undoes it. The report says:
 
 Fix what you can in v2, export again, and repeat.
 
+### Decide first
+
+Most of a move's work is these four choices. The trial run's report has what
+each needs:
+
+1. **Driver pay already settled.** v2 often holds years of trips never marked
+   as paid. If pay is up to date, give `--pay-from` the day of the move. The
+   older trips, and approved expenses a driver paid, then count as settled,
+   with a note that v2 does not hold when or how.
+2. **Loads billed outside v2.** v3 asks for every load under "Never marked as
+   billed" to be invoiced. Mark the ones that were billed in v2 first.
+3. **Customers to join.** v2 kept a name on each load, so one customer can
+   have several spellings. List them in a `--customer-map`.
+4. **Files that will not come across.** Word files, web pages, zips and the
+   like are named under "Look at these". Look for the only copy of a receipt,
+   rate confirmation or proof of delivery, save it as a PDF and upload it to v2.
+
 ### Options
 
 | Option | What it does |

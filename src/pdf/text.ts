@@ -1,14 +1,16 @@
-import { PDFDocument, type PDFPage, rgb, StandardFonts } from "pdf-lib";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { PAGE, printable } from "./document.js";
 
 // A plain text file as a PDF: fixed width, so columns and indents stay in
 // line, with the file itself attached inside, because Courier's encoding
-// cannot show every character. The same input always gives the same bytes.
+// cannot show every character. It holds nothing but the file's own bytes, no
+// name or date: two records can share a file, and one's name may be private.
 
 const SIZE = 9;
 const LEADING = 12;
 const COLUMNS = Math.floor((PAGE.width - 2 * PAGE.margin) / (SIZE * 0.6));
 const LINES = Math.floor((PAGE.height - 2 * PAGE.margin) / LEADING);
+const MAX_PAGES = 200;
 
 const PLAIN: Array<[RegExp, string]> = [
   [/\u2192/g, "->"],
@@ -55,28 +57,30 @@ const expandTabs = (line: string) => {
   return out;
 };
 
-export async function textPdf(file: {
-  name: string;
-  text: string;
-  original: Uint8Array;
-  mediaType: string;
-  date: Date;
-}): Promise<Uint8Array> {
+// Null when it would run to more than 200 pages. `unshown` is the share of its
+// characters, spaces aside, that print as "?".
+export async function textPdf(
+  text: string,
+  original: Uint8Array,
+): Promise<{ bytes: Uint8Array; unshown: number } | null> {
+  const count = (t: string, re: RegExp) => t.match(re)?.length ?? 0;
+  const lines: string[] = [];
+  let shown = 0;
+  let lost = 0;
+  for (const raw of text.split(/\r\n|[\n\r\f\v\u0085\u2028\u2029]/)) {
+    const line = plain(expandTabs(raw));
+    shown += count(line, /\S/g);
+    lost += Math.max(0, count(line, /\?/g) - count(raw, /\?/g));
+    lines.push(...wrap(line));
+    if (lines.length > MAX_PAGES * LINES) return null;
+  }
+  while (lines.length > 1 && !lines.at(-1)) lines.pop();
   const doc = await PDFDocument.create({ updateMetadata: false });
-  doc.setCreationDate(file.date);
-  doc.setModificationDate(file.date);
-  doc.setTitle(printable(file.name));
   doc.setProducer("OllieFMS");
   doc.setCreator("OllieFMS");
   const font = await doc.embedFont(StandardFonts.Courier);
-  const name = plain(file.name);
-  const footer = `${name.length > 50 ? `${name.slice(0, 47)}...` : name}  -  made from a text file, attached  -  page `;
-  const lines = file.text
-    .split(/\r\n|[\n\r\f\v\u0085\u2028\u2029]/)
-    .flatMap((l) => wrap(plain(expandTabs(l))));
-  while (lines.length > 1 && !lines.at(-1)) lines.pop();
   for (let start = 0; start < lines.length; start += LINES) {
-    const page: PDFPage = doc.addPage([PAGE.width, PAGE.height]);
+    const page = doc.addPage([PAGE.width, PAGE.height]);
     lines.slice(start, start + LINES).forEach((l, i) => {
       if (!l) return;
       page.drawText(l, {
@@ -87,7 +91,7 @@ export async function textPdf(file: {
         color: rgb(0.1, 0.1, 0.12),
       });
     });
-    page.drawText(`${footer}${start / LINES + 1}`, {
+    page.drawText(`Made from a text file, which is attached  -  page ${start / LINES + 1}`, {
       x: PAGE.margin,
       y: PAGE.margin / 2,
       size: 7,
@@ -95,10 +99,6 @@ export async function textPdf(file: {
       color: rgb(0.42, 0.42, 0.46),
     });
   }
-  await doc.attach(file.original, file.name, {
-    mimeType: file.mediaType,
-    creationDate: file.date,
-    modificationDate: file.date,
-  });
-  return doc.save({ useObjectStreams: true });
+  await doc.attach(original, "original.txt", { mimeType: "text/plain" });
+  return { bytes: await doc.save({ useObjectStreams: true }), unshown: shown ? lost / shown : 1 };
 }

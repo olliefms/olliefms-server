@@ -94,7 +94,9 @@ completed, else from when it was started or entered, whichever is earlier.
 - **Repairing.** Name defects in `defectIds` when opening a maintenance record
   (or `PATCH` them onto one): they become `scheduled`. Completing the record
   resolves them (`repaired`) and puts the unit back in service if a defect
-  took it out. Cancelling the record, or taking a defect off it, opens the
+  took it out, unless another unsafe defect on it is still open: then that one
+  holds it. On a driver's inspection report this is the carrier's certification
+  that the defect was repaired. Cancelling the record, or taking a defect off it, opens the
   defect again.
 - **No repair needed.** `POST /v1/maintenance/defects/{id}/close` with a
   `note` records who decided and why (396.11(a)(3)). A scheduled defect is
@@ -106,6 +108,10 @@ completed, else from when it was started or entered, whichever is earlier.
 - **The office's view**: `GET /v1/maintenance/defects` (filters `status`,
   `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`) and
   `GET /v1/maintenance/defects/{id}`. Defects are never deleted.
+
+- **Whole inspection reports**, pre-trip and post-trip, signed by the driver and
+  reviewed by the next one: [inspection reports](inspection-reports.md). Their
+  defects are these same records (`inspectionIds` names the reports).
 
 ## Reminders and dispatch
 
@@ -144,7 +150,7 @@ completed, else from when it was started or entered, whichever is earlier.
   `defects` is switched on for it ([truck-tablets.md](truck-tablets.md)). With an external identity provider,
   map the new scopes to your driver role ([identity providers](../identity-providers.md)).
 - Events `maintenance_defect.reported`, `.acknowledged`, `.scheduled`,
-  `.unscheduled`, `.resolved` and `.reopened` go to `maintenance:read`
+  `.unscheduled`, `.resolved`, `.reopened` and `.marked_unsafe` go to `maintenance:read`
   holders.
 
 ## Settings

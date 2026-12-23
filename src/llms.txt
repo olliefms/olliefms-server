@@ -160,7 +160,7 @@ or one 401 `unauthorized` for every bad code.
 What tablets may do: GET and PATCH /v1/settings/truck-tablets (the company) and /v1/trucks/{id}/tablet-settings (one
 truck's own, over the company's); `devices:read` to read, `devices:write` to change, and every truck-device scope to switch
 a feature on or back to null (follow the level above). Features trip, checkCalls, trailers, hours, permitBook (on by
-default), defects, scaleTickets, photos (off); `locationSeconds` 10 to 60, `locationOffCharger` normal|less|paused,
+default), defects, inspections, scaleTickets, photos (off); `locationSeconds` 10 to 60, `locationOffCharger` normal|less|paused,
 `locationOffChargerSeconds` 60 to 540. The company's answer lists `trucks` with values of their own, which its changes do not reach. A change counts from the tablet's next request, with no new pairing. A tablet
 asking for what is off gets 403 `tablet-feature-off` with `features`, any one of which would allow it.
 
@@ -181,7 +181,8 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 `compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
 (`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
-holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
+holders); `maintenance.inspection_defects` (`inspectionId`, `subject`, `defects`, `unsafe`, `unsafeUnits`, `first`; to
+`maintenance:read` holders, once per report); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
 `facility_tip.hazard` (`tripId`, `tripNumber`, `facilityId`, `facilityName`, `text`; to the drivers of other dispatched
 trips not yet there); `facility_tip.review` (`tipId`, `facilityId`, `facilityName`, `topic`, `reason`
@@ -1142,7 +1143,23 @@ tickets). GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and P
 /v1/me/defects/{id}/acknowledge (once per person). Office: GET /v1/maintenance/defects (filters `status`
 open|scheduled|resolved, `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`), GET
 /v1/maintenance/defects/{id}, POST /v1/maintenance/defects/{id}/close `{note}` (no repair needed; 409 `defect-state`
-when a record repairs it). A record's `defectIds` schedules them; completing it resolves them.
+when a record repairs it). A record's `defectIds` schedules them; completing it resolves them. A unit with several unsafe
+defects stays out of service until the last is resolved.
+
+Inspection reports (DVIR, 49 CFR 396.11 and 396.13), signed by a driver: GET /v1/me/inspections/form
+(`maintenance:read:self`) gives `units` (own truck, then trailers, each with `openDefects`), `items` to answer per kind,
+`toReview`, `ask` and the `statements` signed. POST /v1/me/inspections (`maintenance:write:self`) `{submissionId (a UUID
+made once per report; sent again it is saved once, 200), kind pre_trip|post_trip, truckId, inspectedAt, startedAt?,
+odometer?, notes?, signedName, driverId? (tablets only, required there), truck?: {items: [{key, result
+ok|defect|not_applicable}], defects?}, trailers?: [{trailerId, items, defects?}]}`; a defect is new `{itemKey,
+description, unsafe?, documentIds?}` or known `{defectId, itemKey?, note?, unsafe?}`. Every `required` item is answered and
+every `defect` answer has a defect. It may be sent up to 30 days after signing; equipment is judged as of then. Never sign for
+a person: a report and a review are the driver's own signature, so ask them first. POST
+/v1/me/inspections/{id}/review `{signedName, reviewedAt?, readAt?, driverId?}` signs the next driver's review; `awaitsReview`
+on a unit says one is needed. GET /v1/me/inspections, /{id} and /{id}/pdf: own reports and those on own equipment. Office
+(`maintenance:read`): GET /v1/maintenance/inspections (filters `kind`, `truckId`, `trailerId`, `driverId`, `withDefects`,
+`from`, `to`), /{id}, /{id}/pdf, and /checklist (PATCH with `maintenance:write`: own `truck` and `trailer` items,
+`askPreTrip`, `askPostTrip`). Completing a work order or closing a defect is the carrier's certification on the report.
 
 What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance, `kind`,
 `urgency` now|today|soon) lists the work that needs this caller, most urgent first; start here when asked "what should

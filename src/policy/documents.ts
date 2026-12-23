@@ -29,7 +29,8 @@ import { fields, internal, present } from "./present.js";
 // Who may see and change documents.
 // - blobs:read reads every document; blobs:read:self (drivers, truck devices)
 //   the caller's own: ones it uploaded, and ones linked to a trip of its own,
-//   a load such a trip carries, or an expense of its own.
+//   a load such a trip carries, or an expense of its own, and photos of defects
+//   on the truck it is in and the trailers behind it.
 // - Money documents (rate confirmation, accessorial, invoice backup) need
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a

@@ -25,6 +25,8 @@ import { brandShown } from "../email/brand.js";
 import type { StreamSource } from "../events/sse.js";
 import type { EventBus } from "../events/stream.js";
 import { fleetToday } from "../fleet/common.js";
+import { checklistOf } from "../inspections/checklist.js";
+import { reportsToReview } from "../inspections/store.js";
 import { openDefectsOn } from "../maintenance/defects.js";
 import { requireTenantId, runInTenant } from "../tenancy/context.js";
 import { originsOf } from "../trips/origin.js";
@@ -58,7 +60,7 @@ export async function versionsFor(
     seesTrips ? tripsShown(db, p.truckId) : undefined,
     seatedNow(db, p.truckId),
     preferencesOf(db, p),
-    equipmentShown(db, p.truckId, scopes.includes(SCOPE.maintenanceReadSelf)),
+    equipmentShown(db, p.truckId, scopes.includes(SCOPE.maintenanceReadSelf), settings.inspections),
     brandShown(db),
   ]);
   const watch = new Set([
@@ -66,6 +68,7 @@ export async function versionsFor(
     ...crew.map((d) => d.driverProfileId),
     ...equipment.trailers.map((t) => t.id),
     ...equipment.defects.map((d) => d.id),
+    ...equipment.toReview,
     ...(trips?.watch ?? []),
   ]);
   return {
@@ -152,7 +155,7 @@ async function tripsShown(db: Db, truckId: string) {
 
 // What GET /v1/me/equipment answers, but for the maintenance that is due: the
 // fleet's day stands in for it, as it moves with the odometer on every trip.
-async function equipmentShown(db: Db, truckId: string, seesDefects: boolean) {
+async function equipmentShown(db: Db, truckId: string, seesDefects: boolean, inspects: boolean) {
   const [[unit], hooked] = await Promise.all([
     db.select().from(truck).where(eq(truck.id, truckId)),
     db
@@ -173,7 +176,21 @@ async function equipmentShown(db: Db, truckId: string, seesDefects: boolean) {
         fleetToday(db, new Date()),
       ])
     : [[], null];
-  return { truck: unit ? viewOfUnit(unit) : null, trailers, defects, day };
+  // The rest of GET /v1/me/inspections/form.
+  const [toReview, checklist] = inspects
+    ? await Promise.all([
+        reportsToReview(db, { truckId, trailerIds: trailers.map((t) => t.id) }),
+        checklistOf(db),
+      ])
+    : [[], null];
+  return {
+    truck: unit ? viewOfUnit(unit) : null,
+    trailers,
+    defects,
+    day,
+    toReview: toReview.map((r) => r.id),
+    checklist,
+  };
 }
 
 type Row = { id: number; versions: Versions };

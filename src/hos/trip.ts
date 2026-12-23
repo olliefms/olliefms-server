@@ -554,15 +554,22 @@ function stopsLeft(
   // has stayed a while (src/positions/geofence.ts), or not at all.
   const fence = ctx.places.get(current.place.id)?.fence;
   const inside =
-    !!fence && !!last && since !== null && last.recordedAt.getTime() >= since && insideFence(last, fence);
+    !!fence &&
+    !current.geofencePaused &&
+    !!last &&
+    since !== null &&
+    last.recordedAt.getTime() >= since &&
+    insideFence(last, fence);
   const there = current.actualArrival !== null || inside;
   let rolling = false;
   let first = miles[next] ?? null;
   let measured = false;
   if (there) {
     first = 0;
-    // It drove here, so it needs no inspection to go on.
-    rolling = left !== null || moving;
+    // This crew drove here, so it needs no inspection to go on, unless it has
+    // been here long enough for a rest that hours entered since don't show.
+    const here = current.actualArrival?.getTime() ?? ctx.now;
+    rolling = ctx.now - here < SPLIT_BERTH && (moving || (left !== null && left >= row.crewSince.getTime()));
   } else if (since !== null) {
     const seen = truck && truck.at >= since ? truck : null;
     const line = seen ? between(seen, toNext) : null;
@@ -926,6 +933,7 @@ export async function planTrip(
   let refs: TripRecord["stops"] = [];
   let rolling = false;
   let started = false;
+  let there = false;
   let from: Point | undefined;
   let before: { who: Member[]; inspect: boolean } | null = null;
   for (const [i, row] of all.entries()) {
@@ -995,8 +1003,8 @@ export async function planTrip(
         about: row,
       });
     }
-    if (i === 0)
-      started = !!part?.rolling || !!part?.there || row.stops.some((s) => s.actualArrival !== null);
+    if (i === 0) started = !!part?.rolling || row.stops.some((s) => s.actualArrival !== null);
+    there = !!part?.there;
     // Straight on from the trip before with the same drivers, or already
     // moving: no pre-trip. Drivers at rest inspect the truck first, unless its
     // positions show it has set off since.
@@ -1075,7 +1083,7 @@ export async function planTrip(
       };
     }
   }
-  const free = !started && !after.length && !warnings.some((w) => w.code === "miles_unknown");
+  const free = !started && !there && !after.length && !warnings.some((w) => w.code === "miles_unknown");
   return {
     now,
     zone,

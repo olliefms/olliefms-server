@@ -635,6 +635,13 @@ describe("planning a trip", () => {
     expect(await plan()).toMatchObject({ first: "pre_trip", away: 16 });
     await at(0.01, 0.1);
     expect(await plan()).toEqual({ first: "service", away: 0, miles: 0, leaves: false });
+    // It may still be planned from later: nothing says it has set off.
+    const later = `/v1/trips/${trip.id}/hours-plan?startAt=${encodeURIComponent(ahead(2))}`;
+    await ok(send(dispatcher, "GET", later));
+    // Someone said it is not there, which pauses the fence.
+    const stop = `/v1/trips/${trip.id}/stops/${(trip.stops as Rec[])[0]?.id}`;
+    await ok(send(dispatcher, "PATCH", stop, { geofencePaused: true }));
+    expect(await plan()).toMatchObject({ first: "pre_trip", away: 15, miles: 0.1 });
   });
 
   it("plans no inspection between stops for a truck that drove to the one it is at", async () => {
@@ -657,7 +664,18 @@ describe("planning a trip", () => {
     });
     await ok(send(headers, "POST", "/v1/positions", { positions: [near(1, 30), near(0.1, 0)] }));
     expect(await types()).toEqual(["service", "drive"]);
-    // At rest since: inspected again.
+    // Another crew's, or here long enough to have rested: inspected again.
+    await t.db.update(tripTable).set({ crewSince: new Date() }).where(eq(tripTable.id, trip.id));
+    expect(await types()).toEqual(["service", "pre_trip"]);
+    await t.db
+      .update(tripTable)
+      .set({ crewSince: new Date(ago(9)), dispatchedAt: new Date(ago(9)) })
+      .where(eq(tripTable.id, trip.id));
+    await firstStop(trip, ago(8));
+    expect((await planOf(dispatcher, trip.id)).events.map((e) => e.type)).toContain("pre_trip");
+    await firstStop(trip, ago(0.2));
+    expect(await types()).toEqual(["service", "drive"]);
+    // At rest since.
     await hoursFor(who, { asOf: ago(0.05), restingSince: ago(0.1) });
     expect(await types()).toEqual(["service", "pre_trip"]);
   });

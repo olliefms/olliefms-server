@@ -79,6 +79,8 @@ that is always `default`. With one, the module decides from the request (its
 host name, say); an unknown host answers 404 with an empty body, and a
 suspended tenant 403 `tenant-suspended` (problem+json), before authentication. A
 closed one is served only in part ([closing a company](#closing-a-company)).
+The 404 to `GET /v1/brand` may be read by a page on any origin, so that an app
+on an address of its own can say that no company has this one.
 
 The tenant is then set on each database connection as it is borrowed from the
 pool (`app.tenant_id`), and every table's policy shows and accepts only rows

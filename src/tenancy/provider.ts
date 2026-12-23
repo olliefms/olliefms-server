@@ -1,5 +1,6 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { Db } from "../db/client.js";
+import { BRAND_SHOWN_PATH } from "../email/paths.js";
 import { Problem } from "../http/problems.js";
 import type {
   TenancyProvider,
@@ -71,6 +72,16 @@ export function moduleTenancy(db: Db, provider: TenancyProvider): Tenancy {
 export const tenantSuspended = () =>
   new Problem(403, "tenant-suspended", "Tenant Suspended", "This fleet's service is suspended");
 
+// An address that no tenant has: 404 with nothing in it. An app on an address of
+// its own asks for the company before anyone signs in, and has to be able to
+// tell this from a server it can't reach. No tenant means no list of allowed
+// origins (src/http/cors.ts), so on that one path any page may read it: it
+// tells nothing that asking without a browser wouldn't.
+function nobody(c: Context): Response {
+  const asked = c.req.path === BRAND_SHOWN_PATH && (c.req.method === "GET" || c.req.method === "HEAD");
+  return c.body(null, 404, asked ? { "access-control-allow-origin": "*" } : {});
+}
+
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
 // body and a suspended tenant 403, and runs everything after it as the tenant.
 // prepare, when given, runs once per tenant and process on its first request
@@ -97,13 +108,13 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
       path: url.pathname,
       headers: c.req.raw.headers,
     });
-    if ("notFound" in resolution) return c.body(null, 404);
+    if ("notFound" in resolution) return nobody(c);
     if ("redirect" in resolution) return c.redirect(resolution.redirect, 302);
     // A single-tenant server serves its default tenant, which cannot be
     // suspended, and needs no lookup.
     if (!tenancy.multiTenant) return runInTenant(resolution.tenant, () => next());
     const row = await tenantNow(db, resolution.tenant);
-    if (!row) return c.body(null, 404);
+    if (!row) return nobody(c);
     // A closed company goes on: src/tenancy/closed.ts decides what it may do.
     const state = stateOf(row);
     // As if it had never been: its name is nobody's business.

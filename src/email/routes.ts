@@ -24,6 +24,7 @@ import {
   setLogo,
   shownBrand,
 } from "./brand.js";
+import { BRAND_SHOWN_PATH } from "./paths.js";
 import { renderEmail } from "./render.js";
 import { emailAvailable, emailDomain } from "./send.js";
 import {
@@ -632,7 +633,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 const companyRoute = classifyRoute(
   createRoute({
     method: "get",
-    path: "/v1/brand",
+    path: BRAND_SHOWN_PATH,
     tags,
     operationId: "brand.shown",
     summary: "The company, as its sign-in page shows it",

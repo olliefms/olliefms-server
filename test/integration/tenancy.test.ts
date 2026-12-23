@@ -183,6 +183,30 @@ describe("a token with only the operator's scopes", () => {
 });
 
 describe("requests", () => {
+  it("lets an app on another address read that nobody has this one", async () => {
+    const origin = "https://nobody.driver.test";
+    const ask = (host: string, path: string, method = "GET") =>
+      app.request(`http://${host}${path}`, { method, headers: { origin } });
+    hosts.set("gone.test", "01a00000-0000-7000-8000-000000000000");
+    for (const host of ["nowhere.test", "gone.test"]) {
+      const res = await ask(host, "/v1/brand");
+      expect(res.status, host).toBe(404);
+      expect(await res.text(), host).toBe("");
+      expect(res.headers.get("access-control-allow-origin"), host).toBe("*");
+      expect((await ask(host, "/v1/brand", "HEAD")).headers.get("access-control-allow-origin")).toBe("*");
+      for (const [path, method] of [
+        ["/v1/terminals", "GET"],
+        ["/v1/brand", "POST"],
+      ] as const)
+        expect((await ask(host, path, method)).headers.get("access-control-allow-origin"), path).toBeNull();
+    }
+    hosts.delete("gone.test");
+    // A company that is there still answers its own apps only.
+    const known = await ask("a.test", "/v1/brand");
+    expect(known.status).toBe(200);
+    expect(known.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
   it("answers an unknown host 404 with no body, and a suspended tenant 403", async () => {
     const unknown = await app.request("http://nowhere.test/v1/terminals", { headers: await headers() });
     expect(unknown.status).toBe(404);

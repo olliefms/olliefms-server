@@ -130,10 +130,17 @@ export function mountPermitBookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     // Only what the book holds now, whatever else of the caller's own it is.
     const pages = (await bookOf(c)).pages.filter((pg) => pg.documentId === id);
     if (id === null || !pages.length) throw notFound("Document not found");
-    return servePage(c, deps.db, blobs, { id, pages: pages.map((pg) => ({ ...pg, filename: null })) }, page, {
-      principalId: caller(c).principalId,
-      via: "permit_book",
-    });
+    return servePage(
+      c,
+      deps.db,
+      blobs,
+      { id, pages: pages.map((pg) => ({ ...pg, filename: null })), links: [] },
+      page,
+      {
+        principalId: caller(c).principalId,
+        via: "permit_book",
+      },
+    );
   });
 
   app.openapi(pdfRoute, async (c) => {

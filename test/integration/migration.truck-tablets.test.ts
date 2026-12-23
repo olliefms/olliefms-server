@@ -9,10 +9,10 @@ import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import { asAppRole, endPool } from "../helpers/db.js";
 
-// Migration 0087 drops the scopes stored with a tablet. A truck whose live
+// Migration 0088 drops the scopes stored with a tablet. A truck whose live
 // tablet could do something the company default leaves off keeps it as the
 // truck's own choice; a revoked tablet leaves nothing.
-const TARGET = 87;
+const TARGET = 88;
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;

@@ -61,7 +61,7 @@ contact and mailing address columns on `driver`; `added_by` and
 `distance_unit` and `language` on `principal` (a person's preferences, set
 with `PATCH /v1/me`). It adds no environment variable. It adds the
 `assets:write:self` scope (drivers hooking trailers, below) to the `driver`
-role and the truck device bundle. Since migration 0087 a tablet has it while
+role and the truck device bundle. Since migration 0088 a tablet has it while
 `trailers` is on for its truck ([truck-tablets.md](truck-tablets.md)).
 
 ## Roles

@@ -53,10 +53,10 @@ give it, to a service account (docs/operations/operator-access.md).
 | `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | in use | List and read own trips |
 | `trips:write` | `olliefms:trips:write` | all | O F D | in use | Create and edit trips and run lifecycle actions |
 | `trips:delete` | `olliefms:trips:delete` | all | O F | in use | Hard-delete a trip that has no history |
-| `stops:read` | `olliefms:stops:read` | all | O F D B | in use | Read trip stops, with facility details |
-| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips, with facility details |
+| `stops:read` | `olliefms:stops:read` | all | O F D B | in use | Read trip stops, with facility details and drivers' tips |
+| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips, with facility details and drivers' tips |
 | `stops:write` | `olliefms:stops:write` | all | O F D | in use | Edit, add and remove stops on any trip, including planned and actual times and ETA |
-| `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops |
+| `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops, and leave tips about them |
 | `check-calls:read` | `olliefms:check-calls:read` | all | O F D | in use | Read check calls |
 | `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | in use | Read check calls of own trips |
 | `check-calls:write` | `olliefms:check-calls:write` | all | O F D | in use | Record a check call on any trip |
@@ -72,8 +72,8 @@ give it, to a service account (docs/operations/operator-access.md).
 | `positions:read:self` | `olliefms:positions:read:self` | own | O F V | in use | Read where the truck of an own trip is now, while the trip is dispatched or in transit |
 | `positions:write` | `olliefms:positions:write` | all | - | in use; service accounts only | Ingest positions from a telematics integration |
 | `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | in use | Report own position, or the position of a truck device's truck |
-| `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records |
-| `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates |
+| `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records and drivers' tips about them |
+| `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates, and correct, check and hide tips |
 | `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |
 | `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminal records |
 | `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |

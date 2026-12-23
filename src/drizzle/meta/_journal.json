@@ -614,8 +614,15 @@
     {
       "idx": 87,
       "version": "7",
-      "when": 1797990983996,
-      "tag": "0087_truck_tablets",
+      "when": 1797988979281,
+      "tag": "0087_facility_tips",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797991786416,
+      "tag": "0088_truck_tablets",
       "breakpoints": true
     }
   ]

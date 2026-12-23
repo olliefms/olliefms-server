@@ -62,11 +62,13 @@ live, and how to look into one.
 - **A driver or truck device** (`blobs:read:self`) sees the documents it
   uploaded and those linked to its own trips (as a driver on the trip, or the
   device's truck), to the loads and load stops those trips carry (trips not
-  cancelled, stops not skipped), or to its own [scale tickets](scale-tickets.md). It never sees a money document. It uploads
+  cancelled, stops not skipped), or to its own [scale tickets](scale-tickets.md), and the
+  photos of tips about the places its trips go to. It never sees a money document. It uploads
   `bol`, `pod`, `lumper_receipt`, `scale_ticket`, `fuel_receipt`,
   `toll_receipt`, `parking_receipt`, `receipt`, `photo` and `other`, linked only to its
   own trips, trip stops, the loads and load stops they carry, a defect it
-  reported or a scale ticket it entered, and changes
+  reported, a scale ticket it entered or (a `photo` only) a
+  [stop tip](stop-tips.md) it left, and changes
   its own upload for a day after. It also sees the driver resources whose
   audience reaches it (below), and can't set an audience. A device's upload records the drivers seated
   in its truck at that moment (`onBehalfOf`).

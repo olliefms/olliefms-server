@@ -1,5 +1,5 @@
 {
-  "id": "b674b423-9307-461a-858c-068ab147e140",
+  "id": "426820e1-5418-42e6-a102-89fc3586f653",
   "prevId": "166c3c3b-a24b-4717-8558-ccb62098eb1f",
   "version": "7",
   "dialect": "postgresql",
@@ -5538,6 +5538,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
         "enrolled_by": {
           "name": "enrolled_by",
           "type": "uuid",
@@ -5631,7 +5637,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "device_scopes_not_empty": {
+          "name": "device_scopes_not_empty",
+          "value": "cardinality(\"device\".\"scopes\") > 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.device_credential": {
@@ -5714,235 +5725,6 @@
       },
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.device_pairing": {
-      "name": "device_pairing",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "device_id": {
-          "name": "device_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cancelled_at": {
-          "name": "cancelled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "device_pairing_code": {
-          "name": "device_pairing_code",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "code_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_pairing_waiting": {
-          "name": "device_pairing_waiting",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"device_pairing\".\"code_hash\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_pairing_device_idx": {
-          "name": "device_pairing_device_idx",
-          "columns": [
-            {
-              "expression": "device_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "device_pairing_truck_id_truck_id_fk": {
-          "name": "device_pairing_truck_id_truck_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "device_pairing_device_id_device_id_fk": {
-          "name": "device_pairing_device_id_device_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "device",
-          "columnsFrom": [
-            "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "device_pairing_created_by_principal_id_fk": {
-          "name": "device_pairing_created_by_principal_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "device_pairing_done": {
-          "name": "device_pairing_done",
-          "value": "(\"device_pairing\".\"code_hash\" is null) = (\"device_pairing\".\"used_at\" is not null or \"device_pairing\".\"cancelled_at\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.truck_tablet": {
-      "name": "truck_tablet",
-      "schema": "",
-      "columns": {
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "settings": {
-          "name": "settings",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "truck_tablet_truck_id_truck_id_fk": {
-          "name": "truck_tablet_truck_id_truck_id_fk",
-          "tableFrom": "truck_tablet",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "truck_tablet_settings_object": {
-          "name": "truck_tablet_settings_object",
-          "value": "jsonb_typeof(\"truck_tablet\".\"settings\") = 'object'"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.blob": {
@@ -6573,6 +6355,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "facility_tip_id": {
+          "name": "facility_tip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -6789,6 +6577,22 @@
           "method": "btree",
           "with": {}
         },
+        "document_link_facility_tip_idx": {
+          "name": "document_link_facility_tip_idx",
+          "columns": [
+            {
+              "expression": "facility_tip_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"document_link\".\"facility_tip_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "document_link_maintenance_idx": {
           "name": "document_link_maintenance_idx",
           "columns": [
@@ -6815,7 +6619,7 @@
               "nulls": "last"
             },
             {
-              "expression": "coalesce(\"load_id\", \"load_stop_id\", \"trip_id\", \"trip_stop_id\", \"driver_id\", \"truck_id\", \"trailer_id\", \"customer_id\", \"expense_id\", \"maintenance_id\", \"defect_id\", \"compliance_record_id\", \"scale_ticket_id\")",
+              "expression": "coalesce(\"load_id\", \"load_stop_id\", \"trip_id\", \"trip_stop_id\", \"driver_id\", \"truck_id\", \"trailer_id\", \"customer_id\", \"expense_id\", \"maintenance_id\", \"defect_id\", \"compliance_record_id\", \"scale_ticket_id\", \"facility_tip_id\")",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
@@ -7009,6 +6813,19 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "document_link_facility_tip_id_facility_tip_id_fk": {
+          "name": "document_link_facility_tip_id_facility_tip_id_fk",
+          "tableFrom": "document_link",
+          "tableTo": "facility_tip",
+          "columnsFrom": [
+            "facility_tip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -7017,7 +6834,7 @@
       "checkConstraints": {
         "document_link_one_record": {
           "name": "document_link_one_record",
-          "value": "num_nonnulls(\"document_link\".\"load_id\", \"document_link\".\"load_stop_id\", \"document_link\".\"trip_id\", \"document_link\".\"trip_stop_id\", \"document_link\".\"driver_id\", \"document_link\".\"truck_id\", \"document_link\".\"trailer_id\", \"document_link\".\"customer_id\", \"document_link\".\"expense_id\", \"document_link\".\"maintenance_id\", \"document_link\".\"defect_id\", \"document_link\".\"compliance_record_id\", \"document_link\".\"scale_ticket_id\") = 1"
+          "value": "num_nonnulls(\"document_link\".\"load_id\", \"document_link\".\"load_stop_id\", \"document_link\".\"trip_id\", \"document_link\".\"trip_stop_id\", \"document_link\".\"driver_id\", \"document_link\".\"truck_id\", \"document_link\".\"trailer_id\", \"document_link\".\"customer_id\", \"document_link\".\"expense_id\", \"document_link\".\"maintenance_id\", \"document_link\".\"defect_id\", \"document_link\".\"compliance_record_id\", \"document_link\".\"scale_ticket_id\", \"document_link\".\"facility_tip_id\") = 1"
         }
       },
       "isRLSEnabled": false
@@ -8946,6 +8763,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "moved_at": {
+          "name": "moved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -9119,6 +8942,462 @@
         "facility_contacts_array": {
           "name": "facility_contacts_array",
           "value": "jsonb_typeof(\"facility\".\"contacts\") = 'array'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.facility_tip": {
+      "name": "facility_tip",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "facility_id": {
+          "name": "facility_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trip_id": {
+          "name": "trip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "topic": {
+          "name": "topic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "answer": {
+          "name": "answer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lat": {
+          "name": "lat",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lng": {
+          "name": "lng",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "basis_at": {
+          "name": "basis_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_by": {
+          "name": "checked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hidden_at": {
+          "name": "hidden_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hidden_by": {
+          "name": "hidden_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hidden_reason": {
+          "name": "hidden_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "on_behalf_of": {
+          "name": "on_behalf_of",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "facility_tip_facility_idx": {
+          "name": "facility_tip_facility_idx",
+          "columns": [
+            {
+              "expression": "facility_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "facility_tip_created_by_idx": {
+          "name": "facility_tip_created_by_idx",
+          "columns": [
+            {
+              "expression": "created_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "facility_tip_facility_id_facility_id_fk": {
+          "name": "facility_tip_facility_id_facility_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "facility",
+          "columnsFrom": [
+            "facility_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_trip_id_trip_id_fk": {
+          "name": "facility_tip_trip_id_trip_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "trip",
+          "columnsFrom": [
+            "trip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "facility_tip_checked_by_principal_id_fk": {
+          "name": "facility_tip_checked_by_principal_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "checked_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_hidden_by_principal_id_fk": {
+          "name": "facility_tip_hidden_by_principal_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "hidden_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_created_by_principal_id_fk": {
+          "name": "facility_tip_created_by_principal_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_driver_id_driver_id_fk": {
+          "name": "facility_tip_driver_id_driver_id_fk",
+          "tableFrom": "facility_tip",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "facility_tip_source_known": {
+          "name": "facility_tip_source_known",
+          "value": "\"facility_tip\".\"source\" in ('crew', 'office')"
+        },
+        "facility_tip_topic_known": {
+          "name": "facility_tip_topic_known",
+          "value": "\"facility_tip\".\"topic\" in ('hazard', 'entrance', 'check_in', 'waiting', 'backing', 'restroom', 'overnight_parking', 'lumper', 'scale', 'safety_gear', 'other')"
+        },
+        "facility_tip_answer_known": {
+          "name": "facility_tip_answer_known",
+          "value": "\"facility_tip\".\"answer\" is null or \"facility_tip\".\"answer\" in ('on_site', 'nearby', 'none', 'easy', 'tight', 'blind_side', 'inside', 'portable', 'yes', 'ask_first', 'no', 'required', 'optional')"
+        },
+        "facility_tip_says_something": {
+          "name": "facility_tip_says_something",
+          "value": "\"facility_tip\".\"answer\" is not null or \"facility_tip\".\"text\" is not null or \"facility_tip\".\"lat\" is not null"
+        },
+        "facility_tip_coordinates_paired": {
+          "name": "facility_tip_coordinates_paired",
+          "value": "(\"facility_tip\".\"lat\" is null) = (\"facility_tip\".\"lng\" is null)"
+        },
+        "facility_tip_lat_range": {
+          "name": "facility_tip_lat_range",
+          "value": "\"facility_tip\".\"lat\" is null or \"facility_tip\".\"lat\" between -90 and 90"
+        },
+        "facility_tip_lng_range": {
+          "name": "facility_tip_lng_range",
+          "value": "\"facility_tip\".\"lng\" is null or \"facility_tip\".\"lng\" between -180 and 180"
+        },
+        "facility_tip_checked_whole": {
+          "name": "facility_tip_checked_whole",
+          "value": "(\"facility_tip\".\"checked_at\" is null) = (\"facility_tip\".\"checked_by\" is null)"
+        },
+        "facility_tip_hidden_whole": {
+          "name": "facility_tip_hidden_whole",
+          "value": "(\"facility_tip\".\"hidden_at\" is null) = (\"facility_tip\".\"hidden_by\" is null) and (\"facility_tip\".\"hidden_at\" is null) = (\"facility_tip\".\"hidden_reason\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.facility_tip_vote": {
+      "name": "facility_tip_vote",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "tip_id": {
+          "name": "tip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trip_id": {
+          "name": "trip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "on_behalf_of": {
+          "name": "on_behalf_of",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "facility_tip_vote_tip_idx": {
+          "name": "facility_tip_vote_tip_idx",
+          "columns": [
+            {
+              "expression": "tip_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "facility_tip_vote_created_by_idx": {
+          "name": "facility_tip_vote_created_by_idx",
+          "columns": [
+            {
+              "expression": "created_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "facility_tip_vote_tip_id_facility_tip_id_fk": {
+          "name": "facility_tip_vote_tip_id_facility_tip_id_fk",
+          "tableFrom": "facility_tip_vote",
+          "tableTo": "facility_tip",
+          "columnsFrom": [
+            "tip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_vote_trip_id_trip_id_fk": {
+          "name": "facility_tip_vote_trip_id_trip_id_fk",
+          "tableFrom": "facility_tip_vote",
+          "tableTo": "trip",
+          "columnsFrom": [
+            "trip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "facility_tip_vote_created_by_principal_id_fk": {
+          "name": "facility_tip_vote_created_by_principal_id_fk",
+          "tableFrom": "facility_tip_vote",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "facility_tip_vote_driver_id_driver_id_fk": {
+          "name": "facility_tip_vote_driver_id_driver_id_fk",
+          "tableFrom": "facility_tip_vote",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "facility_tip_vote_verdict_known": {
+          "name": "facility_tip_vote_verdict_known",
+          "value": "\"facility_tip_vote\".\"verdict\" in ('confirm', 'outdated')"
         }
       },
       "isRLSEnabled": false

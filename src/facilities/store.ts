@@ -206,6 +206,7 @@ const addressColumns = (a: FacilityAddress) => ({
 // The names payload.changed uses: the address parts are one field.
 const CHANGE_NAMES: Record<string, string> = {
   archivedAt: "archived",
+  movedAt: "address",
   lat: "coordinates",
   geocodeStatus: "geocode",
   geocodeSource: "geocode",
@@ -287,6 +288,7 @@ export async function updateFacility(
   const relocated = patch.address !== undefined && !sameQuery(addressQueryOf(before), patch.address);
   const polygon =
     patch.geofencePolygon !== undefined ? patch.geofencePolygon : relocated ? null : before.geofencePolygon;
+  if (relocated) next.movedAt = new Date();
   if (!sameJson(polygon, before.geofencePolygon)) next.geofencePolygon = polygon;
   if (patch.geofencePolygon !== undefined || patch.lat != null) assertPolygonNear(polygon, coords);
   if (patch.hours !== undefined && !sameJson(patch.hours, before.hours)) next.hours = patch.hours;

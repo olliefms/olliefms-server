@@ -188,7 +188,14 @@ describe("requests", () => {
     const ask = (host: string, path: string, method = "GET") =>
       app.request(`http://${host}${path}`, { method, headers: { origin } });
     hosts.set("gone.test", "01a00000-0000-7000-8000-000000000000");
-    for (const host of ["nowhere.test", "gone.test"]) {
+    const { id } = await createTenant(t.db, { slug: "deleted", name: "Deleted" });
+    await t.pool.query(
+      `update tenant set closed_from = now() - interval '2 days', closed_reason = 'canceled',
+         delete_after = now() - interval '1 day', delete_reason = 'requested', deleted_at = now() where id = $1`,
+      [id],
+    );
+    hosts.set("deleted.test", id);
+    for (const host of ["nowhere.test", "gone.test", "deleted.test"]) {
       const res = await ask(host, "/v1/brand");
       expect(res.status, host).toBe(404);
       expect(await res.text(), host).toBe("");
@@ -201,6 +208,7 @@ describe("requests", () => {
         expect((await ask(host, path, method)).headers.get("access-control-allow-origin"), path).toBeNull();
     }
     hosts.delete("gone.test");
+    hosts.delete("deleted.test");
     // A company that is there still answers its own apps only.
     const known = await ask("a.test", "/v1/brand");
     expect(known.status).toBe(200);

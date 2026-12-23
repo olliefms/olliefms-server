@@ -281,7 +281,9 @@ their own truck, as v2's driver portal allowed. Seats stay the office's.
   (`trailer.moved_by_driver`). An archived trailer is refused, and so is
   hooking one that is out of service (409 `asset-unavailable`). One that goes
   out of service while hooked may stay in the list, so the driver can still
-  drop or hook the others.
+  drop or hook the others. A trailer on another truck's trip under
+  way is refused too (409 `on-another-trip`) when this truck has one: that trip
+  has to let go of it first.
 - It needs `assets:write:self`, in the `driver` role and the truck device
   bundle. A tablet has it while `trailers` is on for its truck
   ([truck-tablets.md](truck-tablets.md)).

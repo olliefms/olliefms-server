@@ -270,7 +270,8 @@ const hookRoute = route(
           "owner's trailer has (validation)",
       ),
       409: problemResponse(
-        "Not seated in a truck (no-equipment); an archived trailer, or a newly hooked one out of service (asset-unavailable); or " +
+        "Not seated in a truck (no-equipment); an archived trailer, or a newly hooked one out of service (asset-unavailable); " +
+          "a trailer on another truck's trip under way (on-another-trip); or " +
           "idempotency-in-progress",
       ),
       ...keyResponses,

@@ -381,6 +381,13 @@ describe("equipment and trailers (ME2, ME3)", () => {
     const patch = (ids: string[]) => send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { trailerIds: ids });
     await refused(patch([a.id, broken.id]), 409, "asset-unavailable");
     await ok(patch([a.id]));
+    // Another truck would hook the broken one anew.
+    const other = await newTruck();
+    await refused(
+      send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { truckId: other.id }),
+      409,
+      "asset-unavailable",
+    );
     // Once dropped, A is not hooked again.
     await ok(hook(c.id));
     await refused(hook(c.id, a.id), 409, "asset-unavailable");

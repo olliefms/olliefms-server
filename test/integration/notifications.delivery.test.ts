@@ -793,9 +793,11 @@ describe("compliance", () => {
     expect(pushMessage({ ...row, type: "trip.dispatched", payload: { tripId: "t1" } })).not.toHaveProperty(
       "selfPath",
     );
-    expect(
-      (await notesOf(dispatcher, "compliance.expiring")).some((x) => x.payload.expiresOn === expires),
-    ).toBe(true);
+    const forOffice = (await notesOf(dispatcher, "compliance.expiring")).find(
+      (x) => x.payload.expiresOn === expires,
+    );
+    expect(forOffice?.path).toBe(`/drivers/${dan.id}`);
+    expect(forOffice?.payload).not.toHaveProperty("selfPath");
     const all = await t.db.select().from(notification).where(eq(notification.type, "compliance.expiring"));
     expect(all.length).toBeGreaterThanOrEqual(2);
   });

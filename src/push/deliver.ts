@@ -16,7 +16,7 @@ import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 // more is fetched with the app's own token.
 export function pushMessage(row: typeof notification.$inferSelect) {
   const { title, body, path, urgency } = wordingOf(row);
-  // The person's own page, when path is the office's (compliance.expiring).
+  // The driver's own page, when path is the office's (compliance.expiring).
   const { selfPath } = row.payload;
   return {
     id: row.id,

@@ -227,7 +227,8 @@ administrator) removes them all, and an access token from before it is answered 
 out of one browser, DELETE its subscription first. A push is not sent once its notification was read, or its type's
 push turned off. GET lists the caller's, DELETE
 /v1/push/subscriptions/{id} removes one. Messages are JSON `{id, type, title, body, path, selfPath?, entityKind, entityId,
-urgency}`; `path` is the app route to open, `selfPath` (when given) the driver's own page instead of the office's.
+urgency}`; `path` is the app route to open, `selfPath` (given only to the
+driver it is about) their own page, to open instead.
 
 ## Webhooks
 
@@ -379,6 +380,7 @@ GET /v1/me/equipment (`me:read`): `{truck, trailers}` the caller drives now (a d
 dropFacilityId?}` sets the truck's trailers front to back; an unknown unit number with ownerName, ownership
 (carrier|customer|other) and type is added (`needsReview`, `addedBy`); a trailer on another truck is moved; the live
 trip takes the trailers. 409 `no-equipment` when not seated, `asset-unavailable` archived, or newly hooked and out of service (one already on the truck may stay),
+`on-another-trip` a trailer on another truck's trip under way,
 `name-taken` another owner's number. GET /v1/me/equipment/trailers/available?unit= lists trailers free to hook. A caller with no linked active driver profile gets 404.
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 

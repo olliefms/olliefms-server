@@ -47,7 +47,8 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   server's public key at `GET /v1/push/key` and registers the browser's
   subscription at `POST /v1/push/subscriptions` (at most 10 a person; the
   oldest goes). Messages carry the title, a short body and a path in the app, and
-  `selfPath` where a driver's own page differs from the office's.
+  `selfPath` for a driver whose own page differs from the office's. Only the
+  driver it is about gets `selfPath`.
   A message still queued is not sent once the person has read the
   notification in the app or turned push off for its type.
 - **Webhooks**: a person registers an HTTPS URL (`/v1/webhooks`) and gets
@@ -150,7 +151,7 @@ key. Back it up with the database. Nothing to configure.
   delivery log.
 
 What is sent: a push message holds the notification's title, a one-line
-body and an app path. A webhook body holds the notification as its owner's
+body and an app path (and `selfPath`, for the driver it is about). A webhook body holds the notification as its owner's
 own list shows it (ids, numbers, names; never whole records).
 
 ## Jobs

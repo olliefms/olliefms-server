@@ -53,7 +53,17 @@ export type PlanOptions = {
 
 export type Money = { label: string; v2: number; v3: number };
 export type Unpaid = { label: string; driver: string; on: string; amount: number };
-export type V2Pay = { tripId: string; tripNumber: string; driverId: string; total: number };
+// What v2 paid for a trip, in dollars, by part.
+export type V2Pay = {
+  tripId: string;
+  tripNumber: string;
+  driverId: string;
+  total: number;
+  loaded: number;
+  deadhead: number;
+  extraStops: number;
+  detention: number;
+};
 export type Plan = {
   rows: Rows;
   // v3 row id to the v2 record it came from.
@@ -64,7 +74,8 @@ export type Plan = {
   issues: Issue[];
   // Completed or released trips and reviewed expenses v2 never marked paid.
   unsettled: Unpaid[];
-  // Delivered in v2 and not billed: v3 will say they are ready to invoice.
+  // Money v2 never marked as billed: delivered and TONU loads, and open
+  // administrative ones, which v2 bills without delivering.
   unbilled: Array<{ label: string; customer: string; amount: number }>;
   // What v2 works out as the pay of each trip v3 will still pay.
   v2Pay: V2Pay[];
@@ -875,7 +886,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
   let owed = 0;
   const live = new Set<string>();
   type Bill = {
-    loads: Array<{ load: Load; total: number; paid: boolean; on: string | null; at: Date }>;
+    loads: Array<{ load: Load; total: number; paid: boolean; on: string | null; known: boolean; at: Date }>;
     customer: { id: string; name: string };
     number: string;
   };
@@ -1073,7 +1084,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       );
     }
     if (status !== "invoiced" && status !== "settled") {
-      if (status === "delivered")
+      if (total > 0 && (status === "delivered" || wasTonu || (admin && active)))
         unbilled.push({ label: record, customer: customer.name, amount: total / 100 });
       if (str(l.invoice_number))
         loadRow.notes = joined(loadRow.notes, `v2 invoice number: ${str(l.invoice_number)}`);
@@ -1100,15 +1111,22 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     const invoiced = last(v2Id, "load.invoiced");
     // Not the day the load was last changed: that is often the day a whole
     // backlog was marked, a year after the work.
-    const left = [
+    const changedOn = dayIn(updatedAt, fleetZone);
+    const leftOn = (s: Raw) => {
+      const time = str(s.actual_depart) ?? str(s.actual_arrive);
+      // Old v2 wrote these in UTC; later ones are the local time at the stop.
+      const at = time && /(Z|[+-]\d\d:?\d\d)$/.test(time) ? when(time) : null;
+      const zone = str(s.timezone);
+      const on = at ? dayIn(at, zone && isTimeZone(zone) ? zone : fleetZone) : day(time?.slice(0, 10));
+      // A day after v2 last touched the load is a mistyped one.
+      return on && on <= changedOn ? [on] : [];
+    };
+    const ran = [
       v2Stops,
       ...itsTrips.map((t) => (["cancelled", "tonu"].includes(t.status as string) ? [] : jsonList(t.stops))),
-    ]
-      .flat()
-      .map((s) => day(str(s.actual_depart)?.slice(0, 10)) ?? day(str(s.actual_arrive)?.slice(0, 10)))
-      .filter((d): d is string => !!d)
-      .sort()
-      .at(-1);
+    ].flat();
+    const drops = ran.filter((s) => s.stop_type === "delivery").flatMap(leftOn);
+    const left = (drops.length ? drops : ran.flatMap(leftOn)).sort().at(-1);
     const known = day(l.invoice_date) ?? (invoiced ? dayIn(invoiced.at, fleetZone) : null);
     const on = known ?? left ?? null;
     if (!known)
@@ -1130,7 +1148,14 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       );
     const key = `${customer.id}|${(invoiceNumber ?? `V2-${number}|${v2Id}`).toLowerCase()}`;
     const bill = bills.get(key) ?? { loads: [], customer, number: invoiceNumber ?? `V2-${number}` };
-    bill.loads.push({ load: self, total, paid: status === "settled", on, at: updatedAt });
+    bill.loads.push({
+      load: self,
+      total,
+      paid: status === "settled",
+      on,
+      known: known !== null,
+      at: updatedAt,
+    });
     bills.set(key, bill);
     billed += total;
     if (status === "invoiced") owed += total;
@@ -1166,9 +1191,11 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     const total = bill.loads.reduce((s, l) => s + l.total, 0);
     const paid = bill.loads.reduce((s, l) => s + (l.paid ? l.total : 0), 0);
     const balance = total - paid;
-    const days = bill.loads.map((l) => l.on ?? dayIn(l.at, fleetZone)).sort();
+    // A day v2 recorded for any of its loads goes before one worked out here.
+    const dated = bill.loads.filter((l) => l.known);
+    const days = (dated.length ? dated : bill.loads).map((l) => l.on ?? dayIn(l.at, fleetZone)).sort();
     const invoicedOn = days.at(-1) as string;
-    if (new Set(days).size > 1)
+    if (dated.length && new Set(days).size > 1)
       note(
         "changed",
         "invoice_date",
@@ -1517,8 +1544,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     if (delivered && deliveredAt) {
       for (const l of legs) {
         if (!l.row.loadStopId || l.pickup || l.row.actualDeparture) continue;
-        const left =
-          l.row.actualArrival && l.row.actualArrival > deliveredAt ? l.row.actualArrival : deliveredAt;
+        // No longer than an instant: v3 would pay detention for a guessed wait.
+        const left = l.row.actualArrival ?? deliveredAt;
         Object.assign(l.row, {
           actualArrival: l.row.actualArrival ?? left,
           arrivalSource: "manual",
@@ -1531,7 +1558,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         note(
           "check",
           "delivery_time",
-          "a delivery had no departure time; the time v2 marked the trip delivered is used",
+          "a delivery had no departure time; its arrival is used, or else the time v2 marked the trip delivered",
           record,
           v2Id,
         );
@@ -1689,15 +1716,29 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       return sum + Math.max(0, dwell - (l.free ?? free));
     }, 0);
     const extra = Math.max(0, legs.filter((l) => l.service).length - 2);
-    const total =
-      cents((num(t.loaded_miles) ?? 0) * rateNow("loadedRatePerMile", "loaded_rate_per_mile")) +
-      cents((num(t.deadhead_miles) ?? 0) * rateNow("deadheadRatePerMile", "deadhead_rate_per_mile")) +
-      cents(extra * rateNow("extraStopFee", "extra_stop_fee")) +
-      cents((wait / 60) * rateNow("detentionRatePerHour", "detention_rate_per_hour"));
+    const parts = {
+      loaded: cents((num(t.loaded_miles) ?? 0) * rateNow("loadedRatePerMile", "loaded_rate_per_mile")),
+      deadhead: cents(
+        (num(t.deadhead_miles) ?? 0) * rateNow("deadheadRatePerMile", "deadhead_rate_per_mile"),
+      ),
+      extraStops: cents(extra * rateNow("extraStopFee", "extra_stop_fee")),
+      detention: cents((wait / 60) * rateNow("detentionRatePerHour", "detention_rate_per_hour")),
+    };
+    const total = parts.loaded + parts.deadhead + parts.extraStops + parts.detention;
+    const pay: V2Pay = {
+      tripId: id,
+      tripNumber: number,
+      driverId: driver.id,
+      total: total / 100,
+      loaded: parts.loaded / 100,
+      deadhead: parts.deadhead / 100,
+      extraStops: parts.extraStops / 100,
+      detention: parts.detention / 100,
+    };
     if (status === "cancelled" && total === 0) {
       // Nothing to pay: from --pay-from on, v3 works that out itself.
       if (stillOwed(endedOn)) {
-        v2Pay.push({ tripId: id, tripNumber: number, driverId: driver.id, total: 0 });
+        v2Pay.push(pay);
         continue;
       }
       closing.push({
@@ -1715,8 +1756,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       on: endedOn,
       amount: total / 100,
     });
-    if (stillOwed(endedOn))
-      v2Pay.push({ tripId: id, tripNumber: number, driverId: driver.id, total: total / 100 });
+    if (stillOwed(endedOn)) v2Pay.push(pay);
     else
       closing.push({
         driver,

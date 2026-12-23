@@ -7,12 +7,20 @@ import { lockForTenant } from "../db/locks.js";
 import { accountingBook, blob, principal, tenant, trip, v2ImportRecord } from "../db/schema/index.js";
 import { queueGeocode } from "../facilities/store.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
-import { payOf } from "../policy/trips.js";
+import { type DriverPayView, payOf } from "../policy/trips.js";
 import { requireTenantId } from "../tenancy/context.js";
 import { rowSecurityBypassed } from "../tenancy/rls.js";
 import { deliveredAtOf } from "../trips/coverage.js";
-import { findTrips } from "../trips/store.js";
-import { buildPlan, derivedId, type Issue, type PersonRef, type Plan, type PlanOptions } from "./plan.js";
+import { findTrips, type TripRecord } from "../trips/store.js";
+import {
+  buildPlan,
+  derivedId,
+  type Issue,
+  type PersonRef,
+  type Plan,
+  type PlanOptions,
+  type V2Pay,
+} from "./plan.js";
 import { line, num, type Raw, V2_TABLES, type V2Export, when } from "./read.js";
 import { officeRole } from "./roles.js";
 import { IMPORTED, type ImportedTable, KEYLESS, type KeylessTable } from "./tables.js";
@@ -24,8 +32,7 @@ import { IMPORTED, type ImportedTable, KEYLESS, type KeylessTable } from "./tabl
 
 const IMPORT_LOCK = 0x76326d67;
 const CHUNK = 400;
-// v3 keeps miles to a tenth, which moves a trip's pay by a few cents.
-const ROUNDING = 0.1;
+export const ROUNDING = "rounding";
 const TABLES = Object.keys(IMPORTED) as ImportedTable[];
 const name = (id: string) => sql.identifier(id);
 
@@ -439,6 +446,40 @@ async function checkBillable(tx: Tx, v2: V2Export, plan: Plan) {
   }
 }
 
+const centsOf = (n: number) => Math.round(n * 100);
+
+// Which parts of a trip's pay differ, in words.
+function whyPay(v2: V2Pay, trip: TripRecord, v3: DriverPayView): string {
+  const cancelled = trip.cancelledAt !== null;
+  if (v3.total === null) {
+    const missing = [
+      v3.loaded.amount === null && trip.loadedMiles === null && "loaded miles",
+      v3.deadhead.amount === null && trip.deadheadMiles === null && "deadhead miles",
+    ].filter(Boolean);
+    return missing.length ? `v2 has no ${missing.join(" or ")}, which it paid as 0` : "a rate is missing";
+  }
+  // v3 keeps miles to a tenth, so each kind can move by half a tenth's pay.
+  const slack = (rate: number | null | undefined) => Math.ceil(5 * (rate ?? 0)) + 1;
+  const off = (was: number, is: number | null, allowed: number) =>
+    Math.abs(centsOf(was) - centsOf(is ?? 0)) > allowed;
+  const why: string[] = [];
+  if (off(v2.loaded, v3.loaded.amount, slack(v3.rates.loadedRatePerMile.value)))
+    why.push(cancelled ? "cancelled: v3 pays no loaded miles for it" : "loaded miles");
+  if (off(v2.deadhead, v3.deadhead.amount, slack(v3.rates.deadheadRatePerMile.value)))
+    why.push("deadhead miles");
+  if (off(v2.extraStops, v3.extraStops.amount, 0))
+    why.push(cancelled ? "cancelled: v3 pays no extra stops for it" : "extra stops");
+  if (off(v2.detention, v3.detention.amount, 1)) {
+    const early = trip.stops.some(
+      (s) => s.actualArrival && s.actualDeparture && s.plannedStart && s.actualArrival < s.plannedStart,
+    );
+    why.push(
+      `detention ${v2.detention.toFixed(2)} in v2, ${(v3.detention.amount ?? 0).toFixed(2)} in v3${early ? ": it came early to a stop, and v3 counts from the appointment" : ""}`,
+    );
+  }
+  return why.join("; ") || ROUNDING;
+}
+
 async function comparePay(tx: Tx, plan: Plan): Promise<Imported["payDifferences"]> {
   const found: Imported["payDifferences"] = [];
   for (let i = 0; i < plan.v2Pay.length; i += CHUNK) {
@@ -455,24 +496,10 @@ async function comparePay(tx: Tx, plan: Plan): Promise<Imported["payDifferences"
       const record = records.get(p.tripId);
       const crew = record?.drivers.find((d) => d.id === p.driverId);
       if (!record || !crew) continue;
-      const v3 = num(payOf(record, crew).total);
-      if (v3 === null || Math.round(v3 * 100) !== Math.round(p.total * 100)) {
-        const missing = [
-          record.loadedMiles === null && "loaded miles",
-          record.deadheadMiles === null && "deadhead miles",
-        ].filter(Boolean);
-        const why =
-          v3 === null
-            ? missing.length
-              ? `v2 has no ${missing.join(" or ")}, which it paid as 0`
-              : "a rate is missing"
-            : Math.abs(v3 - p.total) <= ROUNDING
-              ? "rounding"
-              : record.cancelledAt
-                ? "cancelled: v3 pays no loaded miles for it"
-                : "detention: v3 counts a truck that came early from its appointment";
-        found.push({ tripNumber: p.tripNumber, v2: p.total, v3, why });
-      }
+      const now = payOf(record, crew);
+      const v3 = num(now.total);
+      if (v3 !== null && centsOf(v3) === centsOf(p.total)) continue;
+      found.push({ tripNumber: p.tripNumber, v2: p.total, v3, why: whyPay(p, record, now) });
     }
   }
   return found;

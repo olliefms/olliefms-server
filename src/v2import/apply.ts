@@ -315,12 +315,11 @@ export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promis
       )
       .onConflictDoNothing();
   }
-  const files = [...plan.blobs].flatMap((sha256) => {
-    const f = o.files.get(sha256);
-    return f && typeof f === "object"
-      ? [{ sha256, size: f.size, mediaType: f.mediaType as "image/png" }]
-      : [];
-  });
+  const files = [...plan.blobs.values()].map((f) => ({
+    sha256: f.sha256,
+    size: f.size,
+    mediaType: f.mediaType as "image/png",
+  }));
   for (let i = 0; i < files.length; i += CHUNK) {
     await tx
       .insert(blob)

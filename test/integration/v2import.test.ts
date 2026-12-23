@@ -174,16 +174,17 @@ describe("v2 import", () => {
     const kept = [];
     for await (const f of fsBlobStore(store).list()) kept.push(f.sha256);
     const docs = await t.db.select().from(s.document);
-    // The text file is a type v3 does not keep.
+    // The text file is a PDF now.
     expect(docs.map((d) => [d.title, d.type]).sort()).toEqual([
       ["POD 1001.pdf", "pod"],
       ["dock map.pdf", "other"],
       ["memo about driver.pdf", "invoice_backup"],
+      ["notes.txt", "invoice_backup"],
       ["ratecon-1001.pdf", "rate_confirmation"],
       ["truck photo.png", "invoice_backup"],
     ]);
-    expect(kept).toHaveLength(5);
-    expect(out.issues.filter((i: Rec) => i.code === "file_type").map((i: Rec) => i.record)).toEqual([
+    expect(kept).toHaveLength(6);
+    expect(out.issues.filter((i: Rec) => i.code === "text_file").map((i: Rec) => i.record)).toEqual([
       "notes.txt",
     ]);
     // Nobody from v2 can sign in.
@@ -469,6 +470,35 @@ describe("what a company's own v2 data can hold", () => {
         .where(eq(s.tripStop.tripId, early?.id as string));
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every((r) => r.loadStopId === null)).toBe(true);
+    });
+  });
+
+  it("brings a text file across as a PDF with the original inside", async () => {
+    const { inside, codes } = await importInto("text", () => {});
+    expect(codes("text_file")).toHaveLength(1);
+    expect(codes("file_type")).toEqual([]);
+    await inside(async () => {
+      const [doc] = await t.db.select().from(s.document).where(eq(s.document.title, "notes.txt"));
+      const [page] = await t.db
+        .select()
+        .from(s.documentPage)
+        .where(eq(s.documentPage.documentId, doc?.id as string));
+      expect(page?.filename).toBe("notes.txt.pdf");
+      const [kept] = await t.db
+        .select()
+        .from(s.blob)
+        .where(eq(s.blob.sha256, page?.sha256 as string));
+      expect(kept?.mediaType).toBe("application/pdf");
+      const bytes = readFileSync(
+        join(
+          store,
+          kept?.sha256.slice(0, 2) as string,
+          kept?.sha256.slice(2, 4) as string,
+          kept?.sha256 as string,
+        ),
+      );
+      expect(bytes.length).toBe(kept?.size);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(kept?.sha256);
     });
   });
 

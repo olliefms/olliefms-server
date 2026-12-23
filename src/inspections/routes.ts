@@ -145,7 +145,8 @@ const Inspection = z
             description: "Drivers who signed that they reviewed it (49 CFR 396.13), first to last",
           }),
         awaitsReview: z.boolean().openapi({
-          description: "It lists defects, and no driver has signed since the last of them was certified",
+          description:
+            "It is the last report that lists defects on this truck or trailer, and no driver has signed since the last of them was certified. False once a later report lists defects on it: a driver reviews only the last one (49 CFR 396.13)",
         }),
       }),
     ),
@@ -300,6 +301,9 @@ const Filters = listParamsSchema.extend({
   driverId: idField.optional().openapi({ description: "The driver who signed" }),
   withDefects: flag.openapi({
     description: "true: only those that list a defect; false: those that list none",
+  }),
+  awaitsReview: flag.openapi({
+    description: "true: only those with a truck or trailer that awaitsReview; false: the others",
   }),
   from: day("Signed on or after"),
   to: day("Signed on or before"),

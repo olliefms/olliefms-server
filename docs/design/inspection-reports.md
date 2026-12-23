@@ -87,7 +87,11 @@ March 23, 2026). This is a summary, not legal advice.
   truck and trailer with how every defect stood when it was signed. Signing
   before all are certified is recorded as that, and asked for again after. One
   signature after the certification is enough, also from the driver who wrote
-  the report, who drives it next most days. The report asks for a signature again if a repair is reopened.
+  the report, who drives it next most days. The
+  report asks for a signature again if a repair is reopened. Only the last
+  report that lists a defect on a truck or trailer waits for one, as 396.13 asks
+  for the last report; a later one without defects does not take its place, and
+  a defect left open is on the next driver's form either way.
 - **IR13. Every report prints as a PDF** with the certification and the review,
   for a roadside check or an audit, from the driver's phone too.
 - **IR14. The next driver reads the last report, its signature and its photos.**

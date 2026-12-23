@@ -452,6 +452,63 @@ describe("repairs and the next driver", () => {
     );
   });
 
+  it("waits only on the last report that lists a defect on each unit", async () => {
+    const me = await rig();
+    const faulty = (kind: "truck" | "trailer") => ({
+      items: answers(kind, ["lights"]),
+      defects: [{ itemKey: "lights", description: "Out" }],
+    });
+    const at = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+    const first = await file(
+      me.headers,
+      report(me.truck.id, {
+        inspectedAt: at(3),
+        truck: faulty("truck"),
+        trailers: [{ trailerId: me.trailer.id, ...faulty("trailer") }],
+      }),
+    );
+    // Nothing wrong with it: takes no report's place.
+    await file(me.headers, report(me.truck.id, { inspectedAt: at(2) }));
+    const waits = async (id: string) =>
+      (await ok(send(owner, "GET", `/v1/maintenance/inspections/${id}`))).units.map(
+        (u: Any) => u.awaitsReview,
+      );
+    const listed = async (waiting: boolean) =>
+      (
+        await ok(
+          send(owner, "GET", `/v1/maintenance/inspections?truckId=${me.truck.id}&awaitsReview=${waiting}`),
+        )
+      ).items.map((r: Any) => r.id);
+    expect(await waits(first.id)).toEqual([true, true]);
+
+    const second = await file(
+      me.headers,
+      report(me.truck.id, { inspectedAt: at(1), truck: faulty("truck") }),
+    );
+    expect(await waits(first.id)).toEqual([false, true]);
+    expect(await waits(second.id)).toEqual([true]);
+    // Signed before the second, and only now sent.
+    const late = await file(
+      me.headers,
+      report(me.truck.id, { inspectedAt: at(1.5), truck: faulty("truck") }),
+    );
+    expect(await waits(late.id)).toEqual([false]);
+    expect(await waits(second.id)).toEqual([true]);
+    expect(await listed(true)).toEqual([second.id, first.id]);
+    expect(await listed(false)).toHaveLength(2);
+    expect((await form(me.headers)).toReview.map((r: Any) => r.id).sort()).toEqual(
+      [first.id, second.id].sort(),
+    );
+
+    const close = (d: Any) =>
+      ok(send(owner, "POST", `/v1/maintenance/defects/${d.defectId}/close`, { note: "Fixed" }));
+    await close(second.units[0].defects[0]);
+    expect(await listed(true)).toEqual([second.id, first.id]);
+    await ok(send(me.headers, "POST", `/v1/me/inspections/${second.id}/review`, { signedName: "Pat" }));
+    expect(await waits(second.id)).toEqual([false]);
+    expect(await listed(true)).toEqual([first.id]);
+  });
+
   it("shows the next driver the photo of a defect, sent after the report", async () => {
     const me = await rig();
     const saved = await file(

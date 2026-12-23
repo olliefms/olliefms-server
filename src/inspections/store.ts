@@ -1,4 +1,18 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -100,7 +114,8 @@ export type ListedDefect = typeof inspectionDefect.$inferSelect & {
 export type UnitRecord = UnitRow & {
   defects: ListedDefect[];
   reviews: ReviewRow[];
-  // It lists defects, and no driver has signed for them since the last was certified.
+  // It is the last report that lists defects on this unit, and no driver has
+  // signed for them since the last was certified. AWAITS_REVIEW says the same in SQL.
   awaitsReview: boolean;
 };
 export type ReportRecord = typeof inspectionReport.$inferSelect & {
@@ -629,8 +644,8 @@ const sameReview = (a: ReviewedDefect[], b: ReviewedDefect[]) =>
     return x.defectId === y?.defectId && x.resolution === y.resolution && x.resolvedAt === y.resolvedAt;
   });
 
-function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[]): boolean {
-  if (!defects.length) return false;
+function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[], replaced: boolean): boolean {
+  if (!defects.length || replaced) return false;
   return !reviews.some(
     (r) =>
       r.certified &&
@@ -644,6 +659,31 @@ function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[]): boolean {
 
 // ---- reads ----
 
+const LISTS_DEFECTS = sql`exists (select 1 from ${inspectionDefect}
+  where ${inspectionDefect}.unit_id = ${inspectionUnit}.id)`;
+
+// A later inspection of the same truck or trailer lists defects too: that
+// report is the last one, which is what a driver reviews (396.13(b)). By when
+// they were signed, so a report that comes late replaces nothing newer.
+const REPLACED = sql<boolean>`exists (
+  select 1 from inspection_unit later
+  join inspection_report later_report on later_report.id = later.report_id
+  join inspection_report this_report on this_report.id = ${inspectionUnit}.report_id
+  where (later.truck_id = ${inspectionUnit}.truck_id or later.trailer_id = ${inspectionUnit}.trailer_id)
+    and (later_report.inspected_at, later_report.id) > (this_report.inspected_at, this_report.id)
+    and exists (select 1 from inspection_defect listed where listed.unit_id = later.id))`;
+
+// awaitsReview, for a filter. Moments are kept to the millisecond in a review.
+const AWAITS_REVIEW = sql`${LISTS_DEFECTS} and not ${REPLACED} and not exists (
+  select 1 from inspection_review signed
+  where signed.unit_id = ${inspectionUnit}.id and signed.certified and not exists (
+    select 1 from inspection_defect listed
+    join maintenance_defect d on d.id = listed.defect_id
+    where listed.unit_id = signed.unit_id and not exists (
+      select 1 from jsonb_array_elements(signed.defects) seen
+      where seen->>'defectId' = d.id::text
+        and (seen->>'resolvedAt')::timestamptz = date_trunc('milliseconds', d.resolved_at))))`;
+
 export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promise<ReportRecord[]> {
   if (!ids.length) return [];
   const [rows, units] = await Promise.all([
@@ -654,7 +694,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
       .innerJoin(truck, eq(truck.id, inspectionReport.truckId))
       .where(inArray(inspectionReport.id, ids)),
     db
-      .select()
+      .select({ ...getTableColumns(inspectionUnit), replaced: REPLACED })
       .from(inspectionUnit)
       .where(inArray(inspectionUnit.reportId, ids))
       .orderBy(asc(inspectionUnit.reportId), asc(inspectionUnit.position)),
@@ -693,7 +733,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
         driverName: found.driverName,
         units: units
           .filter((u) => u.reportId === id)
-          .map((u) => {
+          .map(({ replaced, ...u }) => {
             const own = listed
               .filter((l) => l.row.unitId === u.id)
               .map((l) => ({
@@ -703,7 +743,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
                 vendor: l.vendor,
               }));
             const signed = reviews.filter((r) => r.unitId === u.id);
-            return { ...u, defects: own, reviews: signed, awaitsReview: awaitsReview(own, signed) };
+            return { ...u, defects: own, reviews: signed, awaitsReview: awaitsReview(own, signed, replaced) };
           }),
       },
     ];
@@ -721,6 +761,7 @@ export type ReportQuery = {
   trailerId?: string | undefined;
   driverId?: string | undefined;
   withDefects?: boolean | undefined;
+  awaitsReview?: boolean | undefined;
   from?: string | undefined;
   to?: string | undefined;
 };
@@ -744,6 +785,11 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
         q.truckId ? eq(inspectionReport.truckId, q.truckId) : undefined,
         q.trailerId ? covers(sql`${inspectionUnit}.trailer_id = ${q.trailerId}`) : undefined,
         q.driverId ? eq(inspectionReport.driverId, q.driverId) : undefined,
+        q.awaitsReview === undefined
+          ? undefined
+          : q.awaitsReview
+            ? covers(AWAITS_REVIEW)
+            : sql`not ${covers(AWAITS_REVIEW)}`,
         q.withDefects === undefined ? undefined : q.withDefects ? lists : sql`not ${lists}`,
         q.from ? sql`${inspectionReport.inspectedAt} >= ${dayStart(q.from, zone)}` : undefined,
         q.to ? sql`${inspectionReport.inspectedAt} < ${dayEnd(q.to, zone)}` : undefined,
@@ -765,29 +811,17 @@ export async function reportsToReview(
   db: Pick<Tx, "select">,
   own: Pick<OwnEquipment, "truckId" | "trailerIds">,
 ): Promise<ReportRecord[]> {
-  const units: SQL[] = [
-    ...(own.truckId ? [eq(inspectionUnit.truckId, own.truckId)] : []),
-    ...own.trailerIds.map((id) => eq(inspectionUnit.trailerId, id)),
-  ];
-  const last = await Promise.all(
-    units.map(async (is) => {
-      const [row] = await db
-        .select({ reportId: inspectionUnit.reportId, unitId: inspectionUnit.id })
-        .from(inspectionUnit)
-        .innerJoin(inspectionReport, eq(inspectionReport.id, inspectionUnit.reportId))
-        .where(
-          and(
-            is,
-            sql`exists (select 1 from ${inspectionDefect} where ${inspectionDefect}.unit_id = ${inspectionUnit}.id)`,
-          ),
-        )
-        .orderBy(desc(inspectionReport.inspectedAt), desc(inspectionReport.id))
-        .limit(1);
-      return row;
-    }),
+  const is = or(
+    own.truckId ? eq(inspectionUnit.truckId, own.truckId) : undefined,
+    own.trailerIds.length ? inArray(inspectionUnit.trailerId, own.trailerIds) : undefined,
   );
-  const unitIds = new Set(last.flatMap((l) => (l ? [l.unitId] : [])));
-  const reports = await findReports(db, [...new Set(last.flatMap((l) => (l ? [l.reportId] : [])))]);
+  if (!is) return [];
+  const last = await db
+    .select({ reportId: inspectionUnit.reportId, unitId: inspectionUnit.id })
+    .from(inspectionUnit)
+    .where(and(is, LISTS_DEFECTS, sql`not ${REPLACED}`));
+  const unitIds = new Set(last.map((l) => l.unitId));
+  const reports = await findReports(db, [...new Set(last.map((l) => l.reportId))]);
   return reports.filter((r) => r.units.some((u) => unitIds.has(u.id) && u.awaitsReview));
 }
 

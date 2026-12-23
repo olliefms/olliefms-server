@@ -1,3 +1,5 @@
+import { type AddressInfo, connect } from "node:net";
+import { serve } from "@hono/node-server";
 import { max, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events } from "../../src/db/schema/index.js";
@@ -88,6 +90,36 @@ describe("event stream limits", () => {
     expect([b.ended, d.ended]).toEqual([false, false]);
     await b.close();
     await d.close();
+  });
+
+  it("closes the socket of an ended stream whose client has stopped reading", async () => {
+    const [before] = await t.db.select({ top: max(events.id) }).from(events);
+    await t.db.execute(sql`
+      insert into events (type, entity_kind, entity_id, actor_kind, payload)
+      select 'customer.updated', 'customer', gen_random_uuid()::text, 'system',
+             jsonb_build_object('name', repeat('x', 40000)) from generate_series(1, 400)`);
+    const server = serve({ fetch: t.app.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise((r) => server.once("listening", r));
+    const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+    try {
+      socket.pause();
+      socket.on("error", () => {});
+      const headers = { ...ownerH, host: "localhost", "last-event-id": String(before?.top ?? 0) };
+      const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`);
+      socket.write(`GET /v1/events/stream HTTP/1.1\r\n${lines.join("")}\r\n`);
+      await new Promise((r) => setTimeout(r, 1000));
+      const open = () => new Promise<number>((r) => server.getConnections((_, n) => r(n)));
+      expect(await open()).toBe(1);
+      // Two more end it, by the limit.
+      const more = await Promise.all(
+        [1, 2].map(() => t.app.request("/v1/events/stream", { headers: ownerH })),
+      );
+      expect(await waitFor(async () => (await open()) === 0, 10_000)).toBe(true);
+      for (const res of more) await res.body?.cancel();
+    } finally {
+      socket.destroy();
+      server.close();
+    }
   });
 
   it("ends a replay over rows the caller cannot see with an id-only frame past them", async () => {

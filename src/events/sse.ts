@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import type { Context } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import {
@@ -35,6 +36,9 @@ export const HIDDEN_PAGE_LIMIT = 10;
 // Live frames written but not yet taken by the client. A client that reads
 // this slowly is ended, and resumes from Last-Event-ID (#26).
 export const PENDING_WRITE_LIMIT = 100;
+// How long an ended stream may take to send what it has written. A client that
+// has stopped reading would otherwise hold its rows and its socket for ever.
+const DRAIN_MS = 5_000;
 // Open streams per principal on this instance when the config says nothing.
 export const DEFAULT_STREAMS_PER_PRINCIPAL = 20;
 
@@ -247,6 +251,12 @@ export function serveStream<R extends { id: number }>(
       if (heartbeat) clearTimeout(heartbeat);
       unsubscribe();
       resolveWait?.();
+      const outgoing = (c.env as { outgoing?: ServerResponse } | undefined)?.outgoing;
+      if (outgoing) {
+        setTimeout(() => {
+          if (!outgoing.writableFinished) outgoing.destroy();
+        }, DRAIN_MS).unref();
+      }
     };
     // One indexed lookup, which also re-resolves the principal's scopes. A
     // lost scope, or a failure including a thrown read, is not live.

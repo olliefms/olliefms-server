@@ -36,7 +36,13 @@ services:
     # a client address to the API.
     environment:
       TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:-}
-    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+      # Where plain http on port 3000 answers. docs/operations/https.md
+      PROXY_HTTP_BIND: ${PROXY_HTTP_BIND:-0.0.0.0 ::}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./proxy:/etc/caddy/sites:ro
+      # The certificates it gets for the addresses in proxy/.
+      - caddy:/data
     depends_on: [server]
   postgres:
     image: pgvector/pgvector:pg17
@@ -57,4 +63,4 @@ networks:
       config:
         - subnet: ${OLLIEFMS_NETWORK_SUBNET:-10.247.13.0/24}
           gateway: ${OLLIEFMS_NETWORK_GATEWAY:-10.247.13.1}
-volumes: { pgdata: {}, documents: {} }
+volumes: { pgdata: {}, documents: {}, caddy: {} }

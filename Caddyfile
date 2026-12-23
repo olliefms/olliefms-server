@@ -5,10 +5,14 @@
 	admin off
 }
 
-# bind chooses the interfaces. The site address only matches the Host header.
-:3000 {
-	bind 0.0.0.0 ::
-	request_body {
+# The API. An address in proxy/*.caddy uses it with `import api`.
+(api) {
+	# The API holds a document upload to DOCUMENT_MAX_MB itself.
+	@notUpload not {
+		method POST
+		path /v1/documents
+	}
+	request_body @notUpload {
 		max_size 1MiB
 	}
 	log {
@@ -21,3 +25,12 @@
 		header_up X-OllieFMS-Proxy-Secret "{env.TRUSTED_PROXY_SECRET}"
 	}
 }
+
+# bind chooses the interfaces. The site address only matches the Host header.
+:3000 {
+	bind {$PROXY_HTTP_BIND:0.0.0.0 ::}
+	import api
+}
+
+# Your own https addresses, kept out of git: docs/operations/https.md
+import sites/*.caddy

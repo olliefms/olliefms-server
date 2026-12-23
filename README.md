@@ -2004,6 +2004,8 @@ value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address. Apple's `container` has
 its own compose file and guide:
 [docs/operations/macos-containers.md](docs/operations/macos-containers.md).
+The shipped proxy answers plain http on port 3000. For https on a domain of your
+own, for the server and both apps: [docs/operations/https.md](docs/operations/https.md).
 A server that only your Tailscale network should reach can use `tailscale serve`
 as its proxy: [docs/operations/tailscale.md](docs/operations/tailscale.md).
 

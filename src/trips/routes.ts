@@ -608,19 +608,25 @@ const driverRates = z
   .array(z.object({ driverId: z.string().uuid(), payRates: PayRatesPatchSchema }).strict())
   .max(2);
 
-const PatchBody = CreateBody.extend({
-  tripNumber: tripFields.tripNumber.optional(),
-  driverRates: driverRates.optional().openapi({
-    description:
-      "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs " +
-      "pay:write as well",
-  }),
-  paidHours: paidHours.optional().openapi({
-    description:
-      "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
-      "departure. Needs pay:write as well",
-  }),
-}).openapi("TripPatch");
+// Written out, not CreateBody.extend(): that is published as an allOf of two
+// closed objects, which a strict reader of openapi.json can never satisfy.
+const PatchBody = z
+  .object({
+    ...CreateBody.shape,
+    tripNumber: tripFields.tripNumber.optional(),
+    driverRates: driverRates.optional().openapi({
+      description:
+        "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs " +
+        "pay:write as well",
+    }),
+    paidHours: paidHours.optional().openapi({
+      description:
+        "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
+        "departure. Needs pay:write as well",
+    }),
+  })
+  .strict()
+  .openapi("TripPatch");
 
 const payFields = {
   loadedMiles: tripFields.loadedMiles.optional(),

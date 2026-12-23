@@ -140,7 +140,8 @@ one as a new device.
 `PUBLIC_BASE_URL` is the server address in the QR code, so it must be one the
 tablet can reach, and `https`: OllieFMS Cab refuses a code that names an
 `http` server. `POST /v1/devices` still enrols a tablet by a secret copied
-by hand, for scripts.
+by hand, for scripts. If the address changes, see
+[Changing the server's address](changing-address.md).
 
 ## Keeping tablets up to date
 

@@ -11,6 +11,7 @@ import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { metadataClients, syncMetadataScopes } from "./clientMetadata.js";
 import { clientNames } from "./clientNames.js";
+import { linkClients } from "./clients.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
@@ -56,6 +57,16 @@ export function createBuiltinAccounts(options: {
     ensureResource: () => authServer.$context,
     ...(options.fetchDocument ? { fetcher: options.fetchDocument } : {}),
   });
+  // After PUBLIC_BASE_URL, API_RESOURCE or the tenant's address changed.
+  const followAddress = async () => {
+    const linked = await linkClients(db, config.apiResource);
+    if (linked > 0) {
+      console.log(
+        `the API's address is now ${config.apiResource}: ${linked} client(s) may ask for it. ` +
+          "Sign-ins and tokens from the old address do not carry over (docs/operations/changing-address.md)",
+      );
+    }
+  };
   // Clients nobody registered, brought in line with what the settings now let
   // such a client ask for.
   const syncStrangers = async () => {
@@ -78,6 +89,7 @@ export function createBuiltinAccounts(options: {
     },
     prepareTenant: async () => {
       await checkSigningKey(authServer, config);
+      await followAddress();
       await syncStrangers();
     },
     // At boot, after the migrations: the signing key (made on first boot), the
@@ -85,6 +97,7 @@ export function createBuiltinAccounts(options: {
     // the clients IDP_CLIENTS_FILE declares. Any of them failing fails boot.
     prepare: async () => {
       await checkSigningKey(authServer, config);
+      await followAddress();
       await bootstrapOwner(db, config);
       if (!config.authLocalSignIn && (await ownersWithoutPasskey(db)) > 0) {
         console.warn(

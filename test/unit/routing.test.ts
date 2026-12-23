@@ -562,8 +562,17 @@ describe("the routing service's settings", () => {
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
   };
-  it("is off unless set, and takes no credentials", () => {
-    expect(loadConfig(env).routing).toBeNull();
+  it("are the built-in map's unless turned off or a service is named", () => {
+    expect(loadConfig(env).routing).toEqual({ provider: "highways" });
+    expect(loadConfig({ ...env, HIGHWAY_MAP: "on" }).routing).toEqual({ provider: "highways" });
+    expect(loadConfig({ ...env, HIGHWAY_MAP: "on", ORS_API_KEY: "k" }).routing).toMatchObject({
+      provider: "openrouteservice",
+    });
+    expect(() => loadConfig({ ...env, HIGHWAY_MAP: "yes" })).toThrow(/HIGHWAY_MAP/);
+  });
+
+  it("can be turned off, and take no credentials", () => {
+    expect(loadConfig({ ...env, HIGHWAY_MAP: "off" }).routing).toBeNull();
     expect(loadConfig({ ...env, VALHALLA_URL: "http://valhalla:8002/" }).routing).toEqual({
       provider: "valhalla",
       url: "http://valhalla:8002",

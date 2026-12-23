@@ -523,7 +523,8 @@ and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, sta
 attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
 road|straight|null, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
-([lng, lat]) or null. `off`: the server has no routing service and every line is straight. `truck` and the split of the
+([lng, lat]) or null. `off`: the server has no routing service and every line is straight. `provider` `highways`
+is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
 current leg need `positions:read`, `miles` `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,

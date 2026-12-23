@@ -1,4 +1,5 @@
 import type { RoutingConfig } from "../config.js";
+import { highwayRouter } from "./highways.js";
 import { openRouteServiceRouter } from "./openrouteservice.js";
 import { osrmRouter } from "./osrm.js";
 import type { TruckRouter } from "./router.js";
@@ -12,6 +13,7 @@ const HOSTED_ORS = /(^|\.)(heigit|openrouteservice)\.org$/;
 const HOSTED_ORS_EVERY_MS = 1_600;
 
 export function truckRouter(config: RoutingConfig, userAgent: string): TruckRouter {
+  if (config.provider === "highways") return highwayRouter();
   const opts = { baseUrl: config.url, userAgent };
   switch (config.provider) {
     case "valhalla":

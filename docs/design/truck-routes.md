@@ -64,9 +64,27 @@ It is a paid navigation product on Samsara's own hardware and maps.
   says the allowance is whole and an hour at most, so a raised plan is noticed. Nothing counts requests
   here: only the service knows the plan.
 
+- **TR15. A map of its own, on by default.** The owner asked what a server with no key
+  could have that beats a straight line. The Census Bureau's main roads, public
+  domain, make a routable map of under 5 MB: 125,000 miles of freeway and carriageway,
+  the US and state highways and the ramps. It is used when no service is named. It can
+  be on without asking because, unlike a service, it is sent nothing.
+- **TR16. It says what it is.** `provider` is `highways`, hazardous legs say
+  `not_checked`, and the docs say it is not a truck route. It knows no low bridge or
+  weight limit; the parkways that shut trucks out around New York are left out of it,
+  as routes there would be plainly wrong.
+- **TR17. Built once, shipped with the server.** `scripts/build-highways.ts` reads 10 GB
+  of state files and writes the map, joining roads the data broke (I-94 in North
+  Dakota lacks several stretches). Natural Earth's roads were tried first and were
+  too coarse: Denver to Salt Lake City came out 80% long, or short once snapped.
+- **TR18. It never stands in for a named service.** One route by two makers would change
+  its miles from one hour to the next. A leg waits, straight, for the service named.
+- **TR19. In the US only.** A stop abroad has no route, rather than one along the wrong
+  side of the border.
+
 *Where we do better*: the route says what it does not know. Each leg says whether
 its line is a road, why not, and whether hazardous freight was taken into account,
-and it works with a service the fleet runs itself or none at all, on any
+and it works with a service the fleet runs itself or with none at all, out of the box, on any
 telematics, at no charge.
 
 **Later, if wanted:** the truck's or trailer's own size; a route from where an

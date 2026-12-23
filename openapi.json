@@ -6272,8 +6272,8 @@
         "properties": {
           "provider": {
             "type": ["string", "null"],
-            "enum": ["valhalla", "osrm", "openrouteservice", null],
-            "description": "The server's routing service; null when it has none, and every line is straight"
+            "enum": ["valhalla", "osrm", "openrouteservice", "highways", null],
+            "description": "The server's routing service; null when it has none, and every line is straight. highways: its own map of US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)"
           },
           "status": {
             "type": "string",

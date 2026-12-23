@@ -55,6 +55,8 @@ export async function testApp(
     // Suites open many streams as one user, some left to the garbage
     // collector; the per-caller cap has its own test.
     STREAMS_PER_PRINCIPAL: "100",
+    // Suggested miles and routes have their own tests.
+    HIGHWAY_MAP: "off",
     ...env,
   });
   const authServer = config.oidc ? null : createAuthServer(t.db, config);

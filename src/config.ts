@@ -668,16 +668,19 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
 
 export const DEFAULT_ORS_URL = "https://api.heigit.org/openrouteservice";
 
-export type RoutingConfig = { provider: RouteProvider; url: string; apiKey: string | null };
+export type RoutingConfig =
+  | { provider: Exclude<RouteProvider, "highways">; url: string; apiKey: string | null }
+  | { provider: "highways" };
 
 // Truck routes and suggested miles (src/routing/): one service, chosen by whose
-// setting is there. Null with none, the default: no routing service is asked,
-// and no stop's location leaves the server for one.
+// setting is there. With none, the default, the server's own map of main roads,
+// so no stop's location leaves it; null when that is turned off too.
 function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
+  const own = !isSet(env.HIGHWAY_MAP) || onOff("HIGHWAY_MAP", env.HIGHWAY_MAP);
   const [name, other] = ["VALHALLA_URL", "OSRM_URL", "ORS_URL"].filter((n) => isSet(env[n]));
   // A key alone names the hosted openrouteservice, but only when no service is
   // named by its address: one left over from version 2 must not stop a boot.
-  if (name === undefined && !isSet(env.ORS_API_KEY)) return null;
+  if (name === undefined && !isSet(env.ORS_API_KEY)) return own ? { provider: "highways" } : null;
   if (other) return fail(other, `names a second routing service beside ${name}; set one`);
   if (name === "VALHALLA_URL" || name === "OSRM_URL") {
     return {

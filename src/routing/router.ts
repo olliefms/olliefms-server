@@ -1,21 +1,22 @@
 import type { Point } from "./legs.js";
 
 // The routing service: the way a truck drives between two places, and how
-// long it is. One of three, which the deployer runs or names (src/config.ts):
-// Valhalla, OSRM or openrouteservice, all on OpenStreetMap data. Only
-// coordinates, the truck's size and whether the freight is hazardous are sent.
+// long it is. One the deployer runs or names (src/config.ts), Valhalla, OSRM or
+// openrouteservice, all on OpenStreetMap data, or else the server's own map of
+// main roads (highways.ts), which asks nobody. Of the others, only coordinates, the truck's size and whether the freight is hazardous are sent.
 // Each answers a drive time too, which is not read: plans go by the fleet's
 // average speed, and routed drive times are a premium module's (ADR 0002).
 
-export const ROUTE_PROVIDERS = ["valhalla", "osrm", "openrouteservice"] as const;
+export const ROUTE_PROVIDERS = ["valhalla", "osrm", "openrouteservice", "highways"] as const;
 export type RouteProvider = (typeof ROUTE_PROVIDERS)[number];
 
 // Whether a provider routes hazardous freight as such. OSRM's roads are fixed
-// when its map is built, for any freight.
+// when its map is built, for any freight; the built-in map knows no restriction.
 export const ROUTES_HAZMAT: Record<RouteProvider, boolean> = {
   valhalla: true,
   osrm: false,
   openrouteservice: true,
+  highways: false,
 };
 
 // Who is to be credited wherever a route is shown.
@@ -23,6 +24,7 @@ export const ROUTE_CREDIT: Record<RouteProvider, string> = {
   valhalla: "© OpenStreetMap contributors",
   osrm: "© OpenStreetMap contributors",
   openrouteservice: "© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors",
+  highways: "Main roads: U.S. Census Bureau, USGS",
 };
 
 export type RoadRoute = { miles: number; line: Point[] };

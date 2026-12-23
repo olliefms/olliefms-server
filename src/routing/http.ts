@@ -63,9 +63,14 @@ const Leg = z
 
 export const Route = z
   .object({
-    provider: z.enum(ROUTE_PROVIDERS).nullable().openapi({
-      description: "The server's routing service; null when it has none, and every line is straight",
-    }),
+    provider: z
+      .enum(ROUTE_PROVIDERS)
+      .nullable()
+      .openapi({
+        description:
+          "The server's routing service; null when it has none, and every line is straight. highways: its own map of " +
+          "US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)",
+      }),
     status: z.enum(ROUTE_STATUSES).openapi({
       description:
         "ready: every leg follows the road. pending: the routing service has yet to answer for a leg; read it " +

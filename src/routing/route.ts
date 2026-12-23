@@ -1,3 +1,4 @@
+import { haversineMiles } from "../ifta/distance.js";
 import type { LegIssue, Point, RoutedLeg } from "./legs.js";
 import { splitLine } from "./line.js";
 import { METERS_PER_MILE, ROUTE_CREDIT, ROUTES_HAZMAT, type RouteProvider } from "./router.js";
@@ -80,6 +81,19 @@ export function currentLeg(
   return at < 0 || since === null ? null : { at, since };
 }
 
+// Where along a leg by road a truck is; null when no road is known. miles: left
+// by road to its stop, null when it is too far off the line to say. Never less
+// than straight to the line's end: it may be past that, or beside it.
+export function alongLeg(leg: RoutedLeg, at: Point) {
+  if (!leg.line) return null;
+  const cut = splitLine(leg.line, at);
+  const off = cut.metersOff / METERS_PER_MILE;
+  const near = off <= NEAR_ROUTE_MILES;
+  const end = leg.line.at(-1) as Point;
+  const left = Math.max((leg.miles ?? 0) * cut.left, haversineMiles(at.lat, at.lng, end.lat, end.lng));
+  return { cut, off, near, miles: near && leg.miles !== null ? tenth(left) : null };
+}
+
 export function routeView(input: {
   provider: RouteProvider | null;
   legs: readonly RoutedLeg[];
@@ -104,15 +118,14 @@ export function routeView(input: {
     const miles = provider === null || leg.miles === null ? null : tenth(leg.miles);
     let parts: { driven: readonly Point[] | null; ahead: readonly Point[] | null } =
       progress === "done" ? { driven: line, ahead: null } : { driven: null, ahead: line };
-    if (progress === "current" && road && fix) {
-      const cut = splitLine(road, fix);
-      const off = cut.metersOff / METERS_PER_MILE;
-      const near = off <= NEAR_ROUTE_MILES;
+    const along = progress === "current" && road && fix ? alongLeg(leg, fix) : null;
+    if (along && fix) {
+      const { cut, off, near } = along;
       truck = {
         recordedAt: fix.recordedAt.toISOString(),
         onRoute: off <= ON_ROUTE_MILES,
         milesFromRoute: tenth(off),
-        milesToNextStop: near && leg.miles !== null ? tenth(leg.miles * cut.left) : null,
+        milesToNextStop: along.miles,
       };
       if (near) parts = { driven: cut.driven, ahead: cut.ahead };
     }

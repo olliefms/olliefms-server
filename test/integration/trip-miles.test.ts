@@ -995,6 +995,10 @@ describe("a route to draw", () => {
     expect(office.truck).toMatchObject({ onRoute: true, milesToNextStop: 150 });
     expect(office.legs[1]?.driven?.coordinates.at(-1)).toEqual([-96.7, 32.5]);
     expect((await routeOf(`/v1/loads/${loadId}`)).truck).toEqual(office.truck);
+    // The hours plan has the same miles left, whatever miles were entered.
+    await ok(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 400 }));
+    const planned = await ok<{ miles: number }>(send("GET", `/v1/trips/${made.id}/hours-plan`));
+    expect(planned.miles).toBe(150);
 
     await t.db.execute(sql`update trip set crew_since = now() - interval '5 hours' where id = ${made.id}`);
     // The driver sees their own trip's road, the way from where another

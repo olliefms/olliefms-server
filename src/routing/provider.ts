@@ -7,8 +7,8 @@ import { valhallaRouter } from "./valhalla.js";
 // Hosts of the hosted openrouteservice, old and new.
 const HOSTED_ORS = /(^|\.)(heigit|openrouteservice)\.org$/;
 
-// The hosted openrouteservice counts requests by the minute (40 on its free
-// plan), so it is asked no faster.
+// The hosted openrouteservice takes 40 questions in any 60 seconds on its free
+// plan, so it is asked no faster. (Its 2,000 a day are waited out when used up.)
 const HOSTED_ORS_EVERY_MS = 1_600;
 
 export function truckRouter(config: RoutingConfig, userAgent: string): TruckRouter {

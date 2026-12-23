@@ -1964,8 +1964,9 @@ of proxies used to put every client on one shared key. That setting is gone.
 Name a routing service and trips and loads get a route to draw on a map
 (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`): the road a truck takes
 between stops, what is driven apart from what is ahead. Set one of
-`VALHALLA_URL` (your own Valhalla, recommended), `ORS_API_KEY` or `ORS_URL`
-(openrouteservice, hosted or your own) or `OSRM_URL` (your own OSRM, its map built
+`ORS_API_KEY` (openrouteservice, hosted: recommended for most, with a free key,
+2,000 routes a day) or `ORS_URL` (your own), `VALHALLA_URL` (your own Valhalla, for
+a large fleet or to keep stops on your machines) or `OSRM_URL` (your own OSRM, its map built
 with `deploy/osrm/truck.lua`). With none, the default, routes are straight lines
 and nothing is asked. The service is sent coordinates of trips' and loads' stops,
 the truck's size and whether the freight is hazardous, and nothing else.

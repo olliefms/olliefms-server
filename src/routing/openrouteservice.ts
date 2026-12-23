@@ -6,6 +6,7 @@ import {
   milesOf,
   OFF_ROAD_METERS,
   type RouterOptions,
+  RouterUnavailable,
   refused,
   TRUCK,
   type TruckRouter,
@@ -24,16 +25,43 @@ type Answer = {
   routes?: Array<{ summary?: { distance?: unknown }; geometry?: unknown }>;
 } | null;
 
-// everyMs: the least time between two questions, for a service that counts
-// them by the minute.
+// How long to ask nothing after a refusal for its limits: until the service
+// says they are whole again, and an hour at most, as an allowance raised or a
+// clock set wrong would otherwise cost a day. Undefined when it was refused for
+// something else.
+const HOLD_MOST_MS = 3_600_000;
+const HOLD_DAY_MS = 15 * 60_000;
+const HOLD_MINUTE_MS = 60_000;
+
+function limitedFor(res: Response, hosted: boolean): number | undefined {
+  if (res.status !== 403 && res.status !== 429) return undefined;
+  // The time it starts counting afresh, in Unix seconds.
+  const reset = Number(res.headers.get("x-ratelimit-reset") ?? Number.NaN) * 1000 - Date.now();
+  if (reset > 0) return Math.min(reset, HOLD_MOST_MS);
+  // 403 is a day's allowance used up, or a key it does not take.
+  if (hosted) return res.status === 403 ? HOLD_DAY_MS : HOLD_MINUTE_MS;
+  return undefined;
+}
+
+// everyMs: the least time between two questions, for the hosted service, which
+// counts them by the minute and by the day; 0 for one's own.
 export function openRouteServiceRouter(
   opts: RouterOptions & { apiKey: string | null; everyMs?: number },
 ): TruckRouter {
   const place = (p: Point) => [p.lng, p.lat];
   let next = 0;
+  // Every company on the server shares the allowance, so one's refusal holds
+  // the questions of all.
+  let heldUntil = 0;
+  let heldFor = "";
+  const assertNotHeld = () => {
+    const left = heldUntil - Date.now();
+    if (left > 0) throw new RouterUnavailable(`asking nothing since ${heldFor}`, left);
+  };
   return {
     provider: "openrouteservice",
     async route(from, to, hazmat) {
+      assertNotHeld();
       const wait = next - Date.now();
       next = Math.max(next, Date.now()) + (opts.everyMs ?? 0);
       if (wait > 0) await sleep(wait);
@@ -65,7 +93,12 @@ export function openRouteServiceRouter(
         const error = answer?.error;
         const code = typeof error === "object" ? error?.code : undefined;
         if ((res.status === 400 || res.status === 404) && NO_ROUTE.has(Number(code))) return null;
-        throw refused(res, "openrouteservice", code);
+        const failure = refused(res, "openrouteservice", code);
+        const hold = failure.retryAfterMs ?? limitedFor(res, (opts.everyMs ?? 0) > 0);
+        if (hold === undefined) throw failure;
+        heldUntil = Date.now() + hold;
+        heldFor = failure.message;
+        throw new RouterUnavailable(failure.message, hold);
       }
       const route = answer?.routes?.[0];
       if (!route?.summary) throw unreadable();

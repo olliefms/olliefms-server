@@ -317,6 +317,42 @@ describe("the openrouteservice client", () => {
     }
   });
 
+  it("asks nothing more, for any company, until a used up allowance is whole again", async () => {
+    let asked = 0;
+    const limited = (status: number, headers: Record<string, string> = {}, everyMs = 1) => {
+      asked = 0;
+      return openRouteServiceRouter({
+        baseUrl: "https://ors.example",
+        userAgent: "test",
+        apiKey: "k3y",
+        everyMs,
+        fetch: async () => {
+          asked += 1;
+          return new Response(JSON.stringify({ error: "Quota exceeded" }), { status, headers });
+        },
+      });
+    };
+    const inSeconds = (s: number) => String(Math.floor(Date.now() / 1000) + s);
+    const waits = async (r: ReturnType<typeof limited>) => {
+      const first = await r.route(A, B, false).catch((e) => e);
+      const second = await r.route(B, A, false).catch((e) => e);
+      expect(first).toBeInstanceOf(RouterUnavailable);
+      expect(second).toBeInstanceOf(RouterUnavailable);
+      return Math.round((first.retryAfterMs ?? 0) / 60_000);
+    };
+    expect(await waits(limited(403, { "x-ratelimit-reset": inSeconds(1800) }))).toBe(30);
+    expect(asked).toBe(1);
+    // Never longer than an hour.
+    expect(await waits(limited(403, { "x-ratelimit-reset": inSeconds(80_000) }))).toBe(60);
+    expect(await waits(limited(403))).toBe(15);
+    expect(await waits(limited(429))).toBe(1);
+    expect(asked).toBe(1);
+    // One's own service has no allowance, nor does a broken answer use one up.
+    expect(await waits(limited(403, {}, 0))).toBe(0);
+    expect(await waits(limited(502))).toBe(0);
+    expect(asked).toBe(2);
+  });
+
   it("waits between questions", async () => {
     const s = service(200, { routes: [{ summary: {}, geometry: encodeLine([A, A]) }] });
     const r = router(s, 60);

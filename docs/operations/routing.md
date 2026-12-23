@@ -24,18 +24,22 @@ navigator, a permit's route or the signs on the road.
 All three are free software on OpenStreetMap data. Set up one: two URLs fail
 boot.
 
-| | Valhalla | openrouteservice | OSRM |
+| | openrouteservice | Valhalla | OSRM |
 | --- | --- | --- | --- |
-| Setting | `VALHALLA_URL` | `ORS_API_KEY`, or `ORS_URL` for your own | `OSRM_URL` |
+| Setting | `ORS_API_KEY`, or `ORS_URL` for your own | `VALHALLA_URL` | `OSRM_URL` |
 | Truck's height, weight, length, axles | Asked for with every route | Asked for with every route | Fixed when the map is built, with our profile; its own profiles are for cars, bicycles and walking |
 | Hazardous freight | Yes | Yes | **No**: such legs say `hazmat` `not_checked` |
-| Who runs it | You | HeiGIT's hosted one with a key, or you | You |
-| Memory | Tiles are read from disk as needed, so running it takes little. Building takes much more | Your own holds the map in memory | Holds the whole map in memory: about 24 GB for North America, and 64 GB to build it ([one report](https://gist.github.com/akiatoji/42c04598535e823637ba18a54747fca5)) |
-| Good for | **Most fleets** | Trying it out in a minute; a fleet coming from olliefms v2, whose key works as it is | A fleet that already runs OSRM |
+| Who runs it | HeiGIT's hosted one with a key, or you | You | You |
+| Memory | None for the hosted one. Your own holds the map in memory | Tiles are read from disk as needed, so running it takes little. Building takes much more | Holds the whole map in memory: about 24 GB for North America, and 64 GB to build it ([one report](https://gist.github.com/akiatoji/42c04598535e823637ba18a54747fca5)) |
+| Good for | **Most self-hosted servers**: a free key and nothing to run. A key from olliefms v2 works as it is | A large fleet, a server for many companies, or one whose stops must not leave it | A fleet that already runs OSRM |
 
-**Use Valhalla** unless you have a reason not to: it is the only one of the
-three that both knows trucks and is light to run. If you are only trying the
-server out, an openrouteservice key is quickest.
+**Start with an openrouteservice key.** It knows trucks, costs nothing within its
+limits (below) and gives you nothing to run. Move to your own Valhalla when you
+outgrow those limits, or when the places you serve must stay on your machines; it
+is the lightest of the three to run yourself. Changing later is one setting.
+
+With no key and nothing of your own to run, leave them all unset: routes are
+straight lines that say so. A key takes an account and an email address.
 
 Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
 80,000 lb on five axles.
@@ -60,16 +64,69 @@ to OSRM) whether it carries hazardous materials. Never a name, an address, a
 customer, a load or a time.
 
 Valhalla, OSRM and your own openrouteservice keep that on your machines. **With
-`ORS_API_KEY` alone, the coordinates of your stops go to HeiGIT in Germany.** Read
-its terms and its plan's limits on requests before you rely on it: a free key
-allows a number a day. The server waits 1.6 seconds between requests to it, and
-a day's allowance used up is waited out like any outage. Each lane is asked for
-once and kept (each instance waits by itself, so with several, only one should run
-jobs: `JOBS=off` on the rest), so a fleet's day to day use is small, but the first day after
-turning it on asks for every open trip and load.
+`ORS_API_KEY` alone, the coordinates of your stops go to HeiGIT in Germany.**
 
-The public demonstration servers of Valhalla and OSRM are not for this: run your
-own.
+### openrouteservice's limits and terms
+
+As found on 2026-12-22. Check them for your own plan at
+<https://account.heigit.org/info/plans> and
+<https://account.heigit.org/info/tos>, which we could not read in full.
+
+- **Requests.** 2,000 routes in 24 hours and 40 in any 60 seconds, unless your plan
+  says otherwise ([its FAQ](https://giscience.github.io/openrouteservice/frequently-asked-questions)).
+- **Commercial use** is allowed on the free Standard plan, as
+  [HeiGIT answered on its forum](https://ask.openrouteservice.org/t/free-plan-in-an-app-with-a-paid-tier-license-cc-by-sa-4-0-personal-data-and-attribution-questions/8079)
+  in October 2026.
+- **Results** are licensed CC BY-SA 4.0, by the same answer. Keep the credit in
+  `attribution` wherever you show a route, and look at the licence before you
+  publish routes or give them to others.
+- **Keeping routes.** The server keeps each answer for up to 180 days. Asked
+  whether route lines may be stored for good, HeiGIT
+  [pointed to its contact page](https://ask.openrouteservice.org/t/persistent-storage-and-commercial-reuse-of-directions-api-route-geometry/8057).
+  If that matters to you, ask them.
+
+One request is one leg: the drive between two stops. A lane is asked for once
+and kept, so day to day a fleet needs only the lanes it has not driven lately. The
+first day after turning it on asks for every open trip and load, trips first.
+
+The server waits 1.6 seconds between requests. When the allowance is used up it
+asks nothing more, for any company, until openrouteservice says it is whole again,
+looking once an hour at least. Meanwhile known routes stay, new ones are straight
+lines with `issue` `waiting`, and trips and loads work as ever. Each instance waits
+by itself, so with several, let only one run jobs (`JOBS=off` on the rest).
+
+### Not the public demonstration servers
+
+Don't point `VALHALLA_URL` or `OSRM_URL` at the public servers FOSSGIS runs
+(`valhalla1.openstreetmap.de`, `router.project-osrm.org`,
+`routing.openstreetmap.de`). OSRM's is for
+["reasonable, non-commercial use-cases"](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server),
+Valhalla's [follows the same policy](https://github.com/valhalla/valhalla#demo-server),
+and its maintainers say it
+["won't be usable for any production service"](https://github.com/valhalla/valhalla/discussions/3373).
+OSRM's has no truck routes either.
+
+## Using openrouteservice
+
+Make an account and a key at <https://account.heigit.org>, then set
+`ORS_API_KEY` and restart. A key from olliefms v2 (the same setting) works as it is.
+Nothing else is needed: the log names the service at startup, and open trips have
+their roads within minutes. Its limits and terms are above.
+
+If routes stay straight, look at the job's `last_error` ("In `psql`" below).
+`HTTP 403` is a key it does not take, or the day's allowance used up; the account
+page shows what is left. After changing the key, restart, and
+`update job set run_after = now() where kind = 'miles.route' and status = 'queued'`
+asks at once instead of within the hour.
+
+To run your own, follow
+[its guide](https://giscience.github.io/openrouteservice/run-instance/), enable
+the `driving-hgv` profile, and set `ORS_URL` (`http://ors:8082/ors` with its
+image). Raise its `maximum_distance` and `maximum_distance_dynamic_weights` too: they
+start at 100 km, and a longer leg would say `no_route`. It holds its map in memory: allow far more than for Valhalla.
+
+Its routes are to be credited to it as well as to OpenStreetMap; `attribution` on
+a route has the words.
 
 ## Running Valhalla
 
@@ -96,13 +153,48 @@ port: it has no sign-in.
 The whole US is an 11 GB download, and building it takes hours, tens of
 gigabytes of disk and a machine with plenty of memory. If the build is killed,
 it ran out: give it more memory, or fewer threads (`server_threads`). A regional
-extract (`us-south-latest`, or one state) is much lighter, and a leg that leaves
-it says `no_route`. The tiles can be built on a large machine and the volume
+extract is much lighter (next), and a leg that leaves it says `no_route`. The tiles can be built on a large machine and the volume
 copied to a small one.
 
 Rebuild now and then to take in map changes: replace the extract and set
 `force_rebuild=True` for one start. Answers already kept are used for up to 180
 days; to have them all again at once, see "In psql" below.
+
+### A few states
+
+A fleet that stays in a few states needs only their map, which a small machine can
+build.
+
+1. Look for a ready-made region at <https://download.geofabrik.de/north-america.html>:
+   `us-midwest`, `us-northeast`, `us-pacific`, `us-south` or `us-west`. If one
+   covers you, set `tile_urls` to it (such as
+   `https://download.geofabrik.de/north-america/us-south-latest.osm.pbf`) and skip
+   the rest.
+2. Otherwise download each state, and every state trucks cross between them, and
+   merge them into one file. Valhalla's project
+   [advises against](https://github.com/valhalla/valhalla/issues/3925) giving it
+   several. [osmium](https://osmcode.org/osmium-tool/) merges them (`apt install
+   osmium-tool`, or `brew install osmium-tool`):
+
+   ```bash
+   mkdir -p valhalla && cd valhalla
+   for state in texas oklahoma arkansas louisiana; do
+     curl -fLO "https://download.geofabrik.de/north-america/us/$state-latest.osm.pbf"
+   done
+   osmium merge ./*-latest.osm.pbf -o states.osm.pbf && rm ./*-latest.osm.pbf
+   ```
+
+3. Start Valhalla on that folder, with no `tile_urls`. It builds from the one
+   `.osm.pbf` it finds there:
+
+   ```yaml
+       volumes:
+         - ./valhalla:/custom_files
+   ```
+
+To add a state later, make `states.osm.pbf` again and restart once with
+`force_rebuild=True`. Then ask again for legs that had no route (`delete from route_leg where miles is null`, "In
+`psql`" below), or wait: they are asked for again after 7 days.
 
 ### On a Mac, with Apple's `container`
 
@@ -119,7 +211,8 @@ container run -d --name valhalla --memory 16G --cpus 6 \
 container logs -f valhalla
 ```
 
-Pick the state or region your trial trips are in. When the log says the service
+Pick the state or region your trial trips are in. For a few states, put the merged
+file from "A few states" in `~/valhalla` and leave out the `tile_urls` line. When the log says the service
 is up, set the server's setting:
 
 - the server runs on the Mac itself: `VALHALLA_URL=http://127.0.0.1:8002`;
@@ -130,21 +223,6 @@ is up, set the server's setting:
 
 Once built, stop it and run it again with `--memory 4G`: the tiles are kept in
 `~/valhalla`.
-
-## Using openrouteservice
-
-Make an account and a key at <https://account.heigit.org>, then set
-`ORS_API_KEY`. A key from olliefms v2 (the same setting) works as it is. Nothing
-else is needed.
-
-To run your own, follow
-[its guide](https://giscience.github.io/openrouteservice/run-instance/), enable
-the `driving-hgv` profile, and set `ORS_URL` (`http://ors:8082/ors` with its
-image). Raise its `maximum_distance` and `maximum_distance_dynamic_weights` too: they
-start at 100 km, and a longer leg would say `no_route`. It holds its map in memory: allow far more than for Valhalla.
-
-Its routes are to be credited to it as well as to OpenStreetMap; `attribution` on
-a route has the words.
 
 ## Running OSRM
 

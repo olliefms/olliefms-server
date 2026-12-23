@@ -46,7 +46,7 @@ number and instructions only, do not.
 
 ## Setting
 
-Suggested miles come on with a routing service: `VALHALLA_URL`, `ORS_API_KEY` or
+Suggested miles come on with a routing service: `ORS_API_KEY`, `VALHALLA_URL` or
 `OSRM_URL`. Which to choose, how to run it and what is sent to it are in
 [routing.md](routing.md). With none set no service is asked. Turning it
 off again shows no more suggestions and asks for nothing; hours of service plans

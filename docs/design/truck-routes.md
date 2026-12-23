@@ -19,10 +19,13 @@ It is a paid navigation product on Samsara's own hardware and maps.
 - **TR1. Three services, one at a time.** Valhalla, openrouteservice and OSRM
   behind one small interface (`TruckRouter`): a built-in choice of the core, not a
   module, so the published module interface is unchanged.
-- **TR2. Valhalla stays the one to use.** It takes the truck's size and hazmat
-  with each question and reads its map from disk. openrouteservice knows
-  trucks as well, and its hosted service needs nothing but a key, which suits a
-  trial, but your own holds the map in memory. OSRM is the fastest, but has no truck
+- **TR2. openrouteservice for most, Valhalla for the large.** (Changed the day
+  after: it said Valhalla for everyone, which the owner found too heavy for the
+  average self-hosted server.) Both take the truck's size and hazmat with each
+  question. The hosted openrouteservice needs nothing but a free key, and the
+  server keeps every answer, so a small fleet stays within it. Valhalla reads its
+  map from disk, has no limits and keeps stops at home, which suits a large fleet
+  or a server for many companies. OSRM is the fastest, but has no truck
   profile, fixes the truck when the map is built, can't route hazardous freight
   apart and holds the whole map in memory. It is supported because it was asked
   for by name and some fleets run it.
@@ -51,6 +54,15 @@ It is a paid navigation product on Samsara's own hardware and maps.
   uses the old answers meanwhile. The same rule fills in lines after the upgrade.
 - **TR12. No drive times.** They stay premium (ADR 0002). Miles to the next stop
   are given, a time is not.
+
+- **TR13. No public demonstration server.** An opt-in to the Valhalla server
+  FOSSGIS runs was wanted for people with no key. It is left out: its fair-use
+  policy is that of OSRM's, "reasonable, non-commercial use-cases", and its
+  maintainers say it is not for a production service. A fleet is commercial.
+- **TR14. A used up allowance is waited out once.** openrouteservice's refusal
+  holds the questions of every company on the server until it says the allowance is
+  whole, and an hour at most, so a raised plan is noticed. Nothing counts requests
+  here: only the service knows the plan.
 
 *Where we do better*: the route says what it does not know. Each leg says whether
 its line is a road, why not, and whether hazardous freight was taken into account,

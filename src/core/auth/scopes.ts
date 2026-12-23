@@ -140,7 +140,8 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.instanceRead]: {
-    description: "List and read the tenants this server serves, never a tenant's own records",
+    description:
+      "List and read the tenants this server serves and how many trucks each ran, never a tenant's own records",
     reach: "instance",
     operatorOnly: true,
   },

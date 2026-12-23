@@ -216,6 +216,44 @@ describe("requests", () => {
     expect(((await off.json()) as { type: string }).type).toContain("tenant-suspended");
   });
 
+  it("lets the company's own apps read that it is suspended, and no other page", async () => {
+    const cors = buildApp({
+      db: t.db,
+      config: loadConfig({
+        DATABASE_URL: t.url,
+        AUTH_SECRET: "t".repeat(40),
+        PUBLIC_BASE_URL: RESOURCE,
+        RP_ID: "localhost",
+        OIDC_ISSUER: local.issuer,
+        CORS_ORIGINS: "https://app.test",
+        RATE_LIMIT: "off",
+      }),
+      version: "test",
+      driverProfileIdFor: async () => null,
+      eventBus: bus,
+      notificationBus: bus.notifications,
+      tenancy,
+    });
+    const ask = (origin: string, method = "GET", path = "/v1/brand") =>
+      cors.request(`http://c.test${path}`, {
+        method,
+        headers: { origin, ...(method === "OPTIONS" && { "access-control-request-method": "GET" }) },
+      });
+    for (const path of ["/v1/brand", "/v1/me", "/v1/no-such-path"]) {
+      const res = await ask("https://app.test", "GET", path);
+      expect(res.status, path).toBe(403);
+      expect(((await res.json()) as { type: string }).type, path).toContain("tenant-suspended");
+      expect(res.headers.get("access-control-allow-origin"), path).toBe("https://app.test");
+      // A request with a credential is only sent once this is answered.
+      expect((await ask("https://app.test", "OPTIONS", path)).status, path).toBe(204);
+    }
+    const foreign = await ask("https://elsewhere.test");
+    expect(foreign.status).toBe(403);
+    expect(foreign.headers.get("access-control-allow-origin")).toBeNull();
+    // What is outside the API is refused as well.
+    expect((await ask("https://app.test", "GET", "/")).status).toBe(403);
+  });
+
   it("keeps each tenant's rows to itself, names unique per tenant only", async () => {
     const a = await post("a.test", "Yard");
     expect(a.status).toBe(201);

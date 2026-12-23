@@ -9,7 +9,7 @@ import type {
   TenantRequest,
   TenantResolution,
 } from "../module-api/index.js";
-import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
+import { currentTenantId, DEFAULT_TENANT_ID, runInTenant } from "./context.js";
 import { tenantNow } from "./service.js";
 import { stateOf } from "./state.js";
 import { findTenantBySlug, listTenants, type TenantRow } from "./store.js";
@@ -83,7 +83,7 @@ function nobody(c: Context): Response {
 }
 
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
-// body and a suspended tenant 403, and runs everything after it as the tenant.
+// body, and runs everything after it as the tenant.
 // prepare, when given, runs once per tenant and process on its first request
 // (not for the default tenant, which boot prepares), inside the tenant: the
 // built-in identity provider readies the tenant's signing key there.
@@ -115,9 +115,20 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     if (!tenancy.multiTenant) return runInTenant(resolution.tenant, () => next());
     const row = await tenantNow(db, resolution.tenant);
     if (!row) return nobody(c);
-    // A closed company goes on: src/tenancy/closed.ts decides what it may do.
-    if (stateOf(row) === "suspended") return tenantSuspended().respond(c);
-    await prepareOnce(resolution.tenant);
+    // A suspended tenant is refused by the gate below, and a closed company goes on:
+    // src/tenancy/closed.ts decides what it may do.
+    if (stateOf(row) !== "suspended") await prepareOnce(resolution.tenant);
     await runInTenant(resolution.tenant, () => next());
+  };
+}
+
+// A suspended tenant is answered 403 on every path. Mounted right after CORS, so an
+// app on an address of its own can read why, and before anything else is done.
+export function suspendedGate(db: Db): MiddlewareHandler {
+  return async (c, next) => {
+    const id = currentTenantId();
+    if (id === undefined || id === DEFAULT_TENANT_ID) return next();
+    const row = await tenantNow(db, id);
+    return row && stateOf(row) === "suspended" ? tenantSuspended().respond(c) : next();
   };
 }

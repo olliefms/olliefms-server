@@ -13101,7 +13101,7 @@
                 },
                 "awaitsReview": {
                   "type": "boolean",
-                  "description": "It lists defects, and no driver has signed since the last of them was certified"
+                  "description": "It is the last report that lists defects on this truck or trailer, and no driver has signed since the last of them was certified. False once a later report lists defects on it: a driver reviews only the last one (49 CFR 396.13)"
                 }
               },
               "required": [
@@ -76670,6 +76670,17 @@
             "required": false,
             "description": "true: only those that list a defect; false: those that list none",
             "name": "withDefects",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: only those with a truck or trailer that awaitsReview; false: the others. With trailerId, that trailer"
+            },
+            "required": false,
+            "description": "true: only those with a truck or trailer that awaitsReview; false: the others. With trailerId, that trailer",
+            "name": "awaitsReview",
             "in": "query"
           },
           {

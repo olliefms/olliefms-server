@@ -45,8 +45,14 @@ linked to the truck.
   reason it needs no repair. Your name and the time go on the driver's report, so
   do it only when it is true. See [maintenance](maintenance.md#defects-from-the-road).
 - **Read reports** with `GET /v1/maintenance/inspections` (filters `kind`,
-  `truckId`, `trailerId`, `driverId`, `withDefects`, `from`, `to`), or as a PDF at
+  `truckId`, `trailerId`, `driverId`, `withDefects`, `awaitsReview`,
+  `from`, `to`), or as a PDF at
   `/v1/maintenance/inspections/{id}/pdf` for an audit.
+- **See what still waits for a driver** with `awaitsReview=true`. Only the last
+  report that lists a defect on a truck or trailer waits; an older one stops
+  waiting when a later one lists a defect, reviewed or not. An archived or
+  parked unit waits until somebody drives it. With `trailerId`, only that
+  trailer is looked at.
 - **A repair that did not hold** comes back as a new defect with `repeatOfId`
   naming the first.
 

@@ -1173,9 +1173,10 @@ every `defect` answer has a defect. It may be sent up to 30 days after signing; 
 hooked: ask the driver, and send without it). Upload photos after it, linked to their defect. Never sign for
 a person: a report and a review are the driver's own signature, so ask them first. POST
 /v1/me/inspections/{id}/review `{signedName, reviewedAt?, readAt?, driverId?}` signs the next driver's review; `awaitsReview`
-on a unit says one is needed. GET /v1/me/inspections, /{id} and /{id}/pdf: own reports and those on own equipment. Office
+on a unit says one is needed (only on
+the last report that lists a defect on that truck or trailer). GET /v1/me/inspections, /{id} and /{id}/pdf: own reports and those on own equipment. Office
 (`maintenance:read`): GET /v1/maintenance/inspections (filters `kind`, `truckId`, `trailerId`, `driverId`, `withDefects`,
-`from`, `to`), /{id}, /{id}/pdf, and /checklist (PATCH with `maintenance:write`: own `truck` and `trailer` items,
+`awaitsReview`, `from`, `to`), /{id}, /{id}/pdf, and /checklist (PATCH with `maintenance:write`: own `truck` and `trailer` items,
 `askPreTrip`, `askPostTrip`). Completing a work order or closing a defect is the carrier's certification on the report.
 
 What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance, `kind`,

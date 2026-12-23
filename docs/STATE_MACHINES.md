@@ -2121,7 +2121,8 @@ Since migration 0093 (`inspection_report`, `inspection_unit`, `inspection_defect
 | A unit on a report | When |
 | --- | --- |
 | nothing to review | it lists no defect |
-| awaits certification | a defect it lists is not resolved (section 40) |
+| replaced, nothing to review | a report signed later (`inspected_at`, then id) lists a defect on the same unit |
+| awaits certification (`awaitsReview` too) | a defect it lists is not resolved (section 40) |
 | awaits review | all are resolved, and no `certified` review holds every defect's `resolved_at` as it is now |
 | reviewed | one does |
 

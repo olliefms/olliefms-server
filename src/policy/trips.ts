@@ -181,6 +181,7 @@ export type TripView = {
   truck: { id: string; unitNumber: string } | null;
   drivers: Array<{ id: string; name: string }>;
   trailers: Array<{ id: string; unitNumber: string }>;
+  trailersFollowTruck: boolean;
   previousTripId: string | null;
   origin: TripOriginView | null;
   loadedMiles: number | null;
@@ -215,6 +216,7 @@ const BASE = fields<TripView>()(
   "truck",
   "drivers",
   "trailers",
+  "trailersFollowTruck",
   "previousTripId",
   "loadedMiles",
   "deadheadMiles",
@@ -607,6 +609,7 @@ function viewOf(
     truck: row.truck,
     drivers: row.drivers.map((d) => ({ id: d.id, name: d.name })),
     trailers: row.trailers,
+    trailersFollowTruck: row.trailersFollowTruck,
     previousTripId: row.previousTripId,
     origin,
     loadedMiles: row.loadedMiles === null ? null : Number(row.loadedMiles),

@@ -213,6 +213,8 @@ export type TripInput = {
   driverId?: string | null | undefined;
   coDriverId?: string | null | undefined;
   trailerIds?: string[] | undefined;
+  // true: the trailers are the truck's, now and as they change until dispatch.
+  trailersFollowTruck?: boolean | undefined;
   previousTripId?: string | null | undefined;
   loadedMiles?: number | null | undefined;
   deadheadMiles?: number | null | undefined;
@@ -1356,25 +1358,64 @@ type Assignment = {
   driverId: string | null;
   coDriverId: string | null;
   trailerIds: string[];
+  follows: boolean;
 };
 
+const sameList = (a: readonly string[], b: readonly string[]) => a.join() === b.join();
+
+// The trailers after the input, and whether they are only the truck's
+// (docs/design/trip-trailers.md). A list given with a new truck that is just
+// what it pulls is the truck's too: apps fill it in for the office.
+function trailersOf(
+  before: Assignment,
+  input: TripInput,
+  truckId: string | null,
+  pulled: string[],
+  underWay: boolean,
+): { trailerIds: string[]; follows: boolean } {
+  const given = input.trailerIds;
+  const kept = given ?? before.trailerIds;
+  if (input.trailersFollowTruck === true) {
+    if (truckId === null) throw badInput("trailersFollowTruck: needs a truck");
+    if (given && !sameList(given, pulled)) {
+      throw badInput("trailersFollowTruck: leave trailerIds out; the trailers are the truck's");
+    }
+    return { trailerIds: pulled, follows: true };
+  }
+  const may = input.trailersFollowTruck !== false && truckId !== null;
+  if (truckId === before.truckId) {
+    const same = given === undefined || sameList(given, before.trailerIds);
+    return { trailerIds: kept, follows: may && same && before.follows };
+  }
+  if (given) return { trailerIds: given, follows: may && sameList(given, pulled) };
+  // Trailers that were only the old truck's stay with it. Under way they are
+  // kept: the new truck takes over what the old one was pulling.
+  const leave = !before.trailerIds.length || (before.follows && !underWay);
+  if (leave) return { trailerIds: pulled, follows: may };
+  return { trailerIds: kept, follows: false };
+}
+
 // The truck, drivers and trailers after the input, with checks on anything
-// newly named. A truck newly named brings its seated drivers and hooked
-// trailers when the input names none and the trip has none.
-async function assignmentOf(tx: Tx, before: Assignment, input: TripInput): Promise<Assignment> {
+// newly named. A truck newly named brings its seated drivers when the input
+// names none and the trip has none, and its trailers (trailersOf).
+async function assignmentOf(
+  tx: Tx,
+  before: Assignment,
+  input: TripInput,
+  underWay = false,
+): Promise<Assignment> {
   const truckId = input.truckId !== undefined ? input.truckId : before.truckId;
   let driverId = input.driverId !== undefined ? input.driverId : before.driverId;
   let coDriverId = input.coDriverId !== undefined ? input.coDriverId : before.coDriverId;
-  let trailerIds = input.trailerIds ?? before.trailerIds;
+  const crew = truckId === null ? undefined : (await crewOf(tx, [truckId])).get(truckId);
   if (truckId !== null && truckId !== before.truckId) {
     await activeTruck(tx, truckId, false);
-    const crew = (await crewOf(tx, [truckId])).get(truckId);
     if (input.driverId === undefined && input.coDriverId === undefined && driverId === null && crew) {
       driverId = crew.driverIds[0] ?? null;
       coDriverId = crew.driverIds[1] ?? null;
     }
-    if (input.trailerIds === undefined && !trailerIds.length && crew) trailerIds = crew.trailerIds;
   }
+  const { trailerIds, follows } = trailersOf(before, input, truckId, crew?.trailerIds ?? [], underWay);
   if (driverId === null && coDriverId !== null) {
     throw badInput("coDriverId: a trip with a second driver names its first (driverId)");
   }
@@ -1392,7 +1433,7 @@ async function assignmentOf(tx: Tx, before: Assignment, input: TripInput): Promi
     trailerIds.filter((t) => !before.trailerIds.includes(t)),
     false,
   );
-  return { truckId, driverId, coDriverId, trailerIds };
+  return { truckId, driverId, coDriverId, trailerIds, follows };
 }
 
 async function writeTrailers(tx: Tx, tripId: string, before: string[], after: string[]) {
@@ -1422,7 +1463,7 @@ export async function createTrip(
   await lockFleet(tx);
   const a = await assignmentOf(
     tx,
-    { truckId: null, driverId: null, coDriverId: null, trailerIds: [] },
+    { truckId: null, driverId: null, coDriverId: null, trailerIds: [], follows: false },
     input,
   );
   if (input.previousTripId) await assertChain(tx, null, input.previousTripId);
@@ -1436,6 +1477,7 @@ export async function createTrip(
         truckId: a.truckId,
         driverId: a.driverId,
         coDriverId: a.coDriverId,
+        trailersFollowTruck: a.follows,
         previousTripId: input.previousTripId ?? null,
         loadedMiles: milesColumn(input.loadedMiles ?? null),
         deadheadMiles: milesColumn(input.deadheadMiles ?? null),
@@ -1504,7 +1546,8 @@ export async function updateTrip(
     patch.truckId !== undefined ||
     patch.driverId !== undefined ||
     patch.coDriverId !== undefined ||
-    patch.trailerIds !== undefined;
+    patch.trailerIds !== undefined ||
+    patch.trailersFollowTruck !== undefined;
   const trailersBefore = await trailerIdsOf(tx, id);
   let trailersAfter = trailersBefore;
   if (assigning) {
@@ -1515,14 +1558,17 @@ export async function updateTrip(
         driverId: before.driverId,
         coDriverId: before.coDriverId,
         trailerIds: trailersBefore,
+        follows: before.trailersFollowTruck,
       },
       patch,
+      before.dispatchedAt !== null,
     );
     const moved =
       a.truckId !== before.truckId ||
       a.driverId !== before.driverId ||
       a.coDriverId !== before.coDriverId ||
-      a.trailerIds.join() !== trailersBefore.join();
+      a.follows !== before.trailersFollowTruck ||
+      !sameList(a.trailerIds, trailersBefore);
     if (moved) {
       closed(before, "change its truck, drivers or trailers");
       if (before.dispatchedAt !== null && (a.truckId === null || a.driverId === null)) {
@@ -1534,8 +1580,12 @@ export async function updateTrip(
           changed.push(key);
         }
       }
+      if (a.follows !== before.trailersFollowTruck) {
+        next.trailersFollowTruck = a.follows;
+        changed.push("trailersFollowTruck");
+      }
       trailersAfter = a.trailerIds;
-      if (trailersAfter.join() !== trailersBefore.join()) changed.push("trailerIds");
+      if (!sameList(trailersAfter, trailersBefore)) changed.push("trailerIds");
     }
   }
   let loads = new Set<string>();
@@ -1627,6 +1677,81 @@ export async function updateTrip(
   if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
   return record;
 }
+
+// A driver changed what the truck pulls (before, after): its trip under way
+// takes the same trailers. One whose trailers the office picked also keeps
+// those not hooked yet, so dropping the wrong trailer first does not lose the
+// planned one. A trailer hooked that was not planned takes the place of one
+// still waited for.
+export async function truckPullsOnTrip(
+  tx: Tx,
+  actor: SignedIn,
+  truckId: string,
+  before: readonly string[],
+  after: readonly string[],
+  now: Date,
+): Promise<void> {
+  const [live] = await tx
+    .select({ id: trip.id, follows: trip.trailersFollowTruck })
+    .from(trip)
+    .where(and(eq(trip.truckId, truckId), inArray(trip.status, [...HOLDING])))
+    .orderBy(asc(trip.id))
+    .limit(1);
+  if (!live) return;
+  if (live.follows) {
+    await updateTrip(tx, actor, live.id, { trailersFollowTruck: true }, now, before);
+    return;
+  }
+  const planned = await trailerIdsOf(tx, live.id);
+  const waiting = planned.filter((id) => !before.includes(id) && !after.includes(id));
+  const unplanned = after.filter((id) => !before.includes(id) && !planned.includes(id));
+  const still = waiting.slice(unplanned.length);
+  const next = [...after, ...still].slice(0, 3);
+  // Partly hooked, the plan stands in its own order.
+  if (still.length && next.length === planned.length && next.every((id) => planned.includes(id))) return;
+  await updateTrip(tx, actor, live.id, { trailerIds: next }, now, before);
+}
+
+// What a truck pulls changed: the trips not dispatched yet that only follow it
+// take its trailers now, and so do those of a truck one was taken from.
+export async function followTrucks(
+  tx: Tx,
+  actor: SignedIn,
+  truckId: string,
+  trailerIds: readonly string[],
+  now = new Date(),
+): Promise<void> {
+  const trips = await tx
+    .select({ id: trip.id })
+    .from(trip)
+    .where(
+      and(
+        trip.trailersFollowTruck,
+        inArray(trip.status, ["planned", "assigned"]),
+        or(
+          eq(trip.truckId, truckId),
+          trailerIds.length
+            ? exists(
+                tx
+                  .select({ one: sql`1` })
+                  .from(tripTrailer)
+                  .where(
+                    and(eq(tripTrailer.tripId, trip.id), inArray(tripTrailer.trailerId, [...trailerIds])),
+                  ),
+              )
+            : undefined,
+        ),
+      ),
+    )
+    .orderBy(asc(trip.id));
+  for (const { id } of trips) await updateTrip(tx, actor, id, { trailersFollowTruck: true }, now);
+}
+
+// A trip back before dispatch catches up with what its truck pulls by now.
+const followNow = async (tx: Tx, actor: SignedIn, row: TripRecord): Promise<TripRecord> =>
+  row.trailersFollowTruck && (row.status === "planned" || row.status === "assigned")
+    ? ((await updateTrip(tx, actor, row.id, { trailersFollowTruck: true })) as TripRecord)
+    : row;
 
 // Sets or clears the hours entered for hourly pay; true when any changed.
 // Only the trip's own drivers (after this write) may have hours.
@@ -2153,7 +2278,8 @@ export async function undispatchTrip(tx: Tx, actor: SignedIn, id: string) {
   const was = await lockedTrip(tx, id);
   await tx.update(trip).set({ dispatchedAt: null, dispatchedBy: null }).where(eq(trip.id, id));
   await tx.delete(tripPaySnapshot).where(eq(tripPaySnapshot.tripId, id));
-  return tripUpdated(tx, actor, was, ["status", "dispatch"]);
+  const row = await tripUpdated(tx, actor, was, ["status", "dispatch"]);
+  return followNow(tx, actor, row);
 }
 
 export type TripCancellation = {
@@ -2273,12 +2399,13 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await settleProgress(tx, row as TripRow);
-  return tripUpdated(
+  const record = await tripUpdated(
     tx,
     actor,
     was,
     tonuStops.length ? ["status", "cancellation", "stops"] : ["status", "cancellation"],
   );
+  return followNow(tx, actor, record);
 }
 
 // Close a delivered trip; its stops and assignment are then fixed.

@@ -20,6 +20,7 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { canReadAsset, presentTrailer, presentTruck } from "../policy/assets.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { followTrucks } from "../trips/store.js";
 import {
   createTrailer,
   createTruck,
@@ -617,6 +618,7 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
               dropFacilityId,
             });
       if (!row) throw noSuch("truck");
+      await followTrucks(tx, current, row.id, row.trailerIds);
       return { status: 200, body: presentTruck(current, row) };
     });
     return c.json(body, status as 200);

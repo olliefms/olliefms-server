@@ -422,6 +422,12 @@ const Trip = z
     trailers: z
       .array(z.object({ id: z.string(), unitNumber: z.string() }))
       .openapi({ description: "Front to back" }),
+    trailersFollowTruck: z.boolean().openapi({
+      description:
+        "The trailers are whatever the truck pulls, not ones picked for the trip: until it is dispatched they " +
+        "change when the truck's do, and after that when its driver hooks or drops one. false: picked, and a " +
+        "picked trailer stays on the trip until it is hooked or another is hooked in its place",
+    }),
     previousTripId: z
       .string()
       .nullable()
@@ -636,6 +642,12 @@ const tripFields = {
   driverId: idField.nullable(),
   coDriverId: idField.nullable().openapi({ description: "A team's second driver" }),
   trailerIds: z.array(idField).max(3).openapi({ description: "Front to back; the whole list" }),
+  trailersFollowTruck: z.boolean().openapi({
+    description:
+      "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). " +
+      "false: keep the trailers as they are. Left out: true when a new truck brings them, or trailerIds given " +
+      "with a new truck are just what it pulls; false when trailerIds names others",
+  }),
   previousTripId: idField.nullable().openapi({
     description: "The trip this one follows; its delivery dispatches this one when the truck or driver match",
   }),
@@ -661,6 +673,7 @@ const CreateBody = z
     driverId: tripFields.driverId.optional(),
     coDriverId: tripFields.coDriverId.optional(),
     trailerIds: tripFields.trailerIds.optional(),
+    trailersFollowTruck: tripFields.trailersFollowTruck.optional(),
     previousTripId: tripFields.previousTripId.optional(),
     loadedMiles: tripFields.loadedMiles.optional(),
     deadheadMiles: tripFields.deadheadMiles.optional(),

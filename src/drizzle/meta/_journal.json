@@ -659,6 +659,13 @@
       "when": 1798008306479,
       "tag": "0093_inspection_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798047423000,
+      "tag": "0094_trip_trailers_follow",
+      "breakpoints": true
     }
   ]
 }

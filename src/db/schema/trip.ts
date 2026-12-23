@@ -84,6 +84,10 @@ export const trip = pgTable(
     driverId: uuid("driver_id").references(() => driver.id),
     // The second driver of a team.
     coDriverId: uuid("co_driver_id").references(() => driver.id),
+    // Its trailers are whatever the truck pulls, not ones the office picked:
+    // until it is dispatched they change with the truck's
+    // (docs/design/trip-trailers.md).
+    trailersFollowTruck: boolean("trailers_follow_truck").notNull().default(false),
     // The trip this one follows in the truck's run: where its deadhead
     // starts, and the trip whose delivery dispatches this one.
     previousTripId: uuid("previous_trip_id").references((): AnyPgColumn => trip.id),
@@ -147,6 +151,7 @@ export const trip = pgTable(
       "trip_co_driver",
       sql`${table.coDriverId} is null or (${table.driverId} is not null and ${table.coDriverId} <> ${table.driverId})`,
     ),
+    check("trip_trailers_follow", sql`not ${table.trailersFollowTruck} or ${table.truckId} is not null`),
     check(
       "trip_not_own_previous",
       sql`${table.previousTripId} is null or ${table.previousTripId} <> ${table.id}`,

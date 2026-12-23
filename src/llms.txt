@@ -381,7 +381,8 @@ GET /v1/me/equipment (`me:read`): `{truck, trailers}` the caller drives now (a d
 (`assets:write:self`) `{trailers: [{trailerId} | {unitNumber, ownerName?, ownership?, type?, plate?, plateState?}],
 dropFacilityId?}` sets the truck's trailers front to back; an unknown unit number with ownerName, ownership
 (carrier|customer|other) and type is added (`needsReview`, `addedBy`); a trailer on another truck is moved; the live
-trip takes the trailers. 409 `no-equipment` when not seated, `asset-unavailable` archived, or newly hooked and out of service (one already on the truck may stay),
+trip takes the trailers, keeping one the office picked until it is hooked or another is hooked in its place; trips not
+dispatched yet that follow the truck (`trailersFollowTruck`) take them too. 409 `no-equipment` when not seated, `asset-unavailable` archived, or newly hooked and out of service (one already on the truck may stay),
 `on-another-trip` a trailer on another truck's trip under way,
 `name-taken` another owner's number. GET /v1/me/equipment/trailers/available?unit= lists trailers free to hook. A caller with no linked active driver profile gets 404.
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
@@ -583,7 +584,9 @@ needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paid
 0 to 744, two decimals; null clears; only the trip's drivers, else 400; `pay:write`), the hours paid under hourly pay, and `driverRates`
 `[{driverId, payRates}]` (`pay:write`), rates for one driver of the trip that win over the trip's `payRates`. Without `tripNumber` the next `TR-<year>-<n>` is used
 (409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
-drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. `loadedMiles` and `deadheadMiles` are what
+drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. `trailersFollowTruck` true: they are only
+what the truck pulls, so until dispatch they change with it (left out: true when the truck brings them or `trailerIds`
+given with a new truck are just what it pulls; send false to keep that very list; true with another list is 400). `loadedMiles` and `deadheadMiles` are what
 is paid: a person's (`loadedMilesSource`, `deadheadMilesSource` `entered`, never changed) or, where nobody entered one, the
 routing service's truck route's (`calculated`, following the stops until the trip is completed, dropped when it is cancelled; PATCH null to go
 back to it; a company may turn this off). With `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues

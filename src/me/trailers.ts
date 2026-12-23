@@ -2,17 +2,17 @@ import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { createTrailer, crewOf, setTrailers, trailerOwnerKeySql } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { type TrailerOwnership, trailer, trailerHitch, trip, truck } from "../db/schema/index.js";
+import { type TrailerOwnership, trailer, trailerHitch, truck } from "../db/schema/index.js";
 import { lockFleet } from "../fleet/common.js";
 import { assetUnavailable, Problem } from "../http/problems.js";
 import { ownEquipment } from "../maintenance/defects.js";
 import { raiseNotification } from "../notifications/raise.js";
-import { updateTrip } from "../trips/store.js";
+import { followTrucks, truckPullsOnTrip } from "../trips/store.js";
 
 // A driver or truck device hooks and drops trailers on its own truck (decision
 // ME3). It writes the same hitch history the office writes (setTrailers),
-// credited to the caller, and the truck's dispatched or in-transit trip takes
-// the new trailers. A trailer the fleet has never recorded is added while
+// credited to the caller, and the truck's trips take the new trailers
+// (docs/design/trip-trailers.md). A trailer the fleet has never recorded is added while
 // hooking it (a Landstar BCO hooking a Landstar trailer), marked for the
 // office to check. A trailer the records place on another truck is hooked
 // anyway (records lag the yard); dispatch is told it moved.
@@ -152,15 +152,9 @@ export async function hookOwnTrailers(
     : [];
   const after = await setTrailers(tx, actor, truckId, wanted, { dropFacilityId }, now);
   if (!after) throw noTruck();
-  // The truck's trip under way takes the same trailers.
   if (before.join() !== after.trailerIds.join()) {
-    const [live] = await tx
-      .select({ id: trip.id })
-      .from(trip)
-      .where(and(eq(trip.truckId, truckId), inArray(trip.status, ["dispatched", "in_transit"])))
-      .orderBy(asc(trip.id))
-      .limit(1);
-    if (live) await updateTrip(tx, actor, live.id, { trailerIds: after.trailerIds }, now, before);
+    await truckPullsOnTrip(tx, actor, truckId, before, after.trailerIds, now);
+    await followTrucks(tx, actor, truckId, after.trailerIds, now);
   }
   const numbers = new Map<string, string>();
   const truckIds = [truckId, ...elsewhere.map((e) => e.truckId)];

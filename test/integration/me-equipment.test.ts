@@ -394,6 +394,134 @@ describe("equipment and trailers (ME2, ME3)", () => {
   });
 });
 
+describe("the trailers of a truck's trips", () => {
+  const ids = (r: Rec) => (r.trailers as Rec[]).map((x) => x.id);
+  const hook = (h: H, ...trailers: Rec[]) =>
+    ok(send(h, "PUT", "/v1/me/equipment/trailers", { trailers: trailers.map((x) => ({ trailerId: x.id })) }));
+  const read = (id: string) => ok(send(dispatcher, "GET", `/v1/trips/${id}`));
+  const patch = (id: string, body: unknown) => ok(send(dispatcher, "PATCH", `/v1/trips/${id}`, body));
+  const newTrip = (body: Record<string, unknown>) =>
+    ok(
+      send(dispatcher, "POST", "/v1/trips", { stops: [{ kind: "waypoint", facilityId: pickup }], ...body }),
+      201,
+    );
+  const dispatch = (id: string) => ok(send(dispatcher, "PUT", `/v1/trips/${id}/dispatch`));
+
+  it("keeps a picked trailer on the trip under way until it is hooked or replaced", async () => {
+    const me = await crew();
+    const truck = me.truck as Rec;
+    const [wrong, planned, second, other] = [
+      await newTrailer(),
+      await newTrailer(),
+      await newTrailer(),
+      await newTrailer(),
+    ];
+    await hook(me.headers, wrong);
+    const trip = await newTrip({
+      truckId: truck.id,
+      driverId: me.driver.id,
+      trailerIds: [planned.id, second.id],
+    });
+    expect(trip.trailersFollowTruck).toBe(false);
+    await dispatch(trip.id);
+    // The wrong one dropped first, then the planned ones hooked one by one, the second first.
+    await hook(me.headers);
+    expect(ids(await read(trip.id))).toEqual([planned.id, second.id]);
+    await hook(me.headers, second);
+    expect(ids(await read(trip.id))).toEqual([planned.id, second.id]);
+    // One not planned takes the place of the one still waited for.
+    await hook(me.headers, second, other);
+    expect(ids(await read(trip.id))).toEqual([second.id, other.id]);
+    // One that was hooked and is dropped leaves the trip.
+    await hook(me.headers, other);
+    expect(ids(await read(trip.id))).toEqual([other.id]);
+    expect((await read(trip.id)).trailersFollowTruck).toBe(false);
+  });
+
+  it("changes the trailers of later trips that only follow the truck", async () => {
+    const me = await crew();
+    const truck = me.truck as Rec;
+    const [first, next, picked] = [await newTrailer(), await newTrailer(), await newTrailer()];
+    await hook(me.headers, first);
+    const on = { truckId: truck.id, driverId: me.driver.id };
+    const live = await newTrip(on);
+    await dispatch(live.id);
+    // Brought by the truck; filled in by an app from the truck; picked; kept on purpose.
+    const brought = await newTrip(on);
+    const filled = await newTrip({ ...on, trailerIds: [first.id] });
+    const chosen = await newTrip({ ...on, trailerIds: [picked.id] });
+    const kept = await newTrip({ ...on, trailerIds: [first.id], trailersFollowTruck: false });
+    expect([live, brought, filled, chosen, kept].map((x) => x.trailersFollowTruck)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
+
+    await hook(me.headers, next);
+    expect(ids(await read(live.id))).toEqual([next.id]);
+    expect(ids(await read(brought.id))).toEqual([next.id]);
+    expect(ids(await read(filled.id))).toEqual([next.id]);
+    expect(ids(await read(chosen.id))).toEqual([picked.id]);
+    expect(ids(await read(kept.id))).toEqual([first.id]);
+
+    // The office's change of the truck counts as well, but not for the trip under way.
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/trailers`, { trailerIds: [first.id] }));
+    expect(ids(await read(brought.id))).toEqual([first.id]);
+    expect(ids(await read(live.id))).toEqual([next.id]);
+    // Taken by another truck, it leaves the trips that followed the first one.
+    const them = await crew();
+    await hook(them.headers, first);
+    expect(ids(await read(brought.id))).toEqual([]);
+    await hook(me.headers, next);
+
+    // Saying the same list again keeps following; another list is picked; true follows again.
+    expect((await patch(brought.id, { trailerIds: [next.id] })).trailersFollowTruck).toBe(true);
+    expect((await patch(brought.id, { trailerIds: [picked.id] })).trailersFollowTruck).toBe(false);
+    const again = await patch(brought.id, { trailersFollowTruck: true });
+    expect(again).toMatchObject({ trailersFollowTruck: true });
+    expect(ids(again)).toEqual([next.id]);
+    await refused(
+      send(dispatcher, "PATCH", `/v1/trips/${brought.id}`, {
+        trailersFollowTruck: true,
+        trailerIds: [picked.id],
+      }),
+      400,
+      "validation",
+    );
+    // Another truck brings its own; a picked trailer stays.
+    const theirs = (them.truck as Rec).id;
+    expect(ids(await patch(brought.id, { truckId: theirs }))).toEqual([first.id]);
+    expect(ids(await patch(chosen.id, { truckId: theirs }))).toEqual([picked.id]);
+    // With no truck there is nothing to follow.
+    const none = await patch(brought.id, { truckId: null });
+    expect(none).toMatchObject({ trailersFollowTruck: false, trailers: [] });
+    await refused(
+      send(dispatcher, "PATCH", `/v1/trips/${brought.id}`, { trailersFollowTruck: true }),
+      400,
+      "validation",
+    );
+  });
+
+  it("catches up when a trip comes back before dispatch", async () => {
+    const me = await crew();
+    const truck = me.truck as Rec;
+    const [first, next] = [await newTrailer(), await newTrailer()];
+    await hook(me.headers, first);
+    const undone = await newTrip({ truckId: truck.id, driverId: me.driver.id });
+    const cancelled = await newTrip({ truckId: truck.id, driverId: me.driver.id });
+    await dispatch(undone.id);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${cancelled.id}/cancellation`, { reason: "weather" }));
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/trailers`, { trailerIds: [next.id] }));
+    expect(ids(await read(undone.id))).toEqual([first.id]);
+    expect(ids(await ok(send(dispatcher, "DELETE", `/v1/trips/${undone.id}/dispatch`)))).toEqual([next.id]);
+    expect(ids(await ok(send(dispatcher, "DELETE", `/v1/trips/${cancelled.id}/cancellation`)))).toEqual([
+      next.id,
+    ]);
+  });
+});
+
 describe("defects (MA6)", () => {
   it("lets a driver report a defect on their own equipment, and an unsafe one takes the unit out of service", async () => {
     const me = await crew();

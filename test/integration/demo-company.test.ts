@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { desc, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
@@ -7,16 +7,19 @@ import {
   demoCode,
   demoTruck,
   device,
-  driverHours,
-  facilityTip,
+  facility,
   job,
+  principal,
   tenant,
+  trailer,
   trip,
+  truck,
 } from "../../src/db/schema/index.js";
-import { DEMO_TRUCKS } from "../../src/demo/data.js";
-import { DEMO_REFRESH_JOB, DEMO_RESET_JOB, refreshDemo, resetDemoTruck } from "../../src/demo/jobs.js";
+import { DEMO_TRUCKS, DEMO_USES_PER_HOUR } from "../../src/demo/codes.js";
+import { DEMO_REFRESH_JOB, refreshDemo } from "../../src/demo/jobs.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { uuidv7 } from "../../src/ids.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { findTenantBySlug } from "../../src/tenancy/store.js";
@@ -111,6 +114,8 @@ async function command(argv: string[]) {
   return { ...r, body: JSON.parse(r.stdout || r.stderr) as Json };
 }
 const makeCode = async (...more: string[]) => {
+  // The tests pair more tablets than an hour allows.
+  await inDemo(() => t.db.update(device).set({ createdAt: sql`now() - interval '2 hours'` }));
   const r = await command(["--tenant", "demo", "demo", "code", "create", ...more]);
   expect(r.code).toBe(0);
   return r.body as { code: string; link: string; server: string; expiresAt: string };
@@ -219,16 +224,16 @@ describe("a demo code", () => {
     expect(JSON.stringify(rows)).not.toContain(p.secret);
   });
 
-  it("works again and again, for five tablets at a time, and makes no more devices", async () => {
+  it("works again and again, for five tablets at a time, each on a truck of its own", async () => {
     const { code } = await makeCode();
     const paired: Paired[] = [];
     for (let i = 0; i < DEMO_TRUCKS; i++) paired.push(await pair(code));
-    expect(new Set(paired.map((p) => p.truck.id)).size).toBe(DEMO_TRUCKS);
     const [oldest, second] = paired as [Paired, Paired];
     const was = await unlock(oldest);
     const sixth = await pair(code);
-    expect(sixth.truck.id).toBe(oldest.truck.id);
-    expect(sixth.device.id).toBe(oldest.device.id);
+    const all = [...paired, sixth];
+    expect(new Set(all.map((p) => p.truck.id)).size).toBe(DEMO_TRUCKS + 1);
+    expect(new Set(all.map((p) => p.truck.unitNumber)).size).toBe(DEMO_TRUCKS + 1);
     expect((await call("GET", "/v1/me", undefined, was.token)).status).toBe(401);
     expect((await unlock(oldest)).status).toBe(401);
     expect((await unlock(second)).status).toBe(200);
@@ -241,22 +246,29 @@ describe("a demo code", () => {
     });
   });
 
+  it("pairs only so many in an hour", async () => {
+    const { code } = await makeCode();
+    const p = await pair(code);
+    await inDemo(async () => {
+      const [made] = await t.db.select().from(device).where(eq(device.id, p.device.id));
+      const [who] = await t.db.select().from(principal).where(eq(principal.id, p.device.id));
+      if (!made || !who) throw new Error("no device");
+      for (let i = 1; i < DEMO_USES_PER_HOUR; i++) {
+        const id = uuidv7();
+        await t.db.insert(principal).values({ ...who, id, subject: id });
+        await t.db.insert(device).values({ ...made, id, secretHash: id, revokedAt: new Date() });
+      }
+    });
+    expect((await pair(code)).status).toBe(429);
+    // Nobody lost their truck to it.
+    expect((await unlock(p)).status).toBe(200);
+  });
+
   it("gives two tablets at once two trucks", async () => {
     const { code } = await makeCode();
     const both = await Promise.all([pair(code), pair(code)]);
     expect(both.map((p) => p.status)).toEqual([200, 200]);
     expect(both[0]?.truck.id).not.toBe(both[1]?.truck.id);
-  });
-
-  it("makes a new device where the office revoked the last", async () => {
-    const { code } = await makeCode();
-    const paired: Paired[] = [];
-    for (let i = 0; i < DEMO_TRUCKS; i++) paired.push(await pair(code));
-    const [first] = paired as [Paired];
-    expect((await command(["--tenant", "demo", "device", "revoke", first.device.id])).code).toBe(0);
-    const again = await pair(code);
-    expect(again).toMatchObject({ status: 200, truck: { id: first.truck.id } });
-    expect(again.device.id).not.toBe(first.device.id);
   });
 
   it("stops with its tablets when it is revoked, and when a new one replaces it", async () => {
@@ -276,8 +288,9 @@ describe("a demo code", () => {
     expect((await command(["--tenant", "demo", "demo", "code", "revoke"])).code).toBe(3);
   });
 
-  it("stops when its time is over", async () => {
+  it("stops when its time is over, and its tablets soon after", async () => {
     const { code } = await makeCode();
+    const p = await pair(code);
     await inDemo(() =>
       t.db
         .update(demoCode)
@@ -289,53 +302,89 @@ describe("a demo code", () => {
     );
     expect((await pair(code)).status).toBe(401);
     expect(await inDemo(() => refreshDemo(t.db))).toBeUndefined();
+    expect((await unlock(p)).status).toBe(401);
+  });
+});
+
+describe("a visitor", () => {
+  it("finds nothing of what the others did or wrote, and can't spoil it for the next", async () => {
+    const { code } = await makeCode();
+    const words = "words from a stranger";
+    const a = await pair(code);
+    const aToken = (await unlock(a)).token;
+    const b = await pair(code);
+    const bToken = (await unlock(b)).token;
+    const before = await tripOf(a.truck.id);
+    const [, next] = before.stops;
+    const did = async (method: string, path: string, body: unknown) => {
+      const r = await call(method, path, body, aToken);
+      expect([200, 201, 204], JSON.stringify(r.body)).toContain(r.status);
+    };
+    await did("POST", `/v1/trips/${before.id}/stops/${next?.id}/tips`, { topic: "hazard", text: words });
+    await did("POST", `/v1/trips/${before.id}/check-calls`, {
+      status: "other",
+      notes: words,
+      location: words,
+    });
+    // A trailer nobody knows, and then the one the other visitor dropped.
+    const own = { ownership: "customer", type: "dry_van" };
+    await did("PUT", "/v1/me/equipment/trailers", {
+      trailers: [{ unitNumber: "X1", ownerName: words, ...own }],
+    });
+    const taken = (await inDemo(() => t.db.select().from(demoTruck))).find((d) => d.truckId === b.truck.id);
+    const drop = await call("PUT", "/v1/me/equipment/trailers", { trailers: [] }, bToken);
+    expect(drop.status).toBe(200);
+    await did("PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: taken?.trailerId }] });
+    // Its truck can't be used any more.
+    await inDemo(() =>
+      t.db.update(truck).set({ outOfServiceAt: new Date() }).where(eq(truck.id, a.truck.id)),
+    );
+
+    const later: Paired[] = [];
+    for (let i = 0; i < DEMO_TRUCKS; i++) later.push(await pair(code));
+    expect(later.map((p) => p.status)).toEqual(later.map(() => 200));
+    const seenBy = async (token: string) => {
+      const paths = [
+        "/v1/me",
+        "/v1/me/equipment/trailers/available",
+        "/v1/check-calls",
+        "/v1/hos/hours",
+        "/v1/trips",
+      ];
+      const got = [];
+      for (const path of paths) {
+        const r = await call("GET", path, undefined, token);
+        expect(r.status, path).toBe(200);
+        got.push(r.body);
+      }
+      const trips = (got[4] as { items: Array<{ id: string }> }).items;
+      expect(trips).toHaveLength(1);
+      const full = await call("GET", `/v1/trips/${trips[0]?.id}`, undefined, token);
+      expect(full.body.status).toBe("in_transit");
+      for (const s of full.body.stops as Json[]) {
+        got.push((await call("GET", `/v1/trips/${trips[0]?.id}/stops/${s.id}/tips`, undefined, token)).body);
+      }
+      return JSON.stringify(got);
+    };
+    for (const p of later.slice(0, 2)) expect(await seenBy((await unlock(p)).token)).not.toContain(words);
+    // The first one's tablet has given way, and so has the second's.
+    expect((await call("GET", "/v1/me", undefined, bToken)).status).toBe(401);
+  });
+
+  it("leaves nothing in the office's lists once their tablet has given way", async () => {
+    await makeCode();
+    for (let i = 0; i < 4; i++) await inDemo(() => refreshDemo(t.db));
+    expect(await inDemo(() => t.db.select().from(demoTruck))).toEqual([]);
+    for (const table of [truck, trailer, facility] as const) {
+      const left = await inDemo(() => t.db.select().from(table).where(isNull(table.archivedAt)));
+      expect(left).toEqual([]);
+    }
+    const open = await inDemo(() => t.db.select().from(trip).where(isNull(trip.completedAt)));
+    expect(open).toEqual([]);
   });
 });
 
 describe("the demo's trip", () => {
-  it("is made afresh for whoever pairs next, whatever the last one did", async () => {
-    const { code } = await makeCode();
-    const p = await pair(code);
-    const { token } = await unlock(p);
-    const before = await tripOf(p.truck.id);
-    const [, next] = before.stops;
-    const arrived = await call(
-      "PATCH",
-      `/v1/trips/${before.id}/stops/${next?.id}`,
-      { actualArrival: new Date().toISOString() },
-      token,
-    );
-    expect(arrived.status).toBe(200);
-    const tip = await call(
-      "POST",
-      `/v1/trips/${before.id}/stops/${next?.id}/tips`,
-      { topic: "other", text: "words from a stranger" },
-      token,
-    );
-    expect(tip.status).toBe(201);
-    const queued = await inDemo(() => t.db.select().from(job).where(eq(job.kind, DEMO_RESET_JOB)));
-    expect(queued.map((j) => j.payload.truckId)).toContain(p.truck.id);
-
-    // Straight after it was made it is left alone.
-    expect(await inDemo(() => resetDemoTruck(t.db, p.truck.id, before.createdAt))).toBe(false);
-    const later = new Date(Date.now() + HOUR);
-    expect(await inDemo(() => resetDemoTruck(t.db, p.truck.id, later))).toBe(true);
-    const after = await tripOf(p.truck.id);
-    expect(after.id).not.toBe(before.id);
-    expect(after.status).toBe("in_transit");
-    const [old] = await inDemo(() => t.db.select().from(trip).where(eq(trip.id, before.id)));
-    expect(old?.status).toBe("completed");
-    const shown = await inDemo(() =>
-      t.db
-        .select()
-        .from(facilityTip)
-        .where(and(eq(facilityTip.source, "crew"), isNull(facilityTip.hiddenAt))),
-    );
-    expect(shown).toEqual([]);
-    const hours = await inDemo(() => t.db.select().from(driverHours));
-    expect(hours.length).toBeGreaterThan(DEMO_TRUCKS);
-  });
-
   it("is kept under way while a tablet is in use, and not while it is being used", async () => {
     const { code } = await makeCode();
     const p = await pair(code);

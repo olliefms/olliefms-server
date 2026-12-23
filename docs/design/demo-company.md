@@ -27,18 +27,23 @@ which somebody in an office has to make. A reviewer has no truck and nobody to a
   networks guessing for the whole year have about a 1 in 200,000 chance, for a look
   at a demo.
 - **DM5. One code at a time, revoked with its tablets.** Making another replaces it.
-  Revoking, or replacing, stops every tablet it paired too: whoever revokes a
+  Revoking, replacing, or running out stops every tablet it paired too: whoever revokes a
   code wants its holders out. There is no API for any of it, so
   nobody signed in anywhere can make a code that lasts.
-- **DM6. Five trucks, used in turn.** Each use takes the truck whose tablet was
-  paired longest ago, and gives that same device a new secret. Two reviewers don't
-  disturb each other, the sixth takes the first one's place, and a code
-  used ten thousand times leaves five devices, not ten thousand.
-- **DM7. The truck's trip is made afresh when a tablet is paired**, and looked at every
-  quarter of an hour while a tablet is in use. The old trip is finished, and a new one
-  left its pickup an hour ago. A trip somebody touched in the last half hour is left
-  alone. The crew, trailer and hours are put right too, and tips
-  left by whoever came before are hidden, so nobody reads a stranger's words.
+- **DM6. A truck of one's own, five at a time.** Each use makes a truck with a driver, a
+  trailer, three places and a trip that nobody else ever gets. The sixth tablet
+  takes the place of the one paired longest ago, whose records are then archived. The first
+  draft lent five lasting trucks out in turn and put them right in between. A review showed
+  that a visitor could leave them in a state that could not be put right (a trailer on
+  somebody else's trip, a truck out of service), and that the next one read
+  their check calls and hours. With new records there is nothing to put right.
+- **DM7. The trip is made with the truck**, having left its pickup an hour ago, so it is there
+  when the tablet first asks. Every quarter of an hour, a tablet in use whose trip is over or
+  late, and was not changed for half an hour, gets another.
+- **DM10. Limits, because strangers hold the code:** 60 tablets an hour for the company, and 30
+  changes a minute from one tablet (300 in other companies). Someone with the code can
+  still push others out by pairing five times; the answer is another code. Two uses
+  that must not disturb each other, such as Google's and a trade show's, get two companies.
 - **DM8. Its records are written by the same code as everyone's**, by an account
   that can't sign in. The places are between San Jose and Sparks, because Android's emulator
   puts itself in Mountain View. The streets don't exist, and the phone numbers are
@@ -53,4 +58,4 @@ user made on the host is enough.
 
 **Better than what is sold today.** Fleet platforms show their driver apps by a sales
 call, or by a shared demo sign-in where everybody sees what the last person left. Here each
-visitor gets a truck of their own with a trip that is under way when they look.
+visitor gets a truck, a crew and places of their own, with a trip that is under way when they look.

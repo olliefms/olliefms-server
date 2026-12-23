@@ -211,8 +211,14 @@ export async function hookOwnTrailers(
 // Trailers a driver may hook, by unit number (prefix, case ignored): the
 // fleet's own that are not hooked, and other owners' trailers the fleet has
 // recorded before. Each with where it was last dropped. Archived and
-// out-of-service trailers are left out.
-export async function availableTrailers(db: Pick<Tx, "select">, unit: string | undefined, limit: number) {
+// out-of-service trailers are left out, and in a demo company the ones other
+// visitors added: strangers don't read each other's words there.
+export async function availableTrailers(
+  db: Pick<Tx, "select">,
+  principalId: string,
+  unit: string | undefined,
+  limit: number,
+) {
   const prefix = (unit ?? "").trim().toLowerCase();
   const rows = await db
     .select({
@@ -229,6 +235,8 @@ export async function availableTrailers(db: Pick<Tx, "select">, unit: string | u
       and(
         isNull(trailer.archivedAt),
         sql`${trailer.outOfServiceAt} is null`,
+        sql`(${trailer.addedBy} is null or ${trailer.addedBy} = ${principalId}
+          or not exists (select 1 from tenant where id = ollie_current_tenant() and demo))`,
         prefix
           ? sql`lower(${trailer.unitNumber}) like ${`${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`
           : undefined,

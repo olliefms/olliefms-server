@@ -28,9 +28,9 @@ const create: Command = {
   name: "demo code create",
   synopsis: `[--days N]`,
   summary:
-    "Make a demo company's pairing code, printed once: it pairs any number of tablets to the demo's trucks, " +
-    `the newest five at a time, for N days (${DEMO_CODE_DAYS} when left out, and at most). It replaces the code ` +
-    "there was, whose tablets stop working. The first one also makes the company's made-up records.",
+    "Make a demo company's pairing code, printed once: it pairs any number of tablets, each to a truck " +
+    `made up for it, the newest five at a time, for N days (${DEMO_CODE_DAYS} when left out, and at most). It replaces the code ` +
+    "there was, whose tablets stop working.",
   options: { days: { type: "string" } },
   prepare(input, { config }) {
     const given = input.string("days") ?? String(DEMO_CODE_DAYS);
@@ -93,7 +93,7 @@ const show: Command = {
 const revoke: Command = {
   name: "demo code revoke",
   synopsis: "",
-  summary: "Stop a demo company's code at once, and every tablet it paired. The made-up records stay.",
+  summary: "Stop a demo company's code at once, and every tablet it paired. Their records are archived.",
   prepare() {
     return async ({ db }) => {
       const draft: AuditDraft = { target: null, detail: {} };

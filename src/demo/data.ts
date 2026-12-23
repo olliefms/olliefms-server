@@ -1,5 +1,12 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { createTrailer, createTruck, setRoster, setTrailers } from "../assets/store.js";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import {
+  createTrailer,
+  createTruck,
+  setRoster,
+  setTrailers,
+  updateTrailer,
+  updateTruck,
+} from "../assets/store.js";
 import { UNLINKED_ISSUER } from "../core/auth/directory.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { createCustomer } from "../customers/store.js";
@@ -7,37 +14,39 @@ import type { Tx } from "../db/client.js";
 import {
   customer,
   demoTruck,
-  facility,
-  facilityTip,
   principal,
   type TipAnswer,
   type TipTopic,
-  trip,
+  trailer,
+  trailerHitch,
+  truck,
 } from "../db/schema/index.js";
-import { createDriver } from "../drivers/store.js";
-import { createFacility } from "../facilities/store.js";
-import { createTip, updateTip } from "../facilityTips/store.js";
+import { createDriver, updateDriver } from "../drivers/store.js";
+import { createFacility, updateFacility } from "../facilities/store.js";
+import { createTip } from "../facilityTips/store.js";
 import { lockFleet } from "../fleet/common.js";
 import { recordHours } from "../hos/store.js";
 import { uuidv7 } from "../ids.js";
 import { createLoad } from "../loads/store.js";
 import { requireTenantId } from "../tenancy/context.js";
+import { openTripOf } from "../trips/inUse.js";
 import { completeTrip, createTrip, dispatchTrip, findTrip, updateTripStop } from "../trips/store.js";
 
 // The made-up records of a demo company (docs/operations/demo-company.md):
-// trucks for its code to pair tablets to, and on each a trip that is under way
-// whenever someone looks. Written through the same functions as anyone's, so
+// for each tablet its code pairs, a truck, a driver, a trailer and three places
+// of its own, and a trip that is under way whenever someone looks. Nobody else
+// ever gets them, so what one visitor does or writes is not there for the
+// next, and no state they leave a record in stops the next from getting theirs.
+// Written through the same functions as anyone's, so
 // what a tablet shows is what a real one would. Nobody and nothing here is
 // real: the streets don't exist, and 555-01xx numbers are kept for fiction.
 
-export const DEMO_TRUCKS = 5;
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const ZONE = "America/Los_Angeles";
 const CREW = ["Alex Sample", "Robin Sample", "Casey Sample", "Jordan Sample", "Morgan Sample"];
 
 type Place = {
-  key: string;
   name: string;
   line1: string;
   city: string;
@@ -53,7 +62,6 @@ type Place = {
 // says it is.
 const PLACES: Place[] = [
   {
-    key: "pickup",
     name: "Sample Produce Packing (demo)",
     line1: "100 Example Way",
     city: "San Jose",
@@ -66,7 +74,6 @@ const PLACES: Place[] = [
     tips: [{ topic: "overnight_parking", answer: "no" }],
   },
   {
-    key: "first",
     name: "Sample Grocery Warehouse (demo)",
     line1: "200 Example Way",
     city: "Sacramento",
@@ -83,7 +90,6 @@ const PLACES: Place[] = [
     ],
   },
   {
-    key: "last",
     name: "Sample Foods Distribution (demo)",
     line1: "300 Example Way",
     city: "Sparks",
@@ -133,13 +139,20 @@ async function demoActor(tx: Tx): Promise<SignedIn> {
 }
 export const demoActorId = async (tx: Tx): Promise<string> => (await demoActor(tx)).principalId;
 
-// The trucks, crews, places and first trips, once per company. The caller holds
-// a lock that keeps two from doing it at once.
-export async function ensureDemoData(tx: Tx, now = new Date()): Promise<void> {
-  const [have] = await tx.select({ id: demoTruck.truckId }).from(demoTruck).limit(1);
-  if (have) return;
+const number = (n: number) => `DEMO-${n}`;
+
+// A truck for one visitor, with all that goes with it but the trip. It has the
+// lowest number that no truck in use has. The caller holds the fleet lock.
+export async function newDemoTruck(tx: Tx) {
   const actor = await demoActor(tx);
-  await createCustomer(tx, actor, { name: "Sample Foods (demo)" });
+  const taken = new Set(
+    (await tx.select({ unit: truck.unitNumber }).from(truck).where(isNull(truck.archivedAt))).map((r) =>
+      r.unit.toUpperCase(),
+    ),
+  );
+  let n = 1;
+  while (taken.has(number(n))) n += 1;
+  const facilityIds: string[] = [];
   for (const p of PLACES) {
     const { id } = await createFacility(tx, actor, {
       name: p.name,
@@ -155,23 +168,30 @@ export async function ensureDemoData(tx: Tx, now = new Date()): Promise<void> {
       lng: p.lng,
       timezone: ZONE,
       driverInstructions: p.instructions,
-      tags: [`demo-${p.key}`],
+      tags: [number(n)],
       contacts: [{ name: "Dock office", role: "Receiving", phone: p.phone, forDrivers: true }],
     });
+    facilityIds.push(id);
     for (const tip of p.tips)
       await createTip(tx, actor, { ...tip, facilityId: id, tripId: null, source: "office" });
   }
-  for (const [i, name] of CREW.entries()) {
-    const driver = await createDriver(tx, actor, { name });
-    const truck = await createTruck(tx, actor, { unitNumber: `DEMO-${i + 1}`, sleeperBerth: true });
-    const trailer = await createTrailer(tx, actor, {
-      unitNumber: `DEMO-T${i + 1}`,
-      type: "dry_van",
-      lengthFeet: 53,
-    });
-    await tx.insert(demoTruck).values({ truckId: truck.id, driverId: driver.id, trailerId: trailer.id });
-    await freshTrip(tx, truck.id, now);
-  }
+  const driver = await createDriver(tx, actor, { name: CREW[(n - 1) % CREW.length] as string });
+  const made = await createTruck(tx, actor, { unitNumber: number(n), sleeperBerth: true });
+  // A number of its own even where a trailer of a truck before it is still about.
+  const trailer = await createTrailer(tx, actor, {
+    unitNumber: `T${made.id.slice(-6).toUpperCase()}`,
+    type: "dry_van",
+    lengthFeet: 53,
+  });
+  await setRoster(tx, actor, made.id, [driver.id]);
+  await setTrailers(tx, actor, made.id, [trailer.id]);
+  return {
+    truckId: made.id,
+    unitNumber: made.unitNumber,
+    driverId: driver.id,
+    trailerId: trailer.id,
+    facilityIds,
+  };
 }
 
 // Ends the trip a truck has, as if it had been driven to its end now.
@@ -196,39 +216,22 @@ async function endTrip(tx: Tx, actor: SignedIn, id: string, now: Date) {
   await completeTrip(tx, actor, id, now);
 }
 
-// A truck as someone new should find it: its own crew and trailer, no tips from
-// whoever tried it before, fresh hours, and a trip that left its pickup an hour
-// ago. Nothing for a truck that is no demo's, or was archived.
+// Ends the truck's trip, if it has one, and puts it on another that left its
+// pickup an hour ago, with fresh hours for its driver.
 export async function freshTrip(tx: Tx, truckId: string, now = new Date()): Promise<boolean> {
   await lockFleet(tx);
   const [mine] = await tx.select().from(demoTruck).where(eq(demoTruck.truckId, truckId));
-  if (!mine) return false;
+  if (!mine || mine.retiredAt) return false;
   const actor = await demoActor(tx);
   if (mine.tripId) await endTrip(tx, actor, mine.tripId, now);
-  const left = await tx
-    .select({ id: facilityTip.id })
-    .from(facilityTip)
-    .where(and(eq(facilityTip.source, "crew"), isNull(facilityTip.hiddenAt)));
-  for (const { id } of left)
-    await updateTip(tx, actor, id, { hidden: true, hiddenReason: "Left in the demo" }, true, () => {});
-  await setRoster(tx, actor, truckId, [mine.driverId], {}, now);
-  await setTrailers(tx, actor, truckId, [mine.trailerId], {}, now);
-
-  const places = await tx
-    .select({ id: facility.id, tags: facility.tags })
-    .from(facility)
-    .where(isNull(facility.archivedAt));
-  const at = (key: string) => {
-    const place = places.find((p) => p.tags.includes(`demo-${key}`));
-    if (!place) throw new Error(`the demo's ${key} facility is missing`);
-    return place.id;
-  };
-  const [buyer] = await tx
+  const [pickup, first, last] = mine.facilityIds as [string, string, string];
+  let [buyer] = await tx
     .select({ id: customer.id })
     .from(customer)
+    .where(isNull(customer.archivedAt))
     .orderBy(asc(customer.createdAt))
     .limit(1);
-  if (!buyer) throw new Error("the demo's customer is missing");
+  buyer ??= await createCustomer(tx, actor, { name: "Sample Foods (demo)" });
   // On the hour, as appointments are.
   const hours = (n: number) => new Date(Math.floor(now.getTime() / HOUR) * HOUR + n * HOUR).toISOString();
   const load = await createLoad(
@@ -244,21 +247,21 @@ export async function freshTrip(tx: Tx, truckId: string, now = new Date()): Prom
       stops: [
         {
           type: "pickup",
-          facilityId: at("pickup"),
+          facilityId: pickup,
           appointmentKind: "appointment",
           appointmentStart: hours(-1),
           reference: "PU 48213",
         },
         {
           type: "delivery",
-          facilityId: at("first"),
+          facilityId: first,
           appointmentKind: "appointment",
           appointmentStart: hours(FIRST_DUE_HOURS),
           reference: "DEL 77120",
         },
         {
           type: "delivery",
-          facilityId: at("last"),
+          facilityId: last,
           appointmentKind: "appointment",
           appointmentStart: hours(24),
           reference: "DEL 77121",
@@ -280,13 +283,13 @@ export async function freshTrip(tx: Tx, truckId: string, now = new Date()): Prom
     now,
   );
   await dispatchTrip(tx, actor, made.id, now);
-  const [first] = made.stops;
-  if (!first) throw new Error("the demo trip has no stops");
+  const [loaded] = made.stops;
+  if (!loaded) throw new Error("the demo trip has no stops");
   await updateTripStop(
     tx,
     actor,
     made.id,
-    first.id,
+    loaded.id,
     {
       actualArrival: new Date(now.getTime() - 2 * HOUR).toISOString(),
       actualDeparture: new Date(now.getTime() - HOUR).toISOString(),
@@ -327,11 +330,32 @@ export async function tripIsStale(tx: Tx, tripId: string | null, now = new Date(
   return !next || row.completedAt !== null || row.cancelledAt !== null || (due !== null && due < now);
 }
 
-// When a trip was made: one just made needs no other.
-export async function tripMadeAt(tx: Tx, tripId: string): Promise<Date | null> {
-  const [row] = await tx
-    .select({ at: trip.createdAt })
-    .from(trip)
-    .where(inArray(trip.id, [tripId]));
-  return row?.at ?? null;
+// Puts away what a visitor had, once their tablet no longer works.
+export async function clearDemoTruck(tx: Tx, truckId: string, now = new Date()): Promise<void> {
+  await lockFleet(tx);
+  const [mine] = await tx.select().from(demoTruck).where(eq(demoTruck.truckId, truckId));
+  if (!mine?.retiredAt) return;
+  const actor = await demoActor(tx);
+  if (mine.tripId) await endTrip(tx, actor, mine.tripId, now);
+  await setRoster(tx, actor, truckId, [], {}, now);
+  await setTrailers(tx, actor, truckId, [], {}, now);
+  await updateTruck(tx, actor, truckId, { archived: true }, now);
+  await updateDriver(tx, actor, mine.driverId, { archived: true }, now);
+  // Its own trailer and any the visitor added, but for one another visitor has.
+  const trailers = await tx
+    .select({ id: trailer.id })
+    .from(trailer)
+    .where(
+      and(
+        isNull(trailer.archivedAt),
+        sql`(${trailer.id} = ${mine.trailerId} or ${trailer.addedBy} = ${mine.deviceId})`,
+        sql`not exists (select 1 from ${trailerHitch} h where h.trailer_id = ${trailer.id} and h.dropped_at is null)`,
+      ),
+    );
+  for (const { id } of trailers) {
+    if (!(await openTripOf(tx, { trailerId: id })))
+      await updateTrailer(tx, actor, id, { archived: true }, now);
+  }
+  for (const id of mine.facilityIds) await updateFacility(tx, actor, id, { archived: true }, now);
+  await tx.delete(demoTruck).where(eq(demoTruck.truckId, truckId));
 }

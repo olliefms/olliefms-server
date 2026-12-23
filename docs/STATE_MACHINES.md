@@ -2099,13 +2099,13 @@ Invariants:
 
 ### A demo company's code
 
-Since migration 0099. One `demo_code` row a code, `demo_truck` for the trucks it pairs to. Code: `src/demo/`. Working while `revoked_at` is null and `expires_at > now`. `POST /v1/devices/pair` tries it when no one-time code matches, and only in a tenant whose `demo` is true. A use takes the unarchived `demo_truck` with the oldest `paired_at`, rotates its device's secret (or enrols one where there is none, or it is revoked or disabled), and queues `demo.reset` for the truck. `demo code create` revokes the one before; revoking also revokes the device of every `demo_truck`.
+Since migration 0099. One `demo_code` row a code, one `demo_truck` for each tablet it paired. Code: `src/demo/`. Working while `revoked_at` is null and `expires_at > now`. `POST /v1/devices/pair` tries it when no one-time code matches, and only in a tenant whose `demo` is true. A use makes a truck with its crew, trailer, places, trip and device; while five have `retired_at` null, the one with the oldest `paired_at` is retired first: its device revoked. Revoking, replacing or expiry (seen by `demo.refresh`) retires all. `demo.refresh` archives what a retired one had and deletes its row.
 
-Locks: the code's row, then the truck, the device's principal and row, then the `demo_truck` row, which `demo.reset` also writes after the truck's.
+Locks: the code's row, then the fleet lock, then the device's principal and row.
 
 - **PC5.** Only a tenant with `demo` true has a `demo_code` row (a trigger), and `tenant.demo` never changes (a trigger); `default` is never a demo (a check).
 - **PC6.** At most one code of a tenant is not revoked (a partial unique index), and none lives more than 367 days (a check).
-- **PC7.** Its live devices are at most one per `demo_truck`.
+- **PC7.** At most five `demo_truck` rows have `retired_at` null, and only their devices are live of those a code paired.
 
 ## 55. What a trip's crew was told, and who confirmed it
 

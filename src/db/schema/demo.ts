@@ -33,8 +33,9 @@ export const demoCode = pgTable(
   ],
 );
 
-// The trucks a demo code pairs tablets to, each with its made-up driver,
-// trailer and present trip, and the tablet paired to it last.
+// The truck made for each tablet a demo code paired, with its made-up driver,
+// trailer, places (in the order they are visited) and present trip. Retired once
+// the tablet stopped, and gone once its records are put away.
 export const demoTruck = pgTable("demo_truck", {
   truckId: uuid("truck_id")
     .primaryKey()
@@ -46,6 +47,10 @@ export const demoTruck = pgTable("demo_truck", {
     .notNull()
     .references(() => trailer.id, { onDelete: "cascade" }),
   tripId: uuid("trip_id").references(() => trip.id, { onDelete: "set null" }),
-  deviceId: uuid("device_id").references(() => device.id),
-  pairedAt: timestamp("paired_at", { withTimezone: true }),
+  facilityIds: uuid("facility_ids").array().notNull(),
+  deviceId: uuid("device_id")
+    .notNull()
+    .references(() => device.id),
+  pairedAt: timestamp("paired_at", { withTimezone: true }).notNull(),
+  retiredAt: timestamp("retired_at", { withTimezone: true }),
 });

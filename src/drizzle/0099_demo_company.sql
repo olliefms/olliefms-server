@@ -20,8 +20,10 @@ CREATE TABLE "demo_truck" (
 	"driver_id" uuid NOT NULL,
 	"trailer_id" uuid NOT NULL,
 	"trip_id" uuid,
-	"device_id" uuid,
-	"paired_at" timestamp with time zone
+	"facility_ids" uuid[] NOT NULL,
+	"device_id" uuid NOT NULL,
+	"paired_at" timestamp with time zone NOT NULL,
+	"retired_at" timestamp with time zone
 );
 --> statement-breakpoint
 ALTER TABLE "tenant" ADD COLUMN "demo" boolean DEFAULT false NOT NULL;--> statement-breakpoint

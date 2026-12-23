@@ -5662,14 +5662,26 @@
           "primaryKey": false,
           "notNull": false
         },
+        "facility_ids": {
+          "name": "facility_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true
+        },
         "device_id": {
           "name": "device_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "paired_at": {
           "name": "paired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "retired_at": {
+          "name": "retired_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

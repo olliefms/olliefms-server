@@ -1,19 +1,14 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import {
-  type DeviceWithStatus,
-  enrolDevice,
-  findDevice,
-  hashSecret,
-  revokeDevice,
-  rotateDeviceSecret,
-} from "../core/auth/devices.js";
+import { type DeviceWithStatus, enrolDevice, hashSecret, revokeDevice } from "../core/auth/devices.js";
 import { newCode, readCode, showCode } from "../core/auth/pairing.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { demoCode, demoTruck, tenant, truck } from "../db/schema/index.js";
+import { demoCode, demoTruck, device, tenant, truck } from "../db/schema/index.js";
+import { lockFleet } from "../fleet/common.js";
+import { limitRecent } from "../http/recentLimit.js";
 import { requireTenantId } from "../tenancy/context.js";
-import { demoActorId, ensureDemoData } from "./data.js";
-import { queueDemoRefresh, queueDemoReset } from "./jobs.js";
+import { demoActorId, freshTrip, newDemoTruck } from "./data.js";
+import { queueDemoRefresh } from "./jobs.js";
 
 // A demo company's pairing code (docs/design/demo-company.md): typed into the
 // tablet app like any other, but good for up to a year and any number of
@@ -25,13 +20,16 @@ import { queueDemoRefresh, queueDemoReset } from "./jobs.js";
 // (migration 0099). It is looked for again on every use. Making and revoking a
 // code are commands on the host; no API makes one.
 //
-// Each use takes the next of the demo's trucks and gives its tablet a new
-// secret, so at most DEMO_TRUCKS tablets work at a time, the one paired longest
-// ago gives way, and uses leave no pile of devices.
+// Each use makes a truck with its own crew, places and trip (src/demo/data.ts)
+// and a device for it. At most DEMO_TRUCKS tablets work at a time: the one paired
+// longest ago gives way, and the refresh job puts its records away.
 //
-// Locks: the code's row, then the truck, the device's principal and row, and
-// the demo_truck row last.
+// Locks: the code's row, then the fleet's, then the devices.
 
+// How many tablets a demo code keeps working at a time.
+export const DEMO_TRUCKS = 5;
+// Uses make records, so a holder of the code can't have them made without end.
+export const DEMO_USES_PER_HOUR = 60;
 export const DEMO_CODE_DAYS = 365;
 const CODE_LOCK = 0x6f6c6c64656d;
 
@@ -42,34 +40,40 @@ export async function isDemoCompany(tx: Pick<Tx, "select">): Promise<boolean> {
   return row?.demo === true;
 }
 
+// The trucks whose tablets work, the one paired longest ago first.
 export async function demoTrucks(tx: Pick<Tx, "select">) {
   return tx
     .select({
       truckId: demoTruck.truckId,
       deviceId: demoTruck.deviceId,
       pairedAt: demoTruck.pairedAt,
-      tripId: demoTruck.tripId,
       unitNumber: truck.unitNumber,
-      archivedAt: truck.archivedAt,
     })
     .from(demoTruck)
     .innerJoin(truck, eq(truck.id, demoTruck.truckId))
-    .orderBy(sql`${demoTruck.pairedAt} asc nulls first`, asc(truck.unitNumber));
+    .where(isNull(demoTruck.retiredAt))
+    .orderBy(asc(demoTruck.pairedAt), asc(demoTruck.truckId));
 }
 
 const liveCode = (tx: Tx) => tx.select().from(demoCode).where(isNull(demoCode.revokedAt));
 export const currentDemoCode = async (tx: Pick<Tx, "select">): Promise<DemoCodeRow | undefined> =>
   (await tx.select().from(demoCode).where(isNull(demoCode.revokedAt)))[0];
 
+// A visitor's tablet stops; the refresh job clears up after them.
+async function retire(tx: Tx, slot: { truckId: string; deviceId: string }, now: Date): Promise<boolean> {
+  const revoked = await revokeDevice(tx, slot.deviceId);
+  await tx.update(demoTruck).set({ retiredAt: now }).where(eq(demoTruck.truckId, slot.truckId));
+  return revoked?.changed === true;
+}
+
 // The code stops working, and so does every tablet it paired.
 export async function revokeDemoCode(tx: Tx, now = new Date()) {
   const [row] = await liveCode(tx).for("update");
   if (!row) return undefined;
   await tx.update(demoCode).set({ revokedAt: now }).where(eq(demoCode.id, row.id));
+  await lockFleet(tx);
   let tabletsRevoked = 0;
-  for (const { deviceId } of await demoTrucks(tx)) {
-    if (deviceId && (await revokeDevice(tx, deviceId))?.changed) tabletsRevoked += 1;
-  }
+  for (const slot of await demoTrucks(tx)) if (await retire(tx, slot, now)) tabletsRevoked += 1;
   return { code: row, tabletsRevoked };
 }
 
@@ -77,7 +81,6 @@ export async function revokeDemoCode(tx: Tx, now = new Date()) {
 export async function createDemoCode(tx: Tx, days: number, now = new Date()) {
   await lockForTenant(tx, CODE_LOCK);
   const replaced = await revokeDemoCode(tx, now);
-  await ensureDemoData(tx, now);
   const code = newCode();
   const [row] = await tx
     .insert(demoCode)
@@ -98,7 +101,6 @@ export type DemoPaired = {
   device: DeviceWithStatus;
   truck: { id: string; unitNumber: string };
   secret: string;
-  credentialsDeleted: number;
 };
 
 // Pairs a tablet by a demo code, or undefined: it is wrong, revoked or expired,
@@ -110,47 +112,41 @@ export async function redeemDemoCode(
 ): Promise<DemoPaired | undefined> {
   const code = readCode(typed);
   if (code === null || !(await isDemoCompany(tx))) return undefined;
-  // One use at a time, so two never take the same truck.
+  // One use at a time, so the count of tablets holds.
   const [row] = await tx
     .select()
     .from(demoCode)
     .where(and(eq(demoCode.codeHash, hashSecret(code)), isNull(demoCode.revokedAt)))
     .for("update");
   if (!row || row.expiresAt <= now) return undefined;
-  const slot = (await demoTrucks(tx)).find((s) => s.archivedAt === null);
-  if (!slot) return undefined;
+  await limitRecent(tx, {
+    key: `demo_pair:${requireTenantId()}`,
+    what: "tablets paired to the demo",
+    max: DEMO_USES_PER_HOUR,
+    seconds: 3600,
+    made: sql`select ${device.createdAt} as at from ${device}`,
+  });
+  await lockFleet(tx);
+  const live = await demoTrucks(tx);
+  for (const slot of live.slice(0, Math.max(0, live.length - DEMO_TRUCKS + 1))) await retire(tx, slot, now);
   const madeBy = await demoActorId(tx);
-  const known = slot.deviceId ? await findDevice(tx, slot.deviceId) : undefined;
-  const again =
-    known?.principalStatus === "active" && known.truckId === slot.truckId
-      ? await rotateDeviceSecret(tx, known.id)
-      : undefined;
-  const made =
-    again?.kind === "rotated"
-      ? again
-      : {
-          ...(await enrolDevice(tx, {
-            truckId: slot.truckId,
-            name: `Demo tablet ${slot.unitNumber}`,
-            enrolledBy: madeBy,
-          })),
-          credentialsDeleted: 0,
-        };
-  await tx
-    .update(demoTruck)
-    .set({ deviceId: made.device.id, pairedAt: now })
-    .where(eq(demoTruck.truckId, slot.truckId));
+  const { unitNumber, ...slot } = await newDemoTruck(tx);
+  const made = await enrolDevice(tx, {
+    truckId: slot.truckId,
+    name: `Demo tablet ${unitNumber}`,
+    enrolledBy: madeBy,
+  });
+  await tx.insert(demoTruck).values({ ...slot, deviceId: made.device.id, pairedAt: now });
+  await freshTrip(tx, slot.truckId, now);
   await tx
     .update(demoCode)
     .set({ uses: sql`${demoCode.uses} + 1`, lastUsedAt: now })
     .where(eq(demoCode.id, row.id));
-  await queueDemoReset(tx, slot.truckId);
   return {
     codeId: row.id,
     madeBy,
     device: made.device,
-    truck: { id: slot.truckId, unitNumber: slot.unitNumber },
+    truck: { id: slot.truckId, unitNumber },
     secret: made.secret,
-    credentialsDeleted: made.credentialsDeleted,
   };
 }

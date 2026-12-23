@@ -47,6 +47,8 @@ export const LIMITS = {
   // Every write to /v1 by a signed-in caller, keyed by who they are, not their
   // network: a person or a truck device, and a service account.
   write: { tokens: 300, windowMs: MINUTE, burst: 150 },
+  // The same in a demo company, whose code strangers hold (src/demo/codes.ts).
+  "write-demo": { tokens: 30, windowMs: MINUTE, burst: 60 },
   "write-service": { tokens: 1200, windowMs: MINUTE, burst: 600 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;
 

@@ -285,8 +285,7 @@ export function mountDevicePairing(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
                 demoCodeId: demo.codeId,
                 truckId: demo.truck.id,
                 deviceId: demo.device.id,
-                again: demo.device.secretRotatedAt !== null,
-                credentialsDeleted: demo.credentialsDeleted,
+                again: false,
               },
             },
             { result: "ok" },
@@ -320,8 +319,6 @@ export function mountDevicePairing(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       },
       { isolationLevel: "read committed" },
     );
-    // A demo's truck is given a fresh trip.
-    if (done && "codeId" in done) deps.jobs?.wake();
     if (done?.kind !== "paired")
       throw credentialsRejected("The code is wrong, was already used, or has expired. Ask for a new one");
     return c.json(

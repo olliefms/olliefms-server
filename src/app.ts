@@ -97,7 +97,7 @@ import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
-import { companyShown } from "./tenancy/service.js";
+import { companyShown, tenantNow } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
@@ -570,8 +570,10 @@ function mountWriteLimit(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (READS.has(c.req.method) || p.kind === "anonymous") return next();
-    const limitClass = p.label === "service" ? "write-service" : "write";
-    const taken = await limiter.take(limitClass, bucketKey(currentTenantId(), p.principalId));
+    const tenant = currentTenantId();
+    const demo = tenant !== undefined && (await tenantNow(deps.db, tenant))?.demo === true;
+    const limitClass = demo ? "write-demo" : p.label === "service" ? "write-service" : "write";
+    const taken = await limiter.take(limitClass, bucketKey(tenant, p.principalId));
     if (taken.ok) return next();
     noteRefusal(limitClass);
     throw tooManyRequests("Too many writes from this caller", taken.retryAfterSeconds);

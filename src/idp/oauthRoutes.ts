@@ -638,7 +638,13 @@ export function mountAuthorizationServer(
       grant = checked.grant ?? null;
     }
     if (grantType === "refresh_token") {
-      const narrowed = await narrowRefresh(db, prefix, params.get("refresh_token"), params.get("scope"));
+      const narrowed = await narrowRefresh(
+        db,
+        prefix,
+        config.apiResource,
+        params.get("refresh_token"),
+        params.get("scope"),
+      );
       if (narrowed.refusal) return oauthError(400, "invalid_grant", narrowed.refusal);
       if (narrowed.scope !== undefined) params.set("scope", narrowed.scope);
       grant = narrowed.grant ?? null;
@@ -775,6 +781,7 @@ async function checkCode(
 async function narrowRefresh(
   db: Db,
   prefix: string,
+  apiResource: string,
   token: string | null,
   scope: string | null,
 ): Promise<{ refusal?: string; scope?: string; grant?: UserGrant }> {
@@ -787,11 +794,18 @@ async function narrowRefresh(
       sessionId: oauthRefreshToken.sessionId,
       scopes: oauthRefreshToken.scopes,
       revoked: oauthRefreshToken.revoked,
+      resources: oauthRefreshToken.resources,
     })
     .from(oauthRefreshToken)
     .where(eq(oauthRefreshToken.token, tokenHash))
     .limit(1);
   if (!row || row.revoked) return {};
+  // Made while the server had another address. The plugin would say
+  // invalid_target, which tells a client to fix its request; this tells it to
+  // sign in again.
+  if (row.resources?.length && !row.resources.includes(apiResource)) {
+    return { refusal: "the authorization was made for another address of this server" };
+  }
   const client = await clientVersion(db, row.clientId);
   const requested = scope === null ? row.scopes : splitScope(scope);
   // A name the token does not hold is passed on for the plugin to refuse.

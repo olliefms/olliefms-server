@@ -1,5 +1,6 @@
-import { and, asc, eq, gt, inArray, like } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, like, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
+import { adminAudit } from "../db/schema/adminAudit.js";
 import { verification } from "../db/schema/auth.js";
 import {
   type OauthClientKind,
@@ -168,6 +169,34 @@ export async function registerClient(
   });
   await tx.insert(oauthClientResource).values({ clientId, resourceId: apiResource, createdAt: now });
   return { clientId, clientSecret };
+}
+
+// Every client of this tenant may ask for its one API resource, and the plugin
+// wants that said for each by the resource's name. The name is the server's
+// address (API_RESOURCE, by default PUBLIC_BASE_URL, or the tenant's own), so
+// after a change of address no client is linked to the new one: each would be
+// refused with invalid_target. Links those that are not, and returns how many.
+// Call it once the authorization server has seeded the resource.
+export async function linkClients(db: Db, apiResource: string): Promise<number> {
+  return db.transaction(async (tx) => {
+    const made = await tx.execute(sql`
+      insert into ${oauthClientResource} (id, client_id, resource_id, created_at)
+      select gen_random_uuid(), ${oauthClient.clientId}, ${apiResource}, now() from ${oauthClient}
+      where not exists (select 1 from ${oauthClientResource} l
+        where l.client_id = ${oauthClient.clientId} and l.resource_id = ${apiResource})
+      on conflict do nothing`);
+    const count = made.rowCount ?? 0;
+    if (count > 0) {
+      await tx.insert(adminAudit).values({
+        command: "idp client link",
+        target: null,
+        osUser: "(server)",
+        result: "ok",
+        detail: { clients: count, resource: apiResource },
+      });
+    }
+    return count;
+  });
 }
 
 export type ClientRecord = {

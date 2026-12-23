@@ -230,15 +230,19 @@ Managing tenants themselves:
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant close <slug> --reason canceled\|paused\|unpaid [--from TIME] [--records-kept-until TIME]` | Its people can only sign in and export its records, now or from a time to come ([below](#closing-a-company)). `default` can't be closed. |
 | `tenant reopen <slug>` | Undo `close`, or call off one to come. |
+| `tenant deletion schedule <slug> --reason requested\|year-over [--after TIME]` | Say from when a closed tenant may be deleted, and warn its owners ([below](#deleting-a-company)). Deletes nothing. |
+| `tenant deletion cancel <slug>` | Call that off. |
+| `tenant delete <slug> [--confirm <slug>] [--told-on DAY]` | Delete a closed tenant for good. A trial run without `--confirm`. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
-The operator can also list, add, suspend, resume, close and reopen tenants, and invite a
+The operator can also list, add, suspend, resume, close and reopen tenants, schedule a
+deletion or call it off, and invite a
 tenant's first owner, over the API, with
 the `instance:read` and `instance:write` scopes
 ([operator access](operator-access.md)).
 
-Each command writes one `admin_audit` row with no tenant. A tenant is never deleted by
-the server. Without a tenancy module the server serves only `default`, so
+Each command writes one `admin_audit` row with no tenant. The server
+never deletes a tenant by itself. Without a tenancy module the server serves only `default`, so
 tenants created there sit idle until one is loaded.
 
 `push rotate-key` is the one other command that reaches past its tenant: the
@@ -281,7 +285,8 @@ A company can be both. A suspension wins, and once it is lifted the company is s
 closed. `tenant list` and the API show `closing` in either case.
 
 `--records-kept-until` is shown to the company's owner, and that is all: **the server
-never deletes a company**, on that day or any other.
+never deletes a company by itself**, on that day or any other. That takes
+[a command](#deleting-a-company).
 
 `GET /v1/me` tells an app that the company is closed, or when it will be. Set `ACCOUNT_URL` to
 where a company manages its account with you; owners get it there as
@@ -297,6 +302,66 @@ that owners gain the `company:export` scope. It builds an index on `position` an
 `events`, a few seconds per million rows, during which nothing can be written to them.
 Close no company until every server process runs the new version: an older one serves it
 in full.
+
+## Deleting a company
+
+For good, with every record, account and file: because it asked, or because the time you
+keep a closed company's records is over. **This can't be undone.** Nothing does it for you.
+
+1. Close the company if it is open (`tenant close`). When someone asks for a deletion, first
+   make sure that they are an owner of the company, for instance by answering to the address
+   on its owner's account.
+2. Schedule it. The soonest is eight days ahead, and for `year-over` the day in
+   `--records-kept-until`. Over the API: `PUT /v1/instance/tenants/{slug}/deletion`.
+
+   ```bash
+   olliefms tenant deletion schedule acme --reason requested
+   ```
+
+   The server emails every active owner two weeks before (or at once, within an hour, when
+   there is less time), and again three days before. `GET /v1/me` shows it to them too.
+3. From that day, on the host, look first and then delete:
+
+   ```bash
+   olliefms tenant delete acme                  # a trial run: what it has, what stands in the way
+   olliefms tenant delete acme --confirm acme
+   ```
+
+It refuses (exit code 4) when the company is open, the day has not come, or no warning went
+out at least seven days before. If email is off, or no owner has an address that works, tell
+them another way and add `--told-on 2027-03-01`, the day you did. A suspended company gets no
+email, so it needs `--told-on` too.
+
+Opening the company again calls the deletion off, and so does closing it with another reason
+or time, or `tenant deletion cancel`.
+
+Run it with the server's own settings: it needs the database and the document store
+(`DOCUMENT_STORE_PATH` or the S3 settings). It waits twelve seconds for every server process
+to stop serving the company, deletes the rows in one transaction (about a minute for a large
+fleet), then the files. If it stops half way, run the same command again; it goes on where
+it was. A company whose deletion has begun can't be opened again.
+
+What stays:
+
+| What | For how long |
+| --- | --- |
+| The slug, marked `deleted` in `tenant list`, so that nobody else gets that address | For good |
+| `admin_audit` rows of yours about the company: its slug, the name you gave it, the username you invited, and this deletion with its counts | For good |
+| Backups of the database | As long as you keep them. On the hosted service: 14 days |
+| Deleted files, if the document store keeps them (soft delete, versions, backups) | As the store is set. On the hosted service: 30 days |
+| The server's own log lines | As you keep them |
+
+**After restoring a backup** made before a deletion the company is back. Run the deletion
+again for each company deleted since: keep a list outside this database (slug and day). The
+restored row still has its schedule only if that was set before the backup; otherwise close,
+schedule, and use `--told-on` with the day they were first told.
+
+What a company paid you is not here but with your billing service, which has its own rules
+about how long invoices are kept.
+
+On upgrade (migration 0097) nothing is deleted. It adds four small indexes. Don't schedule or
+delete until every server process runs the new version: an older one goes on serving a
+deleted company's address.
 
 ## Settings per tenant
 

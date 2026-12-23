@@ -43,7 +43,7 @@ import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountTabletSettings, TabletSettingsView } from "./core/http/tabletSettings.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
-import { CLOSED_REASONS } from "./db/schema/tenant.js";
+import { CLOSED_REASONS, DELETE_REASONS } from "./db/schema/tenant.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import {
   DOCUMENT_UPLOAD_BODY,
@@ -305,6 +305,14 @@ const Me = z.object({
           from: z.string().datetime(),
           reason: z.enum(CLOSED_REASONS),
           recordsKeptUntil: z.string().datetime().nullable(),
+          deletion: z
+            .object({ after: z.string().datetime(), reason: z.enum(DELETE_REASONS) })
+            .nullable()
+            .openapi({
+              description:
+                "Its records are deleted for good on or after this time, unless the account is switched back on " +
+                "first. requested: the company asked; year-over: the time they were kept is over. null: not planned",
+            }),
         })
         .nullable()
         .openapi({

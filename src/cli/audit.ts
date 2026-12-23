@@ -106,9 +106,22 @@ const DETAIL_FIELDS = {
     "recordsKeptUntil",
     "previousFrom",
     "previousReason",
+    "deletionCalledOff",
     "credentialKind",
   ],
-  "tenant reopen": ["slug", "tenantId", "previousFrom", "previousReason", "credentialKind"],
+  "tenant reopen": [
+    "slug",
+    "tenantId",
+    "previousFrom",
+    "previousReason",
+    "deletionCalledOff",
+    "credentialKind",
+  ],
+  "tenant deletion schedule": ["slug", "tenantId", "after", "reason", "previousAfter", "credentialKind"],
+  "tenant deletion cancel": ["slug", "tenantId", "previousAfter", "credentialKind"],
+  // The record that stays of a deleted company: begun, then done.
+  "tenant delete": ["slug", "tenantId", "reason", "after", "closedFrom", "noticedAt", "toldOn", "again"],
+  "tenant delete finish": ["slug", "tenantId", "rows", "tables", "files"],
   // The company's own: who took its records, which part, and how much.
   "company export": ["part", "files", "bytes", "credentialKind"],
   "tenant settings set": ["setting", "value", "credentialKind"],

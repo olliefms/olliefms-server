@@ -7,6 +7,10 @@ import type { Db } from "../client.js";
 export const CLOSED_REASONS = ["canceled", "paused", "unpaid"] as const;
 export type ClosedReason = (typeof CLOSED_REASONS)[number];
 
+// Why a company is deleted: it asked, or the time its records were kept is over.
+export const DELETE_REASONS = ["requested", "year-over"] as const;
+export type DeleteReason = (typeof DELETE_REASONS)[number];
+
 // A fleet this server serves (ADR 0002 section 5, docs/operations/tenancy.md).
 // A self-hosted install has exactly one, `default` (DEFAULT_TENANT_ID in
 // src/tenancy/context.ts), made by migration 0046. Every other table carries
@@ -37,9 +41,20 @@ export const tenant = pgTable(
     // time to come is a company whose paid time is running out. Null: no end.
     closedFrom: timestamp("closed_from", { withTimezone: true }),
     closedReason: text("closed_reason", { enum: CLOSED_REASONS }),
-    // What the company is told of how long its records are kept. The server
-    // deletes nothing when it comes.
+    // What the company is told of how long its records are kept. Nothing is
+    // deleted by itself when it comes (src/tenancy/deletion.ts).
     recordsKeptUntil: timestamp("records_kept_until", { withTimezone: true }),
+    // From when the operator may delete the company for good, and why. Its
+    // owners are warned first. Opening the company again clears all four.
+    deleteAfter: timestamp("delete_after", { withTimezone: true }),
+    deleteReason: text("delete_reason", { enum: DELETE_REASONS }),
+    deleteNoticedAt: timestamp("delete_noticed_at", { withTimezone: true }),
+    deleteRemindedAt: timestamp("delete_reminded_at", { withTimezone: true }),
+    // Deleting began, which nothing takes back: the row stays so that its slug
+    // is never given to someone else.
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    // Its rows and files are gone.
+    deletionFinishedAt: timestamp("deletion_finished_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -55,6 +70,18 @@ export const tenant = pgTable(
         and (${t.closedFrom} is not null or ${t.recordsKeptUntil} is null)`,
     ),
     check("tenant_records_kept_after_closing", sql`${t.recordsKeptUntil} > ${t.closedFrom}`),
+    check("tenant_delete_reason", sql`${t.deleteReason} in ('requested', 'year-over')`),
+    // The append-only tables let go of a tenant's rows only once deleted_at is
+    // set (migration 0097), so what may set it is held here too.
+    check(
+      "tenant_delete_scheduled",
+      sql`(${t.deleteAfter} is null) = (${t.deleteReason} is null)
+        and (${t.deleteAfter} is null or ${t.closedFrom} is not null)
+        and (${t.deleteAfter} is not null
+          or (${t.deleteNoticedAt} is null and ${t.deleteRemindedAt} is null and ${t.deletedAt} is null))
+        and (${t.deletedAt} is null or (${t.deletedAt} >= ${t.deleteAfter} and ${t.deletedAt} >= ${t.closedFrom}))
+        and (${t.deletedAt} is not null or ${t.deletionFinishedAt} is null)`,
+    ),
     check("tenant_default_open", sql`${t.closedFrom} is null or ${t.slug} <> 'default'`),
     check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),
     check("tenant_status", sql`${t.status} in ('active', 'suspended')`),

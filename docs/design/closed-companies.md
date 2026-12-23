@@ -41,8 +41,8 @@ downloaded it.
   so billing sets the end of the paid time once, when someone cancels. Nothing has to
   run at that moment, and a billing service that is down then changes nothing.
 - **CC3. Why and until when are for people to read.** The reason (`canceled`,
-  `paused`, `unpaid`) and `records_kept_until` are shown to the owner. The server
-  deletes nothing when that day comes (see "Not built").
+  `paused`, `unpaid`) and `records_kept_until` are shown to the owner. Nothing is
+  deleted by itself when that day comes (DC1).
 - **CC4. A list of what is allowed, not of what is refused.** In a closed company a
   route answers 403 `company-closed` unless it is in `OPEN_WHEN_CLOSED`
   (`src/tenancy/closed.ts`), so a route added later is closed until someone decides
@@ -122,11 +122,48 @@ Offering modules a way to add theirs changes the module interface, so it is left
 - The list of file parts is made when it is asked for. Files added afterwards may need a new
   list, which can't happen in a closed company.
 
-## Next: deleting after the year
+## Deleting a company for good
 
-The terms the owner approved on 2026-12-23 say that records are deleted within 30 days after
-the kept year, or sooner when the company asks. That can't be undone, so it is a change of its
-own, with its own safeguards. Until it is in, nothing deletes a closed company.
+Decided on 2026-12-23. The terms the owner approved that day say: "You can ask us to delete
+your records sooner. After the year we delete them within 30 days." The privacy policy
+answers a request within 45 days. How to do it:
+[deleting a company](../operations/tenancy.md#deleting-a-company).
+
+- **DC1. Nothing deletes by itself.** No job and no request deletes a company, whatever date
+  has passed. A date set wrong, a stolen operator token or a bug in billing can then lose
+  nothing. The price is one command a person runs, at most once per company that left.
+- **DC2. One way for both cases.** A company that asked (`requested`) and one whose year is
+  over (`year-over`) go the same way, so the way is well trodden before the first year ends.
+- **DC3. Two steps, in two places.** Scheduling is over the API or on the host, and only for a
+  company that is closed. Deleting is only `olliefms tenant delete`, on the host, by someone
+  who can reach the database anyway. Without `--confirm <slug>` it is a trial run that counts
+  every table and file.
+- **DC4. The owners are warned,** by email two weeks and three days before, with the day, how to
+  export and how to keep the account. The command refuses until a warning went out a week
+  before. When none could be sent, the operator says on which day they told the company
+  (`--told-on`), and that is in the record.
+- **DC5. A company that came back is never deleted.** Opening it again clears the schedule in the
+  same write, and so does closing it on other terms. The database refuses to mark an open
+  company deleted, or one before its day.
+- **DC6. First it stops, then it goes.** The tenant is marked deleted, and its address answers
+  404. The command then waits until every process has seen that, so that nothing is written
+  behind it.
+- **DC7. All rows or none.** One transaction empties every table with a `tenant_id`, found in
+  the database itself, the modules' included, children first; then it looks again and
+  gives up if one row is left. The files go after it, from the company's own part of the
+  store. Any step can be run again.
+- **DC8. Append-only stays append-only.** The journal, the audit log and the ledger let go of a
+  row only when its company is marked deleted (migration 0097). No setting switches them off.
+- **DC9. What stays is small and said.** The tenant's row, without name or address, so that the
+  slug is never given to someone else, whose links and apps might still point at it; and the
+  operator's own audit rows about the company: its slug, the name it was made with, the
+  username of the first owner invited, and who deleted it, when and how much.
+- **DC10. Backups run out by themselves.** Nothing is taken out of them. The database's and the
+  document store's expire as the operator set them; the hosted service keeps the first
+  14 days and the second 30, which is what its privacy policy says.
+
+**Where we go further than the products above:** the company is told twice, with the day,
+before anything is deleted, and can still take everything out until then.
 
 The same terms let the operator block an export only when it would put the service or other
 people at risk, or the law forbids it. That is what a suspension is for.

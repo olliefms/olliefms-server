@@ -22,7 +22,7 @@ Nothing needs setting up for that: the operator scopes are optional.
 | Modules | Turn on, set up and connect a loaded one (`/v1/modules`) | Which are loaded (`OLLIE_MODULES`), `MODULES_SECRET_KEY` |
 | Users, roles, owners, OAuth clients, service accounts | Its own | Break-glass commands (`olliefms user ...`, `create-owner`); `IDP_*` settings |
 | Everyone's webhooks | List and turn off its own people's | `WEBHOOKS=off` for all |
-| Tenants: add, invite the first owner, suspend, resume, close, reopen | No | `olliefms tenant ...` or `/v1/instance/tenants` |
+| Tenants: add, invite the first owner, suspend, resume, close, reopen, schedule a deletion | No | `olliefms tenant ...` or `/v1/instance/tenants` |
 | The company's own copy of everything ([export](company-export.md)) | Yes, with `company:export` | No |
 | Rate limits, retention, storage, jobs, signing and push keys, IFTA rate table | No | Environment and CLI only |
 
@@ -71,13 +71,15 @@ the default tenant's address, and call:
 
 | Call | Scope | What it does |
 | --- | --- | --- |
-| `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`), closing, base URL |
+| `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleted`), closing, base URL |
 | `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
 | `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |
 | `PUT /v1/instance/tenants/{slug}/closure` `{reason, from?, recordsKeptUntil?}` | `instance:write` | As `olliefms tenant close`: from then on its people can only sign in and export ([how](tenancy.md#closing-a-company)). Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/closure` | `instance:write` | As `olliefms tenant reopen`: open again, or a closing to come called off |
+| `PUT /v1/instance/tenants/{slug}/deletion` `{reason, after?}` | `instance:write` | As `olliefms tenant deletion schedule`: from when a closed company may be deleted, and its owners are warned ([how](tenancy.md#deleting-a-company)). Deletes nothing: that is a command on the host |
+| `DELETE /v1/instance/tenants/{slug}/deletion` | `instance:write` | As `olliefms tenant deletion cancel` |
 
 Without a tenancy module the server serves only `default`, so the other
 tenants on the list sit idle ([tenancy](tenancy.md)).
@@ -120,13 +122,14 @@ olliefms idp service-account rotate-secret <client>
 Every change writes an `admin_audit` row under the CLI's command name. One made
 over the API has `os_user` `(api)`, the account's principal, and belongs to the
 default tenant (a `tenant owner invite` too, never with the link or the email
-address); a `tenant create`, `suspend`, `resume`, `close` or `reopen` made with the CLI belongs to no
+address); a `tenant create`, `suspend`, `resume`, `close`, `reopen` or `delete` made with the CLI belongs to no
 tenant, and the service-account commands above to the default tenant. As a superuser:
 
 ```sql
 select at, command, target, os_user, actor_principal_id, actor_client_id, result, detail
 from admin_audit
 where command in ('tenant create', 'tenant owner invite', 'tenant suspend', 'tenant resume',
-  'tenant close', 'tenant reopen')
+  'tenant close', 'tenant reopen', 'tenant deletion schedule', 'tenant deletion cancel',
+  'tenant delete', 'tenant delete finish')
 order by at desc;
 ```

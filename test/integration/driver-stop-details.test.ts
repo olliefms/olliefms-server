@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { events, facility } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
@@ -311,6 +312,23 @@ describe("where a trip starts", () => {
     const seen = await read(dan, trip.id);
     expect(seen.origin).toMatchObject({ tripId: null, facility: { id: store.id } });
     expect(seen.stops[0]).toMatchObject({ facility: { id: store.id } });
+  });
+
+  it("keeps the facility's id from a caller shown the trip before without its stops", async () => {
+    const { id: principalId } = await createUser(t, {
+      username: "ds-both",
+      password: PASSWORD,
+      roles: ["owner", "driver"],
+    });
+    const { id: driverId } = await ok(send(owner, "POST", "/v1/drivers", { name: "Bo", principalId }), 201);
+    const { trip: before } = await loadTrip(ottoId);
+    const { trip } = await newTrip({ driverId, previousTripId: before.id, stops: [own(plant.id)] });
+    const narrow = [SCOPE.tripsRead, SCOPE.stopsReadSelf];
+    const as = async (scopes: Scope[]) => (await accessTokenFor(t, "ds-both", scopes)).headers;
+    const seen = await read(await as(narrow), trip.id);
+    expect(seen.origin).toMatchObject({ tripId: before.id, facility: { id: null, name: "Store 9" } });
+    const more = await read(await as([...narrow, SCOPE.facilitiesRead]), trip.id);
+    expect(more.origin).toMatchObject({ facility: { id: store.id } });
   });
 
   it("is not known after a cancelled trip, or one with no stops", async () => {

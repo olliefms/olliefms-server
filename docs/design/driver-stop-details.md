@@ -53,8 +53,8 @@ And where a trip starts:
   brought the truck. They have to go and get it. Its number, and an id to
   open it by, are given only to a caller who may read that trip.
   `previousTripId` still holds the bare id, as before; it opens nothing.
-  The facility's id follows the same rule, and is also given to a caller who
-  may read facilities, or when one of the trip's own stops is that facility.
+  The facility's id is given to a caller who may read that trip's stops, or
+  who may read facilities, or when one of the trip's own stops is that facility.
   So an app can tell whether the truck is already at the first stop by id,
   not by a name and city two facilities may share: a null id is none of them.
 - **DS12. The route says the same.** The first leg of `GET

@@ -342,7 +342,7 @@ const Trip = z
             .nullable()
             .openapi({
               description:
-                "Given to a caller who may read that trip or facilities, or when this trip stops there too; null " +
+                "Given to a caller who may read that trip's stops or facilities, or when this trip stops there too; null " +
                 "otherwise, so never one of this trip's stops",
             }),
           name: z.string(),

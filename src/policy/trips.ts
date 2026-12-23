@@ -131,8 +131,8 @@ const PERCENT_GROUP: Record<RateItemType, "revenue" | "fuelSurcharge" | "accesso
 // Where a chained trip starts. The trip before is given here, to open or to
 // name, only to a caller who may read it (previousTripId alone opens nothing);
 // where it left the truck is shown to whoever drives on from there. The
-// facility's id only to a caller who has it from elsewhere: the trip before,
-// a stop of this trip, or the facilities themselves.
+// facility's id only to a caller who has it from elsewhere: the stops of the
+// trip before or of this one, or the facilities themselves.
 export type TripOriginView = {
   tripId: string | null;
   tripNumber: string | null;
@@ -205,11 +205,13 @@ export const tripReach = (p: SignedIn) => reachOf(p, SCOPE.tripsRead);
 export const canReadTrip = (p: SignedIn, row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">) =>
   inReach(tripReach(p), ownersOfTrip(row));
 
-// The fields shown of this trip: the stops only to a caller whose stop reach
-// takes in the trip.
+// Whether the trip shows the caller its stops: when their stop reach takes it in.
+const showsStops = (p: SignedIn, row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">) =>
+  hasScope(p.scopes, SCOPE.stopsWrite) || inReach(reachOf(p, SCOPE.stopsRead), ownersOfTrip(row));
+
+// The fields shown of this trip.
 export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): FieldSet<TripView> {
-  const stopsShown =
-    hasScope(p.scopes, SCOPE.stopsWrite) || inReach(reachOf(p, SCOPE.stopsRead), ownersOfTrip(row));
+  const stopsShown = showsStops(p, row);
   if (stopsOnly) return new Set(stopsShown ? (["stops"] as const) : []);
   const reached = covers(p.scopes, SCOPE.tripsReadSelf) || covers(p.scopes, SCOPE.tripsWrite);
   if (!reached) return new Set();
@@ -536,7 +538,10 @@ function stopView(s: TripStopRecord, office: boolean, carried: boolean): TripSto
 
 const originView = (p: SignedIn, row: TripRecord, o: TripOrigin): TripOriginView => {
   const known = canReadTrip(p, o.owners);
-  const placeKnown = known || canReadFacility(p) || row.stops.some((s) => s.place.id === o.place.id);
+  const placeKnown =
+    (known && showsStops(p, o.owners)) ||
+    canReadFacility(p) ||
+    row.stops.some((s) => s.place.id === o.place.id);
   return {
     tripId: known ? o.tripId : null,
     tripNumber: known ? o.tripNumber : null,

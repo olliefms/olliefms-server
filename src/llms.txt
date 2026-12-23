@@ -561,9 +561,10 @@ stops have it too, and dispatch `warnings` repeat it), and `load`
 number; without `loads:read` null on a skipped stop or cancelled trip), `appointmentKind`, `serviceType`; `facility`
 `{id, name, city, state, address {line1, line2, city, state, postalCode, country}, lat, lng, driverInstructions,
 contacts [{name, role, phone}]}`; `unscheduled` for a load stop still
-to be scheduled. A trip answers `origin` `{tripId, tripNumber, facility {name, city, state}, timezone,
+to be scheduled. A trip answers `origin` `{tripId, tripNumber, facility {id, name, city, state}, timezone,
 departedAt}`, where it starts: the last stop not skipped of its `previousTripId` (null: none, or cancelled; `tripId` and
-`tripNumber` null when the caller may not read that trip); and `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
+`tripNumber` null when the caller may not read that trip; `facility.id` null when they may read neither its stops nor
+facilities and this trip does not stop there); and `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
 `stop-unscheduled`).
 
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without

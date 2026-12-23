@@ -160,10 +160,10 @@ describe("the module boundary", () => {
 
   it("names no role in the core", () => {
     // src/fleet/kinds.ts spells the driver record's kind, the domain entity
-    // that shares the driver role's name.
-    const bad = core
-      .filter((f) => f.rel !== "src/fleet/kinds.ts" && ROLE_LITERAL.test(f.text))
-      .map((f) => f.rel);
+    // that shares the driver role's name. src/v2import/roles.ts spells the
+    // roles found in v2's data, to suggest commands with.
+    const spells = new Set(["src/fleet/kinds.ts", "src/v2import/roles.ts"]);
+    const bad = core.filter((f) => !spells.has(f.rel) && ROLE_LITERAL.test(f.text)).map((f) => f.rel);
     expect(bad).toEqual([]);
   });
 });

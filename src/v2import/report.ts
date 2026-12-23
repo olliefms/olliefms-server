@@ -1,0 +1,125 @@
+import { table } from "../cli/output.js";
+import type { Imported, Person } from "./apply.js";
+import type { Issue, Severity } from "./plan.js";
+import { V2_TABLES, type V2Export } from "./read.js";
+
+const HEADINGS: Record<Severity, string> = {
+  check: "Look at these",
+  changed: "Imported, but not as v2 had them",
+  kept_aside: "No place in v3 (kept with the original record only)",
+};
+const EXAMPLES = 5;
+const dollars = (n: number) => n.toFixed(2);
+
+// Always true of a v2 import, whatever is in it.
+const NEVER_MOVED = [
+  "Passwords, PINs, passkeys, API keys and connected apps: everyone gets a new v3 account.",
+  "v2's AI summaries, its search index, average dwell times and miles per leg. The summaries stay with the original records.",
+  "v2's activity history as v3 events. It is kept, and `olliefms v2 show <id>` prints it.",
+];
+
+// Quoted for a POSIX shell: names come from v2's data.
+const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+export function accountCommand(p: Person): string {
+  const base = (p.email?.split("@")[0] ?? p.name)
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "");
+  return `olliefms user add --username ${base || "user"} --role ${p.role} --name ${quoted(p.name)}${p.email ? ` --email ${quoted(p.email)}` : ""}`;
+}
+
+function issueLines(issues: Issue[], severity: Severity, full: boolean): string[] {
+  const groups = new Map<string, Issue[]>();
+  for (const i of issues.filter((x) => x.severity === severity)) {
+    groups.set(i.code, [...(groups.get(i.code) ?? []), i]);
+  }
+  const out: string[] = [];
+  for (const [code, items] of groups) {
+    out.push(`  ${code.replaceAll("_", " ")}: ${items.length}`);
+    for (const i of full ? items : items.slice(0, EXAMPLES)) {
+      out.push(`    ${i.record}: ${i.what}${full && i.v2Id ? ` [${i.v2Id}]` : ""}`);
+    }
+    if (!full && items.length > EXAMPLES) out.push(`    and ${items.length - EXAMPLES} more`);
+  }
+  return out;
+}
+
+export function reportLines(
+  v2: V2Export,
+  r: Imported,
+  o: { dryRun: boolean; full: boolean; payFrom: string | null; external: boolean },
+): string[] {
+  const out: string[] = [
+    o.dryRun ? "TRIAL RUN: nothing was saved. This is what an import would do." : "The import is done.",
+    "",
+    "Records",
+    ...table([
+      ["  ", "in v2", "in v3"],
+      ...V2_TABLES.filter((t) => t !== "events").map((t) => [
+        `  ${t.replaceAll("_", " ")}`,
+        String(v2.tables[t].length),
+        t === "fleet_users"
+          ? "see People"
+          : String([...r.plan.origin.values()].filter((x) => x.table === t).length),
+      ]),
+    ]),
+    `  Also made from them: ${r.counts.customer} customers, ${r.counts.invoice} invoices, ${r.counts.payment} payments, ${r.counts.settlement} driver statements`,
+    ...(r.replaced ? [`  The earlier import was taken out first (${r.replaced} rows).`] : []),
+    "",
+    "Money, added up in v2 and again from what v3 holds",
+    ...table([
+      ["  ", "v2", "v3"],
+      ...r.plan.totals.map((t) => [`  ${t.label}`, dollars(t.v2), dollars(t.v3)]),
+    ]),
+  ];
+  const pay = r.plan.unsettled;
+  if (pay.length) {
+    out.push(
+      "",
+      `Driver pay v2 never marked as paid: ${pay.length} items, ${dollars(pay.reduce((s, p) => s + p.amount, 0))}`,
+      o.payFrom === null
+        ? "  An import needs --pay-from, to know which of these v3 still owes: a date, all, or none."
+        : `  --pay-from ${o.payFrom}: ${pay.filter((p) => o.payFrom === "all" || (o.payFrom !== "none" && p.on >= (o.payFrom as string))).length} go to v3 as still to be paid; the rest are marked as paid before v3.`,
+      ...[...pay]
+        .sort((a, b) => a.on.localeCompare(b.on))
+        .slice(o.full ? 0 : -EXAMPLES)
+        .map((p) => `    ${p.on}  ${p.driver}  ${p.label}  ${dollars(p.amount)}`),
+    );
+    if (!o.full && pay.length > EXAMPLES) out.push(`    (the latest ${EXAMPLES}; --report lists all)`);
+  }
+  if (r.payDifferences.length) {
+    out.push(
+      "",
+      `Trips still to be paid that v3 works out differently: ${r.payDifferences.length}. Check them before approving a statement.`,
+      ...r.payDifferences
+        .slice(0, o.full ? undefined : EXAMPLES)
+        .map(
+          (p) =>
+            `    trip ${p.tripNumber}: v2 ${dollars(p.v2)}, v3 ${p.v3 === null ? "cannot tell yet (a rate or miles are missing)" : dollars(p.v3)}`,
+        ),
+    );
+  }
+  for (const s of ["check", "changed", "kept_aside"] as const) {
+    const lines = issueLines(r.plan.issues, s, o.full);
+    if (lines.length) out.push("", HEADINGS[s], ...lines);
+  }
+  if (v2.unknownTables.length)
+    out.push("", `v2 tables this tool does not know, not exported: ${v2.unknownTables.join(", ")}`);
+  out.push("", "Never moved", ...NEVER_MOVED.map((n) => `  ${n}`));
+  const without = r.people.filter((p) => !p.matched);
+  if (without.length) {
+    out.push("", `People without a v3 account: ${without.length}`);
+    if (o.external) {
+      out.push("  Accounts are kept at your identity provider: add them there.");
+      for (const p of without) out.push(`    ${p.name}${p.email ? ` <${p.email}>` : ""}: ${p.role}`);
+    } else {
+      for (const p of without) {
+        out.push(`    ${accountCommand(p)}`);
+        if (p.extraScopes.length) out.push(`      had extra permissions in v2: ${p.extraScopes.join(", ")}`);
+      }
+    }
+    out.push("  Then link each driver's record to their account, so they see their own trips.");
+  }
+  return out;
+}

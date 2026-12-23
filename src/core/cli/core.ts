@@ -3,6 +3,7 @@ import { documentCommands } from "../../documents/cli.js";
 import { emailCommands } from "../../email/cli.js";
 import { iftaCommands } from "../../ifta/cli.js";
 import { tenantCommands } from "../../tenancy/cli.js";
+import { v2Commands } from "../../v2import/cli.js";
 import { deliveryCommands } from "../../webhooks/cli.js";
 import { deviceCommands } from "./device.js";
 import { oidcCommands } from "./oidc.js";
@@ -20,5 +21,6 @@ export const coreCommands: CommandModule = {
     ...tenantCommands,
     ...emailCommands,
     ...iftaCommands,
+    ...v2Commands,
   ],
 };

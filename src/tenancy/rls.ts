@@ -5,7 +5,7 @@ import type { Db } from "../db/client.js";
 // BYPASSRLS, even on a table that forces it. A single-tenant server still works
 // (it has one tenant's rows only) and warns; a multi-tenant one refuses to boot
 // (docs/operations/tenancy.md, "Database role").
-export async function rowSecurityBypassed(db: Db): Promise<boolean> {
+export async function rowSecurityBypassed(db: Pick<Db, "execute">): Promise<boolean> {
   const { rows } = await db.execute<{ bypass: boolean }>(
     sql`select (rolsuper or rolbypassrls) as bypass from pg_roles where rolname = current_user`,
   );

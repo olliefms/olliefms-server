@@ -2188,6 +2188,14 @@ new scopes for the server's operator. No migration, and nobody gains or loses
 access:
 [docs/operations/operator-access.md](docs/operations/operator-access.md#upgrading).
 
+### Moving from OllieFMS v2
+
+`packages/v2-export` reads a v2 server's data folder, without changing it, and
+`olliefms v2 import <folder>` brings the company's records, files and settled
+money into an empty v3 company. `--dry-run` tries everything, saves nothing and
+reports what would change. The guide:
+[docs/operations/v2-migration.md](docs/operations/v2-migration.md).
+
 ## Development
 
 ```bash

@@ -396,8 +396,14 @@ export function buildApp(given: AppDeps) {
   // their bodies with no credential too.
   app.use(`${TRACKING_PAGE_PATH}/*`, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
+  // After the resolver, unlike the other limits: this one holds up to
+  // DOCUMENT_MAX_MB in memory, which only a signed-in caller may ask for.
+  app.post(DOCUMENT_UPLOAD_PATH, async (c, next) => {
+    if (c.get("principal").kind === "anonymous") throw signInRequired(c);
+    return next();
+  });
+  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   mountWriteLimit(app, deps);
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.

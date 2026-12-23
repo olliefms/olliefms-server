@@ -14,8 +14,7 @@ the public internet can reach, and won't work this way:
   program on a person's own computer in the tailnet works.
 - Anything outside that has to call this server.
 
-For those, use a domain and a reverse proxy
-([README](../../README.md#self-hosting)). Tailscale Funnel would make the whole
+For those, use a domain ([HTTPS on your own domain](https.md)). Tailscale Funnel would make the whole
 server public. It isn't needed for people, tablets and agents on the tailnet.
 
 ## Set it up

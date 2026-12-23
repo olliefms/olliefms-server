@@ -2165,7 +2165,8 @@ The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
 clients directly. The client address the limiters key on is not verified until you run this check
 from a machine other than the server. Loopback is not that check. Run both
 commands from that machine, over IPv4 and over IPv6. Replace SERVER with
-the server's address.
+the server's address. With `PROXY_HTTP_BIND=127.0.0.1`, use the https address instead of
+`http://SERVER:3000`.
 
 ```bash
 curl -4 -s -o /dev/null -w '%{http_code}\n' http://SERVER:3000/v1/system/health

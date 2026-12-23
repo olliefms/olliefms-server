@@ -64,6 +64,32 @@ describe("unauthenticated auth body limit", () => {
     expect(res.status).toBe(413);
   });
 
+  it("refuses an upload from nobody without reading it", async () => {
+    let read = 0;
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          read += 1;
+          controller.enqueue(new Uint8Array(1024 * 1024));
+          if (read === 20) controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await t.app.request(
+      "/v1/documents",
+      {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data; boundary=x" },
+        body,
+        duplex: "half",
+      } as RequestInit,
+      from("198.51.100.23"),
+    );
+    expect(res.status).toBe(401);
+    expect(read).toBe(0);
+  });
+
   it("still accepts a normal unlock body and caps authenticated routes at 1 MiB", async () => {
     const unlock = await post(
       "/v1/devices/00000000-0000-7000-8000-000000000001/unlock",

@@ -43,8 +43,9 @@ in plain text.
 | Google Cloud load balancer | By default since October 2026, unless its SSL policy says `DEFERRED` |
 
 It works only over TLS 1.3, so leave that on. Older browsers and devices still connect
-the old way: nobody is cut off. The Compose file's own proxy serves plain http on port
-3000, so whatever holds your certificate in front of it is what to check.
+the old way: nobody is cut off. The Compose file's own proxy holds the certificates of
+the addresses you [give it](https.md). Otherwise it serves plain http only, and whatever
+holds your certificate is what to check.
 
 ### Certificates
 

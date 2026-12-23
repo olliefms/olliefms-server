@@ -6,7 +6,8 @@ answers https on them, with certificates that it gets from Let's Encrypt (or
 ZeroSSL) and renews by itself. The apps, phones and truck tablets need https.
 
 For a server that only your own devices should reach, without a domain, see
-[Tailscale](tailscale.md) instead.
+[Tailscale](tailscale.md) instead. A new server needs the README's
+[Quick start](../../README.md#quick-start) first.
 
 ## Before you start
 
@@ -51,7 +52,8 @@ logs.
    CORS_ORIGINS=https://fleet.example.com,https://driver.example.com
    # From: openssl rand -hex 32
    TRUSTED_PROXY_SECRET=
-   # Keeps plain http off the network
+   # Keeps plain http off the network. Leave it out until nobody uses
+   # http://...:3000 any more, tablets included
    PROXY_HTTP_BIND=127.0.0.1
    ```
 
@@ -68,12 +70,14 @@ logs.
 
 4. Open `https://api.example.com/v1/system/health`. The first certificate can take
    a minute. If it doesn't come, `docker compose logs proxy` says why: most often
-   the DNS record or port 80.
+   the DNS record or port 80. If port 3000 stopped answering too, another program
+   holds port 80 or 443, or `proxy/https.caddy` has a mistake.
 
 Then host the [office app](https://github.com/olliefms/olliefms-app/blob/main/docs/self-hosting.md)
 and the [driver app](https://github.com/olliefms/olliefms-driver/blob/main/docs/self-hosting.md)
 on this machine with `-p 127.0.0.1:8080:8080` and `-p 127.0.0.1:8081:8080`, so
-that only the proxy reaches them. Their guides run `olliefms` commands: write
+that only the proxy reaches them, and with `--restart unless-stopped`, so that
+they come back after a reboot. Their guides run `olliefms` commands: write
 `docker compose exec server olliefms` for them here.
 
 ## Good to know
@@ -84,10 +88,11 @@ that only the proxy reaches them. Their guides run `olliefms` commands: write
 - **Your own proxy instead.** Stop the shipped one (`docker compose stop proxy`,
   and from then on start with `docker compose up -d server`), and send requests to
   `127.0.0.1:13000`. It has to replace `X-Forwarded-For` with the address it
-  accepted, send `TRUSTED_PROXY_SECRET` in `X-OllieFMS-Proxy-Secret`, and let
-  uploads of `DOCUMENT_MAX_MB` through on `POST /v1/documents`.
-  `nginx.conf.example` shows all three. Don't put it in front of port 3000: every
+  accepted, send `TRUSTED_PROXY_SECRET` in `X-OllieFMS-Proxy-Secret`, let
+  uploads of `DOCUMENT_MAX_MB` through on `POST /v1/documents`, and pass on
+  `/v1/events/stream` and `/v1/me/changes/stream` without buffering.
+  `nginx.conf.example` shows all four. Don't put it in front of port 3000: every
   person would then count as one client in the sign-in limits.
-- **Upgrading** from a version without this page: `docker compose up -d` makes the
-  new volume. Before it, the proxy refused every document upload over 1 MiB,
+- **Upgrading** from a version without this page: `docker compose up -d --build`
+  builds the new server and makes the new volume. Before it, the proxy refused every document upload over 1 MiB,
   whatever `DOCUMENT_MAX_MB` said.

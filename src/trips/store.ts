@@ -273,7 +273,7 @@ async function tripUpdated(
   if (!now) throw new Error("trip update: the trip is gone");
   tripEvent(tx, actor, "updated", now, { ...changePayload(TRIP_KIND, was, now, changed), ...extra });
   // After the event, so each notification names it as its cause.
-  await tripNotices(tx, was, now, new Date());
+  await tripNotices(tx, was, now, actor, new Date());
   return now;
 }
 
@@ -676,7 +676,7 @@ export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promi
 
 // ---- checks ----
 
-async function lockTrip(tx: Tx, id: string): Promise<TripRow | undefined> {
+export async function lockTrip(tx: Tx, id: string): Promise<TripRow | undefined> {
   await lockFleet(tx);
   const [row] = await tx.select().from(trip).where(eq(trip.id, id)).for("update");
   return row;

@@ -4,7 +4,7 @@ A record of what was chosen on 2026-12-23 and why. The owner wants drivers to do
 their DVIR (driver vehicle inspection report) on their phone. Until now the
 server took single defects only. The admin guide is
 [operations/inspection-reports.md](../operations/inspection-reports.md), the
-rules are section 55 of `docs/STATE_MACHINES.md`.
+rules are section 56 of `docs/STATE_MACHINES.md`.
 
 ## What the federal rules ask
 

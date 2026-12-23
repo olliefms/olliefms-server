@@ -103,6 +103,7 @@ import {
   TRACKING_PAGE_PATH,
   TRACKING_SIGNUP_PATHS,
 } from "./tracking/routes.js";
+import { mountTripChangeRoutes } from "./trips/changeRoutes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
 
@@ -478,6 +479,7 @@ export function buildApp(given: AppDeps) {
   mountPayableRoutes(app, bound);
   mountBankRoutes(app, bound);
   mountTripRoutes(app, bound);
+  mountTripChangeRoutes(app, bound);
   mountAttentionRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

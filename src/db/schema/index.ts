@@ -40,4 +40,5 @@ export * from "./tenant.js";
 export * from "./terminal.js";
 export * from "./tracking.js";
 export * from "./trip.js";
+export * from "./tripPlan.js";
 export * from "./v2Import.js";

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import { PARKED_LESS_MINUTES } from "../core/auth/deviceScopes.js";
 import { type Reach, reachFilter } from "../core/auth/reach.js";
 import { slowReporting } from "../core/auth/tabletStore.js";
@@ -17,6 +17,7 @@ import {
   loadRateItem,
   loadStop,
   maintenanceDefect,
+  notificationAudience,
   paymentApplication,
   position,
   SERVICE_STOP_KINDS,
@@ -36,6 +37,8 @@ import { type ComplianceItem, complianceItems } from "../notifications/jobs.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { deliveredAtOf } from "../trips/coverage.js";
 import { runningLateMinutes } from "../trips/notices.js";
+import { grouped } from "../trips/planChanges.js";
+import { waitingTrips } from "../trips/plans.js";
 import { closedAtEta } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { type HoursTrip, hoursShortfalls } from "./hours.js";
@@ -871,6 +874,65 @@ async function complianceSection(ctx: Ctx): Promise<Candidate[]> {
   return out;
 }
 
+// ---- trip changes ----
+
+// How long a driver has to say they know of a change before the office is told.
+const CONFIRM_MS = 10 * MINUTE;
+// A driver whose own sign-in was last used longer ago has no app to answer in.
+const APP_USED_MS = 30 * DAY;
+
+async function unconfirmedItems(ctx: Ctx): Promise<Candidate[]> {
+  const { db, now } = ctx;
+  // Only somebody who changes trips can act on one.
+  if (ctx.trips.kind !== "all") return [];
+  const trips = await waitingTrips(db, "all", now);
+  const waiting = trips.flatMap((t) => t.standings.map((s) => s.driver.id));
+  if (!waiting.length) return [];
+  const rows = await db
+    .select({ id: driver.id })
+    .from(driver)
+    .innerJoin(notificationAudience, eq(notificationAudience.principalId, driver.principalId))
+    .where(
+      and(
+        inArray(driver.id, waiting),
+        gt(notificationAudience.refreshedAt, new Date(now.getTime() - APP_USED_MS)),
+      ),
+    );
+  const reachable = new Set(rows.map((r) => r.id));
+  const stops = grouped(
+    await stopsOf(
+      db,
+      trips.map((t) => t.id),
+    ),
+    (s) => s.tripId,
+  );
+  const out: Candidate[] = [];
+  for (const t of trips) {
+    const next = progress(stops.get(t.id) ?? []).ahead[0];
+    const due = next && dueOf(next)?.getTime();
+    for (const s of t.standings) {
+      if (!s.news || !reachable.has(s.driver.id)) continue;
+      const waited = now.getTime() - s.news.since.getTime();
+      if (waited < CONFIRM_MS) continue;
+      out.push({
+        kind: "trip_unconfirmed",
+        key: `trip_unconfirmed:${t.id}:${s.driver.id}`,
+        // One who may be driving to a trip that is not theirs, or to a stop
+        // due soon, is called now.
+        urgency:
+          s.news.what !== "changed" || (due !== undefined && byWhen(due, ctx) === "now") ? "now" : "today",
+        dueAt: new Date(s.news.since.getTime() + CONFIRM_MS),
+        subject: { type: "trip", id: t.id, label: t.tripNumber },
+        related: [{ type: DRIVER_KIND, id: s.driver.id, label: s.driver.name }],
+        facts: { toConfirm: s.news.what, minutesWaiting: Math.floor(waited / MINUTE) },
+        reads: ["trip"],
+        fixes: ["trips.confirmFor"],
+      });
+    }
+  }
+  return out;
+}
+
 // Everything that needs attention in the sections asked for, in no order.
 export async function needsAttention(
   db: Db,
@@ -893,7 +955,7 @@ export async function needsAttention(
     trips: options.trips ?? { kind: "all" },
   };
   const out: Candidate[] = [];
-  if (want.has("trips")) out.push(...(await tripItems(ctx)));
+  if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
   if (want.has("billing")) out.push(...(await invoiceItems(ctx)));
   if (want.has("maintenance")) out.push(...(await maintenanceItems(ctx)));

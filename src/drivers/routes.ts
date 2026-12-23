@@ -430,7 +430,7 @@ const getOwnRoute = classifyRoute(
     description: "The driver profile linked to the caller's principal. Pay rates still need pay:read.",
     middleware: [requireScope(SCOPE.meRead)],
     responses: {
-      200: { description: "The caller's driver profile", content: json(Driver) },
+      200: { description: "The caller's driver profile", content: json(OwnDriver) },
       404: noOwnProfile,
     },
   }),

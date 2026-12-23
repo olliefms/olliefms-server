@@ -11,6 +11,7 @@ import {
   ACTUAL_SOURCES,
   APPOINTMENT_KINDS,
   CANCEL_REASONS,
+  CONFIRMED_VIA,
   MILES_SOURCES,
   PAY_METHODS,
   PAY_RATE_FIELDS,
@@ -70,6 +71,8 @@ import {
 import { currentLeg, routeView } from "../routing/route.js";
 import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
 import { originsOf } from "./origin.js";
+import { PLAN_CHANGES, TO_CONFIRM } from "./planChanges.js";
+import { confirmPlan, driverStandings } from "./plans.js";
 import {
   cancelTrip,
   completeTrip,
@@ -80,6 +83,7 @@ import {
   fillTripMiles,
   findTrip,
   listTrips,
+  lockTrip,
   reinstateTrip,
   reopenTrip,
   type TripRecord,
@@ -338,6 +342,63 @@ const SuggestedMiles = z
   })
   .openapi("TripSuggestedMiles");
 
+const PlanValue = z
+  .object({
+    text: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "A place, name, number or note (cut at 1000 characters), unit numbers, a type's name, yes or no for hazmat, " +
+          "stop names a line each for stop_order; null for an appointment",
+      }),
+    start: at,
+    end: at,
+    appointmentKind: z.enum(APPOINTMENT_KINDS).nullable(),
+  })
+  .openapi("TripChangeValue");
+const PlanChange = z
+  .object({
+    what: z.enum(PLAN_CHANGES),
+    stopId: z.string().nullable(),
+    stopName: z.string().nullable(),
+    was: PlanValue.nullable().openapi({ description: "Null: there was nothing" }),
+    now: PlanValue.nullable().openapi({ description: "Null: there is nothing now" }),
+  })
+  .openapi("TripChange");
+export const toConfirmShape = {
+  what: z.enum(TO_CONFIRM).openapi({
+    description:
+      "changed: see changes. taken_back: undispatched. cancelled, tonu. reassigned: the trip went to another driver",
+  }),
+  since: z.string().datetime().openapi({ description: "Since when the driver has not said they know" }),
+  changes: z.array(PlanChange).openapi({
+    description:
+      "For changed: old beside new, from the version the driver knows to now, so a change taken back is not here. " +
+      "A stop already left is not either. Empty for the rest",
+  }),
+};
+const Confirmation = z
+  .object({
+    driver: z.object({ id: z.string(), name: z.string() }),
+    onTrip: z.boolean().openapi({ description: "False: taken off the trip and has not said they know" }),
+    waiting: z
+      .object(toConfirmShape)
+      .nullable()
+      .openapi("TripWaiting", { description: "What the driver has still to confirm; null: nothing" }),
+    confirmed: z
+      .object({
+        version: z.number().int(),
+        at: z.string().datetime(),
+        via: z.enum(CONFIRMED_VIA).openapi({
+          description: "app: their own sign-in. tablet: the truck's. office: told some other way",
+        }),
+      })
+      .nullable()
+      .openapi({ description: "Their last confirmation; null: none yet" }),
+  })
+  .openapi("TripConfirmation");
+
 const Trip = z
   .object({
     id: z.string(),
@@ -464,6 +525,18 @@ const Trip = z
         cancelledBy: z.string(),
       })
       .nullable(),
+    planVersion: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({
+        description:
+          "The number of what the crew is told now (stops, appointments, instructions, equipment, notes): 1 at " +
+          "dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never dispatched",
+      }),
+    confirmations: z.array(Confirmation).optional().openapi({
+      description: "Which drivers know of the trip's changes. With trips:read and stops:read only",
+    }),
     createdBy: z.string(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -688,6 +761,12 @@ const ListQuery = listParamsSchema
     order: orderParam,
   })
   .refine(windowInOrder, WINDOW_ORDER);
+export const planVersion = z
+  .number()
+  .int()
+  .min(1)
+  .max(2_147_483_647)
+  .openapi({ description: "The planVersion, or the version of the trip change, that the driver was shown" });
 const TripId = z.object({ id: z.string() });
 const StopId = z.object({ id: z.string(), stopId: z.string() });
 
@@ -1008,6 +1087,32 @@ const reopenRoute = action(
   "",
 );
 
+const confirmRoute = classifyRoute(
+  createRoute({
+    method: "put",
+    path: "/v1/trips/{id}/confirmations/{driverId}",
+    tags: ["trips"],
+    operationId: "trips.confirmFor",
+    summary: "Record that a driver knows of a trip's changes",
+    description:
+      "For a driver told some other way, such as by phone: they are not asked again up to that version. A driver " +
+      `confirms for themself with me.confirmTrip. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.tripsWrite)],
+    request: {
+      params: z.object({ id: z.string(), driverId: z.string() }),
+      body: { content: json(z.object({ version: planVersion }).strict()), required: true },
+    },
+    responses: {
+      200: tripAnswer("The trip as it is now"),
+      400: problemResponse("A version the trip has not reached (validation)"),
+      404: problemResponse("No such trip, or it was never sent to this driver (not-found)"),
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.tripsWrite),
+);
+
 const noSuchTrip = () => notFound("Trip not found");
 type TripBody = z.infer<typeof Trip>;
 
@@ -1079,10 +1184,11 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const afterWrite = async (tx: Tx, p: SignedIn, written: TripRecord) => {
     const row = (await fillNow(tx, written)) ?? written;
     const origin = (await originsOf(tx, [row])).get(row.id);
-    if (!deps.config.routing) return presentTrip(p, row, { origin });
+    const standings = (await driverStandings(tx, [row], { now: new Date() })).get(row.id);
+    if (!deps.config.routing) return presentTrip(p, row, { origin, standings });
     const legs = (await routesOf(tx, [row])).get(row.id);
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return presentTrip(p, row, { origin, suggested: suggestedFrom(p, row, legs) });
+    return presentTrip(p, row, { origin, standings, suggested: suggestedFrom(p, row, legs) });
   };
   // Where the truck is, as far as the caller is shown it. The office sees its
   // last position; the trip's own drivers and device, one of theirs.
@@ -1091,6 +1197,16 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!canReadTruckOnTrip(p, row)) return null;
     return (await latestOnTrip(deps.db, row))?.position ?? null;
   };
+  // Trips with how their drivers stand, all as of one moment: a version read
+  // later than the trip could be confirmed by a driver never shown it.
+  const readWithPlans = (read: (tx: Tx) => Promise<TripRecord[]>) =>
+    deps.db.transaction(
+      async (tx) => {
+        const rows = await read(tx);
+        return { rows, standings: await driverStandings(tx, rows, { now: new Date() }) };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
   const tripPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/trips/${id}${suffix}`;
   const prefix = (c: Context<PrincipalEnv>) => c.get("scopePrefix");
@@ -1107,18 +1223,20 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const stops = showsListedStops(p);
     const window = windowOf({ from, to });
     if (window && !stops) throw insufficientScope(SCOPE.stopsRead, prefix(c));
-    const rows = await listTrips(deps.db, {
-      limit,
-      order,
-      statuses: status,
-      window,
-      search: q === undefined ? undefined : { text: q, stops },
-      driverId,
-      truckId,
-      loadId,
-      owner,
-      ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
-    });
+    const { rows, standings } = await readWithPlans((tx) =>
+      listTrips(tx, {
+        limit,
+        order,
+        statuses: status,
+        window,
+        search: q === undefined ? undefined : { text: q, stops },
+        driverId,
+        truckId,
+        loadId,
+        owner,
+        ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
+      }),
+    );
     const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
     const [suggested, origins] = await Promise.all([suggestions(p, items), originsOf(deps.db, items)]);
     return c.json(
@@ -1128,6 +1246,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
             presentTrip(p, row, {
               suggested: suggested.get(row.id) ?? null,
               origin: origins.get(row.id),
+              standings: standings.get(row.id),
             }) as TripBody,
         ),
         nextCursor,
@@ -1139,12 +1258,22 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
-    const row = id ? await findTrip(deps.db, id) : undefined;
+    const { rows, standings } = await readWithPlans(async (tx) => {
+      const found = id ? await findTrip(tx, id) : undefined;
+      return found ? [found] : [];
+    });
+    const [row] = rows;
     if (!row || !canReadTrip(p, row)) throw noSuchTrip();
     const expenses = await expensesOf(deps.db, p, { tripId: row.id });
     const suggested = (await suggestions(p, [row])).get(row.id) ?? null;
     const origin = (await originsOf(deps.db, [row])).get(row.id);
-    return c.json({ ...(presentTrip(p, row, { suggested, origin }) as TripBody), ...expenses }, 200);
+    return c.json(
+      {
+        ...(presentTrip(p, row, { suggested, origin, standings: standings.get(row.id) }) as TripBody),
+        ...expenses,
+      },
+      200,
+    );
   });
 
   app.openapi(stopsRoute, async (c) => {
@@ -1275,6 +1404,20 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       );
       return c.json(body, 200);
     });
+
+  app.openapi(confirmRoute, async (c) => {
+    const params = c.req.valid("param");
+    const [id, driverId] = [idOf(params.id), idOf(params.driverId)];
+    const { version } = c.req.valid("json");
+    const path = id && driverId ? `/v1/trips/${id}/confirmations/${driverId}` : c.req.path;
+    const body = await write(c, SCOPE.tripsWrite, "PUT", path, async (tx, current) => {
+      // Its locks come first: the answer may fill in the trip's miles.
+      if (!id || !driverId || !(await lockTrip(tx, id))) return undefined;
+      const told = await confirmPlan(tx, current, { tripId: id, driverId, version, via: "office" });
+      return told ? findTrip(tx, id) : undefined;
+    });
+    return c.json(body, 200);
+  });
 
   simple(dispatchRoute, "PUT", "/dispatch", async (tx, current, id) => {
     const row: (TripRecord & { warnings?: string[] }) | undefined = await dispatchTrip(tx, current, id);

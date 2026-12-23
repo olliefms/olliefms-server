@@ -42,7 +42,7 @@ import { raiseNotification } from "../notifications/raise.js";
 import { itemsNow } from "./checklist.js";
 import { type InspectionItem, REPORT_STATEMENTS, REVIEW_STATEMENT } from "./items.js";
 
-// Driver vehicle inspection reports (docs/STATE_MACHINES.md section 55,
+// Driver vehicle inspection reports (docs/STATE_MACHINES.md section 56,
 // docs/design/inspection-reports.md). A driver signs one report for the truck
 // and the trailers behind it. What is wrong is a maintenance_defect like any
 // other, so repairing or closing it (src/maintenance/) is the carrier's

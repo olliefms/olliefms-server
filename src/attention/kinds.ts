@@ -1,5 +1,6 @@
 import type { RecordOwners } from "../core/auth/reach.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import type { ToConfirm } from "../trips/planChanges.js";
 
 // What needs somebody's attention (docs/STATE_MACHINES.md section 51): the
 // words the list is made of. Nothing here or in ./store.ts is stored: every
@@ -19,6 +20,7 @@ export const ATTENTION_KINDS = {
   trip_silent: "trips",
   trip_unassigned: "trips",
   trip_held: "trips",
+  trip_unconfirmed: "trips",
   load_uncovered: "loads",
   load_papers_missing: "loads",
   load_rate_missing: "loads",
@@ -80,6 +82,8 @@ export type Facts = {
   missing?: Array<"truck" | typeof DRIVER_KIND>;
   minutesHeld?: number;
   minutesOver?: number;
+  toConfirm?: ToConfirm;
+  minutesWaiting?: number;
   missingDocuments?: string[];
   deliveredAt?: string;
   amount?: number;
@@ -126,6 +130,7 @@ export const FIXES = [
   "trips.cancel",
   "trips.updateStop",
   "trips.create",
+  "trips.confirmFor",
   "checkCalls.create",
   "hos.hours.create",
   "loads.update",

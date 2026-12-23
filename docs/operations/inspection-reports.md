@@ -6,7 +6,7 @@ The admin and deployer guide to pre-trip and post-trip inspection reports
 
 ## Upgrading
 
-Migration 0092 (`0092_inspection_reports`) adds four tables (`inspection_report`,
+Migration 0093 (`0093_inspection_reports`) adds four tables (`inspection_report`,
 `inspection_unit`, `inspection_defect`, `inspection_review`) and an empty
 `repeat_of_id` column on `maintenance_defect`. It rewrites no rows and takes a
 moment. There is no environment variable, no egress and nothing to run on one

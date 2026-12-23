@@ -21,7 +21,7 @@ import { tenantId } from "./tenant.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
-// Driver vehicle inspection reports (docs/STATE_MACHINES.md section 55,
+// Driver vehicle inspection reports (docs/STATE_MACHINES.md section 56,
 // docs/design/inspection-reports.md). A report is written once, signed, and
 // never changed or deleted. What is wrong with a unit is a
 // maintenance_defect; a report names the ones it found.

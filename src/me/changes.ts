@@ -17,6 +17,8 @@ import {
   trailer,
   trailerHitch,
   trip,
+  tripPlan,
+  tripPlanDriver,
   tripStop,
   tripTrailer,
   truck,
@@ -133,8 +135,20 @@ async function tripsShown(db: Db, truckId: string) {
       .orderBy(asc(tripTrailer.tripId), asc(tripTrailer.position)),
   ]);
   const places = [...new Set(stops.flatMap((s) => s.facility ?? []))];
-  const [origins, tips] = await Promise.all([
+  const [origins, plans, tips] = await Promise.all([
     originsOf(db, trips),
+    // What was told since, and what each driver has confirmed of it.
+    db
+      .select({
+        trip: tripPlanDriver.tripId,
+        driver: tripPlanDriver.driverId,
+        known: tripPlanDriver.knownVersion,
+        latest: sql<number>`(select max(p.version) from ${tripPlan} p where p.trip_id = ${tripPlanDriver}.trip_id)`,
+      })
+      .from(tripPlanDriver)
+      .innerJoin(trip, eq(trip.id, tripPlanDriver.tripId))
+      .where(open)
+      .orderBy(asc(tripPlanDriver.tripId), asc(tripPlanDriver.driverId)),
     places.length
       ? db
           .select({ id: facilityTip.id, at: facilityTip.updatedAt, votes: count(facilityTipVote.id) })
@@ -150,7 +164,7 @@ async function tripsShown(db: Db, truckId: string) {
     ...stops.flatMap((s) => [s.load, s.facility]),
     ...trailers.map((t) => t.id),
   ].filter((id): id is string => id !== null);
-  return { shown: [trips, stops, trailers, [...origins]], tips, watch };
+  return { shown: [trips, stops, trailers, [...origins], plans], tips, watch };
 }
 
 // What GET /v1/me/equipment answers, but for the maintenance that is due: the

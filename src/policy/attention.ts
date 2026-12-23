@@ -26,6 +26,7 @@ type Need = { all: readonly PlainScope[]; own?: true };
 
 export const FIX_NEEDS: Record<Fix, Need> = {
   "trips.create": { all: [SCOPE.tripsWrite] },
+  "trips.confirmFor": { all: [SCOPE.tripsWrite] },
   "trips.update": { all: [SCOPE.tripsWrite] },
   "trips.dispatch": { all: [SCOPE.tripsWrite] },
   "trips.cancel": { all: [SCOPE.tripsWrite] },

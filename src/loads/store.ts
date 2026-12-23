@@ -65,6 +65,7 @@ import {
   loadOnLiveTrip,
   type StopCoverage,
 } from "../trips/coverage.js";
+import { askPlans } from "../trips/planJob.js";
 import { inWindow, loadMatches } from "./search.js";
 import { parseAppointment, wallClockIn } from "./time.js";
 
@@ -202,6 +203,9 @@ export const loadEvent = (
   payload: Record<string, unknown>,
 ) => writeEvent(tx, { type: `${LOAD_KIND}.${type}`, entityKind: LOAD_KIND, entityId: id, actor, payload });
 
+// What of a load the crews of its trips are told (src/trips/planChanges.ts).
+const TOLD_TO_CREWS = ["stops", "specialInstructions", "hazmat"];
+
 // The load as it is now, read again after a write, and its update event with
 // old and new values (src/events/changes.ts). was is the load as read just
 // after its row lock, before the write.
@@ -215,6 +219,7 @@ export async function loadUpdated(
   const now = await findLoad(tx, was.id);
   if (!now) throw new Error("load update: the load is gone");
   loadEvent(tx, actor, "updated", was.id, { ...changePayload(LOAD_KIND, was, now, changed), ...extra });
+  if (changed.some((c) => TOLD_TO_CREWS.includes(c))) await askPlans(tx, { loadId: was.id });
   return now;
 }
 

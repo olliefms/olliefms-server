@@ -281,12 +281,25 @@ name to value (`{"GEOFENCE_RADIUS_METERS": "800", "GEOFENCE": null}`; null follo
 ones named, all or none (400 `validation` naming the setting), and answers the list. In use everywhere within ten
 seconds.
 
+## Features a company switched off
+
+A company can switch off features it has no use for. GET /v1/me `features` lists those that are on; show and offer nothing
+of one that is not there. `x-feature` on an operation in /openapi.json names the feature it belongs to; an operation
+without it is always on. While a feature is off its writes answer 403 `feature-off` (`feature` in the body): don't retry,
+say that the company switched it off. Its reads still answer, nothing of it was deleted, and it raises no notices and no
+needs-attention items. GET /v1/settings/features (`system:admin`) `{features: [{name, summary, on, offSince, needs,
+neededBy, unfinished: [{what, count}]}]}`; PATCH with an object of name to true or false changes the ones named, all or
+none, and answers the list. 409 `feature-needed`: one would be on without one it needs, so name both. 409
+`feature-in-use`: factoring, while customers' invoices still go to a factor. Before switching one off, tell the person
+what is `unfinished` in it. Names: invoicing, receivables, factoring, expenses, driver_pay, accounting, ifta,
+maintenance, inspections, compliance, hours_of_service, scale_tickets, tracking, driver_tips.
+
 ## Server operator
 
 `system:admin` reaches one company. The tenants a server serves are its operator's: GET /v1/instance/tenants (cursor
 pages), /v1/instance/tenants/{slug} and /v1/instance/tenants/{slug}/truck-activity?from=&to= (`{from, to, trucks}`:
-how many trucks arrived at or left a trip's stop then; at most 400 days) need `instance:read`; POST `{slug, name, baseUrl?}` (201; 409
-`tenant-exists`), POST /v1/instance/tenants/{slug}/owner-invitation `{username, displayName?, email?, ttlSeconds?}`
+how many trucks arrived at or left a trip's stop then; at most 400 days) need `instance:read`; POST `{slug, name, baseUrl?,
+features?}` (`features` as in PATCH /v1/settings/features, such as `{"ifta": false}`; 201; 409 `tenant-exists`), POST /v1/instance/tenants/{slug}/owner-invitation `{username, displayName?, email?, ttlSeconds?}`
 (201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
 set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no
 `Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need

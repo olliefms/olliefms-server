@@ -13,11 +13,12 @@ import {
   trailer,
   truck,
 } from "../db/schema/index.js";
+import { featuresOff } from "../features/store.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { featureOff, notFound } from "../http/problems.js";
 import { Defect, mayAttachFor } from "../maintenance/defectRoutes.js";
 import { openDefectsOn, ownEquipment } from "../maintenance/defects.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -622,6 +623,9 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
       inspectedAt: new Date(inspectedAt),
       ...(startedAt === undefined ? {} : { startedAt: new Date(startedAt) }),
     };
+    // One signed while the company still used them is kept, however late it comes.
+    const since = (await featuresOff(deps.db)).get("inspections");
+    if (since && input.inspectedAt >= since) throw featureOff("inspections");
     const authority = authorityFor(deps, c, p, SCOPE.maintenanceWriteSelf);
     const { status, body } = await replayOrRun(
       deps.db,

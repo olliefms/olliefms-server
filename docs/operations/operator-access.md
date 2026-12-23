@@ -18,6 +18,7 @@ Nothing needs setting up for that: the operator scopes are optional.
 | Setting or action | Company administrator | Operator |
 | --- | --- | --- |
 | Fleet settings: geofence, late notices, compliance notice days, tracking link lifetimes, maintenance and hours of service defaults ([the list](tenancy.md#settings-per-tenant)) | Its own value: `/v1/settings/fleet` | The value a company follows until it sets its own (environment); `olliefms tenant settings` for support |
+| Which [features](feature-switches.md) the company uses | Yes: `/v1/settings/features` | When it makes the company, or `olliefms tenant features` for support |
 | Outbound email | Own SMTP server, display name, Reply-To, logo ([email and branding](email-and-branding.md)) | Default relay, and whether companies may bring their own (`EMAIL_TENANT_SMTP`) |
 | Modules | Turn on, set up and connect a loaded one (`/v1/modules`) | Which are loaded (`OLLIE_MODULES`), `MODULES_SECRET_KEY` |
 | Users, roles, owners, OAuth clients, service accounts | Its own | Break-glass commands (`olliefms user ...`, `create-owner`); `IDP_*` settings |
@@ -73,7 +74,7 @@ the default tenant's address, and call:
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleting`, `deleted`), closing, base URL |
 | `GET /v1/instance/tenants/{slug}/truck-activity?from=&to=` | `instance:read` | How many of the company's trucks ran in a period of up to 400 days, for charging by the truck ([below](#counting-trucks)) |
-| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
+| `POST /v1/instance/tenants` `{slug, name, baseUrl?, features?}` | `instance:write` | As `olliefms tenant create`. `features` such as `{"ifta": false}` switches [features](feature-switches.md) off from the start. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
 | `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |

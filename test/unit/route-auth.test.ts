@@ -79,6 +79,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/customers/{id}/tracking/webhooks/{webhookId}/deliveries": any(SCOPE.customersRead),
   "GET /v1/settings/fleet": any(SCOPE.systemAdmin),
   "PATCH /v1/settings/fleet": any(SCOPE.systemAdmin),
+  "GET /v1/settings/features": any(SCOPE.systemAdmin),
+  "PATCH /v1/settings/features": any(SCOPE.systemAdmin),
   "GET /v1/instance/tenants": any(SCOPE.instanceRead),
   "POST /v1/instance/tenants": any(SCOPE.instanceWrite),
   "GET /v1/instance/tenants/{slug}": any(SCOPE.instanceRead),

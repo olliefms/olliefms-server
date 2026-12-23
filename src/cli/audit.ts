@@ -83,7 +83,7 @@ const DETAIL_FIELDS = {
   ],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
-  "tenant create": ["slug", "name", "baseUrl", "tenantId", "credentialKind"],
+  "tenant create": ["slug", "name", "baseUrl", "tenantId", "featuresOff", "credentialKind"],
   // created: false when an owner who has not set the account up was sent a new link.
   "tenant owner invite": [
     "slug",
@@ -124,6 +124,7 @@ const DETAIL_FIELDS = {
   "tenant delete finish": ["slug", "tenantId", "rows", "tables", "files"],
   // The company's own: who took its records, which part, and how much.
   "company export": ["part", "files", "bytes", "credentialKind"],
+  "tenant features set": ["features", "credentialKind"],
   "tenant settings set": ["setting", "value", "credentialKind"],
   "tenant settings unset": ["setting", "credentialKind"],
   "module enable": ["module", "changed", "resumed", "credentialKind"],

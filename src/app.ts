@@ -24,7 +24,7 @@ import {
   signInRequired,
 } from "./core/auth/principal.js";
 import { Provisioner } from "./core/auth/provisioning.js";
-import { allScopes, hasScope, SCOPE } from "./core/auth/scopes.js";
+import { allScopes, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
 import { mountTabletMeRoutes } from "./me/tabletRoutes.js";
@@ -60,9 +60,13 @@ import { mountExportRoutes } from "./export/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { mountFacilityTipRoutes } from "./facilityTips/routes.js";
 import { mountFactoringRoutes } from "./factoring/routes.js";
+import { featureGate } from "./features/gate.js";
+import { mountFeatureRoutes } from "./features/routes.js";
+import { featuresOff, featuresOn } from "./features/store.js";
 import { mountHosRoutes } from "./hos/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateContract } from "./http/openapiContract.js";
+import { annotateFeatures } from "./http/openapiFeatures.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
   forbidden,
@@ -330,6 +334,12 @@ const Me = z.object({
         }),
     })
     .openapi({ description: "Whether the company's account is open" }),
+  features: z.array(z.string()).openapi({
+    description:
+      "The features the company has switched on, out of those it can switch off (GET /v1/settings/features). " +
+      "Show nothing of one that is not here. x-feature on an operation names the one it belongs to; an " +
+      "operation without it is always on.",
+  }),
   preferences: Preferences.openapi({
     description: "Your time zone, distance unit and language (PATCH /v1/me), and the zone the server uses",
   }),
@@ -448,6 +458,8 @@ export function buildApp(given: AppDeps) {
   });
   app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   mountWriteLimit(app, deps);
+  // Writes to a feature the company switched off.
+  app.use("/v1/*", featureGate(deps.db));
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
@@ -485,6 +497,7 @@ export function buildApp(given: AppDeps) {
       issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
       preferences: await preferencesOf(bound.db, p),
       brand: await brandShown(bound.db),
+      features: featuresOn(await featuresOff(bound.db)),
       company: await companyShown(bound.db, bound.config.accountUrl, p.scopes),
       ...(p.kind === "device"
         ? {
@@ -504,6 +517,7 @@ export function buildApp(given: AppDeps) {
   mountModuleRoutes(app, bound);
   mountEmailRoutes(app, bound);
   mountTenancyRoutes(app, bound);
+  mountFeatureRoutes(app, bound);
   mountBrandAssets(app, bound);
   mountTrackingRoutes(app, bound);
   mountTerminalRoutes(app, bound);
@@ -539,11 +553,13 @@ export function buildApp(given: AppDeps) {
   mountExportRoutes(app, bound, blobs);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateContract(
-    annotateScopes(
-      app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
-      routeAuthOf,
-      bound.config.scopePrefix,
-      discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+    annotateFeatures(
+      annotateScopes(
+        app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+        routeAuthOf,
+        bound.config.scopePrefix,
+        discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+      ),
     ),
     { "documents.create": DOCUMENT_UPLOAD_BODY },
   );

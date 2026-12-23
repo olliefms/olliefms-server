@@ -2,6 +2,8 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
 import { lockForTenant } from "../../db/locks.js";
 import { device, getTenantSetting, setTenantSetting, truck, truckTablet } from "../../db/schema/index.js";
+import type { FeaturesOff } from "../../features/catalog.js";
+import { featuresOff } from "../../features/store.js";
 import {
   type OwnTabletSettings,
   ownTabletSettings,
@@ -48,7 +50,13 @@ export type TruckTabletSettings = {
 
 async function shown(db: Pick<Db, "select">, truckId: string, own: OwnTabletSettings) {
   const company = await companyTabletSettings(db);
-  return { truckId, own, company: tabletSettings(company), settings: tabletSettings(company, own) };
+  const off = await featuresOff(db);
+  return {
+    truckId,
+    own,
+    company: tabletSettings(off, company),
+    settings: tabletSettings(off, company, own),
+  };
 }
 
 // Undefined when no truck has the id.
@@ -101,6 +109,9 @@ export async function trucksWithOwnSettings(db: Pick<Db, "select">) {
   return rows.map((r) => ({ ...r, own: ownTabletSettings(r.own) }));
 }
 
+// How a location is sent belongs to no feature.
+const NONE_OFF: FeaturesOff = new Map();
+
 // Of these trucks, the ones whose tablet reports its location less often while
 // off its charger.
 export async function slowReporting(
@@ -115,6 +126,8 @@ export async function slowReporting(
     .where(and(inArray(device.truckId, [...truckIds]), isNull(device.revokedAt)));
   const company = await companyTabletSettings(db);
   return new Set(
-    rows.filter((r) => tabletSettings(company, r.own).locationOffCharger === "less").map((r) => r.truckId),
+    rows
+      .filter((r) => tabletSettings(NONE_OFF, company, r.own).locationOffCharger === "less")
+      .map((r) => r.truckId),
   );
 }

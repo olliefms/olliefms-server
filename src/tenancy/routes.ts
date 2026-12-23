@@ -1,28 +1,22 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import type { Context } from "hono";
 import { UNSAFE_NAME } from "../cli/args.js";
-import {
-  type AuditDraft,
-  type AuditedCommand,
-  apiActor,
-  isRefusal,
-  recordAudit,
-  recordRefusal,
-} from "../cli/audit.js";
+import type { AuditDraft } from "../cli/audit.js";
 import { refused } from "../cli/errors.js";
-import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
-import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import type { Tx } from "../db/client.js";
 import { CLOSED_REASONS, DELETE_REASONS } from "../db/schema/tenant.js";
+import { FEATURE_NAMES } from "../features/catalog.js";
+import { FeaturesIn } from "../features/fields.js";
+import { type FeaturesPatch, setFeatures } from "../features/store.js";
 import { problemResponse, singleLine } from "../http/fields.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { forbidden, notFound, Problem } from "../http/problems.js";
+import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { trucksThatRan } from "../trips/activity.js";
+import { type AuditEntry, administrator, adminWriter } from "./adminWrite.js";
 import {
   addTenant,
   cancelDeletion,
@@ -183,6 +177,11 @@ const TenantCreate = z
     baseUrl: z.string().max(2000).nullable().optional().openapi({
       description:
         "An https URL with no credentials, query or fragment, on a host name no other tenant uses. Never changes",
+    }),
+    features: FeaturesIn.optional().openapi({
+      description:
+        'Features to switch off from the start, such as {"ifta": false}; the rest are on. Its administrators ' +
+        "change them later (settings.features.update)",
     }),
   })
   .strict()
@@ -355,7 +354,8 @@ const createTenantRoute = classifyRoute(
       201: json(Tenant, "Added"),
       400: problemResponse("A bad slug, name or base URL (validation)"),
       409: problemResponse(
-        "A tenant has that slug (tenant-exists), or the server or a tenant uses that host name (base-url-taken)",
+        "A tenant has that slug (tenant-exists), the server or a tenant uses that host name (base-url-taken), or a " +
+          "feature would be on without one it needs (feature-needed)",
       ),
     },
   }),
@@ -484,15 +484,8 @@ const deletion = <M extends "put" | "delete">(method: M) =>
 const scheduleDeletionRoute = classifyRoute(deletion("put"), scoped(SCOPE.instanceWrite));
 const cancelDeletionRoute = classifyRoute(deletion("delete"), scoped(SCOPE.instanceWrite));
 
+const caller = administrator;
 const badInput = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
-
-// A person or a service. A device administers nothing, whatever it holds.
-const caller = (c: Context<PrincipalEnv>): SignedIn => {
-  const p = c.get("principal");
-  if (p.kind === "anonymous") throw signInRequired(c);
-  if (p.kind === "device") throw forbidden("A device credential cannot administer the server or a company");
-  return p;
-};
 
 const present = (t: TenantRow) => ({
   id: t.id,
@@ -514,47 +507,8 @@ const presentFleet = (rows: Awaited<ReturnType<typeof describeTunables>>) => ({
   })),
 });
 
-type Entry = { command: AuditedCommand; draft: AuditDraft };
-
 export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
-  // One write: the caller's authority now, the change and an admin_audit row for
-  // each entry in one transaction; a refusal recorded after the rollback.
-  async function adminWrite<T>(
-    c: Context<PrincipalEnv>,
-    scope: Scope,
-    entries: readonly Entry[],
-    change: (tx: Tx) => Promise<T>,
-  ): Promise<T> {
-    const p = caller(c);
-    const actor = apiActor(p);
-    for (const { draft } of entries) draft.detail.credentialKind = p.kind;
-    try {
-      return await deps.db.transaction(
-        async (tx) => {
-          const current = await currentAuthority(tx, deps.builtin, p);
-          assertStillHolds(current, scope, c.get("scopePrefix"));
-          const out = await change(tx);
-          for (const { command, draft } of entries)
-            await recordAudit(tx, command, draft, { result: "ok" }, actor);
-          return out;
-        },
-        { isolationLevel: "read committed" },
-      );
-    } catch (err) {
-      const problem =
-        err instanceof Problem
-          ? err
-          : isRefusal(err)
-            ? err.code === "not_found"
-              ? notFound("Tenant not found")
-              : new Problem(409, err.reason ?? "conflict", "Conflict", err.message)
-            : null;
-      if (!problem) throw err;
-      for (const { command, draft } of entries)
-        await recordRefusal(deps.db, command, draft, problem.slug, actor);
-      throw problem;
-    }
-  }
+  const adminWrite = adminWriter(deps);
 
   app.openapi(getFleet, async (c) => {
     caller(c);
@@ -573,7 +527,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       return [{ name, stored: parsed.stored as string | null }];
     });
     const entries = changes.map(
-      ({ name, stored }): Entry =>
+      ({ name, stored }): AuditEntry =>
         stored === null
           ? { command: "tenant settings unset", draft: { target: name, detail: { setting: name } } }
           : {
@@ -638,7 +592,12 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     if (input.baseUrl != null && baseUrl === null)
       throw badInput("baseUrl: must be an https URL with no credentials, query or fragment");
     const { slug, name } = input;
-    const draft: AuditDraft = { target: slug, detail: { slug, name, baseUrl } };
+    const features = (input.features ?? {}) as FeaturesPatch;
+    const featuresOff = FEATURE_NAMES.filter((f) => features[f] === false);
+    const draft: AuditDraft = {
+      target: slug,
+      detail: { slug, name, baseUrl, ...(featuresOff.length ? { featuresOff } : {}) },
+    };
     const row = await adminWrite(
       c,
       SCOPE.instanceWrite,
@@ -646,6 +605,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       async (tx) => {
         const made = await addTenant(tx, deps.config, { slug, name, baseUrl });
         draft.detail.tenantId = made.id;
+        if (input.features) await inTenantOf(tx, made.id, () => setFeatures(tx, features));
         return made;
       },
     );

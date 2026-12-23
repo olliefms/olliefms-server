@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { PrincipalEnv, SignedIn } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
+import { featuresOff } from "../features/store.js";
 import { caller } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { problemResponse } from "../http/fields.js";
@@ -23,6 +24,7 @@ import {
   FIXES,
   LATE_BASES,
   SUBJECT_TYPES,
+  sectionOn,
   URGENCIES,
 } from "./kinds.js";
 import { needsAttention } from "./store.js";
@@ -280,11 +282,15 @@ function afterPlace(cursor: string): Place {
 }
 
 async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | undefined, now: Date) {
-  const sections = ATTENTION_SECTIONS.filter((s) => (!only || s === only) && mayHaveSection(p, s));
+  const off = await featuresOff(deps.db);
+  const sections = ATTENTION_SECTIONS.filter(
+    (s) => (!only || s === only) && mayHaveSection(p, s) && sectionOn(s, off),
+  );
   const found = await needsAttention(deps.db, sections, {
     now,
     planHours: mayPlanHours(p),
     trips: tripsInReach(p),
+    off,
   });
   // Loads and billing are read together: keep only the sections asked for.
   const items = found

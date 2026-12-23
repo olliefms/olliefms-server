@@ -405,6 +405,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
 | `POST /v1/devices/pairing-codes` | `devices:write` | A one-time code that pairs a tablet within 15 minutes: `{truckId, name}` for a new device, `{deviceId}` for a new secret on one that exists. `GET` (`devices:read`) and `DELETE` `/v1/devices/pairing-codes/{id}` watch and cancel it. |
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
+| `GET`, `PATCH /v1/settings/features` | `system:admin` | Which features the company uses ([guide](docs/operations/feature-switches.md)). |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
 | `GET /v1/me/changes`, `/v1/me/changes/stream`; `PUT /v1/me/health` | the device itself | What has changed of what it shows; and its battery, power, app version and unsent items, shown to the office on the device. |
@@ -2223,6 +2224,12 @@ several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
 list|create|suspend|resume|close|reopen` manages tenants.
+
+A company can switch off the features it has no use for, such as fuel tax or
+factoring (`PATCH /v1/settings/features`, or `olliefms tenant features set
+ifta=off`). Nothing is deleted. No migration and no environment variable;
+after an upgrade everything is on:
+[docs/operations/feature-switches.md](docs/operations/feature-switches.md).
 
 Since the split of administration (#78) `system:admin` is documented as what it
 is, one company's administrator, and `instance:read` and `instance:write` are

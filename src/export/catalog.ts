@@ -29,6 +29,7 @@ export const SETTINGS_KEPT = [
   "documents.required_default",
   "inspection_checklist",
   "truckTablets",
+  "features",
 ];
 
 export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
@@ -190,7 +191,8 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   },
   email_suppression: { about: "Addresses that refuse the company's email" },
   tenant_setting: {
-    about: "The company's settings: pay schedule, required documents, tablets, inspections, fleet settings",
+    about:
+      "The company's settings: pay schedule, required documents, tablets, inspections, features switched off, fleet settings",
     // By name: others are the SMTP server's password and the server's own marks.
     where: `t.key in (${SETTINGS_KEPT.map((k) => `'${k}'`).join(", ")}) or t.key like 'tunable:%'`,
   },

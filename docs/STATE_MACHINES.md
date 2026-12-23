@@ -2158,3 +2158,25 @@ Invariants:
 - **IN7.** Who reads a report: `maintenance:read`, every one; `maintenance:read:self`, those it signed (a device: its truck's) and those covering a unit it drives now (`ownReport`).
 - **IN8.** `maintenance.inspection_defects` (section 17) is raised once per report, and only when it has a new defect, one that came back or one that became unsafe. Events `inspection_report.submitted`, `.reviewed` and `inspection_checklist.updated` are shown to `maintenance:read`.
 - **IN9.** The company's own items are the tenant setting `inspection_checklist`, written only by `setChecklist` under its lock.
+
+## 57. Company feature
+
+No migration (tenant setting `features`; operations: docs/operations/feature-switches.md; decisions FS1 to FS14: docs/design/feature-switches.md). Whether a company uses each feature in `FEATURES` (src/features/catalog.ts). Stored as what is off and since when, `{"ifta": "<time>"}`; written only by `setFeatures` (src/features/store.ts).
+
+| From | Event | To |
+| --- | --- | --- |
+| On (no entry) | `PATCH /v1/settings/features` or `olliefms tenant features set` with it off; `POST /v1/instance/tenants` with it off | Off, since now |
+| Off | the same, with it on | On; the entry is removed |
+| either | asked for as it is | no change, `offSince` included |
+
+Invariants:
+
+- **FT1.** Nothing on while something it needs is off (409 `feature-needed`), judged on the result of the whole request, under a lock per tenant. A stored value that breaks it (a later release added the need) is read as off.
+- **FT2.** `factoring` is not switched off while a `customer_factoring` row is `factored` (409 `feature-in-use`).
+- **FT3.** Off, every write to the feature is 403 `feature-off`, after the 401 of a caller who is not signed in. Reads answer as before. Exception: `POST /v1/me/inspections` takes a report with `inspected_at` before the switch.
+- **FT4.** Switching writes the setting and an `admin_audit` row, and no other row.
+- **FT5.** Off, its daily checks are not run and not marked done, and `/v1/attention` lists neither its kinds nor its fixes. A notice whose day passed meanwhile is not sent later. Notices already queued are sent.
+- **FT6.** Positions for IFTA and postings to the ledger go on, whatever is off.
+- **FT7.** `tracking` off: every link reads as paused, no update is written, queued or sent, and the journal cursor moves on, so there is no backlog.
+- **FT8.** Dispatch is not blocked or warned by compliance records with `compliance` off, by overdue maintenance with `maintenance` off, or by hours with `hours_of_service` off. Licence, medical card, registration, annual inspection and out of service count always.
+- **FT9.** A tablet's settings in use have off what the company has off; the settings themselves are kept.

@@ -99,6 +99,7 @@ beforeAll(async () => {
   owner = (await accessTokenFor(t, "boss")).headers;
   const customer = await json(send(owner, "POST", "/v1/customers", { name: '=HYPERLINK(1), Été "x"' }), 201);
   await json(send(owner, "PATCH", "/v1/settings/fleet", { GEOFENCE: "off" }));
+  await json(send(owner, "PATCH", "/v1/settings/features", { driver_tips: false }));
   await setTenantSetting(t.db, "email.smtp", { password: "sealed" });
   const form = new FormData();
   form.set(
@@ -175,6 +176,7 @@ describe("the records", () => {
     // The company's settings are in it; the SMTP server's and the scan marks are not.
     const settings = text("data/tenant_setting.jsonl").split("\n").filter(Boolean);
     expect(settings.map((l) => (JSON.parse(l) as { key: string }).key).sort()).toEqual([
+      "features",
       "truckTablets",
       "tunable:GEOFENCE",
     ]);

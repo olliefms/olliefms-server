@@ -27,6 +27,8 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { documentsOfLoads, lacking } from "../documents/evidence.js";
+import type { FeaturesOff } from "../features/catalog.js";
+import { featuresOff } from "../features/store.js";
 import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { midnights } from "../hos/rules.js";
@@ -42,7 +44,15 @@ import { waitingTrips } from "../trips/plans.js";
 import { closedAtEta } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { type HoursTrip, hoursShortfalls } from "./hours.js";
-import type { AttentionSection, Candidate, Facts, Ref, Urgency } from "./kinds.js";
+import {
+  type AttentionSection,
+  type Candidate,
+  type Facts,
+  FIX_FEATURES,
+  kindOn,
+  type Ref,
+  type Urgency,
+} from "./kinds.js";
 
 // What needs attention, worked out from the records now (docs/STATE_MACHINES.md
 // section 51). Each section is read in a few queries however many records
@@ -937,11 +947,12 @@ async function unconfirmedItems(ctx: Ctx): Promise<Candidate[]> {
 export async function needsAttention(
   db: Db,
   sections: readonly AttentionSection[],
-  options: { now?: Date; planHours?: boolean; trips?: Reach } = {},
+  options: { now?: Date; planHours?: boolean; trips?: Reach; off?: FeaturesOff } = {},
 ): Promise<Candidate[]> {
   const want = new Set(sections);
   if (!want.size) return [];
   const now = options.now ?? new Date();
+  const off = options.off ?? (await featuresOff(db));
   const zone = await fleetZone(db);
   const today = formatInZone(now, zone).slice(0, 10);
   const ctx: Ctx = {
@@ -951,14 +962,22 @@ export async function needsAttention(
     today,
     dayEnds: dayOver(today, zone).getTime(),
     tunables: await tenantTunables(db),
-    planHours: options.planHours ?? true,
+    planHours: (options.planHours ?? true) && !off.has("hours_of_service"),
     trips: options.trips ?? { kind: "all" },
   };
   const out: Candidate[] = [];
   if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
   if (want.has("billing")) out.push(...(await invoiceItems(ctx)));
-  if (want.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
+  if (want.has("maintenance") && !off.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
   if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
-  return out;
+  if (!off.size) return out;
+  // Nothing of a feature that is off, nor a way to put things right in one.
+  return out.flatMap((c) => {
+    const fixes = c.fixes.filter((f) => {
+      const feature = FIX_FEATURES[f];
+      return feature === undefined || !off.has(feature);
+    });
+    return kindOn(c.kind, off) && fixes.length ? [{ ...c, fixes }] : [];
+  });
 }

@@ -145,7 +145,8 @@ describe("what has changed", () => {
       send(owner, "POST", "/v1/trailers", { unitNumber: `CHT-${n}`, type: "dry_van" }),
       201,
     );
-    await step(["equipment"], () =>
+    // The trip, not dispatched yet, takes what its truck pulls.
+    await step(["equipment", "trip"], () =>
       ok(send(owner, "PUT", `/v1/trucks/${me.truckId}/trailers`, { trailerIds: [van.id] })),
     );
     await step(["equipment"], () => ok(send(owner, "PATCH", `/v1/trailers/${van.id}`, { plate: "TRL 9" })));

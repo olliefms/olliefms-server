@@ -126,8 +126,10 @@ A change made through an agent is its person's, and also names the program:
 
 - `GET /v1/events?entityId=<id>` gives `clientId` beside `actorId`: the
   program's address, such as `https://claude.ai/oauth/mcp-oauth-client-metadata`,
-  where a change made in the app has the app's own client id. The event stream
-  gives it too.
+  where a change made in the app has the app's own client id. `clientName` is its
+  name: the one you gave it if you registered it, `Claude (claude.ai)` for a
+  program known by its address, and `… (unverified)` for one that registered
+  itself, since it chose that name. The event stream gives both too.
 - `admin_audit` has it in `actor_client_id`, for changes to users, clients,
   devices and settings.
 

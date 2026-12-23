@@ -13,6 +13,7 @@ import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
 import { emailHandler, emailPruneHandler, queueEmailPrune } from "./email/send.js";
 import { createEventBus } from "./events/bus.js";
+import { liveEventReader } from "./events/names.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { factoringHandlers } from "./factoring/backend.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
@@ -178,7 +179,7 @@ export async function boot(
     if (line.level === "warn") console.warn(line.message);
     else console.log(line.message);
   }
-  const eventBus = await createEventBus(db, pool);
+  const eventBus = await createEventBus(db, pool, liveEventReader({ db, builtin }));
   // A state row for every loaded module; event delivery queued for those on.
   await host.prepare();
   if (modules.length) {

@@ -1121,7 +1121,11 @@ Every create, change and delete of a terminal, facility, driver, truck, trailer,
 `{lat, lng}`, a load's `customerId` value is its `customer`; GET /v1/events leaves out of `before` and `after` any
 value the caller could not see on the record itself, so pay rates need `pay:read` and revenue lines and invoice
 lines and totals `rates:read`, while `changed` still names them; `clientId` is the program that acted (the OAuth client whose token it was) and
-`actorId` whom it acted for; the list is oldest first, or newest first with `order=newest`; cancelling and invoicing are `load.updated` naming
+`actorId` whom it acted for, with `clientName` and `actorName` their names as they stand now (null for the system, when not
+known, and for others' events when the caller is a driver or a truck's tablet; a program that named itself is followed by its
+host or `(unverified)`); `related=true` with `entityKind` `trip` or `load` and its `entityId` adds the events of what is
+filed under it now, a trip's check calls, expenses, scale tickets and permits or a load's expenses and invoices, and the
+documents of them all, their stops and, for a load, a trip that carries it alone, each only if the caller sees that kind; the list is oldest first, or newest first with `order=newest`; cancelling and invoicing are `load.updated` naming
 `status` and `cancellation` or `invoice`, and a correction or payment of its invoice is `load.updated` naming
 `invoice`; a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]`, the lists
 before and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry the payload too, masked the same way).

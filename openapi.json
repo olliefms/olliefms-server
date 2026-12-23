@@ -809,12 +809,20 @@
           "actorId": {
             "type": ["string", "null"]
           },
+          "actorName": {
+            "type": ["string", "null"],
+            "description": "Who acted, by the name that stands now: the person's or service's display name, or the unit number of the truck a device is in. Null for the system, and for others' events when the caller is a driver or a truck's tablet"
+          },
           "onBehalfOfUserId": {
             "type": ["string", "null"]
           },
           "clientId": {
             "type": ["string", "null"],
             "description": "The OAuth client whose access token acted: the program, where actorId is the person or service it acted for. An https address for a program that signs in by one. Null for a device, the system, and events from before this was recorded"
+          },
+          "clientName": {
+            "type": ["string", "null"],
+            "description": "The program's name now, safe to show as it is: a program an administrator registered has the name they gave it; one that signs in by its address is followed by that address's host, such as Claude (claude.ai); one that registered itself is followed by (unverified), since it chose the name. Null when clientId is null, the program gave no name, is no longer registered or is not known to this server, or actorName is withheld. A stream may show a name changed in the last minute as it was"
           },
           "severity": {
             "type": "string"
@@ -835,8 +843,10 @@
           "secondaryId",
           "actorKind",
           "actorId",
+          "actorName",
           "onBehalfOfUserId",
           "clientId",
+          "clientName",
           "severity",
           "payload"
         ]
@@ -30246,6 +30256,17 @@
             "required": false,
             "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
             "name": "order",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: a trip's or load's whole history. With entityKind trip or load and its entityId, also the events of what is filed under it now: a trip's check calls, expenses, scale tickets and permits; a load's expenses and invoices; and the documents of them all, of their stops and, for a load, of a trip that carries it alone. Each is shown only to a caller who sees that kind's events"
+            },
+            "required": false,
+            "description": "true: a trip's or load's whole history. With entityKind trip or load and its entityId, also the events of what is filed under it now: a trip's check calls, expenses, scale tickets and permits; a load's expenses and invoices; and the documents of them all, of their stops and, for a load, of a trip that carries it alone. Each is shown only to a caller who sees that kind's events",
+            "name": "related",
             "in": "query"
           }
         ],

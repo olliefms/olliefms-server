@@ -520,15 +520,8 @@ describe("events", () => {
       rejections.push(err);
     };
     process.on("unhandledRejection", onRejection);
-    const db = {
-      query: {
-        events: {
-          findFirst: () => Promise.reject(new Error("lookup failed")),
-        },
-      },
-    };
     try {
-      const bus = await createEventBus(db as never, pool);
+      const bus = await createEventBus(t.db, pool, () => Promise.reject(new Error("lookup failed")));
       await t.pool.query("notify olliefms_events, '42'");
       const logged = await waitFor(
         () => spy.mock.calls.some((call) => String(call[0]).includes("failed to load event")),

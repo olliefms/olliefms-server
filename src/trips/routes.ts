@@ -360,7 +360,19 @@ const Trip = z
           description: "To open that trip; null when the caller may not (previousTripId still has its id)",
         }),
         tripNumber: z.string().nullable().openapi({ description: "As tripId" }),
-        facility: z.object({ name: z.string(), city: z.string(), state: z.string() }),
+        facility: z.object({
+          id: z
+            .string()
+            .nullable()
+            .openapi({
+              description:
+                "Given to a caller who may read that trip's stops or facilities, or when this trip stops there too; null " +
+                "otherwise, so never one of this trip's stops",
+            }),
+          name: z.string(),
+          city: z.string(),
+          state: z.string(),
+        }),
         timezone: z.string(),
         departedAt: at.openapi({
           description: "When the truck left there, in its time zone; null: not yet, or not recorded",

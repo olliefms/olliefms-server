@@ -19496,6 +19496,10 @@
               "facility": {
                 "type": "object",
                 "properties": {
+                  "id": {
+                    "type": ["string", "null"],
+                    "description": "Given to a caller who may read that trip's stops or facilities, or when this trip stops there too; null otherwise, so never one of this trip's stops"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -19506,7 +19510,7 @@
                     "type": "string"
                   }
                 },
-                "required": ["name", "city", "state"]
+                "required": ["id", "name", "city", "state"]
               },
               "timezone": {
                 "type": "string"

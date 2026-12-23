@@ -10,7 +10,7 @@ export type TripOrigin = {
   tripId: string;
   tripNumber: string;
   owners: Pick<TripRow, "driverId" | "coDriverId" | "truckId">;
-  place: { name: string; city: string; state: string };
+  place: { id: string; name: string; city: string; state: string };
   zone: string;
   departedAt: Date | null;
 };
@@ -29,6 +29,7 @@ export async function originsOf(
       driverId: trip.driverId,
       coDriverId: trip.coDriverId,
       truckId: trip.truckId,
+      facilityId: facility.id,
       name: facility.name,
       city: facility.city,
       state: facility.state,
@@ -49,7 +50,7 @@ export async function originsOf(
         tripId: r.tripId,
         tripNumber: r.tripNumber,
         owners: { driverId: r.driverId, coDriverId: r.coDriverId, truckId: r.truckId },
-        place: { name: r.name, city: r.city, state: r.state },
+        place: { id: r.facilityId, name: r.name, city: r.city, state: r.state },
         zone: (r.ownZone ?? r.loadZone) as string,
         departedAt: r.departedAt,
       },

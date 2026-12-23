@@ -28,7 +28,7 @@ give it, to a service account (docs/operations/operator-access.md).
 | `notifications:read` | `olliefms:notifications:read` | own | O F D B S V | in use | List own notifications and read the own notifications stream |
 | `notifications:write` | `olliefms:notifications:write` | own | O F D B S V | in use | Mark own notifications read, choose which types notify, register Web Push subscriptions |
 | `devices:read` | `olliefms:devices:read` | all | O F D S | in use | List enrolled truck devices, their truck and status |
-| `devices:write` | `olliefms:devices:write` | all | O F | in use | Enrol a device for a truck, rotate its secret, revoke it |
+| `devices:write` | `olliefms:devices:write` | all | O F | in use | Enrol or pair a device for a truck, rotate its secret, revoke it, and choose what truck tablets may do |
 | `events:read` | `olliefms:events:read` | per-event | O F D B S | in use | The event list and stream, each event still filtered by policy |
 | `webhooks:read` | `olliefms:webhooks:read` | own | O F D B S V | in use | List own webhooks and their delivery logs |
 | `webhooks:write` | `olliefms:webhooks:write` | own | O F D B S V | in use | Register, change, test and delete own webhooks, which receive own notifications |

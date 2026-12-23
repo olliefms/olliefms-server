@@ -2,6 +2,7 @@ import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
+import { findDevice } from "../core/auth/devices.js";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
@@ -811,12 +812,17 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const row = await findDocument(deps.db, id);
     if (!row) throw notFound("Document not found");
-    // The person who asked for the link must still be able to sign in.
+    // Whoever asked for the link must still be able to sign in, and a tablet to
+    // read documents: its company may have switched them off since.
     const [asker] = await deps.db
-      .select({ status: principal.status })
+      .select({ status: principal.status, kind: principal.kind })
       .from(principal)
       .where(eq(principal.id, by));
-    if (asker?.status !== "active") {
+    const may =
+      asker?.status === "active" &&
+      (asker.kind !== "device" ||
+        (await findDevice(deps.db, by))?.scopes.includes(SCOPE.blobsReadSelf) === true);
+    if (!may) {
       throw new Problem(403, "forbidden", "Forbidden", "The link is expired or not genuine");
     }
     return servePage(c, deps.db, store, row, params.page, { principalId: by, via: "link" });

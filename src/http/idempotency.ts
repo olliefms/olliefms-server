@@ -37,12 +37,16 @@ export function fingerprintOf(p: Principal): PrincipalFingerprint {
 // reach-checked for the one that ran the action. It goes only to a caller that
 // holds each of those scopes by name, linked to the same records. A row from
 // before trucks were recorded has no truck.
+// A device is judged by its truck alone. A key row belongs to one device, which
+// has one kind of credential, and the route's scope is checked before this: all
+// that can differ is a feature its company switched off since, and a tablet
+// sending again what it saved while out of signal must hear that it counted.
 export function mayReplay(recorded: PrincipalFingerprint | null, caller: PrincipalFingerprint): boolean {
   if (!recorded) return false;
   return (
     recorded.driverProfileId === caller.driverProfileId &&
     (recorded.truckId ?? null) === (caller.truckId ?? null) &&
-    recorded.scopes.every((scope) => caller.scopes.includes(scope))
+    (caller.truckId !== undefined || recorded.scopes.every((scope) => caller.scopes.includes(scope)))
   );
 }
 

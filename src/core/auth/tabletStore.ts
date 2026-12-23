@@ -89,6 +89,18 @@ export async function patchTruckTabletSettings(
   return shown(tx, truckId, settings);
 }
 
+// The trucks in service with choices of their own, which a change to the
+// company's does not reach.
+export async function trucksWithOwnSettings(db: Pick<Db, "select">) {
+  const rows = await db
+    .select({ truckId: truck.id, unitNumber: truck.unitNumber, own: truckTablet.settings })
+    .from(truckTablet)
+    .innerJoin(truck, eq(truck.id, truckTablet.truckId))
+    .where(isNull(truck.archivedAt))
+    .orderBy(truck.unitNumber, truck.id);
+  return rows.map((r) => ({ ...r, own: ownTabletSettings(r.own) }));
+}
+
 // Of these trucks, the ones whose tablet reports its location less often while
 // off its charger.
 export async function slowReporting(

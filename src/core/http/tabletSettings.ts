@@ -1,4 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Db } from "../../db/client.js";
 import { problemResponse } from "../../http/fields.js";
 import { notFound } from "../../http/problems.js";
 import { UUID_RE } from "../../ids.js";
@@ -21,6 +22,7 @@ import {
   patchCompanyTabletSettings,
   patchTruckTabletSettings,
   type TabletSettingsPatch,
+  trucksWithOwnSettings,
   truckTabletSettings,
 } from "../auth/tabletStore.js";
 import { deviceWrite } from "./adminWrite.js";
@@ -83,6 +85,9 @@ const Company = z
     settings: TabletSettingsView.openapi({ description: "What a truck with no settings of its own uses" }),
     own: Own,
     defaults: TabletSettingsView.openapi({ description: "What a setting nobody chose is" }),
+    trucks: z
+      .array(z.object({ truckId: z.string(), unitNumber: z.string(), own: Own }))
+      .openapi({ description: "Trucks with values of their own, which a change here does not reach" }),
   })
   .openapi("CompanyTabletSettings");
 const Truck = z
@@ -174,14 +179,17 @@ function assertMaySet(p: SignedIn, patch: TabletSettingsPatch, prefix: string): 
   if (TABLET_FEATURES.some((f) => patch[f] === true || patch[f] === null)) assertCoversTruckDevice(p, prefix);
 }
 
-const companyView = (own: Partial<TabletSettings>) => ({
+const companyView = async (db: Pick<Db, "select">, own: Partial<TabletSettings>) => ({
   settings: tabletSettings(own),
   own,
   defaults: DEFAULT_TABLET_SETTINGS,
+  trucks: await trucksWithOwnSettings(db),
 });
 
 export function mountTabletSettings(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
-  app.openapi(getCompany, async (c) => c.json(companyView(await companyTabletSettings(deps.db)), 200));
+  app.openapi(getCompany, async (c) =>
+    c.json(await companyView(deps.db, await companyTabletSettings(deps.db)), 200),
+  );
 
   app.openapi(patchCompany, async (c) => {
     const patch = c.req.valid("json") as TabletSettingsPatch;
@@ -190,7 +198,7 @@ export function mountTabletSettings(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       assertMaySet(current, patch, c.get("scopePrefix"));
       return patchCompanyTabletSettings(tx, patch);
     });
-    return c.json(companyView(own), 200);
+    return c.json(await companyView(deps.db, own), 200);
   });
 
   app.openapi(getTruck, async (c) => {

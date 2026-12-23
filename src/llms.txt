@@ -161,7 +161,7 @@ What tablets may do: GET and PATCH /v1/settings/truck-tablets (the company) and 
 truck's own, over the company's); `devices:read` to read, `devices:write` to change, and every truck-device scope to switch
 a feature on or back to null (follow the level above). Features trip, checkCalls, trailers, hours, permitBook (on by
 default), defects, scaleTickets, photos (off); `locationSeconds` 10 to 60, `locationOffCharger` normal|less|paused,
-`locationOffChargerSeconds` 60 to 540. A change counts from the tablet's next request, with no new pairing. A tablet
+`locationOffChargerSeconds` 60 to 540. The company's answer lists `trucks` with values of their own, which its changes do not reach. A change counts from the tablet's next request, with no new pairing. A tablet
 asking for what is off gets 403 `tablet-feature-off` with `features`, any one of which would allow it.
 
 ## Notifications
@@ -674,7 +674,7 @@ whose truck has it hitched now. `expired` is true past `expiresOn`; the document
 GET /v1/documents/{id}/pages/{n}/content streams a page (ETag the SHA-256, immutable; 304 on If-None-Match).
 POST /v1/documents/{id}/pages/{n}/link answers `{url, expiresAt}`: a URL that serves that page with no bearer for
 DOCUMENT_LINK_TTL_SECONDS. Every page served is logged; GET /v1/documents/{id}/accesses (`blobs:read`) answers the
-newest 500 `{page, principalId, via: bearer|link, accessedAt}`. Writes accept Idempotency-Key and write
+newest 500 `{page, principalId, via: bearer|link|permit_book, accessedAt}`. Writes accept Idempotency-Key and write
 `document.created`, `document.updated` (with before and after) and `document.archived`.
 
 ## Invoices

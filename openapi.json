@@ -474,9 +474,28 @@
                 "description": "What a setting nobody chose is"
               }
             ]
+          },
+          "trucks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "truckId": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                },
+                "own": {
+                  "$ref": "#/components/schemas/OwnTabletSettings"
+                }
+              },
+              "required": ["truckId", "unitNumber", "own"]
+            },
+            "description": "Trucks with values of their own, which a change here does not reach"
           }
         },
-        "required": ["settings", "own", "defaults"]
+        "required": ["settings", "own", "defaults", "trucks"]
       },
       "TabletSettings": {
         "type": "object",
@@ -27352,31 +27371,6 @@
           },
           "403": {
             "description": "A page on another site (forbidden), as for devices.unlock",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The truck was archived since (asset-unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {

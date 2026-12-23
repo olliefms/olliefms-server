@@ -23,8 +23,11 @@ each with tenant row-level security, and drops the `scopes` column of
 - **Trucks keep what their tablets could do.** Reporting defects, scale
   tickets and documents are off in the built-in default. Where a truck's
   tablet could do one of them before, it is switched on for that truck as the
-  truck's own setting. Clear it (set it to null) to make the truck follow the
-  company again.
+  truck's own setting. Most tablets could handle documents, so expect
+  most trucks to have `photos` on as their own. **Switching it off for the
+  company does not reach those trucks**: `trucks` in
+  `GET /v1/settings/truck-tablets` lists them, and setting a truck's value to
+  null makes it follow the company.
 - **Older tablets gain what the default has on.** One enrolled before trailer
   hooking or hours of service existed can do them now. Switch a feature off
   for the company if you don't want it.
@@ -48,7 +51,7 @@ counts from the tablet's next request.
 | `permitBook` | on | Show the permit book and keep its pages for when there is no signal |
 | `defects` | off | Report and see defects of the truck and its trailers |
 | `scaleTickets` | off | Enter and see scale tickets |
-| `photos` | off | Send and see documents: PODs, receipts, photos |
+| `photos` | off | Send and see documents: PODs, receipts, photos, and pictures of a defect or a scale ticket |
 | `locationSeconds` | 15 | Seconds between points while the truck moves, on the charger: 10 to 60 |
 | `locationOffCharger` | `less` | Off the charger: `normal` (the same), `less` (less often) or `paused` (nothing until it is back on) |
 | `locationOffChargerSeconds` | 300 | Seconds between points while moving off the charger in `less`: 60 to 540 |
@@ -61,7 +64,9 @@ truck's stop, so with either on the tablet can still read its trips when
 
 **Off means off on the server**, not a hidden button. A tablet asking for
 something switched off gets 403 `tablet-feature-off`, whose `features` lists
-the settings any one of which would allow it.
+the settings any one of which would allow it. A link to a document that the
+tablet asked for earlier stops too. Something it saved while out of signal,
+that the server already has, is still answered as done when it sends it again.
 
 A feature added in a later version starts switched off. You switch it on when
 you want it, and paired tablets have it at once.
@@ -123,7 +128,7 @@ one as a new device.
   them. Make a new one.
 - The code is refused though it is fresh: whoever made it has lost the right
   to pair tablets or been disabled since, or the device it was for was revoked
-  or disabled. The pairing then shows `cancelled`, and the audit log has a
+  or disabled, or the truck was archived. The pairing then shows `cancelled`, and the audit log has a
   refused `device pair` row.
 - The tablet lost its signal just as it paired: the office sees `used`, but
   the tablet has no secret. Make a code with the `deviceId` the pairing shows.

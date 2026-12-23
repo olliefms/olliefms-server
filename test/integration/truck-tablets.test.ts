@@ -9,6 +9,7 @@ import {
   device as deviceTable,
   setTenantSetting,
   tenantSetting,
+  truck as truckTable,
   truckTablet,
 } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -86,6 +87,7 @@ describe("what tablets may do", () => {
       settings: DEFAULT_TABLET_SETTINGS,
       own: {},
       defaults: DEFAULT_TABLET_SETTINGS,
+      trucks: [],
     });
     expect((await call("GET", `/v1/devices/${d.id}`, owner)).body).toMatchObject({
       scopes: onWire(DEFAULT_DEVICE_SCOPES),
@@ -113,6 +115,13 @@ describe("what tablets may do", () => {
     expect(slug(await call("GET", "/v1/scale-tickets", b.headers))).toBe("403 tablet-feature-off");
     expect((await call("GET", "/v1/scale-tickets", a.headers)).status).toBe(200);
     expect((await call("GET", `/v1/devices/${b.id}`, owner)).body.ownSettings).toBe(true);
+    expect((await call("GET", "/v1/settings/truck-tablets", owner)).body.trucks).toEqual([
+      {
+        truckId: b.truckId,
+        unitNumber: `T-${b.truckId}`,
+        own: { scaleTickets: false, locationOffCharger: "paused" },
+      },
+    ]);
 
     await forTruck(b.truckId, { scaleTickets: null, locationOffCharger: null });
     expect((await call("GET", "/v1/scale-tickets", b.headers)).status).toBe(200);
@@ -139,6 +148,17 @@ describe("what tablets may do", () => {
     expect((await call("GET", "/v1/me/equipment", d.headers)).status).toBe(200);
     const at = { recordedAt: new Date().toISOString(), lat: 35, lng: -90 };
     expect((await call("POST", "/v1/positions", d.headers, { positions: [at] })).status).toBeLessThan(300);
+  });
+
+  it("answers a repeated write as done though another feature was switched off since", async () => {
+    const d = await tablet();
+    const headers = { ...d.headers, "idempotency-key": crypto.randomUUID() };
+    const body = { positions: [{ recordedAt: new Date().toISOString(), lat: 35, lng: -90 }] };
+    const first = await call("POST", "/v1/positions", headers, body);
+    expect(first.status).toBeLessThan(300);
+    await forTruck(d.truckId, { trailers: false });
+    const again = await call("POST", "/v1/positions", headers, body);
+    expect([again.status, again.body]).toEqual([first.status, first.body]);
   });
 
   it("closes the permit book, which has no scope of its own", async () => {
@@ -342,6 +362,15 @@ describe("pairing codes", () => {
     const disabled = await make({ truckId: await seedTruck(t.db), name: "x" }, other.headers);
     expect((await cli(t, ["user", "disable", other.username])).code).toBe(0);
     expect(slug(await pair(disabled.code))).toBe("401 unauthorized");
+  });
+
+  it("spends the code of a truck archived since, like any other bad code", async () => {
+    const truckId = await seedTruck(t.db);
+    const { pairing, code } = await make({ truckId, name: "x" });
+    await t.db.update(truckTable).set({ archivedAt: new Date() }).where(eq(truckTable.id, truckId));
+    expect(slug(await pair(code))).toBe("401 unauthorized");
+    expect((await status(pairing.id)).status).toBe("cancelled");
+    expect((await lastAudit("device pair"))?.result).toBe("refused");
   });
 
   it("does not revive a device revoked or disabled since", async () => {

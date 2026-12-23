@@ -176,7 +176,6 @@ const pairRoute = classifyRoute(
       400: problemResponse("A bad body (validation)"),
       401: problemResponse("The code is wrong, used, cancelled or expired (unauthorized)"),
       403: problemResponse("A page on another site (forbidden), as for devices.unlock"),
-      409: problemResponse("The truck was archived since (asset-unavailable)"),
       413: payloadTooLargeResponse("64 KiB"),
       429: {
         ...problemResponse(

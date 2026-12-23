@@ -2,10 +2,12 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { createDb } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
-import { endPool } from "../helpers/db.js";
+import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
+import { asAppRole, endPool } from "../helpers/db.js";
 
 // Migration 0085 drops the scopes stored with a tablet. A truck whose live
 // tablet could do something the company default leaves off keeps it as the
@@ -38,6 +40,7 @@ async function migrate(before?: number) {
 
 const id = (n: number) => `0190a0a0-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const OFFICE = id(1);
+const OTHER = id(9000);
 
 async function principal(pid: string, kind: string) {
   await pool.query(
@@ -46,19 +49,19 @@ async function principal(pid: string, kind: string) {
     [pid, kind, kind === "device" ? "device" : "test", pid],
   );
 }
-async function truck(n: number) {
+async function truck(n: number, by = OFFICE) {
   await pool.query(`insert into truck (id, unit_number, created_by) values ($1, $2, $3)`, [
     id(n),
     String(n),
-    OFFICE,
+    by,
   ]);
 }
-async function device(n: number, truckId: string, scopes: string[], revoked = false) {
+async function device(n: number, truckId: string, scopes: string[], revoked = false, by = OFFICE) {
   await principal(id(n), "device");
   await pool.query(
     `insert into device (id, truck_id, name, secret_hash, scopes, enrolled_by, revoked_at)
      values ($1, $2, 'tablet', 'x', $3, $4, $5)`,
-    [id(n), truckId, scopes, OFFICE, revoked ? "2026-01-01T00:00:00Z" : null],
+    [id(n), truckId, scopes, by, revoked ? "2026-01-01T00:00:00Z" : null],
   );
 }
 
@@ -66,10 +69,9 @@ const OLD = ["me:read", "positions:write:self", "trips:read:self"];
 
 beforeAll(async () => {
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
-  pool = new pg.Pool({
-    connectionString: container.getConnectionUri(),
-    options: "-c app.tenant_id=00000000-0000-0000-0000-000000000001",
-  });
+  // As the server's own role, so row-level security holds while it migrates.
+  setFallbackTenant(DEFAULT_TENANT_ID);
+  ({ pool } = createDb(await asAppRole(container)));
   await migrate(TARGET);
   await principal(OFFICE, "service");
   for (const n of [100, 101, 102, 103]) await truck(n);
@@ -84,6 +86,15 @@ beforeAll(async () => {
     "scale-tickets:write:self",
     "blobs:write:self",
   ]);
+  // Another company's truck too.
+  await asSystem(() =>
+    pool.query("insert into tenant (id, slug, name) values ($1, 'other', 'Other')", [OTHER]),
+  );
+  await runInTenant(OTHER, async () => {
+    await principal(id(2), "service");
+    await truck(200, id(2));
+    await device(20, id(200), [...OLD, "maintenance:write:self"], false, id(2));
+  });
   await migrate();
 });
 afterAll(async () => {
@@ -97,6 +108,11 @@ it("keeps what each truck's live tablets could do", async () => {
     { truck_id: id(100), settings: { defects: true, photos: true } },
     { truck_id: id(103), settings: { defects: true, photos: true, scaleTickets: true } },
   ]);
+});
+
+it("keeps another company's as its own", async () => {
+  const { rows } = await runInTenant(OTHER, () => pool.query("select truck_id, settings from truck_tablet"));
+  expect(rows).toEqual([{ truck_id: id(200), settings: { defects: true } }]);
 });
 
 it("keeps every tablet and its secret, and stores no scopes", async () => {

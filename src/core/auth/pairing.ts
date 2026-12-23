@@ -125,8 +125,8 @@ export type Redeemed =
       secret: string;
       credentialsDeleted: number;
     }
-  // The code was good, but whoever made it may no longer pair a tablet, or the
-  // device it was for is revoked or disabled. The code is spent.
+  // The code was good, but whoever made it may no longer pair a tablet, its
+  // truck is archived, or the device it was for is revoked or disabled. The code is spent.
   | { kind: "spent"; pairing: PairingRecord };
 
 // Redeems a code, once. Undefined for one that is wrong, used, cancelled or
@@ -145,7 +145,7 @@ export async function redeemPairing(
   if (!seen || seen.expiresAt <= now) return undefined;
   const allowed = await makerMay(tx, seen.createdBy);
   const [owner] = await tx
-    .select({ id: truck.id, unitNumber: truck.unitNumber })
+    .select({ id: truck.id, unitNumber: truck.unitNumber, archivedAt: truck.archivedAt })
     .from(truck)
     .where(eq(truck.id, seen.truckId))
     .for("share");
@@ -166,7 +166,8 @@ export async function redeemPairing(
     if (!pairing) throw new Error("the pairing code is missing");
     return pairing;
   };
-  if (!allowed) return { kind: "spent", pairing: await spend({ cancelledAt: now }) };
+  const { archivedAt, ...shownTruck } = owner;
+  if (!allowed || archivedAt !== null) return { kind: "spent", pairing: await spend({ cancelledAt: now }) };
   if (row.deviceId !== null) {
     const known = await findDevice(tx, row.deviceId);
     const rotated =
@@ -178,7 +179,7 @@ export async function redeemPairing(
       ...rotated,
       kind: "paired",
       pairing: await spend({ usedAt: now }),
-      truck: owner,
+      truck: shownTruck,
     };
   }
   const made = await enrolDevice(tx, { truckId: row.truckId, name: row.name, enrolledBy: row.createdBy });
@@ -186,7 +187,7 @@ export async function redeemPairing(
     ...made,
     kind: "paired",
     pairing: await spend({ usedAt: now, deviceId: made.device.id }),
-    truck: owner,
+    truck: shownTruck,
     credentialsDeleted: 0,
   };
 }

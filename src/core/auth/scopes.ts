@@ -171,7 +171,8 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.devicesWrite]: {
-    description: "Enrol a device for a truck, rotate its secret, revoke it",
+    description:
+      "Enrol or pair a device for a truck, rotate its secret, revoke it, and choose what truck tablets may do",
     reach: "all",
   },
   [SCOPE.eventsRead]: {

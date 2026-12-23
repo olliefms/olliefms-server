@@ -95,7 +95,7 @@ nothing (a message being sent when an instance dies is sent again after its
 lease lapses, so a receiver may rarely see a duplicate with the same
 `Message-ID`). Every instance needs the same `EMAIL_*`, `SMTP_*` and
 `MODULES_SECRET_KEY`. Migration 0048 adds `email_message`,
-`email_suppression` and `tenant_brand`; nothing to do on upgrade. Email
+`email_suppression` and `tenant_brand`; nothing to do on upgrade. Migration 0090 adds the brand's `main_color`, empty. Email
 stays off until `EMAIL_PROVIDER` is set.
 
 ## The brand
@@ -107,7 +107,12 @@ stays off until `EMAIL_PROVIDER` is set.
 can carry script), at most 512 KB and 1024 pixels each way; its type is read
 from its bytes. It is kept in the database and served publicly at
 `/brand/logo/<sha256>.<ext>` on the tenant's own host, cacheable for ever
-(a new logo is a new URL). Colours and email templates are planned: every
+(a new logo is a new URL). `mainColor`
+(`PATCH /v1/system/brand`, such as `#0a7b55`; null for none) is the company's
+main color. Every signed-in app reads the name, color and logo in `GET /v1/me`
+(`brand`), and truck tablets use them; a changed color or logo reaches a
+running tablet within 20 seconds. Email and the tracking page keep their
+built-in colors for now. More colors and email templates are planned: every
 page and email is drawn from one brand value and named templates, so they
 will be more brand settings, not a rework.
 

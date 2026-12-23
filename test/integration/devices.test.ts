@@ -370,6 +370,7 @@ describe("unlocking a device", () => {
       truck: { id: truckId, unitNumber: `T-${truckId}` },
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
+      brand: { name: expect.any(String), mainColor: null, logoUrl: null },
       preferences: {
         timeZone: null,
         distanceUnit: null,
@@ -558,7 +559,9 @@ describe("reading devices", () => {
       [
         "createdAt",
         "enrolledBy",
+        "health",
         "id",
+        "lastSeenAt",
         "lastUnlockAt",
         "name",
         "ownSettings",

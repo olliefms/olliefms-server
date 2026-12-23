@@ -76,7 +76,9 @@ const Left = z
 const Available = z
   .object({
     driver: z.object({ id: z.string(), name: z.string() }),
-    entered: Hours.nullable().openapi({ description: "The hours that count: the latest asOf entered" }),
+    entered: z
+      .union([Hours, z.null()])
+      .openapi({ description: "The hours that count: the latest asOf entered" }),
     now: Left.nullable().openapi({
       description:
         "What is left now. A driver at rest is counted as resting since, one on duty as driving since. " +

@@ -38,6 +38,24 @@ admin guide is [../operations/truck-tablets.md](../operations/truck-tablets.md).
 - **CT10. A slower tablet is not a silent truck.** The needs-attention list
   waits for two missed parked reports before it says so.
 
+- **CT11. Versions, not events, tell a tablet what changed.** The event journal
+  names records and values a tablet may not see, and a replay grows with the
+  time out of signal. A tablet gets a short version for each of six parts (trip,
+  tips, choices, crew, equipment, brand), worked out from the records themselves. A reconnect costs about 150 bytes
+  however long it was gone. Trip events only make the server look sooner; it
+  also looks about every 20 seconds, which covers settings and the brand. A
+  new stream ends the tablet's last, so connections lost with the signal do
+  not count against it.
+- **CT12. The last health report, not a history.** It answers which tablets
+  need a look. Reporting uses `positions:write:self`, which every tablet
+  always holds, so it needs no new scope.
+- **CT13. One logo and one main color for the company, not the tablet.** They
+  are fields of the brand that email and tracking already use, readable by
+  every signed-in app in `GET /v1/me`. The app keeps its text readable on any
+  color; the server checks only that it is one. A full palette per company was
+  left out: a tablet is read at a glance, by day and night, and its own
+  contrast matters more.
+
 **Better than what is sold today.** The driver apps of the big telematics
 platforms are built around a driver's sign-in, with an admin's switches for
 what the app shows. Here the truck itself is the account: nobody signs in, a

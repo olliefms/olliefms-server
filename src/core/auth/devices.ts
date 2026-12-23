@@ -4,6 +4,7 @@ import type { Db, Tx } from "../../db/client.js";
 import {
   device,
   deviceCredential,
+  deviceHealth,
   type PrincipalStatus,
   principal,
   tenantSetting,
@@ -51,7 +52,12 @@ export type DeviceWithStatus = DeviceRecord & {
   // The truck's own choices, where it differs from the company's.
   ownSettings: OwnTabletSettings;
   scopes: Scope[];
+  // When it last called the server, to within the minutes noteSeen allows.
+  lastSeenAt: Date | null;
+  health: DeviceHealth | null;
 };
+// A tablet's last word on itself.
+export type DeviceHealth = Omit<typeof deviceHealth.$inferSelect, "deviceId">;
 
 export const newDeviceSecret = () => randomBytes(RANDOM_BYTES).toString("base64url");
 export const newDeviceToken = () =>
@@ -92,16 +98,40 @@ const CHOICES = {
     where ${truckTablet.truckId} = ${device.truckId})`,
 };
 
-const WITH_STATUS = { device, principalStatus: principal.status, ...CHOICES };
+// A subselect, since a lock on the device row allows no outer join.
+const HEALTH = sql<Record<string, unknown> | null>`(select to_jsonb(h) from ${deviceHealth} h
+  where h.device_id = ${device.id})`;
+
+const WITH_STATUS = {
+  device,
+  principalStatus: principal.status,
+  lastSeenAt: principal.lastSeenAt,
+  health: HEALTH,
+  ...CHOICES,
+};
+
+const healthOf = (h: Record<string, unknown> | null): DeviceHealth | null =>
+  h && {
+    batteryPercent: h.battery_percent as number | null,
+    onPower: h.on_power as boolean | null,
+    appVersion: h.app_version as string,
+    osVersion: h.os_version as string | null,
+    unsent: h.unsent as number | null,
+    reportedAt: new Date(h.reported_at as string),
+  };
 
 const flatten = (row: {
   device: DeviceRecord;
   principalStatus: PrincipalStatus;
+  lastSeenAt: Date | null;
+  health: Record<string, unknown> | null;
   company: unknown;
   own: unknown;
 }): DeviceWithStatus => ({
   ...row.device,
   principalStatus: row.principalStatus,
+  lastSeenAt: row.lastSeenAt,
+  health: healthOf(row.health),
   ownSettings: ownTabletSettings(row.own),
   scopes: tabletScopes(tabletSettings(row.company, row.own)),
 });
@@ -115,6 +145,15 @@ export async function findDevice(store: Db | Tx, id: string): Promise<DeviceWith
     .where(eq(device.id, id.toLowerCase()))
     .limit(1);
   return row && flatten(row);
+}
+
+// Replaces what the tablet last said of itself.
+export async function reportHealth(db: Db, deviceId: string, said: Omit<DeviceHealth, "reportedAt">) {
+  const set = { ...said, reportedAt: new Date() };
+  await db
+    .insert(deviceHealth)
+    .values({ deviceId, ...set })
+    .onConflictDoUpdate({ target: deviceHealth.deviceId, set });
 }
 
 // Ordered by id. after is the last id of the previous page.

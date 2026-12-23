@@ -41,6 +41,8 @@ export const DEFAULT_STREAMS_PER_PRINCIPAL = 5;
 // Open streams per principal, per app (keyed by its deps object, so apps in
 // one process, as tests build them, count apart).
 const openStreams = new WeakMap<object, Map<string, number>>();
+// How to end the open stream of a single source, by principal and name.
+const singles = new WeakMap<object, Map<string, () => void>>();
 
 // onGap means the bus lost rows it cannot redeliver. The subscriber ends, and
 // the client resumes from the table with Last-Event-ID.
@@ -51,8 +53,11 @@ export type RowBus<R> = {
 };
 
 export type StreamSource<R extends { id: number }> = {
-  // For the log line only: "events" or "notifications".
+  // "events", "notifications" or "changes".
   name: string;
+  // One of these per caller: a new one ends the last, which may be a dead
+  // connection, rather than counting beside it.
+  single?: boolean;
   bus: RowBus<R>;
   // Up to limit rows with an id above after, in id order. Filters the source
   // can express in SQL go here; visible() still decides each row.
@@ -120,6 +125,14 @@ export function serveStream<R extends { id: number }>(
   // Undefined: the stream has no cursor and starts from the present.
   let lastId: number | undefined = since;
   if (lastHeader !== undefined) lastId = Number(lastHeader);
+  const src = source(principal);
+  let holders = singles.get(deps);
+  if (!holders) {
+    holders = new Map();
+    singles.set(deps, holders);
+  }
+  const single = src.single ? `${principal.principalId} ${src.name}` : undefined;
+  if (single) holders.get(single)?.();
   // At most so many streams per principal on this instance; the count is
   // taken now and given back when the stream ends.
   const limit = deps.config?.streamsPerPrincipal ?? DEFAULT_STREAMS_PER_PRINCIPAL;
@@ -142,11 +155,20 @@ export function serveStream<R extends { id: number }>(
   const release = () => {
     if (released) return;
     released = true;
+    if (single && holders.get(single) === replace) holders.delete(single);
     const n = (counts.get(principal.principalId) ?? 1) - 1;
     if (n <= 0) counts.delete(principal.principalId);
     else counts.set(principal.principalId, n);
   };
-  const src = source(principal);
+  // Replaced by a newer stream, maybe before the callback below has run.
+  let replaced = false;
+  let endNow: (() => void) | undefined;
+  const replace = () => {
+    replaced = true;
+    release();
+    endNow?.();
+  };
+  if (single) holders.set(single, replace);
   const writeFrame = (stream: SSEStreamingApi, r: R) => stream.write(src.frame(r));
 
   const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;
@@ -286,7 +308,8 @@ export function serveStream<R extends { id: number }>(
       })();
     };
     stream.onAbort(end);
-    if (stream.aborted) end();
+    endNow = end;
+    if (stream.aborted || replaced) end();
     // Armed before replay, not after it. The replay loop stops when this
     // fires, so a revoke during the page is observed within one heartbeat.
     schedule();

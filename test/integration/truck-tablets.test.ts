@@ -130,7 +130,7 @@ describe("what tablets may do", () => {
     expect(await tabletOf(b.headers)).toEqual(DEFAULT_TABLET_SETTINGS);
   });
 
-  it("reads its own trips while check calls or hours need them, and writes stops only with trip", async () => {
+  it("reads its own trips while check calls, trailers or hours need them, and writes stops only with trip", async () => {
     const d = await tablet();
     const stop = "/v1/trips/00000000-0000-7000-8000-000000000001/stops/00000000-0000-7000-8000-000000000002";
     expect(slug(await call("PATCH", stop, d.headers, { actualArrival: new Date().toISOString() }))).toBe(
@@ -141,9 +141,9 @@ describe("what tablets may do", () => {
     const write = await call("PATCH", stop, d.headers, { actualArrival: new Date().toISOString() });
     expect(slug(write)).toBe("403 tablet-feature-off");
     expect(write.body.features).toEqual(["trip"]);
-    await forTruck(d.truckId, { checkCalls: false, hours: false });
+    await forTruck(d.truckId, { checkCalls: false, trailers: false, hours: false });
     const list = await call("GET", "/v1/trips", d.headers);
-    expect(list.body.features).toEqual(["trip", "checkCalls", "hours"]);
+    expect(list.body.features).toEqual(["trip", "checkCalls", "trailers", "hours"]);
     // Where the truck is and what it drives are always its to say and read.
     expect((await call("GET", "/v1/me/equipment", d.headers)).status).toBe(200);
     const at = { recordedAt: new Date().toISOString(), lat: 35, lng: -90 };

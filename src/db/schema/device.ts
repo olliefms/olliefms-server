@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { truck } from "./asset.js";
 import { principal } from "./principal.js";
@@ -32,6 +43,28 @@ export const device = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
   (table) => [index("device_truck_id_idx").on(table.truckId)],
+);
+
+// What a tablet last said about itself (PUT /v1/me/health). Only the latest: it
+// tells the office which tablets need a look, and is no history.
+export const deviceHealth = pgTable(
+  "device_health",
+  {
+    deviceId: uuid("device_id")
+      .primaryKey()
+      .references(() => device.id, { onDelete: "cascade" }),
+    batteryPercent: integer("battery_percent"),
+    onPower: boolean("on_power"),
+    appVersion: text("app_version").notNull(),
+    osVersion: text("os_version"),
+    // Things saved on the tablet that the server has not had yet.
+    unsent: integer("unsent"),
+    reportedAt: timestamp("reported_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("device_health_battery_range", sql`${table.batteryPercent} between 0 and 100`),
+    check("device_health_unsent_range", sql`${table.unsent} >= 0`),
+  ],
 );
 
 // What a truck chose for its tablets where it differs from the company's

@@ -334,7 +334,7 @@ const signOutRoute = route(
   SCOPE.meWrite,
 );
 
-const viewOfUnit = (row: {
+export const viewOfUnit = (row: {
   id: string;
   unitNumber: string;
   plate: string | null;

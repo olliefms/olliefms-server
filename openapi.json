@@ -20702,64 +20702,121 @@
         "additionalProperties": false
       },
       "TripPatch": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/TripCreate"
+        "type": "object",
+        "properties": {
+          "tripNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Unique, ignoring case (409 trip-number-taken)"
           },
-          {
-            "type": "object",
-            "properties": {
-              "tripNumber": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "description": "Unique, ignoring case (409 trip-number-taken)"
-              },
-              "driverRates": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "driverId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "payRates": {
-                      "$ref": "#/components/schemas/PayRatesPatch"
-                    }
-                  },
-                  "required": ["driverId", "payRates"],
-                  "additionalProperties": false
-                },
-                "maxItems": 2,
-                "description": "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs pay:write as well"
-              },
-              "paidHours": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "driverId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "hours": {
-                      "type": ["number", "null"],
-                      "minimum": 0,
-                      "maximum": 744,
-                      "description": "null clears the entry: the trip's own times count again"
-                    }
-                  },
-                  "required": ["driverId", "hours"],
-                  "additionalProperties": false
-                },
-                "maxItems": 2,
-                "description": "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last departure. Needs pay:write as well"
-              }
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active truck. Newly named on a trip with no driver (or no trailers), it brings the drivers seated in it (and the trailers hooked to it) unless those are given too."
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "coDriverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "A team's second driver"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
-            "additionalProperties": false
+            "maxItems": 3,
+            "description": "Front to back; the whole list"
+          },
+          "previousTripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The trip this one follows; its delivery dispatches this one when the truck or driver match"
+          },
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "internalNotes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "payRates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PayRatesPatch"
+              },
+              {
+                "description": "Needs pay:write as well"
+              }
+            ]
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripStopEntry"
+            },
+            "maxItems": 60,
+            "description": "The whole list of stops, in order: an entry with an id edits that stop, one without is a new stop, a stop left out is removed. Stops up to the last one reached stay first, in their order (409 stop-order). Needs stops:write as well."
+          },
+          "driverRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "payRates": {
+                  "$ref": "#/components/schemas/PayRatesPatch"
+                }
+              },
+              "required": ["driverId", "payRates"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs pay:write as well"
+          },
+          "paidHours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hours": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 744,
+                  "description": "null clears the entry: the trip's own times count again"
+                }
+              },
+              "required": ["driverId", "hours"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last departure. Needs pay:write as well"
           }
-        ]
+        },
+        "additionalProperties": false
       },
       "TripPayCorrection": {
         "type": "object",

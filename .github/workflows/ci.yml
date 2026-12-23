@@ -18,6 +18,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      # The v2 exporter has its own packages (packages/v2-export/README.md).
+      - run: npm ci && npm test
+        working-directory: packages/v2-export
       - run: npm run openapi
       - run: git diff --exit-code openapi.json
       - run: npm run scopes

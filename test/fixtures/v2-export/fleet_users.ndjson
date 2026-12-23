@@ -1,0 +1,2 @@
+{"id":"50fc6823-2e33-4991-ba96-2b397d859a0e","email":"olive@prairie.example","name":"Olive Owner","status":"active","role":"owner","extra_scopes":"[]","created_at":"2026-12-23T03:45:43.590411797+00:00","updated_at":"2026-12-23T03:45:43.590411797+00:00"}
+{"id":"751f085d-14b8-4373-87a2-ab05d392cb0e","email":"dan@prairie.example","name":"Dan O'Dispatch","status":"active","role":"dispatcher","extra_scopes":"[\"loads:invoice\"]","created_at":"2026-12-23T03:45:44.355424033+00:00","updated_at":"2026-12-23T03:45:44.355424033+00:00"}

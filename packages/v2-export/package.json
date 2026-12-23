@@ -1,0 +1,22 @@
+{
+  "name": "olliefms-v2-export",
+  "version": "1.0.0",
+  "description": "Reads an OllieFMS v2 data folder and writes an export the v3 server can import. Never writes to v2.",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "olliefms-v2-export": "src/index.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@lancedb/lancedb": "0.42.1",
+    "apache-arrow": "18.1.0"
+  }
+}

@@ -26,6 +26,8 @@ export type NotificationType = {
   scopes: readonly Scope[];
   // Sent by webhook too, or in-app and push only.
   webhook: boolean;
+  // high: somebody has to act on it now. It is also the push's Urgency, and a
+  // phone that is dozing may hold a normal one back until it wakes.
   urgency: "high" | "normal";
   title(data: Record<string, unknown>): string;
   body(data: Record<string, unknown>): string;
@@ -143,7 +145,7 @@ export const NOTIFICATION_TYPES = {
   "trip.dispatched": {
     scopes: [SCOPE.tripsReadSelf],
     webhook: true,
-    urgency: "normal",
+    urgency: "high",
     title: (d) => `New trip ${str(d.tripNumber)}`.trim(),
     body: (d) => (d.firstStop ? `First stop: ${str(d.firstStop)}` : "A trip was dispatched to you"),
     path: tripPath,
@@ -151,7 +153,7 @@ export const NOTIFICATION_TYPES = {
   "trip.changed": {
     scopes: [SCOPE.tripsReadSelf],
     webhook: true,
-    urgency: "normal",
+    urgency: "high",
     title: (d) => `${str(d.tripNumber, "Your trip")} changed`,
     body: (d) => {
       switch (d.change) {

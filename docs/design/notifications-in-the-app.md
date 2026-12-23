@@ -32,6 +32,16 @@ signed it out from elsewhere.
 - **NB6. A push is judged again when it is sent.** One read in the app, or
   whose type was turned off, is dropped, on retries too. A type with in-app
   turned off arrives already read by design, and is still pushed.
+- **NB7. A driver's trip alerts are high urgency** (2026-12-23): a new trip, and
+  a change to one, which covers a cancelled or reassigned trip. Google holds
+  [normal messages](https://firebase.google.com/docs/cloud-messaging/android-message-priority.md)
+  back while a phone dozes. The other types drivers get (an expense reviewed,
+  a settlement ready, a licence running out) can wait, and stay normal, so
+  high goes on meaning "act now".
+- **NB8. What became of each push is logged**, not stored: one line per try with
+  the outcome and the push service's status. It answers "was it sent?" with
+  no table to keep and prune, and names no push address, since whoever has one
+  can push to that browser.
 
 ## Compared with other products
 

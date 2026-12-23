@@ -226,8 +226,9 @@ again replaces its keys; at most 10 a caller, the oldest dropped. Signing out ev
 administrator) removes them all, and an access token from before it is answered 401 `invalid_token` here and on webhook writes; when signing
 out of one browser, DELETE its subscription first. A push is not sent once its notification was read, or its type's
 push turned off. GET lists the caller's, DELETE
-/v1/push/subscriptions/{id} removes one. Messages are JSON `{id, type, title, body, path, entityKind, entityId,
-urgency}`; `path` is the app route to open.
+/v1/push/subscriptions/{id} removes one. Messages are JSON `{id, type, title, body, path, selfPath?, entityKind, entityId,
+urgency}`; `path` is the app route to open, `selfPath` (given only to the
+driver it is about) their own page, to open instead.
 
 ## Webhooks
 
@@ -378,7 +379,8 @@ GET /v1/me/equipment (`me:read`): `{truck, trailers}` the caller drives now (a d
 (`assets:write:self`) `{trailers: [{trailerId} | {unitNumber, ownerName?, ownership?, type?, plate?, plateState?}],
 dropFacilityId?}` sets the truck's trailers front to back; an unknown unit number with ownerName, ownership
 (carrier|customer|other) and type is added (`needsReview`, `addedBy`); a trailer on another truck is moved; the live
-trip takes the trailers. 409 `no-equipment` when not seated, `asset-unavailable` out of service or archived,
+trip takes the trailers. 409 `no-equipment` when not seated, `asset-unavailable` archived, or newly hooked and out of service (one already on the truck may stay),
+`on-another-trip` a trailer on another truck's trip under way,
 `name-taken` another owner's number. GET /v1/me/equipment/trailers/available?unit= lists trailers free to hook. A caller with no linked active driver profile gets 404.
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 
@@ -1106,7 +1108,8 @@ Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck devic
 the truck, its trailers, the crew and the truck's open trips; no insurance money. GET /v1/me/permit-book/pdf prints it
 (cover page plus documents; each page logged with `via` `permit_book`), and GET
 /v1/me/permit-book/documents/{id}/pages/{page} is one page of a document it lists, logged the same. A driver-held `carryInCab` record's
-`compliance.expiring` also reaches the driver; a driver app opens its `data.selfPath` (`/me/permit-book`), not `path`.
+`compliance.expiring` also reaches the driver; a driver app opens its `payload.selfPath` (`/me/permit-book`, or `/me/driver` for a
+licence or medical card), not `path`; a push message carries `selfPath` beside `path`.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

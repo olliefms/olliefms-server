@@ -1456,13 +1456,15 @@ export async function createTrip(
 }
 
 // The trip after the patch, or undefined when there is none. Only the fields
-// given change; a patch that changes nothing writes nothing.
+// given change; a patch that changes nothing writes nothing. onTruck: trailers
+// the truck was already pulling, which need not be in service to be named.
 export async function updateTrip(
   tx: Tx,
   actor: SignedIn,
   id: string,
   patch: TripPatch,
   now = new Date(),
+  onTruck: readonly string[] = [],
 ): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
@@ -1601,15 +1603,25 @@ export async function updateTrip(
   if (row.dispatchedAt !== null && changed.some((c) => c === "driverId" || c === "coDriverId")) {
     await snapshotPay(tx, row);
   }
-  if (row.status === "dispatched" || row.status === "in_transit") {
-    if (changed.some((c) => ["truckId", "driverId", "coDriverId", "trailerIds"].includes(c))) {
-      await activeTruck(tx, row.truckId as string, true);
-      await activeTrailers(tx, trailersAfter, true);
-      await assertFree(tx, row, trailersAfter);
-    }
-  }
   const progress = await settleProgress(tx, row);
   if (progress.row.status !== row.status) changed.push("status");
+  // Under way before or after its progress is settled: a stop added to a
+  // delivered trip puts it back in transit.
+  const underWay = [row.status, progress.row.status].some((x) => x === "dispatched" || x === "in_transit");
+  if (underWay && changed.some((c) => ["truckId", "driverId", "coDriverId", "trailerIds"].includes(c))) {
+    // Only what is new on the trip must be in service: a trailer that broke
+    // down on the way must not hold up changing the rest. A new truck hooks
+    // every trailer anew.
+    const newTruck = changed.includes("truckId");
+    if (newTruck) await activeTruck(tx, row.truckId as string, true);
+    const had = newTruck ? [] : [...trailersBefore, ...onTruck];
+    await activeTrailers(
+      tx,
+      trailersAfter.filter((t) => !had.includes(t)),
+      true,
+    );
+    await assertFree(tx, row, trailersAfter);
+  }
   await assertInvoicedStillDelivered(tx, loads);
   const record = await tripUpdated(tx, actor, was, changed);
   if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);

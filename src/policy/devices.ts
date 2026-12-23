@@ -1,5 +1,5 @@
 import { type TabletFeature, TRUCK_DEVICE_SCOPES } from "../core/auth/deviceScopes.js";
-import type { DeviceWithStatus } from "../core/auth/devices.js";
+import type { DeviceHealth, DeviceWithStatus } from "../core/auth/devices.js";
 import { toWire } from "../core/auth/prefix.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
@@ -23,6 +23,8 @@ export type DeviceView = {
   secretRotatedAt: string | null;
   lastUnlockAt: string | null;
   revokedAt: string | null;
+  lastSeenAt: string | null;
+  health: (Omit<DeviceHealth, "reportedAt"> & { reportedAt: string }) | null;
 };
 
 const SHOWN = fields<DeviceView>()(
@@ -37,6 +39,8 @@ const SHOWN = fields<DeviceView>()(
   "secretRotatedAt",
   "lastUnlockAt",
   "revokedAt",
+  "lastSeenAt",
+  "health",
 );
 const NOTHING = fields<DeviceView>()();
 
@@ -60,6 +64,8 @@ function viewOf(row: DeviceWithStatus, prefix: string): DeviceView {
     secretRotatedAt: row.secretRotatedAt?.toISOString() ?? null,
     lastUnlockAt: row.lastUnlockAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
+    lastSeenAt: row.lastSeenAt?.toISOString() ?? null,
+    health: row.health && { ...row.health, reportedAt: row.health.reportedAt.toISOString() },
   };
 }
 

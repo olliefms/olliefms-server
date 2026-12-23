@@ -16,13 +16,13 @@ const BASE_SCOPES: readonly Scope[] = [SCOPE.meRead, SCOPE.positionsWriteSelf];
 // A device acts for its truck, so every record scope here is a :self one. The
 // permit book has no scope of its own (it is read with me:read), so its routes
 // ask assertTabletFeature (src/policy/devices.ts) instead.
-// Check calls and hours need the truck's current stop, so each also reads its
-// own trips; only trip marks arrivals and departures.
+// Check calls, hours and dropping a trailer need the truck's current stop, so
+// each also reads its own trips; only trip marks arrivals and departures.
 const OWN_TRIPS = [SCOPE.tripsReadSelf, SCOPE.stopsReadSelf] as const;
 const FEATURE_SCOPES = {
   trip: [SCOPE.loadsReadSelf, ...OWN_TRIPS, SCOPE.stopsWriteSelf],
   checkCalls: [...OWN_TRIPS, SCOPE.checkCallsReadSelf, SCOPE.checkCallsWriteSelf],
-  trailers: [SCOPE.assetsWriteSelf],
+  trailers: [...OWN_TRIPS, SCOPE.assetsWriteSelf],
   hours: [...OWN_TRIPS, SCOPE.hosReadSelf, SCOPE.hosWriteSelf],
   permitBook: [],
   defects: [SCOPE.maintenanceReadSelf, SCOPE.maintenanceWriteSelf],

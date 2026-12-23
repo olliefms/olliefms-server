@@ -70,7 +70,7 @@ disabling one. Principals are not created or relinked over HTTP.
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile, expiry and `preferences` (`timeZone`, `distanceUnit` mi|km, `language`, each null until set, and
 `effectiveTimeZone` with its source user|terminal|company|default); a truck device also gets `truck`
-(`{id, unitNumber}`), `roster` (the drivers seated in its truck now, by name) and `tablet`, its settings in use. PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
+(`{id, unitNumber}`), `roster` (the drivers seated in its truck now, by name) and `tablet`, its settings in use. Everyone gets `brand` `{name, mainColor, logoUrl}`, the company as its apps show it. PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
 and `displayName` with the built-in sign-in only (409 `managed-by-issuer` otherwise). The API itself always answers in
 UTC and miles. POST /v1/me/sign-out-everywhere (built-in sign-in only; absent with an external issuer) ends the
 caller's sessions, refresh tokens and push subscriptions. Use it to decide what to show. It is a convenience for clients and never a check: the server
@@ -163,6 +163,12 @@ a feature on or back to null (follow the level above). Features trip, checkCalls
 default), defects, scaleTickets, photos (off); `locationSeconds` 10 to 60, `locationOffCharger` normal|less|paused,
 `locationOffChargerSeconds` 60 to 540. The company's answer lists `trucks` with values of their own, which its changes do not reach. A change counts from the tablet's next request, with no new pairing. A tablet
 asking for what is off gets 403 `tablet-feature-off` with `features`, any one of which would allow it.
+
+Only for a truck device (403 `forbidden` otherwise): GET /v1/me/changes answers `{trip, tips, choices, crew, equipment, brand}`,
+short versions of those (null: it may not see it; hours, check calls, permit book, scale tickets and documents have none), and GET /v1/me/changes/stream sends the same as
+server-sent events named `versions`, when it opens and as one changes; compare and read again what differs, no
+Last-Event-ID needed. One such stream at a time: a new one ends the last. PUT /v1/me/health `{appVersion, osVersion?, batteryPercent?, onPower?, unsent?}` replaces its last
+report, shown to the office as `health` on GET /v1/devices, beside `lastSeenAt`.
 
 ## Notifications
 
@@ -257,8 +263,8 @@ queues a test message (202, the message; 409 `email-off`; refuses Idempotency-Ke
 bodies; GET /v1/system/email/suppressions and DELETE /v1/system/email/suppressions/{address} manage addresses it
 sends nothing to (an address refused for good is added as `rejected`).
 
-GET /v1/system/brand `{name, displayName, replyTo, logo: {url, mediaType, width, height} | null}`; PATCH
-`{displayName?, replyTo?}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
+GET /v1/system/brand `{name, displayName, replyTo, mainColor, logo: {url, mediaType, width, height} | null}`; PATCH
+`{displayName?, replyTo?, mainColor? (#rrggbb)}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
 (`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
 
@@ -1015,7 +1021,7 @@ Hours of service planning (decisions HS1-HS13, SP1-SP12): a planning aid, never 
 property-carrier rules. POST /v1/hos/hours (`hos:write`, or `hos:write:self` for oneself, or for a driver seated in the
 device's truck; Idempotency-Key) `{driverId? (needed unless the caller is one driver), asOf? (now), status
 off_duty|sleeper|driving|on_duty, driveMinutes 0-660, windowMinutes 0-840, cycleMinutes 0-4200 (at most the tenant's
-cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight), split? (for a
+cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight; left out, kept from the entry before while still good, [] = none), split? (left out, kept likewise, null = none; for a
 driver splitting their rest, the last rest of 2 h or more before the one under way) {endedAt, minutes 120-2880, sleeper? (7 h
 in a row in the berth), drivenMinutes? (since), countedInWindow? (true: windowMinutes still runs through it)}, notes?}`: entries
 are a log, never changed. GET /v1/hos/hours?driverId= (newest first) and GET /v1/hos/available (`hos:read`; `:self` sees

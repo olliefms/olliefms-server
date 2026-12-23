@@ -646,6 +646,7 @@ export function mountAuthorizationServer(
         params.get("scope"),
       );
       if (narrowed.refusal) return oauthError(400, "invalid_grant", narrowed.refusal);
+      if (narrowed.elsewhere) params.delete("resource");
       if (narrowed.scope !== undefined) params.set("scope", narrowed.scope);
       grant = narrowed.grant ?? null;
     }
@@ -784,7 +785,7 @@ async function narrowRefresh(
   apiResource: string,
   token: string | null,
   scope: string | null,
-): Promise<{ refusal?: string; scope?: string; grant?: UserGrant }> {
+): Promise<{ refusal?: string; elsewhere?: boolean; scope?: string; grant?: UserGrant }> {
   if (!token) return {};
   const tokenHash = hashSecret(token);
   const [row] = await db
@@ -799,11 +800,14 @@ async function narrowRefresh(
     .from(oauthRefreshToken)
     .where(eq(oauthRefreshToken.token, tokenHash))
     .limit(1);
-  if (!row || row.revoked) return {};
+  if (!row) return {};
   // Made while the server had another address. The plugin would say
-  // invalid_target, which tells a client to fix its request; this tells it to
-  // sign in again.
-  if (row.resources?.length && !row.resources.includes(apiResource)) {
+  // invalid_target, which tells a client to fix its request; invalid_grant
+  // tells it to sign in again. A token already used still goes to the plugin,
+  // which revokes its family, but without the resource it would stop at.
+  const elsewhere = !!row.resources?.length && !row.resources.includes(apiResource);
+  if (row.revoked) return { elsewhere };
+  if (elsewhere) {
     return { refusal: "the authorization was made for another address of this server" };
   }
   const client = await clientVersion(db, row.clientId);

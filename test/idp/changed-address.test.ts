@@ -2,10 +2,15 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
+import { createDb } from "../../src/db/client.js";
+import { oauthResource } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
+import { linkClients, registerClient } from "../../src/idp/clients.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { asSystem, runInTenant } from "../../src/tenancy/context.js";
+import { createTenant } from "../../src/tenancy/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
 import { enrol, switchTabletsOn } from "../helpers/devices.js";
@@ -107,6 +112,15 @@ describe("a server whose address changed", () => {
       });
       expect([res.status, body.error], String(resource)).toEqual([400, "invalid_grant"]);
     }
+    // So is one already used, whose reuse the plugin punishes.
+    await t.pool.query("update oauth_refresh_token set revoked = now() where client_id = $1", [app.clientId]);
+    const reused = await oauthKit(moved).tokenRequest({
+      grant_type: "refresh_token",
+      refresh_token: before.refresh_token ?? "",
+      client_id: app.clientId,
+      resource: NEW,
+    });
+    expect([reused.res.status, reused.body.error]).toEqual([400, "invalid_grant"]);
     const { verifier, challenge } = pkce();
     const query = new URLSearchParams({
       response_type: "code",
@@ -134,5 +148,33 @@ describe("a server whose address changed", () => {
     await boot();
     const rows = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "idp client link"));
     expect(rows.map((r) => r.detail)).toEqual([{ clients: expect.any(Number), resource: NEW }]);
+  });
+  // The compose file's database user is a superuser, whom row security does not
+  // hold to one tenant.
+  it("links only this tenant's clients on a superuser's connection", async () => {
+    const other = await asSystem(() => createTenant(t.db, { slug: "acme", name: "Acme" }));
+    const { clientId } = await runInTenant(other.id, async () => {
+      await t.db.insert(oauthResource).values({ identifier: "https://acme.example.com", name: "Acme" });
+      return t.db.transaction((tx) =>
+        registerClient(tx, "https://acme.example.com", {
+          name: "Acme's app",
+          redirectUris: [REDIRECT],
+          postLogoutRedirectUris: [],
+          scopes: null,
+          authMethod: "none",
+          firstParty: false,
+        }),
+      );
+    });
+    const admin = createDb(t.adminUrl);
+    try {
+      expect(await linkClients(admin.db, NEW)).toBe(0);
+      const links = await admin.pool.query("select 1 from oauth_client_resource where client_id = $1", [
+        clientId,
+      ]);
+      expect(links.rowCount).toBe(1);
+    } finally {
+      await admin.pool.end();
+    }
   });
 });

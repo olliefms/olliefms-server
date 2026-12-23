@@ -176,14 +176,19 @@ export async function registerClient(
 // address (API_RESOURCE, by default PUBLIC_BASE_URL, or the tenant's own), so
 // after a change of address no client is linked to the new one: each would be
 // refused with invalid_target. Links those that are not, and returns how many.
-// Call it once the authorization server has seeded the resource.
+// Call it once the authorization server has seeded the resource. The tenant is
+// named because a superuser's connection is not held to it by row security; the
+// lock keeps a client from being removed between the read and the foreign key check.
 export async function linkClients(db: Db, apiResource: string): Promise<number> {
   return db.transaction(async (tx) => {
     const made = await tx.execute(sql`
       insert into ${oauthClientResource} (id, client_id, resource_id, created_at)
       select gen_random_uuid(), ${oauthClient.clientId}, ${apiResource}, now() from ${oauthClient}
-      where not exists (select 1 from ${oauthClientResource} l
-        where l.client_id = ${oauthClient.clientId} and l.resource_id = ${apiResource})
+      where ${oauthClient}.tenant_id = ollie_current_tenant()
+        and not exists (select 1 from ${oauthClientResource} l
+          where l.tenant_id = ollie_current_tenant()
+            and l.client_id = ${oauthClient.clientId} and l.resource_id = ${apiResource})
+      for key share of ${oauthClient}
       on conflict do nothing`);
     const count = made.rowCount ?? 0;
     if (count > 0) {

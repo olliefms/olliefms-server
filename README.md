@@ -1323,7 +1323,8 @@ for more than a user holds is therefore asked about again at every
 authorization, and `prompt=none` answers it `consent_required`; register such a
 client with `--scope` limited to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
 for passkeys, a strict Content-Security-Policy (no inline script or style,
-`form-action` limited to this server and the client's registered address),
+forms to this server only; the page that answers one then moves the browser on
+to the client, wherever its address leads),
 `no-store`, and CSRF protection: every form post needs `Origin` equal to the
 issuer's origin and a token. An error page shows fixed text and a reference
 that is also logged; it never repeats what the request said.

@@ -20,7 +20,7 @@ describe("better-auth production limiter", () => {
           (await passwordAttempt(t, "prod.user", "correct horse battery", { peer: "127.0.0.9" })).res.status,
         );
       }
-      expect(statuses).toEqual([303, 303, 303, 303, 303]);
+      expect(statuses).toEqual([200, 200, 200, 200, 200]);
     } finally {
       await t.stop();
       process.env.NODE_ENV = prev;

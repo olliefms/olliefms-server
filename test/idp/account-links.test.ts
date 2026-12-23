@@ -326,7 +326,7 @@ describe("the password reset page", () => {
     const wrong = await passwordSignIn("dana", SECRETS.first);
     expect(wrong.status).toBe(401);
     const right = await passwordSignIn("dana", SECRETS.second);
-    expect(right.status).toBe(303);
+    expect(right.status).toBe(200);
     expect(right.headers.get("location")).toContain("code=");
     await t.db.delete(oauthConsent).where(eq(oauthConsent.userId, danaId));
     // Back to the first password for the other tests.
@@ -624,7 +624,7 @@ describe("passkey enrolment links", () => {
       method: "passkey",
       passkey_response: JSON.stringify(authenticationResponse(key, challenge, { flags: 0x05, counter: 1 })),
     });
-    expect(signedIn.status).toBe(303);
+    expect(signedIn.status).toBe(200);
     expect(signedIn.headers.get("location")).toContain("code=");
     await t.db.delete(passkeyTable).where(eq(passkeyTable.userId, danaId));
   });

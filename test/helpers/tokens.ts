@@ -61,7 +61,7 @@ export async function accessTokenFor(t: TestApp, username: string, scopes?: read
 
 // One password attempt at /idp/sign-in, as a browser makes it: authorize, the
 // sign-in page, then the form post, from the address given. The post's answer
-// (303 with a code on success) and the PKCE verifier that spends the code.
+// (200 with a code in Location on success) and the PKCE verifier that spends the code.
 export async function passwordAttempt(
   t: TestApp,
   username: string,
@@ -138,7 +138,7 @@ export async function signInWithPassword(
 ) {
   const { res, verifier, clientId } = await passwordAttempt(t, username, password, scopes ? { scopes } : {});
   const code = queryOf(res.headers.get("location") ?? "").get("code");
-  if (res.status !== 303 || !code) throw new Error(`sign-in failed: ${res.status}`);
+  if (res.status !== 200 || !code) throw new Error(`sign-in failed: ${res.status}`);
   const { res: tokenRes, body } = await oauthKit(t).tokenRequest({
     grant_type: "authorization_code",
     code,

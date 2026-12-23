@@ -58,7 +58,7 @@ async function consentVia(location: string, cookie: string, decision: "accept" |
       decision,
     }).toString(),
   });
-  expect(res.status).toBe(303);
+  expect(res.status).toBe(200);
   return res.headers.get("location") ?? "";
 }
 
@@ -470,7 +470,8 @@ describe("what a session may authorize", () => {
     expect(queryOf(first.location).get("code")).toBeNull();
     if (!first.location.startsWith("/idp/denied")) return first.location;
     const res = await t.app.request(first.location);
-    expect(res.status).toBe(302);
+    // A page that moves on: a redirect would still count as the sign-in form's.
+    expect(res.status).toBe(200);
     return res.headers.get("location") ?? "";
   }
 

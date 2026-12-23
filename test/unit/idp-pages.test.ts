@@ -14,7 +14,7 @@ import { signInKeys } from "../../src/idp/accountLimit.js";
 import { LOGO_MAX_BYTES, loadLogo, sniffImage } from "../../src/idp/branding.js";
 import { Csrf, originAllowed } from "../../src/idp/csrf.js";
 import { errorCodeOf } from "../../src/idp/errors.js";
-import { contentSecurityPolicy, escapeHtml, formActionSource, html } from "../../src/idp/html.js";
+import { escapeHtml, html, leavingPage } from "../../src/idp/html.js";
 
 describe("the client address", () => {
   const none = trustedProxySet([]);
@@ -136,18 +136,19 @@ describe("the html tag", () => {
     expect(escapeHtml(`"'<>&`)).toBe("&quot;&#39;&lt;&gt;&amp;");
   });
 
-  it("writes only plain origins and schemes into form-action", () => {
-    expect(formActionSource("https://app.example.com/cb?x=1")).toBe("https://app.example.com");
-    expect(formActionSource("http://127.0.0.1:8123/cb")).toBe("http://127.0.0.1:8123");
-    expect(formActionSource("http://[::1]:8123/cb")).toBe("http://[::1]:8123");
-    expect(formActionSource("http://[::1]/cb")).toBe("http://[::1]");
-    expect(formActionSource("https://[2001:db8::1]:8443/cb")).toBe("https://[2001:db8::1]:8443");
-    expect(formActionSource("com.example.app:/callback")).toBe("com.example.app:");
-    expect(formActionSource("not a url")).toBeNull();
-    expect(contentSecurityPolicy(["https://app.example.com"])).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
-        "form-action 'self' https://app.example.com; base-uri 'none'; frame-ancestors 'none'",
-    );
+  it("leaves for a client by a page, whose address cannot break out of it", async () => {
+    const to = `https://app.example.com/cb?code=a&state=${encodeURIComponent('"><script>')};'x`;
+    const res = leavingPage({ instanceName: "Fleet", hasLogo: false }, to, ["a=1", "b=2"]);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-security-policy")).toContain("form-action 'self';");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.getSetCookie()).toEqual(["a=1", "b=2"]);
+    const page = await res.text();
+    const address = escapeHtml(new URL(to).href);
+    expect(page).toContain(`<meta http-equiv="refresh" content="0;url=${address}">`);
+    expect(page).toContain(`<a href="${address}">Continue</a>`);
+    expect(page).not.toContain("<script>");
   });
 });
 

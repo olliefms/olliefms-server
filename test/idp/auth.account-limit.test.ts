@@ -23,7 +23,7 @@ afterAll(async () => {
 });
 
 // A password attempt at the authorization server's sign-in page, the only
-// password path: 303 signs in, 401 is a wrong password, 429 is the limiter.
+// password path: 200 signs in, 401 is a wrong password, 429 is the limiter.
 const direct = async (username: string, password: string, ip: string) =>
   (await passwordAttempt(t, username, password, { peer: ip })).res;
 
@@ -95,7 +95,7 @@ describe("per-account sign-in limit", () => {
     await t.db.execute(
       sql`update auth_failure set next_allowed_at = now() - interval '1 second' where key = ${key}`,
     );
-    expect((await direct("cap.user", PASSWORD, "127.0.0.4")).status).toBe(303);
+    expect((await direct("cap.user", PASSWORD, "127.0.0.4")).status).toBe(200);
     expect((await direct("cap.user", "nope", "127.0.0.4")).status).toBe(401);
     const delay = await waitSeconds(key);
     expect(delay).toBeGreaterThan(0);

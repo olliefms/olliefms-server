@@ -25,7 +25,7 @@ import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
-import type { Branding } from "./html.js";
+import { type Branding, leavingPage } from "./html.js";
 import {
   clearCookie,
   IDP_SESSION_KIND,
@@ -322,15 +322,28 @@ export function errorRedirect(
   description: string,
   state: string | null,
 ): Response {
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: errorAddress(redirectUri, issuer, error, description, state),
+      "cache-control": "no-store",
+    },
+  });
+}
+
+function errorAddress(
+  redirectUri: string,
+  issuer: string,
+  error: string,
+  description: string,
+  state: string | null,
+): string {
   const url = new URL(redirectUri);
   url.searchParams.set("error", error);
   url.searchParams.set("error_description", description);
   if (state !== null) url.searchParams.set("state", state);
   url.searchParams.set("iss", issuer);
-  return new Response(null, {
-    status: 302,
-    headers: { location: url.toString(), "cache-control": "no-store" },
-  });
+  return url.toString();
 }
 
 // The request handed to the plugin: exactly the allow-listed path, whatever
@@ -728,13 +741,16 @@ export function mountAuthorizationServer(
         });
       }
     }
-    return errorRedirect(
+    // A page, not a redirect: the sign-in form is answered with a redirect to
+    // here, so one from here would still be the form's (leavingPage).
+    const address = errorAddress(
       trusted.redirectUri,
       live().issuer,
       "access_denied",
       "the account cannot grant any of the requested scopes",
       params.get("state"),
     );
+    return leavingPage(branding, address, []);
   });
 }
 

@@ -28,7 +28,7 @@ const post = (path: string, body: unknown, ip = "127.0.113.10") =>
     from(ip),
   );
 
-// A password attempt at the authorization server's sign-in page: 303 signs in,
+// A password attempt at the authorization server's sign-in page: 200 signs in,
 // 401 is a wrong password.
 const attempt = async (username: string, password: string, ip: string) =>
   (await passwordAttempt(t, username, password, { peer: ip })).res;
@@ -62,7 +62,7 @@ describe("device unlock and the sign-in limiter", () => {
     expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "127.0.113.5")).status).toBe(
       401,
     );
-    expect((await attempt("m1.pin", PASSWORD, "127.0.113.6")).status).toBe(303);
+    expect((await attempt("m1.pin", PASSWORD, "127.0.113.6")).status).toBe(200);
   });
 });
 

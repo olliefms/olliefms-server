@@ -31,7 +31,7 @@ import { isStranger } from "./clients.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
-import { type Branding, formActionSource, html, layout, pageResponse } from "./html.js";
+import { type Branding, html, layout, leavingPage, pageResponse } from "./html.js";
 import {
   clearCookie,
   type IdpSessionState,
@@ -63,11 +63,11 @@ import { SIGN_IN_PASSKEY_OPTIONS_PATH, SIGN_IN_PASSKEY_PATH, SIGN_IN_PASSWORD_PA
 // confirmation and the error page, plus their script, stylesheet and logo.
 //
 // Every page is rendered through the html tag (src/idp/html.ts), with a CSP
-// that allows no inline script or style, and form-action limited to this
-// origin and the one address the request was validated to go to next. Every
+// that allows no inline script or style, and forms to this origin only. Every
 // POST needs an Origin equal to the issuer's and a CSRF token (src/idp/csrf.ts).
 // A page acts through the IdP instance's own endpoints, called in process,
-// and answers the browser with a 303 to where the instance says to go next.
+// and answers the browser with a 303 to where the instance says to go next, or
+// off this server with a page that goes there (leavingPage).
 
 export type PagesDeps = {
   db: Db;
@@ -182,12 +182,11 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     return (await verifyOAuthQueryParams(raw, config.authSecret)) ? new URLSearchParams(raw) : null;
   };
 
-  // The redirect URI the request was validated to return to, as a CSP source.
+  // The client and the redirect URI the request was validated to return to.
   const nextStop = async (query: URLSearchParams) => {
     const trusted = await trustedRedirect(db, query.get("client_id"), query.get("redirect_uri"));
     if (!trusted) return null;
-    const source = formActionSource(trusted.redirectUri);
-    return { client: trusted.client, redirectUri: trusted.redirectUri, formAction: source ? [source] : [] };
+    return { client: trusted.client, redirectUri: trusted.redirectUri };
   };
 
   // ---- Sign-in -----------------------------------------------------------
@@ -197,13 +196,22 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   // mayRedirectTo); otherwise our error page, still setting the new session.
   const offServer = (location: string) => new URL(location, issuerOrigin()).origin !== issuerOrigin();
 
+  // The answer to one of our forms that moves the browser on: a redirect only
+  // to another of these pages, since a client can live on this origin too.
+  const moveOn = (location: string, setCookies: readonly string[]) => {
+    const url = new URL(location, issuerOrigin());
+    return url.origin === issuerOrigin() && url.pathname.startsWith("/idp/")
+      ? seeOther(location, setCookies)
+      : leavingPage(branding, url.href, setCookies);
+  };
+
   const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
-    if (!isStranger(client) || !offServer(location)) return seeOther(location, setCookies);
+    if (!isStranger(client) || !offServer(location)) return moveOn(location, setCookies);
     const signedIn = await session(
       new Headers({ cookie: setCookies.map((line) => line.split(";")[0]).join("; ") }),
     );
     const userId = signedIn.state === "ok" ? signedIn.session.userId : null;
-    if (await mayRedirectTo(db, client, userId)) return seeOther(location, setCookies);
+    if (await mayRedirectTo(db, client, userId)) return moveOn(location, setCookies);
     const headers = new Headers();
     for (const cookie of setCookies) headers.append("set-cookie", cookie);
     const error = new URL(location).searchParams.get("error");
@@ -226,7 +234,6 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   const renderSignIn = (input: {
     oauthQuery: string;
     client: ClientRow;
-    formAction: string[];
     csrfValue: string;
     setCsrfCookie: boolean;
     message?: string;
@@ -265,7 +272,6 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     return pageResponse(layout(branding, "Sign in", body, { script: true }), {
       status: input.status ?? 200,
       hasForm: true,
-      formAction: input.formAction,
       headers,
     });
   };
@@ -288,7 +294,6 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     return renderSignIn({
       oauthQuery: raw,
       client: next.client,
-      formAction: next.formAction,
       csrfValue: value.value,
       setCsrfCookie: value.fresh,
     });
@@ -327,7 +332,6 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       renderSignIn({
         oauthQuery,
         client: next.client,
-        formAction: next.formAction,
         csrfValue,
         setCsrfCookie: false,
         message,
@@ -508,7 +512,6 @@ ${scopeList(assessed.grant.scopes)}
 </form>`;
     return pageResponse(layout(branding, "Allow access?", body), {
       hasForm: true,
-      formAction: next.formAction,
     });
   });
 
@@ -572,7 +575,7 @@ ${scopeList(assessed.grant.scopes)}
           return fail("access_denied", "consent post: unregistered client without consent");
         }
       }
-      return seeOther(location, res.headers.getSetCookie());
+      return moveOn(location, res.headers.getSetCookie());
     }
     return fail("server_error", `consent: instance answered ${res.status}`);
   });
@@ -637,7 +640,7 @@ ${scopeList(assessed.grant.scopes)}
     return errorPage(branding, "signed_out", { detail: "signed out", headers });
   };
 
-  const logoutConfirmationPage = (sessionId: string, target: string | null, setCookies: string[]) => {
+  const logoutConfirmationPage = (sessionId: string, setCookies: string[]) => {
     const token = csrf.sessionToken("logout", sessionId, "end-session");
     const body = html`<p>Do you want to sign out of ${branding.instanceName} in this browser?</p>
 <form method="post" action="${END_SESSION_CONFIRM_PATH}">
@@ -646,10 +649,8 @@ ${scopeList(assessed.grant.scopes)}
 </form>`;
     const headers = new Headers();
     for (const cookie of setCookies) headers.append("set-cookie", cookie);
-    const source = target ? formActionSource(target) : null;
     return pageResponse(layout(branding, "Sign out?", body), {
       hasForm: true,
-      formAction: source ? [source] : [],
       headers,
     });
   };
@@ -750,7 +751,7 @@ ${scopeList(assessed.grant.scopes)}
     if (res.status !== 200 || !set.some((line) => line.includes(".oauth_logout_confirmation="))) {
       return fail("invalid_request", `end-session: confirmation refused (${res.status})`);
     }
-    return logoutConfirmationPage(signedIn.id, target, set);
+    return logoutConfirmationPage(signedIn.id, set);
   };
 
   const acceptJson = (headers: Headers) => {
@@ -760,10 +761,10 @@ ${scopeList(assessed.grant.scopes)}
     return next;
   };
 
-  const logoutAnswer = async (res: Response) => {
+  const logoutAnswer = async (res: Response, move = seeOther) => {
     const set = res.headers.getSetCookie();
     const location = await redirectOf(res);
-    if (location) return seeOther(location, set);
+    if (location) return move(location, set);
     if (res.status === 200) return signedOutPage(set);
     return fail(
       "invalid_request",
@@ -799,7 +800,7 @@ ${scopeList(assessed.grant.scopes)}
       "action=confirm",
       confirming,
     );
-    return logoutAnswer(res);
+    return logoutAnswer(res, moveOn);
   });
 
   // ---- Error page and assets ---------------------------------------------

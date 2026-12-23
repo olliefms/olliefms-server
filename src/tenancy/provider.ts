@@ -82,8 +82,12 @@ function nobody(c: Context): Response {
   return c.body(null, 404, asked ? { "access-control-allow-origin": "*" } : {});
 }
 
+// Requests for a suspended tenant, between the middleware that finds the tenant and
+// the gate that refuses them: decided once, as the tenant may resume in between.
+const suspended = new WeakSet<Request>();
+
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
-// body and a suspended tenant 403, and runs everything after it as the tenant.
+// body, and runs everything after it as the tenant.
 // prepare, when given, runs once per tenant and process on its first request
 // (not for the default tenant, which boot prepares), inside the tenant: the
 // built-in identity provider readies the tenant's signing key there.
@@ -115,12 +119,18 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     if (!tenancy.multiTenant) return runInTenant(resolution.tenant, () => next());
     const row = await tenantNow(db, resolution.tenant);
     if (!row) return nobody(c);
-    // A closed company goes on: src/tenancy/closed.ts decides what it may do.
     const state = stateOf(row);
     // As if it had never been: its name is nobody's business.
-    if (state === "deleted") return c.body(null, 404);
-    if (state === "suspended") return tenantSuspended().respond(c);
-    await prepareOnce(resolution.tenant);
+    if (state === "deleted") return nobody(c);
+    // A suspended tenant is refused by the gate below, and a closed company goes on:
+    // src/tenancy/closed.ts decides what it may do.
+    if (state === "suspended") suspended.add(c.req.raw);
+    else await prepareOnce(resolution.tenant);
     await runInTenant(resolution.tenant, () => next());
   };
 }
+
+// A suspended tenant is answered 403 on every path. Mounted right after CORS, so an
+// app on an address of its own can read why, and before anything else is done.
+export const suspendedGate: MiddlewareHandler = async (c, next) =>
+  suspended.has(c.req.raw) ? tenantSuspended().respond(c) : next();

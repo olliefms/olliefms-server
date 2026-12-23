@@ -9,9 +9,10 @@ import {
   type Ref,
   type Urgency,
 } from "../attention/kinds.js";
+import { TRUCK_DEVICE_SCOPES } from "../core/auth/deviceScopes.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, type PlainScope, type RecordOwners, reachOf } from "../core/auth/reach.js";
-import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { hiddenTypesFor } from "./documents.js";
 
@@ -53,6 +54,8 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "trucks.update": { all: [SCOPE.assetsWrite] },
   "trailers.update": { all: [SCOPE.assetsWrite] },
   "ifta.returns.file": { all: [SCOPE.iftaWrite] },
+  "devices.createPairingCode": { all: [SCOPE.devicesWrite] },
+  "devices.revoke": { all: [SCOPE.devicesWrite] },
 };
 
 const READS: Record<Reading, PlainScope> = {
@@ -67,6 +70,7 @@ const READS: Record<Reading, PlainScope> = {
   [DRIVER_KIND]: SCOPE.driversRead,
   asset: SCOPE.assetsRead,
   ifta: SCOPE.iftaRead,
+  device: SCOPE.devicesRead,
 };
 
 // Setting a load's revenue lines needs rates:write beside the route's scope.
@@ -78,6 +82,9 @@ const NOBODYS: RecordOwners = { driverProfileIds: [], truckId: null };
 
 const mayFix = (p: SignedIn, c: Candidate, fix: Fix) => {
   const need = FIX_NEEDS[fix];
+  // Pairing a tablet needs everything a tablet may ever do (./devices.ts).
+  if (fix === "devices.createPairingCode" && !TRUCK_DEVICE_SCOPES.every((s) => covers(p.scopes, s)))
+    return false;
   const also = ALSO[c.kind]?.[fix];
   if (also && !hasScope(p.scopes, also)) return false;
   return need.all.every((scope) =>
@@ -110,6 +117,10 @@ const GATED: Array<{ scopes: Scope[]; fields: Array<keyof Facts> }> = [
   {
     scopes: [SCOPE.positionsRead, SCOPE.checkCallsRead, SCOPE.hosRead],
     fields: ["lastReportAt", "minutesSilent"],
+  },
+  {
+    scopes: [SCOPE.devicesRead],
+    fields: ["tabletSeenAt", "tabletOnPower", "tabletBatteryPercent", "tabletUnsent"],
   },
 ];
 
@@ -155,7 +166,14 @@ const SECTION_READS: Record<AttentionSection, readonly PlainScope[]> = {
   compliance: [SCOPE.complianceRead, SCOPE.driversRead, SCOPE.assetsRead, SCOPE.iftaRead],
 };
 const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
-  trips: [SCOPE.tripsWrite, SCOPE.stopsWrite, SCOPE.checkCallsWrite, SCOPE.hosWrite, SCOPE.loadsWrite],
+  trips: [
+    SCOPE.tripsWrite,
+    SCOPE.stopsWrite,
+    SCOPE.checkCallsWrite,
+    SCOPE.hosWrite,
+    SCOPE.loadsWrite,
+    SCOPE.devicesWrite,
+  ],
   loads: [SCOPE.tripsWrite, SCOPE.loadsWrite, SCOPE.loadsCancel, SCOPE.blobsWrite],
   billing: [SCOPE.loadsInvoice, SCOPE.revenueSettlementsWrite],
   maintenance: [SCOPE.maintenanceWrite],

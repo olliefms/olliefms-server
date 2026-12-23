@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type AttentionKind, type Candidate, FIXES, type Fix } from "../../src/attention/kinds.js";
-import { progress } from "../../src/attention/store.js";
+import { progress, workSince } from "../../src/attention/store.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import type { SignedIn } from "../../src/core/auth/principal.js";
 import type { Scope } from "../../src/core/auth/scopes.js";
@@ -119,5 +119,27 @@ describe("where a trip has got to", () => {
       at: null,
       ahead: [{ id: "b" }],
     });
+  });
+});
+
+describe("since when a truck has had work", () => {
+  const at = (h: number) => new Date(h * 3600_000);
+  const s = (due: number | null, arrived: number | null = null, left: number | null = null) =>
+    ({
+      plannedStart: due === null ? null : at(due),
+      plannedEnd: null,
+      actualArrival: arrived === null ? null : at(arrived),
+      actualDeparture: left === null ? null : at(left),
+      skippedAt: null,
+    }) as TripStopRecord;
+  const since = (...stops: TripStopRecord[]) => workSince({ dispatchedAt: at(10), stops }, 4 * 3600_000);
+  it("stays the same as the trip goes on", () => {
+    for (const first of [s(72), s(72, 71), s(72, 71, 73)]) expect(since(first, s(100))).toEqual(at(68));
+  });
+  it("is an earlier arrival, never before the dispatch, and unknown with nothing to go by", () => {
+    expect(since(s(72, 60), s(100))).toEqual(at(60));
+    expect(since(s(12))).toEqual(at(10));
+    expect(since(s(null, 30), s(null))).toEqual(at(30));
+    expect(since(s(null))).toBeNull();
   });
 });

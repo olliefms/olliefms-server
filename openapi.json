@@ -1836,7 +1836,7 @@
           "ATTENTION_SILENT_MINUTES": {
             "type": ["string", "null"],
             "maxLength": 200,
-            "description": "minutes with no position, check call or stop time before a trip under way needs attention. null follows the server's value again"
+            "description": "minutes with no word from a trip under way, or from the tablet of a truck at work, before it needs attention. null follows the server's value again"
           },
           "ATTENTION_FREE_MINUTES": {
             "type": ["string", "null"],
@@ -22560,6 +22560,7 @@
               "trip_unassigned",
               "trip_held",
               "trip_unconfirmed",
+              "tablet_silent",
               "load_uncovered",
               "load_papers_missing",
               "load_rate_missing",
@@ -22595,7 +22596,7 @@
             "items": {
               "$ref": "#/components/schemas/AttentionReference"
             },
-            "description": "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer and loads; a defect's unit; a record's holder"
+            "description": "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers"
           },
           "facts": {
             "$ref": "#/components/schemas/AttentionFacts"
@@ -22632,7 +22633,9 @@
                 "drivers.update",
                 "trucks.update",
                 "trailers.update",
-                "ifta.returns.file"
+                "ifta.returns.file",
+                "devices.createPairingCode",
+                "devices.revoke"
               ]
             },
             "minItems": 1,
@@ -22666,7 +22669,8 @@
               "customer",
               "maintenance_defect",
               "compliance_record",
-              "ifta_return"
+              "ifta_return",
+              "device"
             ]
           },
           "id": {
@@ -22675,7 +22679,7 @@
           },
           "label": {
             "type": "string",
-            "description": "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. A defect's is its unit's number"
+            "description": "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. A defect's is its unit's number, a device's the tablet's name"
           }
         },
         "required": ["type", "id", "label"]
@@ -22739,6 +22743,22 @@
           },
           "minutesSilent": {
             "type": "integer"
+          },
+          "tabletSeenAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "tablet_silent, and trip_silent where the truck has a tablet: when the tablet last called the server; null: never since it was paired. This and the other tablet facts are shown with devices:read"
+          },
+          "tabletOnPower": {
+            "type": ["boolean", "null"],
+            "description": "Whether it had power when it last said; null: it never said"
+          },
+          "tabletBatteryPercent": {
+            "type": ["integer", "null"]
+          },
+          "tabletUnsent": {
+            "type": ["integer", "null"],
+            "description": "Things saved on it that the server had not had yet"
           },
           "missing": {
             "type": "array",
@@ -105906,6 +105926,7 @@
                 "trip_unassigned",
                 "trip_held",
                 "trip_unconfirmed",
+                "tablet_silent",
                 "load_uncovered",
                 "load_papers_missing",
                 "load_rate_missing",

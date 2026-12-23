@@ -36,6 +36,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `factoring.recourse_due` | `revenue-settlements:read` holders | once a day from 06:00 fleet time, a funded invoice of a recourse factor still owed and assigned: 15 days before the factor may charge it back (`stage` soon) and from that day (`past`); once per invoice, day and stage ([factoring](factoring.md)) |
   | `factoring.submit_failed` | `revenue-settlements:read` holders, high urgency | the factor's module gave up submitting a schedule; it is a draft again ([factoring](factoring.md)) |
   | `ifta.due` | `ifta:read` holders (owner, fleet manager, billing, safety) | from 06:00 fleet time, while the fleet files for at least one `own` truck and a quarter's IFTA return has no filing recorded: once 15 days before its due date (the last day of the month after the quarter, moved past a weekend) and once after it passes ([IFTA](ifta.md)) |
+  | `tablet.silent` | the office with `devices:read` (owner, fleet manager, dispatcher) | the tablet of a truck at work has stopped calling the server, checked hourly at any time of day; once for each silence ([truck tablets](truck-tablets.md#a-tablet-that-goes-quiet)) |
   | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
 
   A person reads theirs at `/v1/notifications` and its stream, and chooses

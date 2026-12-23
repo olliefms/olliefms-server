@@ -166,8 +166,8 @@ a trip's own rate (`payRates` on the trip) to change one after dispatch. Each ra
 driver's, else the driver's terminal's, and the answer says which. While a
 rate it needs is not set, the total is null.
 
-- **Miles**: loaded and deadhead miles, as entered (never recomputed), at
-  their rates. A cancelled trip pays no loaded miles: it moved no freight.
+- **Miles**: loaded and deadhead miles, entered or calculated, at
+  their rates. While one is missing the total is null. A cancelled trip pays no loaded miles: it moved no freight.
 - **Extra stops**: service stops (pickups, deliveries, relays, empty moves,
   not skipped) beyond the first two, at the extra-stop fee. None on a
   cancelled trip.
@@ -180,7 +180,8 @@ rate it needs is not set, the total is null.
   that, the stop pays none. While a late stop's grace is not set, detention
   and the total read null.
 - **TONU**: a trip cancelled as a TONU pays the flat `tonuPay`, plus its
-  deadhead and the detention at the stop it waited at.
+  deadhead and the detention at the stop it waited at. Calculated deadhead is dropped
+  when a trip is cancelled: enter what was driven, 0 for none, with a pay correction.
 
 ### Pay methods
 

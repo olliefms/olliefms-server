@@ -105,15 +105,17 @@ every trip. These decisions keep the guard where it matters and drop the click.
   as it was) changes nothing, so a calculated number stays one.
 - **CM20. In step until closed.** A calculated number follows the stops, the
   facilities and the trip before, and goes empty again while a leg isn't known:
-  a number for other stops is worse than none. Completing a trip and invoicing a
-  load fix it, after a last look at the route. A load's number moves no money:
-  its revenue lines are entered.
+  a number for other stops is worse than none. Completing a trip fixes it, after a last
+  look at the route; invoicing a load fixes it as it stands, since a load's number moves
+  no money. A trip completed while a number was still unknown gets it once it
+  is known, so nobody has to wait for a routing service before closing a trip.
 - **CM21. Settled pay doesn't move.** Statements pay completed trips only, which
   no longer change. A relay whose load an approved statement already shared out
-  by miles keeps its loaded miles too, though still open.
+  by miles keeps its loaded miles too, though still open, and through a cancellation. A
+  number missing on a trip that an approved statement counts stays missing.
 - **CM22. A cancelled trip keeps only entered miles.** Nobody drove the route,
   and a cancelled trip's deadhead is paid. The office enters what was driven
-  (`PATCH /v1/trips/{id}/pay`). Reinstated, the trip is calculated again.
+  (`PATCH /v1/trips/{id}/pay`), and `review` asks for it when the trip was dispatched. Reinstated, the trip is calculated again.
 - **CM23. Trips delivered before the upgrade are left alone.** They were about to
   be paid as they stood. Undelivered ones are filled in, which is the point.
 - **CM24. A person is asked only when there is something to decide.**

@@ -50,7 +50,6 @@ import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import {
-  type Fills,
   LOAD_LEG_ISSUES,
   loadSuggestionOf,
   MILES_REVIEWS,
@@ -826,13 +825,11 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     p: SignedIn,
     row: LoadRecord,
     legs: RoutedLeg[] = [],
-    fills: Fills = "none",
   ): ReviewedLoadSuggestion | null => {
     const s = showsWholeLoad(p) ? loadSuggestionOf(legs, row.stops.at(-1)?.type === "delivery") : null;
     if (!s || (s.status === "pending" && !loadStillAsked(row))) return null;
     const field = loadFieldOf(row, legs, row.stops.at(-1)?.type === "delivery");
-    const review =
-      row.status === "open" ? reviewOf(s.status, [field], loadStillAsked(row) ? fills : "none") : null;
+    const review = row.status === "open" ? reviewOf(s.status, [field]) : null;
     return { ...s, review };
   };
   const suggestions = async (
@@ -844,8 +841,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       deps.db,
       rows.map((row) => row.id),
     );
-    const fills = await fillsMiles(deps.db, true);
-    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id), fills)]));
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
   };
   // After a write to a load: its answer, with its miles filled in or kept in
   // step (without a routing service, only a number filled in before). A leg nobody
@@ -857,7 +853,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!deps.config.routing) return presentLoad(p, row);
     const legs = (await loadRoutesOf(tx, [row.id])).get(row.id);
     if (loadStillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return presentLoad(p, row, suggestedFrom(p, row, legs, fills));
+    return presentLoad(p, row, suggestedFrom(p, row, legs));
   };
   const loadPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/loads/${id}${suffix}`;

@@ -29,12 +29,14 @@ rates for deadhead before you upgrade, or set `MILES_FILL=suggest` (below).
   facility moved, another trip before it. While a leg isn't known the number is
   empty, usually for under a minute.
 - **They stop at completion.** A completed trip's miles change only by a pay
-  correction ([trips.md](trips.md)), so what a settlement paid stays put. A
-  cancelled trip drops its calculated miles, since nobody drove them: enter the
-  deadhead that was driven with a pay correction. A trip delivered over 30 days ago
+  correction ([trips.md](trips.md)), so what a settlement paid stays put. Only a
+  number still missing at completion is filled in later, once, when the route is known. A
+  cancelled trip drops its calculated miles, since nobody drove them: if it was
+  dispatched, enter the deadhead that was driven (0 for none) with a pay correction.
+  The driver's statement can't be approved until then. A trip delivered over 30 days ago
   and never completed no longer changes either.
 - Each change is a `trip.updated` or `load.updated` event by the system, with
-  `source` `route`, so webhooks hear of it.
+  `source` `route`, in `GET /v1/events` and its stream. It raises no notification or webhook.
 - IFTA counts miles by where the truck was, never these.
 - Hours of service plans, and so late warnings, use the route's miles where none
   are entered, in place of a straight-line guess
@@ -45,7 +47,9 @@ Drivers and truck devices see their trip's miles and whose they are.
 
 ### When a person should look
 
-`suggestedMiles.review` on an open trip or load says so, and is null otherwise:
+`suggestedMiles.review` says so, and is null otherwise. On a completed trip it is
+only about a number still missing, and on one cancelled after dispatch in the last 30
+days only about its deadhead.
 
 | `review` | Meaning | What to do |
 | --- | --- | --- |
@@ -125,8 +129,11 @@ filled in by default.** With a routing service named (not the built-in map), wit
 - entered miles, completed and cancelled trips, invoiced loads, and trips already
   delivered are left as they are. A delivered one says `empty` for you to enter.
 
-To stay with suggestions, set `MILES_FILL=suggest` before upgrading. Every change is
-an event, so a webhook receiver sees one for each trip and load filled in.
+To stay with suggestions, set `MILES_FILL=suggest` before upgrading.
+
+**Stop every server running the older version before migrating.** An older one doesn't
+say whose number it writes: miles a person enters through it over a calculated number
+would be taken for calculated, and replaced.
 
 Migration 0077 adds the empty `route_leg` table and changes no trip. With
 routing off nothing else changes; the built-in map came later and is on by default

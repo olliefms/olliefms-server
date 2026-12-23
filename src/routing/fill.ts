@@ -19,35 +19,17 @@ export async function fillsMiles(db: Pick<Tx, "select">, routing: boolean): Prom
   return milesFill === "suggest" ? "none" : milesFill;
 }
 
-// The current tenant's open trips and loads, each in a transaction of its own.
-// Found without locks, and judged again under them. Stops at until; the next
-// pass goes on.
-export async function fillMiles(db: Db, until: number): Promise<void> {
-  const fills = await fillsMiles(db, true);
-  const each = async (what: string, ids: string[], fill: (tx: Tx, id: string) => Promise<unknown>) => {
-    for (const id of ids) {
-      if (Date.now() >= until) return;
-      try {
-        await db.transaction((tx) => fill(tx, id));
-      } catch (err) {
-        // One record that fails holds up no other.
-        console.warn(
-          `miles: ${what} ${id} could not be filled in:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-  };
+type Stale = { what: string; id: string; fill: (tx: Tx, id: string, fills: Fills) => Promise<unknown> };
+
+// The current tenant's trips and loads whose miles are not what they should
+// be, as far as can be seen without locks.
+async function* staleMiles(db: Db, fills: Fills): AsyncGenerator<Stale> {
   for await (const trips of openTrips(db)) {
     const routes = await routesOf(db, trips);
     const stale = trips.filter((t) =>
       Object.values(tripFieldsOf(t, routes.get(t.id) ?? [])).some((f) => refill(f, fills)),
     );
-    await each(
-      "trip",
-      stale.map((t) => t.id),
-      (tx, id) => fillTripMiles(tx, id, fills),
-    );
+    for (const t of stale) yield { what: "trip", id: t.id, fill: fillTripMiles };
   }
   for await (const ids of openLoads(db)) {
     if (!ids.length) continue;
@@ -65,10 +47,30 @@ export async function fillMiles(db: Db, until: number): Promise<void> {
     const stale = rows.filter((l) =>
       refill(loadFieldOf(l, routes.get(l.id) ?? [], last.get(l.id) === "delivery"), fills),
     );
-    await each(
-      "load",
-      stale.map((l) => l.id),
-      (tx, id) => fillLoadMiles(tx, id, fills),
-    );
+    for (const l of stale) yield { what: "load", id: l.id, fill: fillLoadMiles };
   }
+}
+
+export async function anyStaleMiles(db: Db): Promise<boolean> {
+  for await (const _ of staleMiles(db, await fillsMiles(db, true))) return true;
+  return false;
+}
+
+// Each in a transaction of its own, judged again under its locks. Stops at
+// until, and says whether it got to the end.
+export async function fillMiles(db: Db, until: number): Promise<boolean> {
+  const fills = await fillsMiles(db, true);
+  for await (const { what, id, fill } of staleMiles(db, fills)) {
+    if (Date.now() >= until) return false;
+    try {
+      await db.transaction((tx) => fill(tx, id, fills));
+    } catch (err) {
+      // One record that fails holds up no other.
+      console.warn(
+        `miles.fill: ${what} ${id} could not be filled in:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return true;
 }

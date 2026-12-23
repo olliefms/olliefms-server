@@ -60,7 +60,6 @@ import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import {
-  type Fills,
   LEG_ISSUES,
   MILES_REVIEWS,
   type ReviewedSuggestion,
@@ -330,7 +329,8 @@ const SuggestedMiles = z
       .nullable()
       .openapi({
         description:
-          "Why a person should look at an open trip's miles. incomplete: a number is missing and the route can't " +
+          "Why a person should look at the trip's miles: while it is open; completed, only at a number it still " +
+          "lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't " +
           "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the " +
           "route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before " +
           "miles were filled in). Null when there is nothing to do",
@@ -1023,30 +1023,31 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     deps.jobs?.wake();
     return body as TripBody;
   };
+  // The numbers a person may have to see to: an open trip's; what a completed
+  // one still lacks; and the deadhead of one lately cancelled after dispatch,
+  // which is paid, and which only a person knows.
+  const reviewed = (row: TripRecord, legs: RoutedLeg[]) => {
+    const { loadedMiles, deadheadMiles } = tripFieldsOf(row, legs);
+    if (row.cancelledAt !== null) {
+      const lately = row.cancelledAt.getTime() > Date.now() - 30 * 86_400_000;
+      return row.dispatchedAt !== null && lately ? [deadheadMiles] : [];
+    }
+    return row.completedAt === null || stillAsked(row) ? [loadedMiles, deadheadMiles] : [];
+  };
   // The miles suggested for these trips, by id, for a caller shown them. A
   // trip no longer asked about has them only if they were known.
-  const suggestedFrom = (
-    p: SignedIn,
-    row: TripRecord,
-    legs: RoutedLeg[] = [],
-    fills: Fills = "none",
-  ): ReviewedSuggestion | null => {
+  const suggestedFrom = (p: SignedIn, row: TripRecord, legs: RoutedLeg[] = []): ReviewedSuggestion | null => {
     const s = hasScope(p.scopes, SCOPE.tripsRead) ? suggestionOf(legs) : null;
     if (!s || (s.status === "pending" && !stillAsked(row))) return null;
-    const over = row.completedAt !== null || row.cancelledAt !== null;
-    // Long delivered: nothing is filled in any more.
-    const review = over
-      ? null
-      : reviewOf(s.status, Object.values(tripFieldsOf(row, legs)), stillAsked(row) ? fills : "none");
-    return { ...s, review };
+    return { ...s, review: reviewOf(s.status, reviewed(row, legs)) };
   };
   const suggestions = async (
     p: SignedIn,
     rows: TripRecord[],
   ): Promise<Map<string, ReviewedSuggestion | null>> => {
     if (!deps.config.routing || !hasScope(p.scopes, SCOPE.tripsRead)) return new Map();
-    const [routes, fills] = [await routesOf(deps.db, rows), await fillsMiles(deps.db, true)];
-    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id), fills)]));
+    const routes = await routesOf(deps.db, rows);
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
   };
   // Calculated miles kept in step with the trip as it stands in this write.
   // Without a routing service, only a number filled in before is looked at.
@@ -1063,8 +1064,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!deps.config.routing) return presentTrip(p, row, { origin });
     const legs = (await routesOf(tx, [row])).get(row.id);
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    const suggested = suggestedFrom(p, row, legs, await fillsMiles(tx, true));
-    return presentTrip(p, row, { origin, suggested });
+    return presentTrip(p, row, { origin, suggested: suggestedFrom(p, row, legs) });
   };
   // Where the truck is, as far as the caller is shown it. The office sees its
   // last position; the trip's own drivers and device, one of theirs.

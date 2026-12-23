@@ -2001,15 +2001,15 @@ Each of `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles`, with its `_
 | empty, `calculated` | a person sends another number | `entered` |
 | `calculated` | the route gives another number that may be filled in | `calculated`, the new one |
 | `calculated` | a leg is not known; or the number no longer fits and the new one may not be filled in (`suggest`, routing off, or a leg from the built-in map with `auto`) | empty |
-| `calculated` | the trip is cancelled | empty |
+| `calculated` | the trip is cancelled (loaded miles an approved statement shared a load by stay) | empty |
 | `entered` | a person sends null | empty, so filled in again |
 | empty, marked `entered` by migration 0089 (delivered before it) | a person sends a number | `entered` |
 
-Written by `fillTripMiles` and `fillLoadMiles`: in the transaction of each write to the record, before a trip is completed, after the routing service answered, and by `miles.tick` every minute for what no such write sees.
+Written by `fillTripMiles` and `fillLoadMiles`: in the transaction of each write to the record, before a trip is completed, and by the `miles.fill` job (lane `routing`), queued after the routing service answered and by `miles.tick` every minute for what no such write sees. A trip completed with a number still empty is followed for that number alone (`stillAsked`), up to 30 days after delivery and unless an approved statement counts it.
 
 Invariants:
 
-- **CM-1.** Nothing but a caller changes a number a person entered, nor any number of a completed or cancelled trip or a load not open; and no loaded miles by which an approved statement shared a load (`sharesSettledOn`).
+- **CM-1.** Nothing but a caller changes a number a person entered, nor a number a completed trip or a load not open has, nor any of a cancelled trip; and no loaded miles by which an approved statement shared a load (`sharesSettledOn`).
 - **CM-2.** A total, and so a calculated number, is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
 - **CM-4.** The routing service (the built-in highway map, Valhalla, OSRM or openrouteservice, one at a time) is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates, the truck's fixed size and the hazmat flag are sent. The built-in map is used only when no service is named, sends nothing, and never stands in for one.

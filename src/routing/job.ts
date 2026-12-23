@@ -5,7 +5,7 @@ import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
-import { fillMiles } from "./fill.js";
+import { anyStaleMiles, fillMiles } from "./fill.js";
 import { believable } from "./legs.js";
 import { type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
 import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
@@ -14,15 +14,17 @@ import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js
 // leaves a leg unanswered queues miles.route for its tenant at once; the
 // miles.tick job looks every minute for the rest: a facility geocoded or
 // moved, a trip's load changed, answers grown old or from another service, records from before routing
-// was turned on. Both then fill in the miles nobody entered (fill.ts).
+// was turned on. miles.fill then fills in the miles nobody entered (fill.ts),
+// queued by either; in this lane too, so a big backlog keeps no other work waiting.
 
 export const ROUTE_JOB = "miles.route";
 export const ROUTE_TICK_JOB = "miles.tick";
+export const FILL_JOB = "miles.fill";
 const TICK_MS = 60_000;
 // One run asks for this long at most, inside its lease of five minutes, and
 // then queues the next.
 const RUN_MS = 120_000;
-// How long filling in miles may take at a time; the next tick goes on.
+// How long filling in miles may take at a time, before the next job goes on.
 const FILL_MS = 60_000;
 // Failures in a row that say the service is down rather than one leg is bad.
 const DOWN_AFTER = 3;
@@ -76,7 +78,7 @@ export function routeHandler(
         .map((x) => x.leg);
       let inARow = 0;
       let answered = false;
-      const fill = () => (answered ? fillMiles(db, Date.now() + FILL_MS) : undefined);
+      const fill = () => (answered ? queueFill(db) : undefined);
       for (const leg of legs) {
         if (now() >= until) {
           await fill();
@@ -126,6 +128,20 @@ export async function routeIfNeeded(db: Db, provider: RouteProvider): Promise<bo
   return true;
 }
 
+const queueFill = (db: Db) => enqueue(db, { kind: FILL_JOB, dedupeKey: FILL_JOB, maxAttempts: 5 });
+
+export function fillHandler(db: Db): JobHandler {
+  return {
+    kind: FILL_JOB,
+    lane: "routing",
+    maxAttempts: 5,
+    backoff: { baseMs: 10_000, capMs: 300_000 },
+    async run() {
+      if (!(await fillMiles(db, Date.now() + FILL_MS))) await queueFill(db);
+    },
+  };
+}
+
 export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => void): JobHandler {
   return {
     kind: ROUTE_TICK_JOB,
@@ -140,7 +156,10 @@ export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => v
         await forEachTenant(db, async () => {
           try {
             if (await routeIfNeeded(db, provider)) queued = true;
-            await fillMiles(db, Date.now() + FILL_MS);
+            if (await anyStaleMiles(db)) {
+              await queueFill(db);
+              queued = true;
+            }
           } catch (err) {
             console.warn("miles.tick: a tenant's pass failed", err instanceof Error ? err.message : err);
           }

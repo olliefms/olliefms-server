@@ -38,6 +38,7 @@ import {
   type ServiceType,
   type StopType,
   scaleTicket,
+  settlementLine,
   type TripStatus,
   type TripStopKind,
   terminal,
@@ -84,7 +85,12 @@ import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "..
 import { addressOf, type FacilityAddress } from "../policy/facilities.js";
 import { type Fills, refill } from "../routing/legs.js";
 import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
-import { assertNotSettled, assertSharesNotSettled, sharesSettledOn } from "../settlements/lock.js";
+import {
+  assertNotSettled,
+  assertSharesNotSettled,
+  settlementOf,
+  sharesSettledOn,
+} from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
 import { inWindow, tripMatches } from "./search.js";
@@ -1681,8 +1687,9 @@ async function writeDriverRates(
 }
 
 // Brings the miles nobody entered on an open trip in step with its truck route
-// as it is now (src/routing/legs.ts, refill). Undefined when nothing changes:
-// a trip closed or long delivered keeps what it has.
+// as it is now (src/routing/legs.ts, refill). A trip completed before a number
+// was known gets it once, unless a statement was approved without. Undefined
+// when nothing changes: a trip closed or long delivered keeps what it has.
 export async function fillTripMiles(tx: Tx, id: string, fills: Fills): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, id);
   if (!before || !stillAsked(before)) return undefined;
@@ -1693,6 +1700,7 @@ export async function fillTripMiles(tx: Tx, id: string, fills: Fills): Promise<T
   for (const key of ["loadedMiles", "deadheadMiles"] as const) {
     const to = refill(fields[key], fills);
     if (!to) continue;
+    if (before.completedAt && (await settlementOf(tx, eq(settlementLine.tripId, id)))) return undefined;
     was ??= await lockedTrip(tx, id);
     // A relay's loaded miles that an approved statement shared a load by stay.
     if (key === "loadedMiles" && (await sharesSettledOn(tx, sharing(was)))) continue;
@@ -1820,7 +1828,8 @@ export async function correctTripPay(
   for (const key of ["loadedMiles", "deadheadMiles"] as const) {
     if (!moving.includes(key)) continue;
     next[key] = milesColumn(fix[key] ?? null);
-    next[`${key}Source`] = enteredSource(fix[key]);
+    // Emptied by hand on a closed trip: not filled in again.
+    next[`${key}Source`] = "entered";
     changed.push(key);
   }
   const rates = payRateChanges(before, fix.payRates);
@@ -2198,6 +2207,9 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
   const uncounted: Partial<TripRow> = {};
   for (const key of ["loadedMiles", "deadheadMiles"] as const) {
     if (!fresh || before[`${key}Source`] !== "calculated") continue;
+    // Loaded miles are not paid on a cancelled trip, and these are what an
+    // approved statement shared a load by: reinstated, the trip still has them.
+    if (key === "loadedMiles" && (await sharesSettledOn(tx, sharing(was)))) continue;
     uncounted[key] = null;
     uncounted[`${key}Source`] = null;
     changed.push(key);

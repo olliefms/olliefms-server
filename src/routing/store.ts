@@ -28,7 +28,12 @@ import type { RoadRoute, RouteProvider } from "./router.js";
 
 type MilesColumns = Pick<
   typeof trip.$inferSelect,
-  "loadedMiles" | "loadedMilesSource" | "deadheadMiles" | "deadheadMilesSource"
+  | "loadedMiles"
+  | "loadedMilesSource"
+  | "deadheadMiles"
+  | "deadheadMilesSource"
+  | "completedAt"
+  | "cancelledAt"
 >;
 type TripRef = { id: string; previousTripId: string | null };
 
@@ -41,12 +46,12 @@ const NO_ROUTE_DAYS = 7;
 const DELIVERED_DAYS = 30;
 const PAGE = 500;
 
-// Whether distances are still asked for on this trip (as tripsToAsk selects).
-export const stillAsked = (
-  row: { completedAt: Date | null; cancelledAt: Date | null; deliveredAt: Date | null },
-  now = Date.now(),
-) =>
-  row.completedAt === null &&
+// Whether this trip's miles are still followed (as openTrips selects). One
+// completed before a number was known is, until it has it: its pay waits for that.
+export const stillAsked = (row: MilesColumns & { deliveredAt: Date | null }, now = Date.now()) =>
+  (row.completedAt === null ||
+    (row.loadedMiles === null && row.loadedMilesSource === null) ||
+    (row.deadheadMiles === null && row.deadheadMilesSource === null)) &&
   row.cancelledAt === null &&
   (row.deliveredAt === null || row.deliveredAt.getTime() > now - DELIVERED_DAYS * 86_400_000);
 
@@ -74,18 +79,19 @@ export const tripFieldsOf = (
   legs: readonly RoutedLeg[],
 ): { loadedMiles: MilesField; deadheadMiles: MilesField } => {
   const s = suggestionOf(legs);
+  const shared = { rough: isRough(legs), closed: row.completedAt !== null || row.cancelledAt !== null };
   return {
     loadedMiles: {
       miles: row.loadedMiles,
       source: row.loadedMilesSource,
       known: s?.loaded ?? null,
-      rough: isRough(legs.filter((l) => l.loaded)),
+      ...shared,
     },
     deadheadMiles: {
       miles: row.deadheadMiles,
       source: row.deadheadMilesSource,
       known: s?.deadhead ?? null,
-      rough: isRough(legs.filter((l) => !l.loaded)),
+      ...shared,
     },
   };
 };
@@ -100,6 +106,7 @@ export const loadFieldOf = (
   source: row.milesSource,
   known: loadSuggestionOf(legs, delivers)?.miles ?? null,
   rough: isRough(legs),
+  closed: false,
 });
 
 const same = (a: Point, b: Point) => a.lat === b.lat && a.lng === b.lng;
@@ -413,11 +420,17 @@ export async function* openTrips(db: Pick<Db, "select">): AsyncGenerator<OpenTri
         loadedMilesSource: trip.loadedMilesSource,
         deadheadMiles: trip.deadheadMiles,
         deadheadMilesSource: trip.deadheadMilesSource,
+        completedAt: trip.completedAt,
+        cancelledAt: trip.cancelledAt,
       })
       .from(trip)
       .where(
         and(
-          isNull(trip.completedAt),
+          or(
+            isNull(trip.completedAt),
+            and(isNull(trip.loadedMiles), isNull(trip.loadedMilesSource)),
+            and(isNull(trip.deadheadMiles), isNull(trip.deadheadMilesSource)),
+          ),
           isNull(trip.cancelledAt),
           or(
             isNull(trip.deliveredAt),

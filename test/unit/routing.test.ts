@@ -615,6 +615,7 @@ describe("filling miles in", () => {
     source: null,
     known: 100,
     rough: false,
+    closed: false,
     ...over,
   });
   const entered = field({ miles: "80.0", source: "entered" });
@@ -643,14 +644,21 @@ describe("filling miles in", () => {
     expect(refill(field({}), "none")).toBeUndefined();
   });
 
+  it("leaves the numbers of a completed trip, but gives it one it lacks", () => {
+    expect(refill(field({ ...calculated, closed: true }), "auto")).toBeUndefined();
+    expect(refill(field({ ...calculated, closed: true, known: null }), "auto")).toBeUndefined();
+    expect(refill(field({ closed: true }), "auto")).toEqual({ miles: 100 });
+  });
+
   it("asks a person only when there is something to decide", () => {
-    expect(reviewOf("ready", [calculated, field({})], "auto")).toBeNull();
-    expect(reviewOf("ready", [entered], "auto")).toBe("differs");
-    expect(reviewOf("ready", [field({ ...entered, rough: true })], "auto")).toBeNull();
-    expect(reviewOf("ready", [field({ ...entered, miles: "95.0" })], "auto")).toBeNull();
-    expect(reviewOf("ready", [field({})], "none")).toBe("empty");
-    expect(reviewOf("pending", [field({ known: null })], "auto")).toBeNull();
-    expect(reviewOf("incomplete", [entered, field({ known: null })], "auto")).toBe("incomplete");
-    expect(reviewOf("incomplete", [field({ ...entered, known: null })], "auto")).toBeNull();
+    expect(reviewOf("ready", [calculated])).toBeNull();
+    expect(reviewOf("ready", [entered])).toBe("differs");
+    expect(reviewOf("ready", [field({ ...entered, closed: true })])).toBeNull();
+    expect(reviewOf("ready", [field({ ...entered, rough: true })])).toBeNull();
+    expect(reviewOf("ready", [field({ ...entered, miles: "95.0" })])).toBeNull();
+    expect(reviewOf("ready", [field({})])).toBe("empty");
+    expect(reviewOf("pending", [field({ known: null })])).toBeNull();
+    expect(reviewOf("incomplete", [entered, field({ known: null })])).toBe("incomplete");
+    expect(reviewOf("incomplete", [field({ ...entered, known: null })])).toBeNull();
   });
 });

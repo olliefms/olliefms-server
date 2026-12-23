@@ -159,12 +159,14 @@ export function loadSuggestionOf(legs: readonly RoutedLeg[], delivers: boolean):
 
 // One number on a record (a trip's loaded or deadhead miles, a load's miles),
 // as the columns hold it, and what the truck route gives for it.
-// rough: part of it is from the built-in map of main roads.
+// rough: part of the route is from the built-in map of main roads. closed: the
+// record is completed, so a number it has stays.
 export type MilesField = {
   miles: string | null;
   source: MilesSource | null;
   known: number | null;
   rough: boolean;
+  closed: boolean;
 };
 
 // What fills empty miles in: a routing service's route (auto), the built-in
@@ -178,21 +180,22 @@ export const isRough = (legs: readonly RoutedLeg[]) => legs.some((l) => l.provid
 const byHand = (f: MilesField) => f.source === "entered" || milesSourceOf(f.miles, f.source) === "entered";
 const numberOf = (miles: string | null) => (miles === null ? null : Number(miles));
 
-// What an open record's number becomes; undefined: it stays. A person's number
+// What a record's number becomes; undefined: it stays. A person's number
 // always stays. Otherwise it is the route's, or empty while that is not known,
 // so a calculated number never outlives the stops it was for. Where the route's
 // is not to be filled in, one filled in before stays only while it still fits.
 export function refill(f: MilesField, fills: Fills): { miles: number | null } | undefined {
   if (byHand(f)) return undefined;
   const now = numberOf(f.miles);
-  if (now === f.known) return undefined;
+  if (now === f.known || (f.closed && now !== null)) return undefined;
   if (fillable(f, fills)) return { miles: f.known };
   return now === null ? undefined : { miles: null };
 }
 
-// Why a person should look at an open record's miles. incomplete: a number is
+// Why a person should look at a record's miles. incomplete: a number is
 // missing and the route can't give it (issues). differs: an entered number is
-// far from the route's. empty: the route gives a number, but it is not filled in.
+// far from the route's. empty: the route gives a number, but it is not filled in
+// (for the moment before it is, too).
 export const MILES_REVIEWS = ["incomplete", "differs", "empty"] as const;
 export type MilesReview = (typeof MILES_REVIEWS)[number];
 
@@ -204,13 +207,13 @@ const DIFFERS_MILES = 5;
 export function reviewOf(
   status: "ready" | "pending" | "incomplete",
   fields: readonly MilesField[],
-  fills: Fills,
 ): MilesReview | null {
   const found = new Set(
     fields.map((f): MilesReview | null => {
       const now = numberOf(f.miles);
       if (f.known === null) return now === null && status === "incomplete" ? "incomplete" : null;
-      if (now === null) return byHand(f) || !fillable(f, fills) ? "empty" : null;
+      if (now === null) return "empty";
+      if (f.closed) return null;
       const off = Math.abs(now - f.known);
       return byHand(f) && off > DIFFERS_MILES && off > f.known * DIFFERS_SHARE * (f.rough ? 2 : 1)
         ? "differs"

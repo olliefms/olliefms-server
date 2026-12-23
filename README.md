@@ -2004,7 +2004,7 @@ marked `calculated`, follow the stops until the trip is completed or the load
 invoiced, and count for pay by the mile. Entered miles always win and are never
 changed. The built-in map only suggests miles (`suggestedMiles`), since they can reach
 driver pay and it can be 11% off: `MILES_FILL=all` fills in from it too, and
-`suggest` never fills in, for the server or one tenant. Upgrade notes, and how to look into a trip or load without miles:
+`suggest` never fills in, for the server or one tenant. Stop older servers before migrating to 0089. Upgrade notes, and how to look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 
 ### Background jobs and geocoding

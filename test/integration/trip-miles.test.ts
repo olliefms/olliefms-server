@@ -4,7 +4,15 @@ import { events, job, routeLeg, trip as tripTable } from "../../src/db/schema/in
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { fillMiles } from "../../src/routing/fill.js";
 import { highwayRouter } from "../../src/routing/highways.js";
-import { ROUTE_JOB, routeHandler, routeIfNeeded, routeTickHandler } from "../../src/routing/job.js";
+import {
+  FILL_JOB,
+  fillHandler,
+  queueRouteTick,
+  ROUTE_JOB,
+  routeHandler,
+  routeIfNeeded,
+  routeTickHandler,
+} from "../../src/routing/job.js";
 import type { Point } from "../../src/routing/legs.js";
 import { RouterUnavailable, type TruckRouter } from "../../src/routing/router.js";
 import { runInTenant } from "../../src/tenancy/context.js";
@@ -76,6 +84,7 @@ beforeAll(async () => {
     db: t.db,
     handlers: [
       routeHandler(t.db, router, { now: () => Date.now() + later }),
+      fillHandler(t.db),
       routeTickHandler(t.db, "valhalla"),
     ],
     log: quiet,
@@ -476,7 +485,8 @@ describe("miles filled in", () => {
     await fill();
     expect(await read(made.id)).toMatchObject({
       loadedMiles: 600,
-      suggestedMiles: { loaded: 300, review: null },
+      // Its deadhead is still missing: no trip before it.
+      suggestedMiles: { loaded: 300, review: "incomplete", issues: ["no_previous_trip"] },
     });
     // Reopened, they follow the route again.
     expect(await ok(send("DELETE", `/v1/trips/${made.id}/completion`))).toMatchObject({ loadedMiles: 300 });
@@ -525,10 +535,76 @@ describe("miles filled in", () => {
     await ok(send("POST", `/v1/settlements/${statement.id}/approve`));
     await routeIfNeeded(t.db, "valhalla");
     await route();
+    await ok(send("PUT", `/v1/trips/${second.id}/cancellation`, { reason: "weather" }));
+    await ok(send("DELETE", `/v1/trips/${second.id}/cancellation`));
     expect(await read(second.id)).toMatchObject({ loadedMiles: 300, suggestedMiles: { loaded: 600 } });
     await ok(send("POST", `/v1/settlements/${statement.id}/reopen`));
     await fill();
     expect((await read(second.id)).loadedMiles).toBe(600);
+  });
+
+  it("reach a trip completed before its route was known, once", async () => {
+    const [a, b] = await ends();
+    const made = await newTrip(await loadOf(a, b), { deadheadMiles: 0 });
+    await route();
+    await drive(made.id);
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 33.1, lng: -96.8 }));
+    const done = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/completion`));
+    expect(done).toMatchObject({ loadedMiles: null, suggestedMiles: { status: "pending", review: null } });
+    await route();
+    expect(await read(made.id)).toMatchObject({ status: "completed", loadedMiles: 330 });
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 33, lng: -96.8 }));
+    await fill();
+    expect((await read(made.id)).loadedMiles).toBe(330);
+    // Emptied by a correction, they stay so.
+    await ok(send("PATCH", `/v1/trips/${made.id}/pay`, { loadedMiles: null, was: { loadedMiles: 330 } }));
+    await fill();
+    expect((await read(made.id)).loadedMiles).toBeNull();
+  });
+
+  it("ask for the deadhead of a trip cancelled after dispatch", async () => {
+    const [a, b, c] = await ends();
+    const before = await newTrip([
+      { kind: "terminal", facilityId: b },
+      { kind: "terminal", facilityId: c },
+    ]);
+    const made = await newTrip(await loadOf(a, b), { previousTripId: before.id });
+    await route();
+    const early = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/cancellation`, { reason: "weather" }));
+    expect(early.suggestedMiles?.review).toBeNull();
+    await ok(send("DELETE", `/v1/trips/${made.id}/cancellation`));
+    const truck = await ok(send("POST", "/v1/trucks", { unitNumber: `M${++n}` }), 201);
+    const driver = await ok(send("POST", "/v1/drivers", { name: `Driver ${n}` }), 201);
+    await ok(send("PATCH", `/v1/trips/${made.id}`, { truckId: truck.id, driverId: driver.id }));
+    await ok(send("PUT", `/v1/trips/${made.id}/dispatch`));
+    const tonu = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/cancellation`, { reason: "tonu" }));
+    expect(tonu).toMatchObject({ deadheadMiles: null, suggestedMiles: { deadhead: 600, review: "empty" } });
+    const said = await ok<TripRec>(
+      send("PATCH", `/v1/trips/${made.id}/pay`, { deadheadMiles: 0, was: { deadheadMiles: null } }),
+    );
+    expect(said).toMatchObject({ deadheadMiles: 0, suggestedMiles: { review: null } });
+  });
+
+  it("fill nothing in from the built-in map, not even no loaded miles, and leave it to a job of their own", async () => {
+    const [a, b] = await ends();
+    const made = await newTrip([
+      { kind: "terminal", facilityId: a },
+      { kind: "terminal", facilityId: b },
+    ]);
+    await route();
+    expect((await read(made.id)).loadedMiles).toBe(0);
+    await t.db.update(tripTable).set({ loadedMiles: null, loadedMilesSource: null });
+    await t.db.update(routeLeg).set({ provider: "highways" });
+    await fill();
+    expect((await read(made.id)).loadedMiles).toBeNull();
+    setFill("all");
+    await t.db.delete(job);
+    await queueRouteTick(t.db);
+    await runner.runOnce("default");
+    expect(await t.db.select().from(job).where(eq(job.kind, FILL_JOB))).toHaveLength(1);
+    expect((await read(made.id)).loadedMiles).toBeNull();
+    await route();
+    expect((await read(made.id)).loadedMiles).toBe(0);
   });
 
   it("wait for a person where the company says so, or the built-in map gave them", async () => {

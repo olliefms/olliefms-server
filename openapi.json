@@ -3734,6 +3734,69 @@
         },
         "additionalProperties": false
       },
+      "OwnDriver": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Driver"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "editableFields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["phone", "email", "hasPet", "smokes", "emergencyContact", "mailingAddress"]
+                },
+                "description": "The fields the driver may change here; every other field is the fleet's"
+              }
+            },
+            "required": ["editableFields"]
+          }
+        ]
+      },
+      "EmergencyContact": {
+        "type": ["object", "null"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "relationship": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "phone", "relationship"],
+        "description": "Whom to call in an emergency. Driver-editable."
+      },
+      "MailingAddress": {
+        "type": ["object", "null"],
+        "properties": {
+          "line1": {
+            "type": "string"
+          },
+          "line2": {
+            "type": ["string", "null"]
+          },
+          "city": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "postalCode": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO 3166-1 alpha-2"
+          }
+        },
+        "required": ["line1", "line2", "city", "state", "postalCode", "country"],
+        "description": "Where to send the driver's mail. Driver-editable."
+      },
       "Driver": {
         "type": "object",
         "properties": {
@@ -3891,69 +3954,6 @@
           "createdBy",
           "createdAt",
           "updatedAt"
-        ]
-      },
-      "EmergencyContact": {
-        "type": ["object", "null"],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "phone": {
-            "type": "string"
-          },
-          "relationship": {
-            "type": ["string", "null"]
-          }
-        },
-        "required": ["name", "phone", "relationship"],
-        "description": "Whom to call in an emergency. Driver-editable."
-      },
-      "MailingAddress": {
-        "type": ["object", "null"],
-        "properties": {
-          "line1": {
-            "type": "string"
-          },
-          "line2": {
-            "type": ["string", "null"]
-          },
-          "city": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "postalCode": {
-            "type": "string"
-          },
-          "country": {
-            "type": "string",
-            "description": "ISO 3166-1 alpha-2"
-          }
-        },
-        "required": ["line1", "line2", "city", "state", "postalCode", "country"],
-        "description": "Where to send the driver's mail. Driver-editable."
-      },
-      "OwnDriver": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Driver"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "editableFields": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": ["phone", "email", "hasPet", "smokes", "emergencyContact", "mailingAddress"]
-                },
-                "description": "The fields the driver may change here; every other field is the fleet's"
-              }
-            },
-            "required": ["editableFields"]
-          }
         ]
       },
       "DriverOwnPatch": {
@@ -43528,7 +43528,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Driver"
+                  "$ref": "#/components/schemas/OwnDriver"
                 }
               }
             }

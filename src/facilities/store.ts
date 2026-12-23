@@ -19,6 +19,7 @@ import { facilityInUse, Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
 import { lockTerminals } from "../terminals/store.js";
+import { askPlans } from "../trips/planJob.js";
 import { metersOutside } from "./polygon.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
@@ -312,6 +313,9 @@ export async function updateFacility(
   if (where?.geocodeStatus === "pending") await queueGeocode(tx, row.id);
   await handOnTimeZone(tx, actor, id, next.timezone);
   event(tx, actor, "facility.updated", row.id, changePayload("facility", before, row, changed));
+  // What the crews on their way there are told of it.
+  if (changed.some((c) => ["name", "address", "driverInstructions"].includes(c)))
+    await askPlans(tx, { facilityId: row.id });
   return row;
 }
 

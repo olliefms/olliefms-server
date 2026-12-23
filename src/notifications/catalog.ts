@@ -39,6 +39,78 @@ const dollars = (v: unknown) => `$${(Number(v) || 0).toFixed(2)}`;
 
 const tripPath = (_e: { kind: string; id: string }, d: Record<string, unknown>) => `/trips/${str(d.tripId)}`;
 
+type ToldValue = { text?: string | null; start?: string | null; end?: string | null } | null;
+type ToldChange = { what?: string; stopName?: string | null; was?: ToldValue; now?: ToldValue };
+
+// A stop's local time as people say it: "Wed, Jan 7, 8:00 AM".
+function clock(local: string, day = true): string {
+  const wall = new Date(`${local.slice(0, 16)}:00Z`);
+  return wall
+    .toLocaleString("en-US", {
+      ...(day ? { weekday: "short", month: "short", day: "numeric" } : {}),
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "UTC",
+    })
+    .replace(/\u202f/g, " ");
+}
+function booked(v: ToldValue | undefined): string {
+  if (!v?.start) return "";
+  if (!v.end || v.end === v.start) return clock(v.start);
+  return `${clock(v.start)} to ${clock(v.end, v.end.slice(0, 10) !== v.start.slice(0, 10))}`;
+}
+
+function changeSaid(c: ToldChange): string {
+  const stop = str(c.stopName, "a stop");
+  const now = str(c.now?.text, "none");
+  switch (c.what) {
+    case "appointment":
+      return booked(c.now) ? `${stop}: now ${booked(c.now)}` : `${stop}: appointment not booked yet`;
+    case "stop_added":
+      return `Added: ${stop}${booked(c.now) ? `, ${booked(c.now)}` : ""}`;
+    case "stop_removed":
+      return `Removed: ${stop}`;
+    case "stop_order":
+      return "Stops in a new order";
+    case "facility":
+      return `New place for ${stop}: ${now}`;
+    case "address":
+      return `New address for ${stop}: ${now}`;
+    case "stop_name":
+      return `${str(c.was?.text, "A stop")} is now called ${now}`;
+    case "stop_type":
+      return `${stop} is now a ${now.replaceAll("_", " ")}`;
+    case "service_type":
+      return `${stop}: ${now.replaceAll("_", " ")}`;
+    case "reference":
+      return `New number for ${stop}`;
+    case "instructions":
+      return `New instructions for ${stop}`;
+    case "hazmat":
+      return `${stop}: ${now === "yes" ? "now hazmat" : "no longer hazmat"}`;
+    case "truck":
+      return `Truck is now ${now}`;
+    case "trailers":
+      return `Trailer is now ${now}`;
+    case "drivers":
+      return `Drivers are now ${now}`;
+    case "trip_notes":
+      return "New trip notes";
+    default:
+      return "";
+  }
+}
+
+// The first few changes in words, and how many more there are.
+const SAID = 3;
+function changesSaid(d: Record<string, unknown>): string {
+  const changes = Array.isArray(d.changes) ? (d.changes as ToldChange[]) : [];
+  const said = changes.slice(0, SAID).map(changeSaid).filter(Boolean);
+  const more = Math.max(changes.length, Number(d.changeCount) || 0) - said.length;
+  if (!said.length) return "";
+  return more > 0 ? `${said.join(". ")}. And ${more} more` : said.join(". ");
+}
+
 export const NOTIFICATION_TYPES = {
   "stop.running_late": {
     scopes: [SCOPE.tripsRead],
@@ -81,14 +153,20 @@ export const NOTIFICATION_TYPES = {
     webhook: true,
     urgency: "normal",
     title: (d) => `${str(d.tripNumber, "Your trip")} changed`,
-    body: (d) =>
-      d.change === "cancelled"
-        ? "The trip was cancelled"
-        : d.change === "tonu"
-          ? "The trip was cancelled (truck ordered not used)"
-          : d.change === "undispatched"
-            ? "The trip was taken back; wait for dispatch"
-            : "Its stops changed; check the trip",
+    body: (d) => {
+      switch (d.change) {
+        case "cancelled":
+          return "The trip was cancelled";
+        case "tonu":
+          return "The trip was cancelled (truck ordered not used)";
+        case "undispatched":
+          return "The trip was taken back; wait for dispatch";
+        case "reassigned":
+          return "The trip is no longer yours";
+        default:
+          return changesSaid(d) || "Its stops changed; check the trip";
+      }
+    },
     path: tripPath,
   },
   "compliance.expiring": {
@@ -373,6 +451,15 @@ export function reaches(type: NotificationTypeName, target: Target, c: Candidate
       );
     case "trip": {
       const reach = reachOf(c, SCOPE.tripsRead);
+      // Their own trip, also for one who drives and reads every trip: an owner-operator.
+      if (
+        target.who === "crew" &&
+        reach.kind === "all" &&
+        c.kind === "token" &&
+        c.driverProfileId &&
+        target.owners.driverProfileIds.includes(c.driverProfileId)
+      )
+        return true;
       if (target.who === "office") return reach.kind === "all";
       if (reach.kind !== "own") return false;
       if (reach.driverProfileId !== null && target.owners.driverProfileIds.includes(reach.driverProfileId))

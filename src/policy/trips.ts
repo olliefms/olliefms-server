@@ -19,6 +19,8 @@ import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { ReviewedSuggestion } from "../routing/legs.js";
 import type { TripOrigin } from "../trips/origin.js";
+import type { PlanChange, ToConfirm } from "../trips/planChanges.js";
+import type { DriverStanding } from "../trips/plans.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
 import { canReadFacility, type FacilityAddress } from "./facilities.js";
@@ -143,6 +145,35 @@ export type TripOriginView = {
   departedAt: string | null;
 };
 
+// What a trip's crew was told and who has still to say they know it
+// (docs/design/trip-changes.md).
+export type ToConfirmView = {
+  what: ToConfirm;
+  since: string;
+  changes: PlanChange[];
+};
+export type ConfirmationView = {
+  driver: { id: string; name: string };
+  onTrip: boolean;
+  waiting: ToConfirmView | null;
+  confirmed: { version: number; at: string; via: string } | null;
+};
+export const toConfirmView = (n: NonNullable<DriverStanding["news"]>): ToConfirmView => ({
+  what: n.what,
+  since: n.since.toISOString(),
+  changes: n.changes,
+});
+// Those on the trip, and one taken off it while they have not said they know.
+const confirmationsView = (standings: DriverStanding[]): ConfirmationView[] =>
+  standings
+    .filter((s) => s.onTrip || s.news)
+    .map((s) => ({
+      driver: s.driver,
+      onTrip: s.onTrip,
+      waiting: s.news && toConfirmView(s.news),
+      confirmed: s.confirmed && { ...s.confirmed, at: s.confirmed.at.toISOString() },
+    }));
+
 export type TripView = {
   id: string;
   tripNumber: string;
@@ -170,6 +201,8 @@ export type TripView = {
   deliveredAt: string | null;
   completion: { completedAt: string; completedBy: string } | null;
   cancellation: { reason: string; note: string | null; cancelledAt: string; cancelledBy: string } | null;
+  planVersion: number | null;
+  confirmations: ConfirmationView[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -194,11 +227,12 @@ const BASE = fields<TripView>()(
   "unscheduledStops",
   "completion",
   "cancellation",
+  "planVersion",
   "createdBy",
   "createdAt",
   "updatedAt",
 );
-const OFFICE = fields<TripView>()("internalNotes", "suggestedMiles");
+const OFFICE = fields<TripView>()("internalNotes", "suggestedMiles", "confirmations");
 const PAY = fields<TripView>()("payRates", "driverRates", "pay");
 const REVENUE = fields<TripView>()("loadRevenue");
 
@@ -229,6 +263,8 @@ export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): 
     ]),
   );
   if (stopsShown) mask.add("stops").add("origin");
+  // What changed names the stops.
+  else mask.delete("confirmations");
   return mask;
 }
 
@@ -562,6 +598,7 @@ function viewOf(
   office: boolean,
   suggested: ReviewedSuggestion | null = null,
   origin: TripOriginView | null = null,
+  standings: DriverStanding[] = [],
 ): TripView {
   return {
     id: row.id,
@@ -607,6 +644,8 @@ function viewOf(
             cancelledBy: row.cancelledBy,
           }
         : null,
+    planVersion: standings[0]?.version ?? null,
+    confirmations: confirmationsView(standings),
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -615,12 +654,18 @@ function viewOf(
 
 // stopsOnly: just the stops, for GET /v1/trips/{id}/stops.
 // suggested: the miles worked out by the routing service (src/routing/).
+// standings: how its drivers stand with its changes (src/trips/plans.ts).
 // origin: where the trip before ended (originsOf, src/trips/origin.ts); every
 // answer that is a whole trip gives it.
 export const presentTrip = (
   p: SignedIn,
   row: TripRecord,
-  opts: { stopsOnly?: boolean; suggested?: ReviewedSuggestion | null; origin?: TripOrigin | undefined } = {},
+  opts: {
+    stopsOnly?: boolean;
+    suggested?: ReviewedSuggestion | null;
+    origin?: TripOrigin | undefined;
+    standings?: DriverStanding[] | undefined;
+  } = {},
 ) =>
   present(
     internal(
@@ -629,6 +674,7 @@ export const presentTrip = (
         hasScope(p.scopes, SCOPE.loadsRead),
         opts.suggested,
         opts.origin && originView(p, row, opts.origin),
+        opts.standings,
       ),
     ),
     tripFieldMask(p, row, opts.stopsOnly),

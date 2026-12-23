@@ -14,6 +14,7 @@ import {
   tripsInReach,
 } from "../policy/attention.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { TO_CONFIRM } from "../trips/planChanges.js";
 import {
   ATTENTION_KIND_NAMES,
   ATTENTION_SECTIONS,
@@ -102,6 +103,11 @@ const FactsBody = z
       description: "trip_held: since the arrival, or the appointment when the truck came early",
     }),
     minutesOver: count.optional().openapi({ description: "trip_held: past the free time" }),
+    toConfirm: z.enum(TO_CONFIRM).optional().openapi({
+      description:
+        "trip_unconfirmed: what the driver (in related) has not confirmed, as a trip's confirmations",
+    }),
+    minutesWaiting: count.optional(),
     missingDocuments: z
       .array(z.string())
       .optional()

@@ -410,7 +410,11 @@ describe("hours told in a check call", () => {
     });
     // The recap the office entered outlives the tablet's four clocks.
     const recapMinutes = [600, 540];
-    const at = { driverId: who.id, ...told, cycleMinutes: 2000 };
+    // Hours entered in a home midnight's first quarter hour keep no recap (H11):
+    // early in an hour, they are as of before it began.
+    const early = Date.now() % 3_600_000 < 16 * 60_000;
+    const asOf = new Date(Date.now() - (early ? 20 * 60_000 : 0)).toISOString();
+    const at = { driverId: who.id, ...told, cycleMinutes: 2000, asOf };
     await ok(enter(dispatcher, { ...at, recapMinutes }), 201);
     const kept = await ok(enter(headers, at), 201);
     expect(kept).toMatchObject({ source: "device" });

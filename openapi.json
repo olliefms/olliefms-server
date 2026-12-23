@@ -3744,6 +3744,69 @@
         },
         "additionalProperties": false
       },
+      "OwnDriver": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Driver"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "editableFields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["phone", "email", "hasPet", "smokes", "emergencyContact", "mailingAddress"]
+                },
+                "description": "The fields the driver may change here; every other field is the fleet's"
+              }
+            },
+            "required": ["editableFields"]
+          }
+        ]
+      },
+      "EmergencyContact": {
+        "type": ["object", "null"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "relationship": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "phone", "relationship"],
+        "description": "Whom to call in an emergency. Driver-editable."
+      },
+      "MailingAddress": {
+        "type": ["object", "null"],
+        "properties": {
+          "line1": {
+            "type": "string"
+          },
+          "line2": {
+            "type": ["string", "null"]
+          },
+          "city": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "postalCode": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO 3166-1 alpha-2"
+          }
+        },
+        "required": ["line1", "line2", "city", "state", "postalCode", "country"],
+        "description": "Where to send the driver's mail. Driver-editable."
+      },
       "Driver": {
         "type": "object",
         "properties": {
@@ -3901,69 +3964,6 @@
           "createdBy",
           "createdAt",
           "updatedAt"
-        ]
-      },
-      "EmergencyContact": {
-        "type": ["object", "null"],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "phone": {
-            "type": "string"
-          },
-          "relationship": {
-            "type": ["string", "null"]
-          }
-        },
-        "required": ["name", "phone", "relationship"],
-        "description": "Whom to call in an emergency. Driver-editable."
-      },
-      "MailingAddress": {
-        "type": ["object", "null"],
-        "properties": {
-          "line1": {
-            "type": "string"
-          },
-          "line2": {
-            "type": ["string", "null"]
-          },
-          "city": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "postalCode": {
-            "type": "string"
-          },
-          "country": {
-            "type": "string",
-            "description": "ISO 3166-1 alpha-2"
-          }
-        },
-        "required": ["line1", "line2", "city", "state", "postalCode", "country"],
-        "description": "Where to send the driver's mail. Driver-editable."
-      },
-      "OwnDriver": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Driver"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "editableFields": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": ["phone", "email", "hasPet", "smokes", "emergencyContact", "mailingAddress"]
-                },
-                "description": "The fields the driver may change here; every other field is the fleet's"
-              }
-            },
-            "required": ["editableFields"]
-          }
         ]
       },
       "DriverOwnPatch": {
@@ -19842,6 +19842,17 @@
             },
             "required": ["reason", "note", "cancelledAt", "cancelledBy"]
           },
+          "planVersion": {
+            "type": ["integer", "null"],
+            "description": "The number of what the crew is told now (stops, appointments, instructions, equipment, notes): 1 at dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never dispatched"
+          },
+          "confirmations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripConfirmation"
+            },
+            "description": "Which drivers know of the trip's changes. With trips:read and stops:read only"
+          },
           "createdBy": {
             "type": "string"
           },
@@ -19876,6 +19887,7 @@
           "unscheduledStops",
           "completion",
           "cancellation",
+          "planVersion",
           "createdBy",
           "createdAt",
           "updatedAt"
@@ -20700,6 +20712,143 @@
         },
         "required": ["id", "name", "city", "state", "address", "lat", "lng", "driverInstructions", "contacts"]
       },
+      "TripConfirmation": {
+        "type": "object",
+        "properties": {
+          "driver": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"]
+          },
+          "onTrip": {
+            "type": "boolean",
+            "description": "False: taken off the trip and has not said they know"
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/TripWaiting"
+          },
+          "confirmed": {
+            "type": ["object", "null"],
+            "properties": {
+              "version": {
+                "type": "integer"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "via": {
+                "type": "string",
+                "enum": ["app", "tablet", "office"],
+                "description": "app: their own sign-in. tablet: the truck's. office: told some other way"
+              }
+            },
+            "required": ["version", "at", "via"],
+            "description": "Their last confirmation; null: none yet"
+          }
+        },
+        "required": ["driver", "onTrip", "waiting", "confirmed"]
+      },
+      "TripWaiting": {
+        "type": ["object", "null"],
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": ["changed", "taken_back", "cancelled", "tonu", "reassigned"],
+            "description": "changed: see changes. taken_back: undispatched. cancelled, tonu. reassigned: the trip went to another driver"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when the driver has not said they know"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripChange"
+            },
+            "description": "For changed: old beside new, from the version the driver knows to now, so a change taken back is not here. A stop already left is not either. Empty for the rest"
+          }
+        },
+        "required": ["what", "since", "changes"],
+        "description": "What the driver has still to confirm; null: nothing"
+      },
+      "TripChange": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": [
+              "truck",
+              "trailers",
+              "drivers",
+              "trip_notes",
+              "stop_added",
+              "stop_removed",
+              "stop_order",
+              "stop_type",
+              "stop_name",
+              "facility",
+              "address",
+              "appointment",
+              "service_type",
+              "reference",
+              "hazmat",
+              "instructions"
+            ]
+          },
+          "stopId": {
+            "type": ["string", "null"]
+          },
+          "stopName": {
+            "type": ["string", "null"]
+          },
+          "was": {
+            "$ref": "#/components/schemas/TripChangeValue"
+          },
+          "now": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TripChangeValue"
+              },
+              {
+                "description": "Null: there is nothing now"
+              }
+            ]
+          }
+        },
+        "required": ["what", "stopId", "stopName", "was", "now"]
+      },
+      "TripChangeValue": {
+        "type": ["object", "null"],
+        "properties": {
+          "text": {
+            "type": ["string", "null"],
+            "description": "A place, name, number or note (cut at 1000 characters), unit numbers, a type's name, yes or no for hazmat, stop names a line each for stop_order; null for an appointment"
+          },
+          "start": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "end": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "appointmentKind": {
+            "type": ["string", "null"],
+            "enum": ["to_schedule", "fcfs", "appointment", null]
+          }
+        },
+        "required": ["text", "start", "end", "appointmentKind"],
+        "description": "Null: there was nothing"
+      },
       "TripCreate": {
         "type": "object",
         "properties": {
@@ -21164,6 +21313,82 @@
         "required": ["reason"],
         "additionalProperties": false
       },
+      "TripsToConfirm": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripToConfirm"
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "TripToConfirm": {
+        "type": "object",
+        "properties": {
+          "tripId": {
+            "type": "string"
+          },
+          "tripNumber": {
+            "type": "string"
+          },
+          "driver": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "description": "Who is to confirm: the caller, or on a tablet a driver of the trip"
+          },
+          "version": {
+            "type": "integer",
+            "description": "What to send back to confirm all of this"
+          },
+          "what": {
+            "type": "string",
+            "enum": ["changed", "taken_back", "cancelled", "tonu", "reassigned"],
+            "description": "changed: see changes. taken_back: undispatched. cancelled, tonu. reassigned: the trip went to another driver"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when the driver has not said they know"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripChange"
+            },
+            "description": "For changed: old beside new, from the version the driver knows to now, so a change taken back is not here. A stop already left is not either. Empty for the rest"
+          }
+        },
+        "required": ["tripId", "tripNumber", "driver", "version", "what", "since", "changes"]
+      },
+      "TripConfirm": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The planVersion, or the version of the trip change, that the driver was shown"
+          },
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "On a tablet: which driver tapped. Needed when the trip has two (validation); a person leaves it out"
+          }
+        },
+        "required": ["version"],
+        "additionalProperties": false
+      },
       "AttentionCounts": {
         "type": "object",
         "properties": {
@@ -21201,6 +21426,7 @@
               "trip_silent",
               "trip_unassigned",
               "trip_held",
+              "trip_unconfirmed",
               "load_uncovered",
               "load_papers_missing",
               "load_rate_missing",
@@ -21251,6 +21477,7 @@
                 "trips.cancel",
                 "trips.updateStop",
                 "trips.create",
+                "trips.confirmFor",
                 "checkCalls.create",
                 "hos.hours.create",
                 "loads.update",
@@ -21395,6 +21622,14 @@
           "minutesOver": {
             "type": "integer",
             "description": "trip_held: past the free time"
+          },
+          "toConfirm": {
+            "type": "string",
+            "enum": ["changed", "taken_back", "cancelled", "tonu", "reassigned"],
+            "description": "trip_unconfirmed: what the driver (in related) has not confirmed, as a trip's confirmations"
+          },
+          "minutesWaiting": {
+            "type": "integer"
           },
           "missingDocuments": {
             "type": "array",
@@ -43314,7 +43549,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Driver"
+                  "$ref": "#/components/schemas/OwnDriver"
                 }
               }
             }
@@ -99408,6 +99643,286 @@
         "x-idempotent": true
       }
     },
+    "/v1/trips/{id}/confirmations/{driverId}": {
+      "put": {
+        "tags": ["trips"],
+        "operationId": "trips.confirmFor",
+        "summary": "Record that a driver knows of a trip's changes",
+        "description": "For a driver told some other way, such as by phone: they are not asked again up to that version. A driver confirms for themself with me.confirmTrip. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "driverId",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "The planVersion, or the version of the trip change, that the driver was shown"
+                  }
+                },
+                "required": ["version"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A version the trip has not reached (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip, or it was never sent to this driver (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
+      }
+    },
     "/v1/trips/{id}/dispatch": {
       "put": {
         "tags": ["trips"],
@@ -100799,6 +101314,284 @@
         "x-idempotent": true
       }
     },
+    "/v1/me/trip-changes": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.tripChanges",
+        "summary": "What changed on the caller's trips and waits for their confirmation",
+        "description": "One item for each trip and driver, by trip. Worked out from the version the driver last knew: several changes are one item, and a change taken back is none. A trip canceled, taken back or given to another driver is here too, for 7 days, though the caller may no longer be able to open it.",
+        "responses": {
+          "200": {
+            "description": "Trips to confirm; none for a caller who drives nothing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripsToConfirm"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:read:self"]
+      }
+    },
+    "/v1/me/trip-changes/{tripId}": {
+      "put": {
+        "tags": ["me"],
+        "operationId": "me.confirmTrip",
+        "summary": "Say the caller knows of a trip's changes",
+        "description": "Up to the version the driver was shown, so a change made meanwhile still waits: it comes back in the answer. Safe to send late or again: an older version than one confirmed changes nothing. The office sees it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "tripId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripConfirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What still waits on this trip for the same driver; empty when they know it all, or without trips:read:self",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TripsToConfirm"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A version the trip has not reached, or a tablet that must say which driver (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The trip was never sent to this driver, or is not this truck's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:write:self"]
+      }
+    },
     "/v1/attention/counts": {
       "get": {
         "tags": ["attention"],
@@ -100962,6 +101755,7 @@
                 "trip_silent",
                 "trip_unassigned",
                 "trip_held",
+                "trip_unconfirmed",
                 "load_uncovered",
                 "load_papers_missing",
                 "load_rate_missing",

@@ -58,8 +58,8 @@ counts from the tablet's next request.
 
 The last three are off because many companies will have drivers do them on a
 phone. Whatever is off, a tablet always sends its location (unless paused as
-above) and shows its truck and crew. Check calls and hours need to know the
-truck's stop, so with either on the tablet can still read its trips when
+above) and shows its truck and crew. Check calls, trailers and hours need to
+know the truck's stop, so with any of them on the tablet can still read its trips when
 `trip` is off, and cannot mark an arrival.
 
 **Off means off on the server**, not a hidden button. A tablet asking for

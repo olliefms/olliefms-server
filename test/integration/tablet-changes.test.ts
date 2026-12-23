@@ -178,7 +178,7 @@ describe("what has changed", () => {
   it("says nothing of trips to a tablet that may not see them", async () => {
     const me = await cab();
     await tripFor(me.truckId);
-    const off = { trip: false, checkCalls: false, hours: false };
+    const off = { trip: false, checkCalls: false, trailers: false, hours: false };
     await ok(send(owner, "PATCH", `/v1/trucks/${me.truckId}/tablet-settings`, off));
     expect(await versions(me.headers)).toMatchObject({ trip: null, tips: null });
   });

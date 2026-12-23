@@ -158,7 +158,7 @@ answers a request within 45 days. How to do it:
   database itself, the modules' included, children first; it looks again and gives up if
   one row is left. Any step can be run again.
 - **DC8. Append-only stays append-only.** The journal, the audit log and the ledger let go of a
-  row only when its company is marked deleted (migration 0097). No setting switches them off.
+  row only when its company is marked deleted (migration 0098). No setting switches them off.
 - **DC9. What stays is small and said.** The tenant's row without its name, so that neither the
   slug nor the address is ever given to someone else, while old links and apps might still
   point at it; and the operator's own audit rows about the company: its slug and address, the

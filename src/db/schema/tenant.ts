@@ -75,7 +75,7 @@ export const tenant = pgTable(
     check("tenant_records_kept_after_closing", sql`${t.recordsKeptUntil} > ${t.closedFrom}`),
     check("tenant_delete_reason", sql`${t.deleteReason} in ('requested', 'year-over')`),
     // The append-only tables let go of a tenant's rows only once deleted_at is
-    // set (migration 0097), so what may set it is held here too.
+    // set (migration 0098), so what may set it is held here too.
     check(
       "tenant_delete_scheduled",
       sql`(${t.deleteAfter} is null) = (${t.deleteReason} is null)

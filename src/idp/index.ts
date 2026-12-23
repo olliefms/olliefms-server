@@ -18,8 +18,10 @@ import {
   readClientsFile,
   readTenantClientsFile,
 } from "./clientsFile.js";
+import { companyShown } from "./company.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
+import type { Branding } from "./html.js";
 import { adviceForKey, checkSigningKey, publishedKeys } from "./keys.js";
 import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
@@ -60,7 +62,13 @@ export function createBuiltinAccounts(options: {
   const tenantClients = idp.tenantClientsFile
     ? readTenantClientsFile(idp.tenantClientsFile, config.scopePrefix)
     : null;
-  const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
+  const branding: Branding = {
+    instanceName: idp.instanceName,
+    hasLogo: logo !== null,
+    get company() {
+      return companyShown();
+    },
+  };
   const documents = metadataClients({
     db,
     config,

@@ -1,5 +1,5 @@
 {
-  "id": "23bb6325-d5da-4f4e-97bf-6a75cf5a63e4",
+  "id": "09ad0ee8-112f-4853-b695-3fdd94a8db39",
   "prevId": "4cb24acf-b201-4605-902b-b86fecd6d5b7",
   "version": "7",
   "dialect": "postgresql",
@@ -6373,7 +6373,7 @@
       "checkConstraints": {
         "document_access_via_known": {
           "name": "document_access_via_known",
-          "value": "\"document_access\".\"via\" in ('bearer', 'link', 'permit_book', 'export')"
+          "value": "\"document_access\".\"via\" in ('bearer', 'link', 'permit_book')"
         }
       },
       "isRLSEnabled": false
@@ -8204,27 +8204,6 @@
         }
       },
       "indexes": {
-        "events_tenant_idx": {
-          "name": "events_tenant_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "events_entity_idx": {
           "name": "events_entity_idx",
           "columns": [
@@ -19878,27 +19857,6 @@
         }
       },
       "indexes": {
-        "position_tenant_idx": {
-          "name": "position_tenant_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "position_truck_idx": {
           "name": "position_truck_idx",
           "columns": [
@@ -21385,6 +21343,12 @@
         "line": {
           "name": "line",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pace": {
+          "name": "pace",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -23760,24 +23724,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "closed_from": {
-          "name": "closed_from",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "closed_reason": {
-          "name": "closed_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "records_kept_until": {
-          "name": "records_kept_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -23815,22 +23761,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "tenant_closed_reason": {
-          "name": "tenant_closed_reason",
-          "value": "\"tenant\".\"closed_reason\" in ('canceled', 'paused', 'unpaid')"
-        },
-        "tenant_closed_together": {
-          "name": "tenant_closed_together",
-          "value": "(\"tenant\".\"closed_from\" is null) = (\"tenant\".\"closed_reason\" is null)\n        and (\"tenant\".\"closed_from\" is not null or \"tenant\".\"records_kept_until\" is null)"
-        },
-        "tenant_records_kept_after_closing": {
-          "name": "tenant_records_kept_after_closing",
-          "value": "\"tenant\".\"records_kept_until\" > \"tenant\".\"closed_from\""
-        },
-        "tenant_default_open": {
-          "name": "tenant_default_open",
-          "value": "\"tenant\".\"closed_from\" is null or \"tenant\".\"slug\" <> 'default'"
-        },
         "tenant_slug_format": {
           "name": "tenant_slug_format",
           "value": "\"tenant\".\"slug\" ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'"

@@ -125,8 +125,8 @@ data) carrying where it starts, so even a stream that ends before its first even
 an EventSource does this for you. `since=0` replays from the start. A replay that reads 5,000 rows the caller cannot
 see ends with an id-only frame at the last row read; reconnect with it (an EventSource does) and the replay goes on
 from there. A stream also ends when the client falls 100 frames behind; reconnect the same way. One caller may hold
-`STREAMS_PER_PRINCIPAL` streams (default 5) on an instance; one more is 429 problem+json `too-many-streams`, so
-close a stream before opening another.
+`STREAMS_PER_PRINCIPAL` streams (default 20) on an instance; one more ends the caller's oldest, so close a stream
+that is no longer read.
 
 ## Truck devices
 
@@ -269,7 +269,8 @@ sends nothing to (an address refused for good is added as `rejected`).
 GET /v1/system/brand `{name, displayName, replyTo, mainColor, logo: {url, mediaType, width, height} | null}`; PATCH
 `{displayName?, replyTo?, mainColor? (#rrggbb)}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
-(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
+(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited. Public, no credential: GET /v1/brand
+answers `{brand: {name, mainColor, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
 
 ## Fleet settings
 
@@ -301,7 +302,7 @@ them.
 
 A company that cancelled, paused or did not pay is closed: every request but the ones here answers 403
 `company-closed`. Nothing was deleted, so keep what is queued to send and try again after it reopens; don't drop it
-and don't retry in a loop. Still served: signing in, GET /v1/me, the export, and reading, disabling, signing out and
+and don't retry in a loop. Still served: signing in, GET /v1/brand, GET /v1/me, the export, and reading, disabling, signing out and
 resetting accounts and apps. GET /v1/me `company` is `{status: active|closed, closing, accountUrl}`: `closing` (`{from,
 reason, recordsKeptUntil, deletion}`, `from` perhaps still to come, `deletion` `{after, reason}` when its records are to be
 deleted for good from that time unless it is switched back on) only with `company:export` or `system:admin`, `accountUrl` (where
@@ -594,13 +595,14 @@ for a caller not shown the stops); `q` finds text in the trip number, truck or t
 shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`,
 and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, status ready|pending|incomplete|off,
-attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
+attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop, minutesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
 road|straight|null, provider, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
 `provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
 current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
-device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+device, `positions:write:self`); a leg's `miles` need `trips:read`. `minutesToNextStop` is what `milesToNextStop` takes to drive, from `recordedAt`:
+no breaks, rests or traffic, so add them for an arrival time; null when the routing service gave no time. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
@@ -704,7 +706,7 @@ and ignored, as is one within POSITION_MIN_INTERVAL_SECONDS (default 5) of anoth
 a truck device or driver over POSITION_HOURLY_LIMIT points in an hour gets 429 `too-many-requests`: keep the batch and
 send it after `Retry-After`. Older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
-/v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
+/v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position, near}`, near being the closest town) need `positions:read`.
 With `positions:read:self` (drivers) the second answers only the truck of the caller's own trip dispatched or in transit,
 from since it was dispatched with this truck and these drivers, else an empty list.
 

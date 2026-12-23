@@ -1,3 +1,5 @@
+import { type AddressInfo, connect } from "node:net";
+import { serve } from "@hono/node-server";
 import { max, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events } from "../../src/db/schema/index.js";
@@ -55,26 +57,69 @@ async function readToEnd(res: Response, timeoutMs = 10_000): Promise<{ text: str
 }
 
 describe("event stream limits", () => {
-  it("refuses a caller's stream past STREAMS_PER_PRINCIPAL, and gives the slot back when one ends", async () => {
-    const a = await t.app.request("/v1/events/stream", { headers: ownerH });
-    const b = await t.app.request("/v1/events/stream", { headers: ownerH });
-    expect([a.status, b.status]).toEqual([200, 200]);
-    const c = await t.app.request("/v1/events/stream", { headers: ownerH });
-    expect(c.status).toBe(429);
-    expect(await c.json()).toMatchObject({ type: expect.stringContaining("too-many-streams") });
-    // HEAD opens no stream, so it is not counted or refused.
-    const head = await t.app.request("/v1/events/stream", { method: "HEAD", headers: ownerH });
-    expect(head.status).toBe(200);
-    await a.body?.cancel();
-    expect(
-      await waitFor(async () => {
-        const d = await t.app.request("/v1/events/stream", { headers: ownerH });
-        if (d.status !== 200) return false;
-        await d.body?.cancel();
-        return true;
-      }),
-    ).toBe(true);
-    await b.body?.cancel();
+  it("ends a caller's oldest stream for one past STREAMS_PER_PRINCIPAL, and no other", async () => {
+    const open = async () => {
+      const res = await t.app.request("/v1/events/stream", { headers: ownerH });
+      expect(res.status).toBe(200);
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("no response body");
+      const stream = { ended: false, close: () => reader.cancel() };
+      void (async () => {
+        while (!(await reader.read()).done);
+        stream.ended = true;
+      })();
+      return stream;
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 100));
+    const a = await open();
+    const b = await open();
+    // HEAD opens no stream, so it ends none.
+    await t.app.request("/v1/events/stream", { method: "HEAD", headers: ownerH });
+    await settle();
+    expect([a.ended, b.ended]).toEqual([false, false]);
+    // Nobody told the server that a's page is gone, as behind some proxies.
+    const c = await open();
+    expect(await waitFor(async () => a.ended)).toBe(true);
+    await settle();
+    expect([b.ended, c.ended]).toEqual([false, false]);
+    // One that its client closes gives its place back, so the next ends none.
+    await c.close();
+    await settle();
+    const d = await open();
+    await settle();
+    expect([b.ended, d.ended]).toEqual([false, false]);
+    await b.close();
+    await d.close();
+  });
+
+  it("closes the socket of an ended stream whose client has stopped reading", async () => {
+    const [before] = await t.db.select({ top: max(events.id) }).from(events);
+    await t.db.execute(sql`
+      insert into events (type, entity_kind, entity_id, actor_kind, payload)
+      select 'customer.updated', 'customer', gen_random_uuid()::text, 'system',
+             jsonb_build_object('name', repeat('x', 40000)) from generate_series(1, 400)`);
+    const server = serve({ fetch: t.app.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise((r) => server.once("listening", r));
+    const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+    try {
+      socket.pause();
+      socket.on("error", () => {});
+      const headers = { ...ownerH, host: "localhost", "last-event-id": String(before?.top ?? 0) };
+      const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r\n`);
+      socket.write(`GET /v1/events/stream HTTP/1.1\r\n${lines.join("")}\r\n`);
+      await new Promise((r) => setTimeout(r, 1000));
+      const open = () => new Promise<number>((r) => server.getConnections((_, n) => r(n)));
+      expect(await open()).toBe(1);
+      // Two more end it, by the limit.
+      const more = await Promise.all(
+        [1, 2].map(() => t.app.request("/v1/events/stream", { headers: ownerH })),
+      );
+      expect(await waitFor(async () => (await open()) === 0, 10_000)).toBe(true);
+      for (const res of more) await res.body?.cancel();
+    } finally {
+      socket.destroy();
+      server.close();
+    }
   });
 
   it("ends a replay over rows the caller cannot see with an id-only frame past them", async () => {

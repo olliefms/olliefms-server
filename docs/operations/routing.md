@@ -317,6 +317,9 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
   `positions:read`, and on a trip dispatched or in transit for its own drivers
   (`positions:read:self`) and its truck's device. A position from before the leg began does not count, nor one
   more than 5 miles off the line. `truck.onRoute` is false over 1 mile from it.
+- `truck.minutesToNextStop` is what the miles left take to drive, from the time of that
+  position: no breaks, rests, stops or traffic. It is null when the service gave no time.
+  See "Drive times" below.
 - `driven` is the planned road behind the truck, not where it went: that is
   `GET /v1/positions`.
 - A trip's stops are the trip's, and a load's its planned ones, whatever trips
@@ -328,6 +331,21 @@ A trip's route goes to whoever reads its stops (`stops:read`, or
 `stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
 is not shown the legs' miles, only what is left to the next stop. The first leg starts where the trip before ended, even
 when another driver drove that one.
+
+## Drive times
+
+Each service's time is its own guess for a truck on open roads, with no traffic.
+
+| | Where the time comes from |
+| --- | --- |
+| Valhalla | Its speeds for each road, held to 60 mph |
+| openrouteservice | Its speeds, which stop at 80 km/h (50 mph) for trucks, raised to 60 mph on the fastest roads. It times every other main road at 37 mph, raised to 50 where a road runs five miles or more without a turn; shorter stretches stay slow |
+| OSRM | The profile its map was built with |
+| Built-in map | The kind of road: 58 mph on freeways, 48 and 40 on highways, 20 on streets. Rougher near and in towns |
+
+Clients use it to work out an arrival time, adding the driver's breaks and rests.
+The server does not write it to a stop's ETA, and hours of service plans go on using
+`HOS_AVERAGE_SPEED_MPH`, which includes fuel stops and traffic.
 
 ## Changing service, several instances, outages
 
@@ -357,6 +375,13 @@ nothing changes but for the built-in map, above.
 meaning: with no other routing service named, the server starts asking the hosted
 openrouteservice. Take it out if you don't want that. At startup the log names the
 service and host that coordinates are sent to.
+
+**Migration 0096** adds an empty column, `pace`, to `route_leg`. The service that answers
+now is asked once more, in the background, for the legs of every open trip and load, to
+get their times: with a hosted openrouteservice key that counts against the day's
+allowance. New trips and loads go first. Until a leg is answered its road and miles stay as they were and
+`minutesToNextStop` is null. Calculated miles can move slightly, as they do whenever a
+road is asked for again.
 
 ## A route without its road
 

@@ -25,10 +25,11 @@ import {
   USERNAME_KEY_MAX,
   undoSignIn,
 } from "./accountLimit.js";
-import { PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
+import { MARK, PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE } from "./authServer.js";
 import type { Logo } from "./branding.js";
 import { isStranger } from "./clients.js";
+import { colorStyle } from "./company.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
@@ -235,6 +236,8 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   const continuing = (client: ClientRow) => {
     const host = client.kind === "metadata" ? new URL(client.clientId).host : null;
     if (host) return html`<p>to continue to ${client.name ? html`${client.name} (${host})` : host}</p>`;
+    // Its name is already at the head or foot of the page.
+    if (client.name === branding.instanceName) return "";
     return client.name ? html`<p>to continue to ${client.name}</p>` : "";
   };
 
@@ -692,7 +695,7 @@ ${scopeList(assessed.grant.scopes)}
 
   const logoutConfirmationPage = (sessionId: string, setCookies: string[]) => {
     const token = csrf.sessionToken("logout", sessionId, "end-session");
-    const body = html`<p>Do you want to sign out of ${branding.instanceName} in this browser?</p>
+    const body = html`<p>Do you want to sign out of ${branding.company?.name ?? branding.instanceName} in this browser?</p>
 <form method="post" action="${END_SESSION_CONFIRM_PATH}">
 <input type="hidden" name="csrf" value="${token}">
 <button type="submit">Sign out</button>
@@ -872,6 +875,13 @@ ${scopeList(assessed.grant.scopes)}
     });
   app.get(ASSET_PATHS.script, () => asset(PASSKEY_SCRIPT, "text/javascript; charset=utf-8"));
   app.get(ASSET_PATHS.style, () => asset(PAGE_STYLE, "text/css; charset=utf-8"));
+  app.get(ASSET_PATHS.mark, () => asset(MARK, "image/svg+xml"));
+  app.get(ASSET_PATHS.color, (c) => {
+    const style = colorStyle(c.req.param("file"));
+    return style
+      ? asset(style, "text/css; charset=utf-8")
+      : c.body(null, 404, { "cache-control": "no-store" });
+  });
   app.get(ASSET_PATHS.logo, (c) =>
     logo ? asset(logo.bytes, logo.contentType) : c.body(null, 404, { "cache-control": "no-store" }),
   );

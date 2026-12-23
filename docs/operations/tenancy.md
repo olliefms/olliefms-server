@@ -297,7 +297,7 @@ host name or after the host:
 ACCOUNT_URL=https://billing.example.com/?company={tenant}
 ```
 
-On upgrade (migration 0096) no company is closed and nothing changes for anyone, except
+On upgrade (migration 0097) no company is closed and nothing changes for anyone, except
 that owners gain the `company:export` scope. It builds an index on `position` and one on
 `events`, a few seconds per million rows, during which nothing can be written to them.
 Close no company until every server process runs the new version: an older one serves it
@@ -366,7 +366,7 @@ schedule, and use `--told-on` with the day they were first told.
 What a company paid you is not here but with your billing service, which has its own rules
 about how long invoices are kept.
 
-On upgrade (migration 0097) nothing is deleted. It adds ten small indexes, and gives
+On upgrade (migration 0098) nothing is deleted. It adds ten small indexes, and gives
 up after 30 seconds if it can't get at a table. Don't schedule or
 delete until every server process runs the new version: an older one goes on serving a
 deleted company's address.

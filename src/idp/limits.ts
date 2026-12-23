@@ -12,8 +12,8 @@ import { AUTHORIZE_PATH, PASSKEY_OPTIONS_PAGE, REVOKE_PATH, TOKEN_PATH } from ".
 // The module's routes the core's per-network limiter guards
 // (docs/design/rate-limiter.md), applied by the app before any body is read.
 // Discovery, keys, userinfo, end-session, the error and denied pages, the link
-// pages' GETs and the assets are not limited: cheap, cacheable, or taking no
-// guessable input. Volume in general is the reverse proxy's.
+// pages' GETs and the assets are not limited: cheap (the company's
+// brand is read at most every few seconds), cacheable, or taking no guessable input. Volume in general is the reverse proxy's.
 //
 // The per-account sign-in limiter (LIMITER.md) is not this: a per-network
 // refusal comes before the handler, so it never charges, resets or undoes an

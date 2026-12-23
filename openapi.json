@@ -2054,6 +2054,27 @@
         "required": ["reason"],
         "additionalProperties": false
       },
+      "ShownBrand": {
+        "type": "object",
+        "properties": {
+          "brand": {
+            "type": ["object", "null"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "mainColor": {
+                "type": ["string", "null"]
+              },
+              "logoUrl": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["name", "mainColor", "logoUrl"]
+          }
+        },
+        "required": ["brand"]
+      },
       "LoadTracking": {
         "type": "object",
         "properties": {
@@ -6967,9 +6988,13 @@
               "milesToNextStop": {
                 "type": ["number", "null"],
                 "description": "By road along the line; null when the truck is over 5 miles off it"
+              },
+              "minutesToNextStop": {
+                "type": ["integer", "null"],
+                "description": "What those miles take a truck, driving, from recordedAt: no breaks, rests or stops, and no traffic. Null with milesToNextStop, and when the routing service gave no time for this road"
               }
             },
-            "required": ["recordedAt", "onRoute", "milesFromRoute", "milesToNextStop"],
+            "required": ["recordedAt", "onRoute", "milesFromRoute", "milesToNextStop", "minutesToNextStop"],
             "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began. Needs positions:read; on a trip dispatched or in transit, positions:read:self is enough for its own drivers, and positions:write:self for its truck's device, and both are shown only positions from since the trip had this truck and these drivers"
           },
           "legs": {
@@ -6981,7 +7006,7 @@
           }
         },
         "required": ["provider", "status", "attribution", "truck", "legs"],
-        "description": "For drawing on a map, and no substitute for a truck navigator or the signs on the road. It has no drive times."
+        "description": "For drawing on a map, and no substitute for a truck navigator or the signs on the road."
       },
       "RouteLeg": {
         "type": "object",
@@ -40221,6 +40246,26 @@
         "x-required-scopes": ["olliefms:instance:write"]
       }
     },
+    "/v1/brand": {
+      "get": {
+        "tags": ["email"],
+        "operationId": "brand.shown",
+        "summary": "The company, as its sign-in page shows it",
+        "description": "Public, for an app's page before sign-in. brand is null until the company has a name of its own. logoUrl is a path on this server.",
+        "responses": {
+          "200": {
+            "description": "The company's name, main color and logo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShownBrand"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/loads/{id}/tracking": {
       "get": {
         "tags": ["tracking"],
@@ -47967,31 +48012,6 @@
           },
           "403": {
             "description": "Not a truck's tablet (forbidden)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "The caller has too many streams open on this server (too-many-streams): ask GET /v1/me/changes instead",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -107129,9 +107149,13 @@
                           },
                           "position": {
                             "$ref": "#/components/schemas/Position"
+                          },
+                          "near": {
+                            "type": ["string", "null"],
+                            "description": "The town the truck is in or nearest to, such as \"Jackson, TN\"; null with none within 50 miles"
                           }
                         },
-                        "required": ["truck", "position"]
+                        "required": ["truck", "position", "near"]
                       }
                     }
                   },

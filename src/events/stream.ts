@@ -94,7 +94,7 @@ const Event = z
       .openapi({
         description:
           "Who acted, by the name that stands now: the person's or service's display name, or the unit number of " +
-          "the truck a device is in. Null for the system, and for others' events when the caller reads only its own trips",
+          "the truck a device is in. Null for the system, and for others' events when the caller is a driver or a truck's tablet",
       }),
     onBehalfOfUserId: z.string().nullable(),
     clientId: z
@@ -114,7 +114,8 @@ const Event = z
           "The program's name now, safe to show as it is: a program an administrator registered has the name they " +
           "gave it; one that signs in by its address is followed by that address's host, such as Claude (claude.ai); " +
           "one that registered itself is followed by (unverified), since it chose the name. Null when clientId is " +
-          "null, the program is no longer or not known to this server, or actorName is withheld",
+          "null, the program gave no name, is no longer registered or is not known to this server, or actorName is " +
+          "withheld. A stream may show a name changed in the last minute as it was",
       }),
     severity: z.string(),
     payload: z.record(z.string(), z.unknown()).openapi({
@@ -132,8 +133,8 @@ const ListQuery = listParamsSchema.merge(Filter).extend({
     .openapi({
       description:
         "true: a trip's or load's whole history. With entityKind trip or load and its entityId, also the events of what " +
-        "is filed under it now: a trip's check calls, documents, expenses, scale tickets and permits; a load's documents, " +
-        "expenses and invoices. Each is shown only to a caller who sees that kind's events",
+        "is filed under it now: a trip's check calls, expenses, scale tickets and permits; a load's expenses and invoices; and the " +
+        "documents of them all, of their stops and, for a load, of a trip that carries it alone. Each is shown only to a caller who sees that kind's events",
     }),
 });
 

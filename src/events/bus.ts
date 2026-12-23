@@ -5,7 +5,7 @@ import { notification } from "../db/schema/index.js";
 import type { NotificationRow } from "../notifications/create.js";
 import { currentTenantId, runInTenant } from "../tenancy/context.js";
 import { EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, startListener } from "./listener.js";
-import { type NamedEventRow, readEvent } from "./names.js";
+import { liveEventReader, type NamedEventRow } from "./names.js";
 import type { RowBus } from "./sse.js";
 import type { EventBus } from "./stream.js";
 
@@ -56,7 +56,7 @@ export async function createEventBus(
   pool: pg.Pool,
   // How an event is read once announced: by default with no program names, which
   // only the built-in identity provider knows.
-  loadEvent = (id: number) => readEvent({ db }, id),
+  loadEvent = liveEventReader({ db }),
 ): Promise<
   EventBus & {
     subscriberCount(): number;

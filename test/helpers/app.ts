@@ -5,7 +5,7 @@ import type { RateLimiter } from "../../src/core/http/limiter.js";
 import { runMigrations } from "../../src/db/migrate.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createEventBus } from "../../src/events/bus.js";
-import { readEvent } from "../../src/events/names.js";
+import { liveEventReader } from "../../src/events/names.js";
 import type { DocumentFetcher } from "../../src/http/publicDocument.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -70,7 +70,7 @@ export async function testApp(
         ...(options.fetchDocument ? { fetchDocument: options.fetchDocument } : {}),
       })
     : undefined;
-  const eventBus = await createEventBus(t.db, t.pool, (id) => readEvent({ db: t.db, builtin }, id));
+  const eventBus = await createEventBus(t.db, t.pool, liveEventReader({ db: t.db, builtin }));
   let modules: ModuleHost | undefined;
   if (options.modules) {
     await runMigrations(t.pool, migrationsOf(options.modules));

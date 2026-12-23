@@ -5,7 +5,7 @@ import { beforeCommit } from "../../src/db/commit.js";
 import { events } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
-import { readEvent } from "../../src/events/names.js";
+import { liveEventReader } from "../../src/events/names.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -176,7 +176,7 @@ async function busWithLoads(before: (call: number) => Promise<void>) {
   let calls = 0;
   const bus = await createEventBus(t.db, t.pool, async (id) => {
     await before(calls++);
-    return readEvent({ db: t.db }, id);
+    return liveEventReader({ db: t.db })(id);
   });
   const seen: (number | "gap")[] = [];
   bus.subscribe(

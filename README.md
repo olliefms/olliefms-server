@@ -232,6 +232,7 @@ id.
 | `device revoke <device>` | Revoke a device for good: its bearers stop at once, its streams end within a heartbeat, its secret stops unlocking and its principal is disabled. Again on a revoked device changes nothing. There is no enrol or rotate command: the CLI never handles a device secret. |
 | `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
+| `tls check [<address>...]` | Connect to each https address (default `PUBLIC_BASE_URL`) and say whether its encryption is post-quantum, and what keys its certificates have. Sends nothing. Exit 4 when one is not ([encryption](docs/operations/encryption.md)). |
 
 `--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
 (`IDP_ISSUER`; `PUBLIC_BASE_URL` followed by `/idp` while `OIDC_ISSUER` is set), or any other https issuer (http on a
@@ -1364,7 +1365,7 @@ page.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash, written as a URL parser writes it (lowercase host, no default port such as `:443`, no `.` or `..` segment); https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
-| `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
+| `IDP_SIGNING_ALG` | `RS256` | `RS256` (a 3072-bit RSA key) or `ES256` (P-256, [not advised](docs/operations/encryption.md#2-replace-an-older-signing-key)). Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
 | `IDP_TENANT_CLIENTS_FILE` | unset | With several tenants: the same kind of file, for every tenant but the default one ([Setting a company up](docs/operations/tenancy.md#setting-a-company-up-from-outside)) |
@@ -1628,7 +1629,7 @@ never both modes at once.
 | `API_RESOURCE` | `PUBLIC_BASE_URL` | This API's resource identifier: an origin, with no path and no trailing slash |
 | `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. `API_RESOURCE` here, or by default, accepts `<API_RESOURCE>/mcp` too ([agents](docs/operations/agents.md)). For a provider that sets `aud` to the client id, set the client id here |
 | `OIDC_CLIENT_IDS` | any | Comma list of accepted `client_id` (or `azp`) values. `*` means any, and is refused when `OIDC_AUDIENCE` is set to anything but `API_RESOURCE` |
-| `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512 and EdDSA. `none` and `HS*` are refused at boot |
+| `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512, EdDSA and the post-quantum ML-DSA-44, -65 and -87. `none` and `HS*` are refused at boot |
 | `OIDC_JWKS_URI` | from discovery | The key set URL, when it is not the one `{issuer}/.well-known/openid-configuration` names. Written like `OIDC_ISSUER`. This and a discovered `jwks_uri` must be https when the issuer is |
 | `OIDC_CLOCK_TOLERANCE_SECONDS` | `60` | Leeway on `exp` and `nbf`, and on an `iat` in the future |
 | `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
@@ -1981,6 +1982,11 @@ sign-in and listens on the host's `127.0.0.1:2019`, so any program on the host
 could have read the secret or changed the routes through it. Keep that line in
 a Caddyfile of your own. `caddy reload` needs the admin API, so apply an edited
 Caddyfile with `docker compose restart proxy`.
+
+Whether your https is safe from being recorded now and opened later depends on the
+proxy that holds the certificate. `olliefms tls check` tells, and
+[Encryption and post-quantum readiness](docs/operations/encryption.md) says what to
+change there, in the database and in backups.
 
 The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56, or the single

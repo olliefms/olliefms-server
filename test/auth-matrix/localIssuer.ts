@@ -35,7 +35,7 @@ export type UserinfoBehaviour =
 type SigningKey = { kid: string; alg: string; privateKey: CryptoKey; publicJwk: JWK };
 
 export async function signingKey(
-  alg: "RS256" | "ES256" | "PS256" | "EdDSA",
+  alg: "RS256" | "ES256" | "PS256" | "EdDSA" | "ML-DSA-65",
   kid: string,
 ): Promise<SigningKey> {
   const { privateKey, publicKey } = await generateKeyPair(alg, { extractable: true });

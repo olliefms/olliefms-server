@@ -1,10 +1,10 @@
 import { symmetricEncrypt } from "better-auth/crypto";
 import { generateExportedKeyPair, resolveSigningKey } from "better-auth/plugins";
-import { and, gt, isNull, ne, or } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, or } from "drizzle-orm";
 import type { Config, IdpConfig, IdpSigningAlgorithm } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
 import { jwks } from "../db/schema/idp.js";
-import { type AuthServer, jwtPluginOptions, keyGraceSeconds } from "./authServer.js";
+import { type AuthServer, jwtPluginOptions, keyGraceSeconds, RSA_KEY_BITS } from "./authServer.js";
 
 // The authorization server's signing keys (table jwks, written by better-auth's
 // jwt plugin and by `olliefms idp key rotate`). A key is
@@ -182,4 +182,29 @@ export async function checkSigningKey(auth: AuthServer, config: Config): Promise
     );
   }
   return { kid: key.kid };
+}
+
+// What to tell the operator about a signing key that works and should still be
+// replaced, or null. Read from its public half.
+export function signingKeyAdvice(publicKey: string): string | null {
+  const jwk = JSON.parse(publicKey) as { kty?: unknown; n?: unknown };
+  const guide = "docs/operations/encryption.md";
+  if (jwk.kty !== "RSA") {
+    return (
+      "sign-in tokens are signed with a P-256 key (IDP_SIGNING_ALG=ES256), which the NSA advises to move off. " +
+      `Set IDP_SIGNING_ALG=RS256 and run \`olliefms idp key rotate\`: ${guide}`
+    );
+  }
+  const bits = typeof jwk.n === "string" ? Buffer.from(jwk.n, "base64url").length * 8 : 0;
+  if (bits >= RSA_KEY_BITS) return null;
+  return (
+    `sign-in tokens are signed with a ${bits}-bit RSA key; new keys have ${RSA_KEY_BITS}. ` +
+    `Run \`olliefms idp key rotate\` when it suits you, nobody is signed out: ${guide}`
+  );
+}
+
+// The same for the key with this id.
+export async function adviceForKey(db: Db, kid: string): Promise<string | null> {
+  const [row] = await db.select({ publicKey: jwks.publicKey }).from(jwks).where(eq(jwks.id, kid));
+  return row ? signingKeyAdvice(row.publicKey) : null;
 }

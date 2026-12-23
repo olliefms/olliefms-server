@@ -32,6 +32,7 @@ import {
   type RegistrationOptions,
   registrationResponse,
   type SoftwarePasskey,
+  storedPublicKey,
 } from "../helpers/webauthn.js";
 
 // One-time links: issued by the CLI (here) and the admin API
@@ -585,7 +586,7 @@ describe("passkey enrolment links", () => {
       residentKey: "required",
       userVerification: "required",
     });
-    expect(opts.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -257]);
+    expect(opts.pubKeyCredParams.map((p) => p.alg)).toEqual([-49, -48, -35, -36, -7, -257]);
 
     const key = createSoftwarePasskey();
     const answer = registrationResponse(key, opts.challenge, { flags: 0x45 });
@@ -663,6 +664,14 @@ describe("passkey enrolment links", () => {
     // The links themselves are still live.
     expect((await enrol(first.token, key)).res.status).toBe(303);
     expect((await enrol(second.token, createSoftwarePasskey())).res.status).toBe(303);
+    await t.db.delete(passkeyTable);
+  });
+
+  it.each(["ES384", "ML-DSA-65"] as const)("enrols a passkey of %s", async (alg) => {
+    const key = createSoftwarePasskey(alg);
+    expect((await enrol((await enrolLink()).token, key)).res.status).toBe(303);
+    const [row] = await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id));
+    expect(row?.publicKey).toBe(storedPublicKey(key));
     await t.db.delete(passkeyTable);
   });
 

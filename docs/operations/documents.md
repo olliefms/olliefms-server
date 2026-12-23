@@ -220,7 +220,8 @@ With `fs`, back up `DOCUMENT_STORE_PATH` together with the database: a page's
 row names its file there, and a restore of one without the other leaves pages
 that answer 503 (database newer) or files no page names (files newer, which is
 harmless). With `s3`, turn on the bucket's versioning or replication as your
-provider offers.
+provider offers. Encrypt copies you keep elsewhere
+([backups](encryption.md#4-backups)).
 
 ## Upgrading to migration 0042
 

@@ -48,6 +48,27 @@ function limitedFor(res: Response, retryAfterMs: number | undefined): number | u
   return reset > 0 ? Math.min(reset, HOLD_MOST_MS) : HOLD_DAY_MS;
 }
 
+// Says once in each period of the allowance that little of it is left, so that
+// whoever runs the server can act before roads stop coming.
+const LITTLE_LEFT = 0.25;
+
+function allowanceWatch(warn: (message: string) => void): (res: Response) => void {
+  let warnedUntil = 0;
+  const count = (res: Response, name: string) => Number(res.headers.get(`x-ratelimit-${name}`) ?? Number.NaN);
+  return (res) => {
+    const limit = count(res, "limit");
+    const left = count(res, "remaining");
+    const reset = count(res, "reset") * 1000;
+    if (!(left <= limit * LITTLE_LEFT) || !(reset > Date.now()) || Date.now() < warnedUntil) return;
+    // A clock set wrong there must not silence this for good.
+    warnedUntil = Math.min(reset, Date.now() + 86_400_000);
+    warn(
+      `openrouteservice's allowance is running out: ${left} of ${limit} requests left ` +
+        `until ${new Date(warnedUntil).toISOString()}. Without any, new routes are straight lines.`,
+    );
+  };
+}
+
 // It takes trucks to drive at 80 km/h at most, as in Europe, on motorways and
 // trunk roads, and at 60 on the main roads below them, whatever is posted. What
 // it says of a road faster than those is stretched to what a truck does here.
@@ -71,7 +92,11 @@ function here(step: Step): Step {
 // everyMs: the least time between two questions, for the hosted service, which
 // counts them by the minute and by the day; 0 for one's own.
 export function openRouteServiceRouter(
-  opts: RouterOptions & { apiKey: string | null; everyMs?: number },
+  opts: RouterOptions & {
+    apiKey: string | null;
+    everyMs?: number;
+    warn?: (message: string) => void;
+  },
 ): TruckRouter {
   const place = (p: Point) => [p.lng, p.lat];
   let next = 0;
@@ -79,6 +104,7 @@ export function openRouteServiceRouter(
   // the questions of all.
   let heldUntil = 0;
   let heldFor = "";
+  const watch = allowanceWatch(opts.warn ?? console.warn);
   const assertNotHeld = () => {
     const left = heldUntil - Date.now();
     if (left > 0) throw new RouterUnavailable(`asking nothing since ${heldFor}`, left);
@@ -113,6 +139,7 @@ export function openRouteServiceRouter(
           },
         },
       });
+      if (opts.everyMs) watch(res);
       const answer = body as Answer;
       if (!res.ok) {
         const error = answer?.error;

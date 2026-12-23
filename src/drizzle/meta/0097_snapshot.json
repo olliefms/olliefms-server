@@ -1,5 +1,5 @@
 {
-  "id": "96267f90-e2f1-4736-9745-d200178280e1",
+  "id": "0683175a-437c-4554-bc83-a78e09a6a193",
   "prevId": "23bb6325-d5da-4f4e-97bf-6a75cf5a63e4",
   "version": "7",
   "dialect": "postgresql",
@@ -3707,6 +3707,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "bank_match_entry_idx": {
+          "name": "bank_match_entry_idx",
+          "columns": [
+            {
+              "expression": "entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4247,6 +4262,21 @@
           "columns": [
             {
               "expression": "trip_stop_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "check_call_hours_idx": {
+          "name": "check_call_hours_idx",
+          "columns": [
+            {
+              "expression": "hours_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -10865,6 +10895,21 @@
         }
       },
       "indexes": {
+        "factoring_schedule_invoice_invoice_idx": {
+          "name": "factoring_schedule_invoice_invoice_idx",
+          "columns": [
+            {
+              "expression": "invoice_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "factoring_schedule_invoice_live": {
           "name": "factoring_schedule_invoice_live",
           "columns": [
@@ -14481,6 +14526,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "invoice_delivery_rendition_idx": {
+          "name": "invoice_delivery_rendition_idx",
+          "columns": [
+            {
+              "expression": "rendition_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -14608,6 +14668,21 @@
         }
       },
       "indexes": {
+        "invoice_rendition_invoice_idx": {
+          "name": "invoice_rendition_invoice_idx",
+          "columns": [
+            {
+              "expression": "invoice_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "invoice_rendition_version": {
           "name": "invoice_rendition_version",
           "columns": [
@@ -22423,6 +22498,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "escrow_entry_settlement_idx": {
+          "name": "escrow_entry_settlement_idx",
+          "columns": [
+            {
+              "expression": "settlement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -23859,6 +23949,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "delete_warned_at": {
+          "name": "delete_warned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "delete_reminded_at": {
           "name": "delete_reminded_at",
           "type": "timestamp with time zone",
@@ -23932,7 +24028,7 @@
         },
         "tenant_delete_scheduled": {
           "name": "tenant_delete_scheduled",
-          "value": "(\"tenant\".\"delete_after\" is null) = (\"tenant\".\"delete_reason\" is null)\n        and (\"tenant\".\"delete_after\" is null or \"tenant\".\"closed_from\" is not null)\n        and (\"tenant\".\"delete_after\" is not null\n          or (\"tenant\".\"delete_noticed_at\" is null and \"tenant\".\"delete_reminded_at\" is null and \"tenant\".\"deleted_at\" is null))\n        and (\"tenant\".\"deleted_at\" is null or (\"tenant\".\"deleted_at\" >= \"tenant\".\"delete_after\" and \"tenant\".\"deleted_at\" >= \"tenant\".\"closed_from\"))\n        and (\"tenant\".\"deleted_at\" is not null or \"tenant\".\"deletion_finished_at\" is null)"
+          "value": "(\"tenant\".\"delete_after\" is null) = (\"tenant\".\"delete_reason\" is null)\n        and (\"tenant\".\"delete_after\" is null or \"tenant\".\"closed_from\" is not null)\n        and (\"tenant\".\"delete_after\" is not null\n          or (\"tenant\".\"delete_noticed_at\" is null and \"tenant\".\"delete_warned_at\" is null and \"tenant\".\"delete_reminded_at\" is null and \"tenant\".\"deleted_at\" is null))\n        and (\"tenant\".\"deleted_at\" is null or (\"tenant\".\"deleted_at\" >= \"tenant\".\"delete_after\" and \"tenant\".\"deleted_at\" >= \"tenant\".\"closed_from\"))\n        and (\"tenant\".\"deleted_at\" is not null or \"tenant\".\"deletion_finished_at\" is null)"
         },
         "tenant_default_open": {
           "name": "tenant_default_open",

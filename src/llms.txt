@@ -292,7 +292,7 @@ set the account up; again with the same username until they have; then 409 `owne
 canceled|paused|unpaid, from?, recordsKeptUntil?}` closes a company now or from a time to come, and DELETE reopens it
 (`instance:write`; repeatable). PUT /v1/instance/tenants/{slug}/deletion `{reason: requested|year-over, after?}` says from
 when a closed company may be deleted and warns its owners, and DELETE calls it off (`instance:write`); it deletes nothing,
-which only a command on the server's host does. A tenant: `{id, slug, name, status: active|closed|suspended|deleted,
+which only a command on the server's host does. A tenant: `{id, slug, name, status: active|closed|suspended|deleting|deleted,
 closing: {from, reason, recordsKeptUntil, deletion: {after, reason}|null}|null, baseUrl, createdAt}`. Only a service account
 of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
 them.

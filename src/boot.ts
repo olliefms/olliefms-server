@@ -86,7 +86,7 @@ export function jobHandlers(
     webhookHandler(db, { config: n, ...(entitlement ? { entitlement } : {}) }),
     emailHandler(db, { config, blobs: blobStoreFor(config.documents) }),
     emailPruneHandler(db, config),
-    deletionNoticesHandler(db, config, opts.wake),
+    deletionNoticesHandler(db, { config, builtin }, opts.wake),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),
     accountingTickHandler(db),

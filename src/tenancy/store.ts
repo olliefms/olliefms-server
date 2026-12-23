@@ -84,6 +84,7 @@ const NO_DELETION = {
   deleteAfter: null,
   deleteReason: null,
   deleteNoticedAt: null,
+  deleteWarnedAt: null,
   deleteRemindedAt: null,
 } as const;
 

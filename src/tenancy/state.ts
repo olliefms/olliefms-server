@@ -19,6 +19,10 @@ export function stateOf(t: Pick<Row, "status" | "closedFrom" | "deletedAt">, now
   return t.closedFrom !== null && t.closedFrom.getTime() <= now ? "closed" : "active";
 }
 
+// As the operator sees it: deleting until every row and file is gone.
+export const shownState = (t: Row): TenantState | "deleting" =>
+  t.deletedAt !== null && t.deletionFinishedAt === null ? "deleting" : stateOf(t);
+
 // When a tenant closes or closed, and what its people are told of it.
 export const closingOf = (
   t: Pick<Row, "closedFrom" | "closedReason" | "recordsKeptUntil" | "deleteAfter" | "deleteReason">,

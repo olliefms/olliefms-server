@@ -25,7 +25,7 @@ import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { inviteOwner } from "./ownerInvitation.js";
-import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
+import { ownerAddresses, ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
 import { mountIdpPages } from "./pages.js";
 
 // The built-in identity provider. A composition root (src/boot.ts, src/cli/run.ts)
@@ -111,6 +111,7 @@ export function createBuiltinAccounts(options: {
   return {
     owners: ownerGuard,
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
+    ownerAddresses,
     clientNames: (clientIds) => clientNames(db, clientIds),
     issuer: {
       get issuer() {

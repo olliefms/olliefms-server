@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,11 +8,14 @@ import pg from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountingTickHandler } from "../../src/accounting/job.js";
 import { loadConfig } from "../../src/config.js";
-import { adminAudit, emailMessage, events, tenant } from "../../src/db/schema/index.js";
+import { adminAudit, emailMessage, events, job, tenant } from "../../src/db/schema/index.js";
 import { fsBlobStore } from "../../src/documents/blobStore.js";
-import type { JobRow } from "../../src/jobs/queue.js";
-import { asSystem, DEFAULT_TENANT_ID, runInTenant } from "../../src/tenancy/context.js";
-import { beginDeletion, deleteFiles, deleteRows, holdingsOf } from "../../src/tenancy/deletion.js";
+import { sendQueuedEmail } from "../../src/email/send.js";
+import { EmailSendError, type EmailTransport } from "../../src/email/transport.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { claim, enqueue, type JobRow } from "../../src/jobs/queue.js";
+import { asSystem, currentTenantId, DEFAULT_TENANT_ID, runInTenant } from "../../src/tenancy/context.js";
+import { beginDeletion, deleteFiles, deleteRows, holdingsOf, jobsDone } from "../../src/tenancy/deletion.js";
 import { sendDeletionNotices } from "../../src/tenancy/deletionNotices.js";
 import { findTenantBySlug } from "../../src/tenancy/store.js";
 import { cli, cliEnv, SECRETS } from "../helpers/cli.js";
@@ -23,11 +26,20 @@ import { startTestDb, type TestDb } from "../helpers/db.js";
 
 const EXPORT = fileURLToPath(new URL("../fixtures/v2-export", import.meta.url));
 const DAY = 86_400_000;
+// Tips, factors' notices and corrections of pay: a few of each.
+const FEW_ROWS = [
+  "facility_tip.trip_id",
+  "facility_tip_vote.trip_id",
+  "factor_notice.document_id",
+  "factor_notice.release_document_id",
+  "pay_adjustment.corrects_settlement_id",
+];
 
 let t: TestDb;
 let dir: string;
 let env: Record<string, string>;
 let config: ReturnType<typeof loadConfig>;
+let builtin: ReturnType<typeof createBuiltinAccounts>;
 const ids: Record<string, string> = {};
 
 const run = (...argv: string[]) => cli(t, argv, { env });
@@ -48,14 +60,32 @@ const age = (slug: string, days: number) =>
     update tenant set closed_from = closed_from - ${`${days} days`}::interval,
       records_kept_until = records_kept_until - ${`${days} days`}::interval,
       delete_after = delete_after - ${`${days} days`}::interval,
-      delete_noticed_at = delete_noticed_at - ${`${days} days`}::interval
+      delete_noticed_at = delete_noticed_at - ${`${days} days`}::interval,
+      delete_warned_at = delete_warned_at - ${`${days} days`}::interval
     where slug = ${slug}`);
 const mails = (slug: string) =>
   runInTenant(ids[slug] ?? "", () =>
     t.db.select().from(emailMessage).where(eq(emailMessage.purpose, "company.deletion")),
   );
-const sent = (slug: string, status: "sent" | "failed") =>
-  runInTenant(ids[slug] ?? "", () => t.db.update(emailMessage).set({ status }));
+// Runs what email.send does for each warning that waits.
+const deliver = async (slug: string, refusal?: EmailSendError) => {
+  const to: string[] = [];
+  const transport: EmailTransport = {
+    kind: "log",
+    send: async (m) => {
+      if (refusal) throw refusal;
+      to.push(m.to);
+      return { response: "250 ok" };
+    },
+  };
+  for (const m of await mails(slug))
+    if (m.status === "queued")
+      await runInTenant(ids[slug] ?? "", () =>
+        sendQueuedEmail(t.db, { config, serverTransport: async () => transport }, m.id, 1),
+      );
+  return to;
+};
+const warnNow = (now?: number) => sendDeletionNotices(t.db, { config, builtin }, now);
 
 async function admin<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
   const c = new pg.Client({ connectionString: t.adminUrl });
@@ -160,6 +190,7 @@ beforeAll(async () => {
     ACCOUNT_URL: "https://billing.test/?company={tenant}",
   };
   config = loadConfig(cliEnv(t.url, env));
+  builtin = createBuiltinAccounts({ db: t.db, config });
   // A module's table: its rows are the company's too.
   await t.pool.query(`create schema mod_extra;
     create table mod_extra.thing (tenant_id uuid not null references public.tenant(id), what text)`);
@@ -239,16 +270,16 @@ describe("the warnings", () => {
   it("go to the owners two weeks before and three days before, once each", async () => {
     await ok("tenant", "close", "acme", "--reason", "canceled", "--records-kept-until", until(40));
     await ok("tenant", "deletion", "schedule", "acme", "--reason", "year-over");
-    expect(await sendDeletionNotices(t.db, config)).toBe(0);
-    expect(await sendDeletionNotices(t.db, config, Date.now() + 27 * DAY)).toBe(1);
-    expect(await sendDeletionNotices(t.db, config, Date.now() + 27 * DAY)).toBe(0);
+    expect(await warnNow()).toBe(0);
+    expect(await warnNow(Date.now() + 27 * DAY)).toBe(1);
+    expect(await warnNow(Date.now() + 27 * DAY)).toBe(0);
     const [first, ...none] = await mails("acme");
     expect(none).toEqual([]);
     expect(first).toMatchObject({ toAddress: "olive@acme.example", status: "queued" });
     expect(first?.bodyText).toContain("This can't be undone.");
     expect(first?.bodyText).toContain("https://billing.test/?company=acme");
-    expect(await sendDeletionNotices(t.db, config, Date.now() + 38 * DAY)).toBe(1);
-    expect(await sendDeletionNotices(t.db, config, Date.now() + 39 * DAY)).toBe(0);
+    expect(await warnNow(Date.now() + 38 * DAY)).toBe(1);
+    expect(await warnNow(Date.now() + 39 * DAY)).toBe(0);
     expect(await mails("acme")).toHaveLength(2);
     expect(await mails("other")).toEqual([]);
   });
@@ -257,15 +288,102 @@ describe("the warnings", () => {
     await ok("tenant", "close", "acme", "--reason", "canceled");
     await ok("tenant", "deletion", "schedule", "acme", "--reason", "requested");
     const off = loadConfig(cliEnv(t.url, { ...env, EMAIL_PROVIDER: "off" }));
-    expect(await sendDeletionNotices(t.db, off)).toBe(0);
+    expect(await sendDeletionNotices(t.db, { config: off, builtin })).toBe(0);
     await age("acme", 9);
     const refused = await run("tenant", "delete", "acme", "--confirm", "acme");
-    expect(refused.stderr).toContain("not warned by email");
+    expect(refused.stderr).toContain("no warning by email went out");
     const day = (n: number) => new Date(Date.now() - n * DAY).toISOString().slice(0, 10);
     const blockers = async (...more: string[]) => (await ok("tenant", "delete", "acme", ...more)).blockers;
     expect(await blockers("--told-on", day(3))).toEqual(["the company was told less than 7 days ago"]);
     expect(await blockers("--told-on", day(30))).toEqual(["the company was told before it closed"]);
     expect(await blockers("--told-on", day(8))).toEqual([]);
+  });
+});
+
+describe("a warning", () => {
+  const planned = async (slug = "acme") => {
+    await ok("tenant", "close", slug, "--reason", "canceled");
+    await ok("tenant", "deletion", "schedule", slug, "--reason", "requested");
+  };
+
+  it("is not sent once the company is open again, nor for another plan", async () => {
+    await planned();
+    expect(await warnNow()).toBe(1);
+    await ok("tenant", "reopen", "acme");
+    expect(await deliver("acme")).toEqual([]);
+    expect((await mails("acme")).map((m) => m.status)).toEqual(["cancelled"]);
+    await planned();
+    expect(await deliver("acme")).toEqual([]);
+    expect((await row("acme")).deleteWarnedAt).toBeNull();
+  });
+
+  it("that comes late moves the day, so that a week is left", async () => {
+    await planned();
+    await age("acme", 30);
+    expect(await warnNow()).toBe(1);
+    const { deleteAfter } = await row("acme");
+    expect(deleteAfter?.getTime()).toBeGreaterThan(Date.now() + 6.9 * DAY);
+    const told = deleteAfter?.toLocaleDateString("en-US", {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+    expect((await mails("acme"))[0]?.subject).toContain(`from ${told}`);
+  });
+
+  it("for one company does not depend on another's", async () => {
+    await planned("acme");
+    await planned("other");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const half = {
+      ownerAddresses: async (db: Parameters<typeof builtin.ownerAddresses>[0]) => {
+        if (currentTenantId() === ids.acme) throw new Error("boom");
+        return builtin.ownerAddresses(db);
+      },
+    };
+    expect(await sendDeletionNotices(t.db, { config, builtin: half })).toBe(1);
+    expect(error).toHaveBeenCalledOnce();
+    expect((await mails("other")).map((m) => m.toAddress)).toEqual(["olive@other.example"]);
+    expect((await row("acme")).deleteNoticedAt).toBeNull();
+    await ok("tenant", "reopen", "other");
+    await runInTenant(ids.other ?? "", async () => {
+      await t.db.delete(emailMessage);
+      await t.db.delete(job);
+    });
+  });
+});
+
+describe("the tables", () => {
+  // Deleting a row makes the database look for others that name it. Without an
+  // index that is a read of the whole table, everyone's rows, each time.
+  it("that name rows there are many of have an index to find them by", async () => {
+    const many = [
+      "load",
+      "load_stop",
+      "trip",
+      "trip_stop",
+      "document",
+      "invoice",
+      "invoice_rendition",
+      "ledger_entry",
+      "driver_hours",
+      "check_call",
+      "expense",
+      "settlement",
+      "payment",
+      "bank_line",
+    ];
+    const { rows } = await t.pool.query<{ what: string }>(
+      `select conrelid::regclass || '.' || a.attname as what
+       from pg_constraint c join pg_attribute a
+         on a.attrelid = c.conrelid and a.attnum = any(c.conkey) and a.attname <> 'tenant_id'
+       where contype = 'f' and confrelid::regclass::text = any($1) and not exists (
+         select 1 from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = a.attnum)
+       order by 1`,
+      [many],
+    );
+    expect(rows.map((r) => r.what)).toEqual(FEW_ROWS);
   });
 });
 
@@ -277,13 +395,20 @@ describe("deleting", () => {
     await ok("tenant", "close", "acme", "--reason", "canceled");
     expect(await attempt()).toContain("no deletion is scheduled");
     await ok("tenant", "deletion", "schedule", "acme", "--reason", "requested");
-    expect(await sendDeletionNotices(t.db, config)).toBe(1);
+    expect(await warnNow()).toBe(1);
     expect(await attempt()).toContain("not before");
     await age("acme", 9);
-    expect(await attempt()).toContain("no warning by email reached an owner");
-    await sent("acme", "failed");
-    expect(await attempt()).toContain("no warning by email reached an owner");
-    await sent("acme", "sent");
+    expect(await attempt()).toContain("no warning by email went out");
+    await deliver("acme", new EmailSendError("no such mailbox", true, false));
+    expect(await attempt()).toContain("no warning by email went out");
+    // The log of it is pruned after a while: still no warning.
+    await runInTenant(ids.acme ?? "", () => t.db.delete(emailMessage));
+    expect(await attempt()).toContain("no warning by email went out");
+    // The reminder got through: the week counts from then.
+    expect(await warnNow()).toBe(1);
+    expect(await deliver("acme")).toEqual(["olive@acme.example"]);
+    expect(await attempt()).toContain("warned less than 7 days ago");
+    await age("acme", 7);
     expect((await run("tenant", "delete", "acme", "--confirm", "other")).code).toBe(2);
     expect((await run("tenant", "delete", "default", "--confirm", "default")).code).not.toBe(0);
 
@@ -324,8 +449,8 @@ describe("deleting", () => {
     const [acme = "", other = ""] = [ids.acme, ids.other];
     await ok("tenant", "close", "acme", "--reason", "canceled");
     await ok("tenant", "deletion", "schedule", "acme", "--reason", "requested");
-    await sendDeletionNotices(t.db, config);
-    await sent("acme", "sent");
+    await warnNow();
+    expect(await deliver("acme")).toEqual(["olive@acme.example"]);
     await age("acme", 9);
     await fillEveryTable(acme);
     const full = await fingerprint(acme);
@@ -348,20 +473,46 @@ describe("deleting", () => {
       return locked.id;
     });
     const store = fsBlobStore(join(dir, "store"));
-    const broken = { ...store, delete: () => Promise.reject(new Error("store is down")) };
-    await deleteRows(t.db, stopped);
+    const broken = { ...store, wipe: () => Promise.reject(new Error("store is down")) };
     await expect(deleteFiles(broken, stopped)).rejects.toThrow("store is down");
-    expect((await row("acme")).deletionFinishedAt).toBeNull();
+    // It shows, and none of its jobs is started any more.
+    const seen = await ok("tenant", "list");
+    expect(seen.tenants).toContainEqual(expect.objectContaining({ slug: "acme", status: "deleting" }));
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await warnNow(Date.now() + DAY);
+    expect(warned.mock.calls.flat().join()).toContain("tenant acme: its deletion was begun and not finished");
+    await runInTenant(acme, () => enqueue(t.db, { kind: "email.send", payload: {}, maxAttempts: 1 }));
+    const claimed = await claim(t.db, ["email.send"], "test", 1_000);
+    expect(claimed).toBeUndefined();
+    // One that was running when it began is waited for.
+    await admin((c) =>
+      c.query(
+        "update job set status = 'running', locked_until = now() + interval '1 minute', locked_by = 'x' where tenant_id = $1",
+        [acme],
+      ),
+    );
+    await expect(jobsDone(t.db, acme, 0)).rejects.toThrow("still running");
+    await admin((c) => c.query("update job set locked_until = now() where tenant_id = $1", [acme]));
+    // The wrong store, and a file a crash left half written.
+    const lost = await cli(t, ["tenant", "delete", "acme", "--confirm", "acme"], {
+      env: { ...env, DOCUMENT_STORE_PATH: join(dir, "elsewhere") },
+    });
+    expect(lost.stderr).toContain("not in the document store");
+    writeFileSync(join(dir, "store", "t", acme, "half.tmp"), "a page");
 
     const done = await ok("tenant", "delete", "acme", "--confirm", "acme");
     expect(done.files).toBeGreaterThan(0);
     expect(Object.values(await fingerprint(acme)).filter((held) => held !== "none")).toEqual([]);
-    expect(await filesOf(acme)).toEqual([]);
+    expect(existsSync(join(dir, "store", "t", acme))).toBe(false);
     expect(await others()).toEqual(before);
 
     // What stays: the slug, taken, and the record of the deletion.
     const left = await row("acme");
-    expect(left).toMatchObject({ name: "(deleted)", baseUrl: null, deleteReason: "requested" });
+    expect(left).toMatchObject({
+      name: "(deleted)",
+      baseUrl: "https://acme.test",
+      deleteReason: "requested",
+    });
     expect(left.deletionFinishedAt).not.toBeNull();
     const audit = await asSystem(() =>
       t.db
@@ -389,6 +540,8 @@ describe("deleting", () => {
     ])
       expect((await run(...argv)).stderr, argv.join(" ")).toContain("was deleted");
     expect((await run("tenant", "create", "acme", "--name", "New")).stderr).toContain("has that slug");
+    const taken = await run("tenant", "create", "new", "--name", "New", "--base-url", "https://acme.test");
+    expect(taken.stderr).toContain("already uses that host name");
     const list = await ok("tenant", "list");
     expect(list.tenants).toContainEqual(expect.objectContaining({ slug: "acme", status: "deleted" }));
   });

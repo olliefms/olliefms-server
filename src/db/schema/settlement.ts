@@ -250,6 +250,8 @@ export const escrowEntry = pgTable(
   },
   (t) => [
     index("escrow_entry_account_idx").on(t.accountId, t.occurredOn),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("escrow_entry_settlement_idx").on(t.settlementId),
     check("escrow_entry_kind_known", sql`${t.kind} in (${listOf(ESCROW_ENTRY_KINDS)})`),
     check("escrow_entry_amount_nonzero", sql`${t.amount} <> 0`),
   ],

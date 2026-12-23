@@ -139,25 +139,31 @@ answers a request within 45 days. How to do it:
   who can reach the database anyway. Without `--confirm <slug>` it is a trial run that counts
   every table and file.
 - **DC4. The owners are warned,** by email two weeks and three days before, with the day, how to
-  export and how to keep the account. The command refuses until a warning went out a week
-  before. When none could be sent, the operator says on which day they told the company
-  (`--told-on`), and that is in the record.
+  export and how to keep the account. The command refuses until a week after a warning was
+  handed to the mail server; one that is only queued, or failed, does not count. A late
+  warning moves the day, so that whoever is told a day has a week. When none could be sent,
+  the operator says on which day they told the company (`--told-on`), and that is in the
+  record.
 - **DC5. A company that came back is never deleted.** Opening it again clears the schedule in the
   same write, and so does closing it on other terms. The database refuses to mark an open
   company deleted, or one before its day.
-- **DC6. First it stops, then it goes.** The tenant is marked deleted, and its address answers
-  404. The command then waits until every process has seen that, so that nothing is written
-  behind it.
-- **DC7. All rows or none.** One transaction empties every table with a `tenant_id`, found in
-  the database itself, the modules' included, children first; then it looks again and
-  gives up if one row is left. The files go after it, from the company's own part of the
-  store. Any step can be run again.
+- **DC6. First it stops, then it goes.** The tenant is marked deleted, its address answers
+  404 and none of its jobs is started. The command then waits until every process has seen
+  that and the jobs that were running are done, so that nothing is written behind it.
+  `tenant list` says `deleting` until everything is gone, and the server's log complains
+  every hour about one that stopped half way.
+- **DC7. The files, then all rows or none.** The files go first, because the rows say which
+  there should be: when some are not in the store, it is probably the wrong store, and the
+  command refuses. Then one transaction empties every table with a `tenant_id`, found in the
+  database itself, the modules' included, children first; it looks again and gives up if
+  one row is left. Any step can be run again.
 - **DC8. Append-only stays append-only.** The journal, the audit log and the ledger let go of a
   row only when its company is marked deleted (migration 0097). No setting switches them off.
-- **DC9. What stays is small and said.** The tenant's row, without name or address, so that the
-  slug is never given to someone else, whose links and apps might still point at it; and the
-  operator's own audit rows about the company: its slug, the name it was made with, the
-  username of the first owner invited, and who deleted it, when and how much.
+- **DC9. What stays is small and said.** The tenant's row without its name, so that neither the
+  slug nor the address is ever given to someone else, while old links and apps might still
+  point at it; and the operator's own audit rows about the company: its slug and address, the
+  name it was made with, the username of the first owner invited, and who deleted it, when
+  and how much.
 - **DC10. Backups run out by themselves.** Nothing is taken out of them. The database's and the
   document store's expire as the operator set them; the hosted service keeps the first
   14 days and the second 30, which is what its privacy policy says.
@@ -167,3 +173,7 @@ before anything is deleted, and can still take everything out until then.
 
 The same terms let the operator block an export only when it would put the service or other
 people at risk, or the law forbids it. That is what a suspension is for.
+
+An independent review before the merge tried to delete the wrong company and could not. It
+found that a failed warning could count as one, that a job could write after the end, that
+the wrong store looked like success, and nine smaller things. All are fixed.

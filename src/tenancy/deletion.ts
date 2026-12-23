@@ -1,10 +1,9 @@
-import { and, arrayContains, eq, gte, sql } from "drizzle-orm";
-import { isRealEmail } from "../core/auth/email.js";
+import { and, eq, gt, isNull, lte, sql } from "drizzle-orm";
+import { refused } from "../cli/errors.js";
 import type { Db, Tx } from "../db/client.js";
-import { user } from "../db/schema/auth.js";
-import { emailMessage, principal, tenant } from "../db/schema/index.js";
+import { blob, job, tenant } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
-import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
+import { DEFAULT_TENANT_ID, requireTenantId, runInTenant } from "./context.js";
 import { stateOf } from "./state.js";
 import type { TenantRow } from "./store.js";
 
@@ -14,34 +13,17 @@ import type { TenantRow } from "./store.js";
 // run again after a failure:
 //
 // 1. begin: the tenant row says deleted, and every process answers 404 for it;
-// 2. deleteRows: every row of every table, in one transaction;
-// 3. deleteFiles: every file in the tenant's own part of the store.
+// 2. deleteFiles: everything in the tenant's own part of the store;
+// 3. deleteRows: every row of every table, in one transaction.
 
 export const DELETION_EMAIL = "company.deletion";
 export const DAY_MS = 86_400_000;
 // How long before the deletion the owners must have been told.
 export const NOTICE_DAYS = 7;
 
-// The email addresses of a company's active owners, as the tenant.
-export async function ownerAddresses(db: Pick<Db, "select">): Promise<string[]> {
-  const rows = await db
-    .select({ email: user.email })
-    .from(user)
-    .innerJoin(principal, eq(principal.id, user.id))
-    .where(
-      and(eq(user.status, "active"), eq(principal.status, "active"), arrayContains(user.roles, ["owner"])),
-    );
-  return [...new Set(rows.map((r) => r.email.toLowerCase()).filter(isRealEmail))].sort();
-}
-
 // Why the tenant may not be deleted now, in words; none: it may. toldOn: the
 // day the operator told the company in some other way than the server's email.
-export async function deletionBlockers(
-  db: Db,
-  t: TenantRow,
-  toldOn: Date | null,
-  now = Date.now(),
-): Promise<string[]> {
+export function deletionBlockers(t: TenantRow, toldOn: Date | null, now = Date.now()): string[] {
   if (t.id === DEFAULT_TENANT_ID) return ["the default tenant cannot be deleted"];
   // Begun before: nothing is left to protect, only to finish.
   if (t.deletedAt !== null) return [];
@@ -57,23 +39,41 @@ export async function deletionBlockers(
     return why;
   }
   const or = "or tell the company yourself and give the day with --told-on";
-  if (t.deleteNoticedAt === null) {
-    why.push(`its owners were not warned by email: wait for it, ${or}`);
-    return why;
-  }
-  if (t.deleteNoticedAt.getTime() > limit)
+  if (t.deleteWarnedAt === null) why.push(`no warning by email went out to its owners: wait for one, ${or}`);
+  else if (t.deleteWarnedAt.getTime() > limit)
     why.push(`its owners were warned less than ${NOTICE_DAYS} days ago`);
-  // The log is pruned after a while; what it still holds must show one that went out.
-  const since = t.deleteNoticedAt;
-  const mails = await runInTenant(t.id, () =>
-    db
-      .select({ status: emailMessage.status })
-      .from(emailMessage)
-      .where(and(eq(emailMessage.purpose, DELETION_EMAIL), gte(emailMessage.createdAt, since))),
-  );
-  if (mails.length > 0 && !mails.some((m) => m.status === "sent"))
-    why.push(`no warning by email reached an owner: ${or}`);
   return why;
+}
+
+// Whether a warning queued then is still about a deletion that is planned: the
+// company may have been opened again before it went out. In its own tenant.
+export async function warningStands(db: Pick<Db, "select">, queuedAt: Date): Promise<boolean> {
+  const [t] = await db.select().from(tenant).where(eq(tenant.id, requireTenantId()));
+  return (
+    t !== undefined &&
+    stateOf(t) === "closed" &&
+    t.deleteAfter !== null &&
+    t.deleteNoticedAt !== null &&
+    t.deleteNoticedAt <= queuedAt
+  );
+}
+
+// A warning went out. The first one counts, by the database's clock.
+export async function noteWarned(db: Pick<Db, "update">, queuedAt: Date): Promise<void> {
+  await db
+    .update(tenant)
+    .set({ deleteWarnedAt: sql`now()` })
+    .where(
+      and(
+        eq(tenant.id, requireTenantId()),
+        isNull(tenant.deleteWarnedAt),
+        // As precise as queuedAt is.
+        lte(
+          sql`date_trunc('milliseconds', ${tenant.deleteNoticedAt})`,
+          sql`${queuedAt.toISOString()}::timestamptz`,
+        ),
+      ),
+    );
 }
 
 type TableRef = { name: string; sql: string };
@@ -108,7 +108,24 @@ async function tenantTables(tx: Tx): Promise<TableRef[]> {
   return order.sort((a, b) => last(a) - last(b));
 }
 
-export type Holdings = { tables: Array<{ table: string; rows: number }>; files: number };
+// Files its documents name, and how many of those the store does not have.
+export type FilesHeld = { recorded: number; missing: number; files: number };
+
+export async function filesHeld(db: Pick<Db, "select">, store: BlobStore, id: string): Promise<FilesHeld> {
+  notDefault(id);
+  return runInTenant(id, async () => {
+    const stored = new Set<string>();
+    for await (const { sha256 } of store.list()) stored.add(sha256);
+    const named = await db.select({ sha256: blob.sha256 }).from(blob);
+    return {
+      recorded: named.length,
+      missing: named.filter((b) => !stored.has(b.sha256)).length,
+      files: stored.size,
+    };
+  });
+}
+
+export type Holdings = FilesHeld & { tables: Array<{ table: string; rows: number }> };
 
 // What the tenant has, counted, for the trial run.
 export async function holdingsOf(db: Db, store: BlobStore, id: string): Promise<Holdings> {
@@ -125,9 +142,7 @@ export async function holdingsOf(db: Db, store: BlobStore, id: string): Promise<
       }
       return counted.sort((a, b) => a.table.localeCompare(b.table));
     });
-    let files = 0;
-    for await (const _ of store.list()) files += 1;
-    return { tables, files };
+    return { tables, ...(await filesHeld(db, store, id)) };
   });
 }
 
@@ -137,16 +152,14 @@ function notDefault(id: string): void {
 }
 
 // Step 1. The caller has checked the blockers on this row, which it holds locked.
+// The base URL stays with the slug: neither address is given to anyone else.
 export async function beginDeletion(tx: Tx, t: TenantRow): Promise<void> {
   notDefault(t.id);
   if (t.deletedAt !== null) return;
-  await tx
-    .update(tenant)
-    .set({ deletedAt: sql`now()`, name: "(deleted)", baseUrl: null })
-    .where(eq(tenant.id, t.id));
+  await tx.update(tenant).set({ deletedAt: sql`now()`, name: "(deleted)" }).where(eq(tenant.id, t.id));
 }
 
-// Step 2, all or nothing. The row lock waits for whoever is still writing to
+// Step 3, all or nothing. The row lock waits for whoever is still writing to
 // the tenant, since every row refers to it, and holds new writers off.
 export async function deleteRows(db: Db, id: string): Promise<{ rows: number; tables: number }> {
   notDefault(id);
@@ -171,18 +184,39 @@ export async function deleteRows(db: Db, id: string): Promise<{ rows: number; ta
   );
 }
 
-const AT_ONCE = 8;
+const JOB_WAIT_MS = 10 * 60_000;
 
-// Step 3. Fails when a file could not be deleted: run again, it takes the rest.
+// Waits for the tenant's jobs that were running when it was marked deleted; none
+// is started since (src/jobs/queue.ts). What one writes at its end would stay.
+export async function jobsDone(db: Db, id: string, waitMs = JOB_WAIT_MS): Promise<void> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const running = await runInTenant(id, () =>
+      db
+        .select({ kind: job.kind })
+        .from(job)
+        .where(and(eq(job.status, "running"), gt(job.lockedUntil, sql`now()`)))
+        .limit(1),
+    );
+    if (running.length === 0) return;
+    if (Date.now() >= until)
+      throw refused(
+        "jobs-running",
+        `its job ${running[0]?.kind} is still running: run the command again later`,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+}
+
+// Step 2. Fails when a file could not be deleted: run again, it takes the rest.
 export async function deleteFiles(store: BlobStore, id: string): Promise<number> {
   notDefault(id);
   return runInTenant(id, async () => {
-    const keys: string[] = [];
-    for await (const { sha256 } of store.list()) keys.push(sha256);
-    for (let i = 0; i < keys.length; i += AT_ONCE)
-      await Promise.all(keys.slice(i, i + AT_ONCE).map((k) => store.delete(k)));
+    let files = 0;
+    for await (const _ of store.list()) files += 1;
+    await store.wipe();
     for await (const _ of store.list()) throw new Error("the document store still holds files of the tenant");
-    return keys.length;
+    return files;
   });
 }
 

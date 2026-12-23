@@ -45,10 +45,13 @@ export const tenant = pgTable(
     // deleted by itself when it comes (src/tenancy/deletion.ts).
     recordsKeptUntil: timestamp("records_kept_until", { withTimezone: true }),
     // From when the operator may delete the company for good, and why. Its
-    // owners are warned first. Opening the company again clears all four.
+    // owners are warned first. Opening the company again clears all of them.
     deleteAfter: timestamp("delete_after", { withTimezone: true }),
     deleteReason: text("delete_reason", { enum: DELETE_REASONS }),
+    // When the first warning was queued, and when the first one really went out
+    // (src/email/send.ts): the week before deleting counts from the second.
     deleteNoticedAt: timestamp("delete_noticed_at", { withTimezone: true }),
+    deleteWarnedAt: timestamp("delete_warned_at", { withTimezone: true }),
     deleteRemindedAt: timestamp("delete_reminded_at", { withTimezone: true }),
     // Deleting began, which nothing takes back: the row stays so that its slug
     // is never given to someone else.
@@ -78,7 +81,7 @@ export const tenant = pgTable(
       sql`(${t.deleteAfter} is null) = (${t.deleteReason} is null)
         and (${t.deleteAfter} is null or ${t.closedFrom} is not null)
         and (${t.deleteAfter} is not null
-          or (${t.deleteNoticedAt} is null and ${t.deleteRemindedAt} is null and ${t.deletedAt} is null))
+          or (${t.deleteNoticedAt} is null and ${t.deleteWarnedAt} is null and ${t.deleteRemindedAt} is null and ${t.deletedAt} is null))
         and (${t.deletedAt} is null or (${t.deletedAt} >= ${t.deleteAfter} and ${t.deletedAt} >= ${t.closedFrom}))
         and (${t.deletedAt} is not null or ${t.deletionFinishedAt} is null)`,
     ),

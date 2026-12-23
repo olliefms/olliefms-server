@@ -10,8 +10,10 @@ import {
   deleteFiles,
   deleteRows,
   deletionBlockers,
+  filesHeld,
   finishDeletion,
   holdingsOf,
+  jobsDone,
 } from "./deletion.js";
 import {
   addTenant,
@@ -32,7 +34,7 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
-import { closingOf, closureAudit, deletionAudit, stateOf } from "./state.js";
+import { closingOf, closureAudit, deletionAudit, shownState, stateOf } from "./state.js";
 import { findTenantBySlug, listTenants, lockTenantBySlug, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 
 // The tenants this instance serves (docs/operations/tenancy.md). Instance-level
@@ -44,7 +46,7 @@ const shown = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: stateOf(t),
+  status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt,
@@ -272,34 +274,48 @@ const deletionCancel: Command = {
 // deletion's back.
 const SETTLE_MS = 12_000;
 
+const missingFiles = (n: number): string[] =>
+  n === 0
+    ? []
+    : [
+        `${n} of its files are not in the document store: check that DOCUMENT_STORE and its settings are the ` +
+          "server's, or accept it with --allow-missing-files",
+      ];
+
 const remove: Command = {
   name: "tenant delete",
-  synopsis: "<slug> [--confirm <slug>] [--told-on DAY]",
+  synopsis: "<slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]",
   summary:
     "Delete a closed tenant for good: every row and every file. Without --confirm it is a trial run that " +
     "counts what it has and says what stands in the way. It refuses until the scheduled time has come and " +
     "its owners were warned a week before; --told-on says when you told them yourself instead. Safe to run " +
     "again after a failure. Only the slug and the audit rows stay.",
   args: [1, 1],
-  options: { confirm: { type: "string" }, "told-on": { type: "string" } },
+  options: {
+    confirm: { type: "string" },
+    "told-on": { type: "string" },
+    "allow-missing-files": { type: "boolean" },
+  },
   prepare(input, { config }) {
     const slug = slugArg(input.positionals[0]);
     const confirm = input.string("confirm");
     if (confirm !== undefined && confirm !== slug) throw usage("--confirm must repeat the tenant's slug");
     const toldOn = timeArg("told-on", input.string("told-on"));
+    const allowMissing = input.flag("allow-missing-files");
     return async ({ db }) => {
       const store = blobStoreFor(config.documents);
       if (confirm === undefined) {
         const row = await findTenantBySlug(db, slug);
         if (!row) throw notFound("no_such_tenant", "no such tenant");
-        const blockers = await deletionBlockers(db, row, toldOn);
+        const blockers = deletionBlockers(row, toldOn);
         if (row.id === DEFAULT_TENANT_ID) throw refused("default-tenant", blockers[0] ?? "");
         const has = await holdingsOf(db, store, row.id);
+        if (!allowMissing) blockers.push(...missingFiles(has.missing));
         const total = has.tables.reduce((n, t) => n + t.rows, 0);
         return {
           data: { dryRun: true, tenant: shown(row), blockers, ...has },
           text: [
-            `trial run: nothing was deleted from tenant ${slug} (${row.name}, ${stateOf(row)})`,
+            `trial run: nothing was deleted from tenant ${slug} (${row.name}, ${shownState(row)})`,
             `it has ${total} rows in ${has.tables.length} tables, and ${has.files} files`,
             ...table([["TABLE", "ROWS"], ...has.tables.map((t) => [t.table, String(t.rows)])]),
             ...(blockers.length
@@ -313,7 +329,14 @@ const remove: Command = {
         audited(db, "tenant delete", begun, async (tx) => {
           const row = await lockTenantBySlug(tx, slug);
           if (!row) throw notFound("no_such_tenant", "no such tenant");
-          const blockers = await deletionBlockers(db, row, toldOn);
+          const blockers = deletionBlockers(row, toldOn);
+          if (blockers.length === 0 && !allowMissing) {
+            const files = await filesHeld(db, store, row.id);
+            // Taken up again, some may be gone already; all of them means the
+            // wrong store, as far as anyone can tell.
+            if (row.deletedAt === null || files.missing === files.recorded)
+              blockers.push(...missingFiles(files.missing));
+          }
           if (blockers.length) throw refused("not-deletable", blockers.join("; "));
           Object.assign(begun.detail, {
             tenantId: row.id,
@@ -329,8 +352,10 @@ const remove: Command = {
         }),
       );
       await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
-      const rows = await deleteRows(db, id);
+      await jobsDone(db, id);
+      // The files first: until they are gone the rows say which there were.
       const files = await deleteFiles(store, id);
+      const rows = await deleteRows(db, id);
       const done: AuditDraft = { target: slug, detail: { slug, tenantId: id, ...rows, files } };
       await asSystem(() => audited(db, "tenant delete finish", done, (tx) => finishDeletion(tx, id)));
       return {

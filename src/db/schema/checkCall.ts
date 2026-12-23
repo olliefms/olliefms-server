@@ -75,6 +75,7 @@ export const checkCall = pgTable(
     index("check_call_trip_idx").on(table.tripId, table.recordedAt),
     // Finds what names a row that is deleted (src/tenancy/deletion.ts).
     index("check_call_stop_idx").on(table.tripStopId),
+    index("check_call_hours_idx").on(table.hoursId),
     index("check_call_recorded_idx").on(table.recordedAt),
     check("check_call_status_known", sql`${table.status} in (${listOf(CHECK_CALL_STATUSES)})`),
     check(

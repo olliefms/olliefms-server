@@ -232,7 +232,7 @@ Managing tenants themselves:
 | `tenant reopen <slug>` | Undo `close`, or call off one to come. |
 | `tenant deletion schedule <slug> --reason requested\|year-over [--after TIME]` | Say from when a closed tenant may be deleted, and warn its owners ([below](#deleting-a-company)). Deletes nothing. |
 | `tenant deletion cancel <slug>` | Call that off. |
-| `tenant delete <slug> [--confirm <slug>] [--told-on DAY]` | Delete a closed tenant for good. A trial run without `--confirm`. |
+| `tenant delete <slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]` | Delete a closed tenant for good. A trial run without `--confirm`. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
 The operator can also list, add, suspend, resume, close and reopen tenants, schedule a
@@ -327,8 +327,9 @@ keep a closed company's records is over. **This can't be undone.** Nothing does 
    olliefms tenant delete acme --confirm acme
    ```
 
-It refuses (exit code 4) when the company is open, the day has not come, or no warning went
-out at least seven days before. If email is off, or no owner has an address that works, tell
+It refuses (exit code 4) when the company is open, the day has not come, or no warning was
+sent at least seven days before (one that failed or still waits does not count). A warning
+that goes out late moves the day to a week after it. If email is off, or no owner has an address that works, tell
 them another way and add `--told-on 2027-03-01`, the day you did. A suspended company gets no
 email, so it needs `--told-on` too.
 
@@ -336,17 +337,23 @@ Opening the company again calls the deletion off, and so does closing it with an
 or time, or `tenant deletion cancel`.
 
 Run it with the server's own settings: it needs the database and the document store
-(`DOCUMENT_STORE_PATH` or the S3 settings). It waits twelve seconds for every server process
-to stop serving the company, deletes the rows in one transaction (about a minute for a large
-fleet), then the files. If it stops half way, run the same command again; it goes on where
-it was. A company whose deletion has begun can't be opened again.
+(`DOCUMENT_STORE_PATH` or the S3 settings). If files the company's documents name are not in
+that store it refuses, since the settings are then probably not the server's; add
+`--allow-missing-files` if they really are lost.
+
+It waits twelve seconds for every server process to stop serving the company, and up to ten
+minutes for its jobs that are running. Then it deletes the files, and the rows in one
+transaction: about a minute per million rows, longer beside many other companies. Don't run
+other commands in that tenant (`--tenant`) meanwhile. If it stops half way, `tenant list`
+shows `deleting` and the server logs a warning every hour: run the same command again. If only
+the rows were left, it asks for `--allow-missing-files`, because the files are gone. A company whose deletion has begun can't be opened again.
 
 What stays:
 
 | What | For how long |
 | --- | --- |
-| The slug, marked `deleted` in `tenant list`, so that nobody else gets that address | For good |
-| `admin_audit` rows of yours about the company: its slug, the name you gave it, the username you invited, and this deletion with its counts | For good |
+| The slug and base URL, marked `deleted` in `tenant list`, so that nobody else gets that address | For good |
+| `admin_audit` rows of yours about the company: its slug and base URL, the name you gave it, the username you invited, and this deletion with its counts | For good |
 | Backups of the database | As long as you keep them. On the hosted service: 14 days |
 | Deleted files, if the document store keeps them (soft delete, versions, backups) | As the store is set. On the hosted service: 30 days |
 | The server's own log lines | As you keep them |
@@ -359,7 +366,8 @@ schedule, and use `--told-on` with the day they were first told.
 What a company paid you is not here but with your billing service, which has its own rules
 about how long invoices are kept.
 
-On upgrade (migration 0097) nothing is deleted. It adds four small indexes. Don't schedule or
+On upgrade (migration 0097) nothing is deleted. It adds ten small indexes, and gives
+up after 30 seconds if it can't get at a table. Don't schedule or
 delete until every server process runs the new version: an older one goes on serving a
 deleted company's address.
 

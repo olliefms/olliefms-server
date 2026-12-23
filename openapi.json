@@ -1871,8 +1871,8 @@
           },
           "status": {
             "type": "string",
-            "enum": ["active", "closed", "suspended", "deleted"],
-            "description": "active: served in full. closed: its people may only sign in and export its records, since closing.from. suspended: nothing works, whether or not it is closed too. deleted: gone for good; only this entry stays, so that the slug is never used again"
+            "enum": ["active", "closed", "suspended", "deleting", "deleted"],
+            "description": "active: served in full. closed: its people may only sign in and export its records, since closing.from. suspended: nothing works, whether or not it is closed too. deleting: being deleted, or stopped half way: run the command on the host again. deleted: gone for good; only this entry stays, so that the slug is never used again"
           },
           "closing": {
             "type": ["object", "null"],

@@ -45,7 +45,7 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
-import { closingOf, closureAudit, deletionAudit, stateOf } from "./state.js";
+import { closingOf, closureAudit, deletionAudit, shownState } from "./state.js";
 import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 import { noteTenant } from "./urls.js";
 import { inTenantOf } from "./within.js";
@@ -157,10 +157,11 @@ const Tenant = z
     id: z.string().uuid(),
     slug: z.string(),
     name: z.string(),
-    status: z.enum(["active", "closed", "suspended", "deleted"]).openapi({
+    status: z.enum(["active", "closed", "suspended", "deleting", "deleted"]).openapi({
       description:
         "active: served in full. closed: its people may only sign in and export its records, since closing.from. " +
-        "suspended: nothing works, whether or not it is closed too. deleted: gone for good; only this entry stays, " +
+        "suspended: nothing works, whether or not it is closed too. deleting: being deleted, or " +
+        "stopped half way: run the command on the host again. deleted: gone for good; only this entry stays, " +
         "so that the slug is never used again",
     }),
     closing: Closing.nullable().openapi({
@@ -497,7 +498,7 @@ const present = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: stateOf(t),
+  status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt.toISOString(),

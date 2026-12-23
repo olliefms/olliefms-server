@@ -7,6 +7,7 @@ import { AttachmentsUnbuildable, deliveryAttachments, noteEmailOutcome } from ".
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
+import { noteWarned, warningStands } from "../tenancy/deletion.js";
 import { getBrand, logoBytes } from "./brand.js";
 import { documentAttachments } from "./documentPdf.js";
 import { getTenantSmtp, openTenantPassword } from "./settings.js";
@@ -83,6 +84,11 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
     return "failed";
   };
   if (m.bodyText === null) return fail("the message has no body");
+  // The company was opened again, or the deletion called off, since it was queued.
+  if (m.purpose === "company.deletion" && !(await warningStands(db, m.createdAt))) {
+    await finish(db, m.id, { ...DROP_BODY, status: "cancelled", lastError: "the deletion was called off" });
+    return "cancelled";
+  }
 
   // Which transport: the tenant's own, else the server's.
   const own = cfg.tenantSmtp ? await getTenantSmtp(db) : null;
@@ -217,6 +223,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
     if (which === "tenant") transport.close?.();
   }
   await finish(db, m.id, { ...DROP_BODY, status: "sent", sentAt: now, lastError: null, transport: which });
+  if (m.purpose === "company.deletion") await noteWarned(db, m.createdAt);
   await noteEmailOutcome(db, m, "sent");
   return "sent";
 }

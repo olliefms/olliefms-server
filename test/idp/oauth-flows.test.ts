@@ -577,6 +577,54 @@ describe("consent", () => {
     const again = await authorize({ clientId: thirdParty, scope: "openid olliefms:trips:read", cookie });
     expect(queryOf(again.location).get("code")).not.toBeNull();
   });
+
+  it("is not asked for again by a client that asks for more than its user holds", async () => {
+    const { clientId } = await client({ authMethod: "none" });
+    const cookie = idpCookie(await issueSession(dispatcherId));
+    // A dispatcher holds no users:read.
+    const wide = "openid olliefms:trips:read olliefms:users:read";
+    const { verifier, challenge } = pkce();
+    const ask = async (scope: string, extra: Record<string, string> = {}, as = cookie) => {
+      const { location } = await authorize({ clientId, scope, cookie: as, challenge, extra });
+      expect(location.startsWith("/idp/consent?"), location).toBe(true);
+      return { location, page: await t.app.request(location, { headers: { cookie: as } }) };
+    };
+    const first = await ask(wide);
+    expect(await first.page.text()).toContain("Allow access?");
+    await consentVia(first.location, cookie, "accept");
+    // Allowed before for more than this request: that stays as it was given.
+    await t.db
+      .update(oauthConsent)
+      .set({ scopes: ["openid", "offline_access", "olliefms:trips:read"] })
+      .where(eq(oauthConsent.clientId, clientId));
+    const { page } = await ask(wide);
+    const again = page.headers.get("location") ?? "";
+    expect(again.startsWith("/idp/oauth2/authorize?"), again).toBe(true);
+    const answer = await t.app.request(again, { headers: { cookie } });
+    const code = queryOf(answer.headers.get("location") ?? "").get("code") ?? "";
+    const [kept] = await t.db.select().from(oauthConsent).where(eq(oauthConsent.clientId, clientId));
+    expect(kept?.scopes).toEqual(["openid", "offline_access", "olliefms:trips:read"]);
+    const { body } = await tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+    });
+    expect(body.scope).toBe("openid olliefms:trips:read");
+
+    // Anything not yet allowed is asked about, and so is everything when the
+    // client wants the question, or for another user.
+    const other = idpCookie(await issueSession(driverId));
+    for (const asked of [
+      await ask(`${wide} olliefms:loads:read`),
+      await ask(wide, { prompt: "consent" }),
+      await ask("openid olliefms:trips:read:self olliefms:users:read", {}, other),
+    ]) {
+      expect(asked.page.headers.get("location")).toBeNull();
+      expect(await asked.page.text()).toContain("Allow access?");
+    }
+  });
 });
 
 describe("refresh tokens", () => {

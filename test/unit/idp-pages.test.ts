@@ -58,6 +58,10 @@ describe("the client address", () => {
     // Two /64s of one /56 are one network.
     expect(clientNetwork("2001:db8:aa:1201::1")).toBe(clientNetwork("2001:db8:aa:12fe::1"));
     expect(clientNetwork("2001:db8::1")).toBe("2001:db8:0:0::/56");
+    // A Tailscale device is counted alone, not with its whole tailnet.
+    expect(clientNetwork("fd7a:115c:a1e0::1")).toBe("fd7a:115c:a1e0:0:0:0:0:1/128");
+    expect(clientNetwork("fd7a:115c:a1e0::2")).not.toBe(clientNetwork("fd7a:115c:a1e0::1"));
+    expect(clientNetwork("fd7a:115c:a1e1::1")).toBe("fd7a:115c:a1e1:0::/56");
     expect(normalizeAddress("[2001:DB8::1]")).toBe("2001:db8:0:0:0:0:0:1");
     expect(normalizeAddress("fe80::1%eth0")).toBe("fe80:0:0:0:0:0:0:1");
   });

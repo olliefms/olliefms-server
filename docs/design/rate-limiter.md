@@ -33,7 +33,8 @@ refused request reads no body and verifies no credential. Each route is register
 exactly as it matches the handler, HEAD through GET.
 
 ## Client address and proxy trust
-- `TRUSTED_PROXIES`: comma list of addresses and CIDR blocks. Default empty. No hop count.
+- `TRUSTED_PROXIES`: comma list of addresses and CIDR blocks, or `gateway`
+  (the container network's IPv4 gateway, read from `/proc/net/route` at boot). Default empty. No hop count.
 - Client address: start at the socket peer (`getConnInfo`). If the peer is trusted, walk
   `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted entry is
   the client. A malformed entry stops the walk at the last trusted hop.
@@ -44,7 +45,8 @@ exactly as it matches the handler, HEAD through GET.
   time); otherwise the peer itself is the client, as for an untrusted one, and the server
   warns once. The shipped Caddyfile sends it and replaces a client's own copy. Unset, the
   address alone is trusted, and boot says so.
-- Key: the client network, the IPv4 /24 or the IPv6 /56, the same unit as the sign-in
+- Key: the client network, the IPv4 /24 or the IPv6 /56 (a Tailscale IPv6 address
+  alone, or a whole tailnet would be one network), the same unit as the sign-in
   limiter's. One key function serves every limiter.
 - No usable address (no socket, so an in-process request, or a loopback client): every
   such request shares **one bucket per class**. This is deliberate (fail closed). The

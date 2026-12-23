@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
+import { defaultGateway, gatewayIn } from "../../src/core/http/defaultGateway.js";
 
 const base = {
   DATABASE_URL: "postgres://u:p@h/db",
@@ -101,6 +102,27 @@ describe("loadConfig", () => {
         /^Invalid configuration: TRUSTED_PROXIES: /,
       );
     }
+  });
+  it("reads gateway in TRUSTED_PROXIES as the container network's gateway", () => {
+    const gateway = defaultGateway();
+    const load = () => loadConfig({ ...base, TRUSTED_PROXIES: "gateway,::1/128" }).trustedProxies;
+    if (gateway) expect(load()).toEqual([gateway, "::1/128"]);
+    else expect(load).toThrow(/TRUSTED_PROXIES: gateway works only in a container/);
+  });
+  it("finds the gateway of the default route with the lowest metric", () => {
+    const table = (...rows: string[]) =>
+      ["Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT", ...rows, ""].join(
+        "\n",
+      );
+    const near = "eth0\t0000A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0";
+    const far = "eth1\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\t0\t0\t0";
+    const best = "eth0\t00000000\t0141A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0";
+    expect(gatewayIn(table(near, far, best))).toBe("192.168.65.1");
+    expect(gatewayIn(table(near, far))).toBe("10.0.0.1");
+    expect(gatewayIn(table(near))).toBeNull();
+    // A default route through a device alone, as a VPN's, has no gateway.
+    expect(gatewayIn(table("tun0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0"))).toBeNull();
+    expect(gatewayIn("")).toBeNull();
   });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
     expect(

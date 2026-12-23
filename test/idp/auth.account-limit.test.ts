@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { setLimiterClock } from "../../src/idp/accountLimit.js";
+import { admitSignIn, setLimiterClock, signInKeys } from "../../src/idp/accountLimit.js";
 import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -43,19 +43,79 @@ async function waitSeconds(key: string): Promise<number> {
 }
 
 describe("per-account sign-in limit", () => {
-  it("refuses the next attempt after one wrong password", async () => {
+  it("holds the next attempt through a short wait, and then checks it", async () => {
     await createUser(t, { username: "backoff.user", password: PASSWORD, roles: ["owner"] });
     expect((await direct("backoff.user", "nope", "127.0.0.1")).status).toBe(401);
-    expect((await direct("backoff.user", PASSWORD, "127.0.0.1")).status).toBe(429);
+    const started = performance.now();
+    expect((await direct("backoff.user", PASSWORD, "127.0.0.1")).status).toBe(200);
+    expect(performance.now() - started).toBeGreaterThan(300);
   });
 
-  it("keeps that wait when the refused attempt arrives immediately", async () => {
+  it("refuses at once while a longer wait lasts, says how long, and keeps it as it is", async () => {
     await createUser(t, { username: "hold.user", password: PASSWORD, roles: ["owner"] });
-    expect((await direct("hold.user", "nope", "127.0.0.2")).status).toBe(401);
-    expect((await direct("hold.user", PASSWORD, "127.0.0.2")).status).toBe(429);
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at)
+      values ('name:hold.user', 5, now() + make_interval(secs => 16)),
+        ('name:hold.long', 40, now() + make_interval(secs => 890))
+    `);
+    const res = await direct("hold.user", PASSWORD, "127.0.0.2");
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(8);
+    expect(await res.text()).toMatch(
+      /Too many sign-in attempts for this username\. Try again in 1\d seconds\./,
+    );
     const delay = await waitSeconds("name:hold.user");
-    expect(delay).toBeGreaterThan(0);
-    expect(delay).toBeLessThanOrEqual(1.5);
+    expect(delay).toBeGreaterThan(8);
+    expect(delay).toBeLessThanOrEqual(16);
+    // The same for a name nobody has.
+    expect(await (await direct("hold.long", PASSWORD, "127.0.0.2")).text()).toContain(
+      "Try again in 15 minutes.",
+    );
+  });
+
+  it.each([
+    ["no usable network", "127.0.0.5", "127.0.0.6"],
+    ["one network", "203.0.113.5", "203.0.113.6"],
+    ["two networks", "198.51.100.5", "192.0.2.6"],
+  ])("signs one person in on two devices at the same moment, from %s", async (_, one, two) => {
+    const username = `twin.${one.replaceAll(".", "-")}`;
+    await createUser(t, { username, password: PASSWORD, roles: ["owner"] });
+    const both = await Promise.all([direct(username, PASSWORD, one), direct(username, PASSWORD, two)]);
+    expect(both.map((res) => res.status)).toEqual([200, 200]);
+  });
+
+  it("says only how long the name's pace lasts, whatever else is waiting on it", async () => {
+    // A wait of 512 s would follow the next attempt from this network.
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at)
+      values ('name:busy net:203.0.113.0/24', 9, now() - interval '1 second'),
+        ('pace:name:busy', 1, now() + interval '10 seconds')
+    `);
+    const keys = signInKeys("name:busy", "203.0.113.0/24");
+    const charges = await Promise.all(Array.from({ length: 20 }, () => admitSignIn(t.db, keys)));
+    for (const charge of charges) {
+      expect(charge.ok).toBe(false);
+      if (!charge.ok) expect(charge.waitSeconds).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it("holds at most 32 attempts at once", async () => {
+    const frozen = new Date();
+    setLimiterClock(() => frozen);
+    try {
+      const started = performance.now();
+      let early = 0;
+      await Promise.all(
+        Array.from({ length: 40 }, async () => {
+          const charge = await admitSignIn(t.db, signInKeys("name:crowd", null));
+          if (!charge.ok && performance.now() - started < 1_000) early += 1;
+        }),
+      );
+      // One was admitted.
+      expect(early).toBe(40 - 1 - 32);
+    } finally {
+      setLimiterClock(undefined);
+    }
   });
 
   it("doubles the wait for the next admitted failure", async () => {

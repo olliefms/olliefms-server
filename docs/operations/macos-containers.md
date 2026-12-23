@@ -72,14 +72,18 @@ documents.** Without `-v` it keeps both.
 
 ## Serving other machines
 
-The port is open to this Mac only. To serve others, run a reverse proxy on the
-Mac itself, not in a container, which would not see who connects. It holds the
-https certificate and passes requests to `127.0.0.1:3000`. Then set in `.env`:
+The port is open to this Mac only. If everyone who needs it is on your Tailscale
+network, `tailscale serve` is the shortest way:
+[Serving the server over Tailscale](tailscale.md).
+
+Otherwise run a reverse proxy on the Mac itself, not in a container, which would
+not see who connects. It holds the https certificate and passes requests to `127.0.0.1:3000`. Then set in `.env`:
 
 ```bash
 PUBLIC_BASE_URL=https://fleet.example.com
 RP_ID=fleet.example.com
-TRUSTED_PROXIES=192.168.64.0/18
+# The Mac's side of the containers' network, looked up at each start
+TRUSTED_PROXIES=gateway
 # The output of: openssl rand -hex 32
 TRUSTED_PROXY_SECRET=
 ```
@@ -92,11 +96,12 @@ Have the proxy send that secret as `X-OllieFMS-Proxy-Secret`, and replace any
 Run `opossum -f compose.macos.yml up` again so that the server takes the new
 settings.
 
-The secret is not optional here. The server sees the Mac's side of the
-containers' network, which can change when the container service restarts, so
-the setting names the range those networks came from in our tests. Check yours
-with `container network ls`. Any program on the Mac, or another container, is in
-that range, and without the secret it could name any client address.
+Set the secret whenever your proxy can send it, as Caddy and nginx can. The
+server sees every request through the published port come from the same address,
+the proxy's and any other program's on the Mac. Without the secret, such a
+program could name any client address, and so get around the limits per network
+or use up another's. `tailscale serve` can't send it;
+[its guide](tailscale.md#what-stays-open) says what that leaves open.
 
 ## When something is wrong
 

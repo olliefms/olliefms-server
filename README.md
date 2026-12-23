@@ -1318,10 +1318,11 @@ from the issuer's origin). A client not marked first party then gets a consent
 page listing what it asked for and the user holds, with each scope's
 description; a first-party client skips it. Allow stores exactly what the page
 listed that the user still holds at that moment, never more: a scope the client
-asked for that the user does not hold is not consented to. A client that asks
-for more than a user holds is therefore asked about again at every
-authorization, and `prompt=none` answers it `consent_required`; register such a
-client with `--scope` limited to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
+asked for that the user does not hold is not consented to. The page is not shown
+again while everything it would list has been allowed; more scopes, such as
+after a promotion, are asked about. `prompt=none` answers `consent_required` to a
+client that asks for more than its user holds: register it with `--scope` limited
+to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
 for passkeys, a strict Content-Security-Policy (no inline script or style,
 forms to this server only; the page that answers one then moves the browser on
 to the client, wherever its address leads),
@@ -1508,7 +1509,7 @@ excepted, for Persian and emoji), reading as an admin's client's name, or
 containing `IDP_INSTANCE_NAME`, is refused with one message for every reason.
 Names are compared after compatibility folding, dropping combining marks, case
 folding, i, I, l and 1 as one letter, 0 as o, Cyrillic, Greek, Armenian and
-small-capital look-alikes, and white space. The consent page always asks its user,
+small-capital look-alikes, and white space. The consent page asks its user first,
 saying the application registered itself and that its name is not verified,
 with its client id and the host its answer goes to; a consent the user gave is
 remembered for the same scopes, as for any other third-party client.
@@ -1946,7 +1947,8 @@ Host header and does not choose the interface. A published container port is
 served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
 public one, and it must stay on loopback. The API reads `X-Forwarded-For` only
-from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
+from a peer listed in `TRUSTED_PROXIES` (addresses, CIDR blocks and the word
+`gateway`, for the gateway of the container's network; empty by
 default, and boot warns), walking it right to left to the first untrusted
 address. The compose file pins its network's subnet and gateway
 (`10.247.13.0/24`, `10.247.13.1`; set `OLLIEFMS_NETWORK_SUBNET` and
@@ -1978,12 +1980,14 @@ a Caddyfile of your own. `caddy reload` needs the admin API, so apply an edited
 Caddyfile with `docker compose restart proxy`.
 
 The sign-in limiter
-keys password failures on (username, client /24 or IPv6 /56), so failures from one
+keys password failures on (username, client /24 or IPv6 /56, or the single
+address for Tailscale's IPv6), so failures from one
 network never lock the account for another. The ceiling is one attempt per 2
 seconds per identifier, from every network together: the username and the
-email address each have their own. So a retry within 2 seconds of any other
-attempt on that identifier, from a network it has not signed in from with a
-password in the last 90 days, gets 429; wait and retry. A network that has
+email address each have their own. An attempt within 2 seconds of another on that
+identifier, from a network it has not signed in from with a password in the last
+90 days, is held until its turn, so two devices signing in at once both get in;
+when many try at once, the rest get 429 with the time to wait. A network that has
 seen a password sign-in skips that ceiling, passkeys never meet it, and
 `olliefms user unlock <user>` clears the rows (`src/idp/LIMITER.md`, which
 states the guess budget). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
@@ -1991,6 +1995,8 @@ value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address. Apple's `container` has
 its own compose file and guide:
 [docs/operations/macos-containers.md](docs/operations/macos-containers.md).
+A server that only your Tailscale network should reach can use `tailscale serve`
+as its proxy: [docs/operations/tailscale.md](docs/operations/tailscale.md).
 
 `npm run dev` and `docker run --env-file .env` have no proxy in front of the
 API. The old example hop count of 1 was wrong for those runs, because it

@@ -1,6 +1,6 @@
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { compactVerify, createLocalJWKSet } from "jose";
 import type { Config, IdpConfig } from "../config.js";
@@ -15,9 +15,10 @@ import {
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { session as sessionTable, user as userTable } from "../db/schema/auth.js";
+import { oauthConsent } from "../db/schema/idp.js";
 import {
+  admitSignIn,
   afterCharge,
-  chargeSignIn,
   resetSignIn,
   signInFailureKey,
   signInKeys,
@@ -45,6 +46,7 @@ import { confirmConsent } from "./issuance.js";
 import { publishedKeys } from "./keys.js";
 import {
   ASSET_PATHS,
+  AUTHORIZE_PATH,
   type ClientRow,
   END_SESSION_CONFIRM_PATH,
   END_SESSION_PATH,
@@ -355,8 +357,17 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       // A name no account can have: refused with the same answer, no row, no hash.
       if (!LOOKED_UP_USERNAME.test(username) || password.length > 1024) return wrong();
       const keys = signInKeys(signInFailureKey(username), requestClientNetwork(c, proxies));
-      const charge = await chargeSignIn(db, keys);
-      if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, typed);
+      const charge = await admitSignIn(db, keys);
+      if (!charge.ok) {
+        const seconds = Math.max(1, Math.ceil(charge.waitSeconds));
+        const wait =
+          seconds < 60
+            ? `${seconds} second${seconds === 1 ? "" : "s"}`
+            : `${Math.ceil(seconds / 60)} minute${seconds <= 60 ? "" : "s"}`;
+        const res = again(`Too many sign-in attempts for this username. Try again in ${wait}.`, 429, typed);
+        res.headers.set("retry-after", String(seconds));
+        return res;
+      }
       // Only a success or a wrong password (the instance's 401) settles the
       // charge. Any other answer, or an error, puts every row back, the pace
       // included, so it delays no other network.
@@ -461,6 +472,36 @@ ${items(rest)}
 </details>`;
   };
 
+  // The same request again, asking only for what the user holds, when the user
+  // has allowed all of that; null when there is something to ask. The instance
+  // compares the consent with everything a client asks for, held or not, so one
+  // that asks for every scope would be asked about for ever. The instance still
+  // judges the new request, and the consent stays as the user gave it. It asks
+  // for less than this one, so it can't come back here for the same reason. A
+  // client that wants the question (prompt) gets it.
+  const askingOnlyFor = async (
+    query: URLSearchParams,
+    client: ClientRow,
+    userId: string,
+    scopes: readonly string[],
+  ): Promise<string | null> => {
+    const requested = splitScope(query.get("scope"));
+    if (client.kind === "metadata" || query.has("prompt")) return null;
+    if (requested.every((scope) => scopes.includes(scope))) return null;
+    const [consent] = await db
+      .select({ scopes: oauthConsent.scopes })
+      .from(oauthConsent)
+      .where(and(eq(oauthConsent.clientId, client.clientId), eq(oauthConsent.userId, userId)))
+      .orderBy(desc(oauthConsent.updatedAt))
+      .limit(1);
+    if (!consent || !scopes.every((scope) => consent.scopes.includes(scope))) return null;
+    const params = new URLSearchParams(query);
+    // What the instance added to sign the request.
+    for (const name of ["sig", "exp", "ba_iat", "ba_pl", "ba_param"]) params.delete(name);
+    params.set("scope", scopes.join(" "));
+    return `${AUTHORIZE_PATH}?${params}`;
+  };
+
   app.get(CONSENT_PAGE, async (c) => {
     if (unwantedPageFetch(c.req.raw.headers)) return fail("forbidden", "consent page: not a navigation");
     const raw = new URL(c.req.url).search.slice(1);
@@ -478,6 +519,8 @@ ${items(rest)}
       requested: splitScope(query.get("scope")),
     });
     if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
+    const narrowed = await askingOnlyFor(query, next.client, signedIn.userId, assessed.grant.scopes);
+    if (narrowed) return seeOther(narrowed, []);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
     const name = next.client.name ?? next.client.clientId;

@@ -68,11 +68,16 @@ const skipped = (reason: string, type?: string): PushOutcome => ({
   ...(type ? { type } : {}),
 });
 
-// A network failure's code (ETIMEDOUT), never its message, which can hold the
-// endpoint: whoever has that address can push to the browser.
+// A failure's code (ETIMEDOUT), never its message, which can hold the
+// endpoint: whoever has that address can push to the browser. web-push gives
+// its own timeout, and keys it can't encrypt for, no code.
 const failureCode = (err: unknown) => {
   const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : "no answer";
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code)
+    ? code
+    : err instanceof Error && err.message === "Socket timeout"
+      ? "timed out"
+      : "not sent, or no answer";
 };
 
 // The one line each try leaves in the log: ids, never the endpoint or the words.
@@ -178,11 +183,17 @@ export async function deliverPush(
     }
     return { result: "refused", ...said, error: new Error(`push service refused the message: ${refusal}`) };
   }
-  await db
-    .update(pushSubscription)
-    .set({ lastSuccessAt: new Date() })
-    .where(eq(pushSubscription.id, found.sub.id));
-  return { result: "sent", type, urgency, status };
+  const sent: PushOutcome = { result: "sent", type, urgency, status };
+  try {
+    await db
+      .update(pushSubscription)
+      .set({ lastSuccessAt: new Date() })
+      .where(eq(pushSubscription.id, found.sub.id));
+  } catch {
+    // It went out all the same: the outcome must say so, and nothing retries it.
+    return { ...sent, reason: "last_success_at not saved" };
+  }
+  return sent;
 }
 
 export function pushHandler(
@@ -200,7 +211,13 @@ export function pushHandler(
     backoff: { baseMs: 60_000, capMs: 30 * 60_000 },
     async run(p, job) {
       const payload = p as PushPayload;
-      const outcome = await deliverPush(db, config, payload, send, entitlement);
+      const outcome = await deliverPush(db, config, payload, send, entitlement).catch(
+        (error: Error): PushOutcome => ({
+          result: "failed",
+          reason: "an error on this server, logged with the job",
+          error,
+        }),
+      );
       log(pushLine(payload, outcome, job.attempts));
       if (outcome.error) throw outcome.error;
     },

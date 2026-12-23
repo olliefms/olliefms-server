@@ -33,7 +33,8 @@ signed it out from elsewhere.
   whose type was turned off, is dropped, on retries too. A type with in-app
   turned off arrives already read by design, and is still pushed.
 - **NB7. A driver's trip alerts are high urgency** (2026-12-23): a new trip, and
-  a change to one, which covers a cancelled or reassigned trip. Google holds
+  a change to one, which covers a cancelled or reassigned trip, as a facility
+  warning already was. Google holds
   [normal messages](https://firebase.google.com/docs/cloud-messaging/android-message-priority.md)
   back while a phone dozes. The other types drivers get (an expense reviewed,
   a settlement ready, a licence running out) can wait, and stay normal, so

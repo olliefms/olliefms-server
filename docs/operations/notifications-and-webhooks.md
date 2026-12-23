@@ -226,13 +226,14 @@ on trip stops. It changes no existing rows. After upgrading:
   | `sent` | The push service took it (201). From there it is up to the service, the phone and its settings; the server hears no more. |
   | `skipped` | Not sent, with the reason: already read in the app, turned off, the subscription gone, and so on. |
   | `gone` | 404 or 410: the browser unsubscribed. The subscription is deleted. |
-  | `refused` | Another 4xx: not tried again. |
-  | `failed` | 429, 5xx, or no answer (with the network error's code): tried again, up to 5 times. |
+  | `refused` | Any other answer, such as 400 or 403: not tried again. |
+  | `failed` | 429, 5xx, a timeout or no answer: tried again, up to 5 times. With no status, the reason is an error code when there is one; `not sent, or no answer` on every try can also mean the browser registered unusable keys. An error on this server is logged with the job and not tried again. |
 
   The server doesn't keep these lines itself, so keep its log for as long as
-  you may need to look back; removing a container removes its log. Tries still
-  waiting are in `select status, attempts, run_after, last_error from job where
-  kind = 'push.deliver'`.
+  you may need to look back; removing a container removes its log. An instance
+  killed in the middle of a try leaves no line for it. Pushes still waiting,
+  and those given up on (`failed`), are in `select status, attempts, run_after,
+  last_error from job where kind = 'push.deliver'`.
 - **A webhook failing**: its owner sees the log at
   `/v1/webhooks/{id}/deliveries` (status, attempts, last status code, error,
   the first 1 KB of the answer) and can retry one

@@ -82,6 +82,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/instance/tenants": any(SCOPE.instanceRead),
   "POST /v1/instance/tenants": any(SCOPE.instanceWrite),
   "GET /v1/instance/tenants/{slug}": any(SCOPE.instanceRead),
+  "GET /v1/instance/tenants/{slug}/truck-activity": any(SCOPE.instanceRead),
   "POST /v1/instance/tenants/{slug}/owner-invitation": any(SCOPE.instanceWrite),
   "PUT /v1/instance/tenants/{slug}/suspension": any(SCOPE.instanceWrite),
   "DELETE /v1/instance/tenants/{slug}/suspension": any(SCOPE.instanceWrite),

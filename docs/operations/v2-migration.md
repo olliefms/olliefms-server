@@ -153,7 +153,7 @@ runs the server.
   deletes the files afterwards and tries again when the store refuses; the
   daily `v2.prune` starts it too. Both need an instance that runs jobs.
 - Each import is in the admin audit log with who asked for it.
-- Migration 0098 adds three empty tables and is quick.
+- Migration 0099 adds three empty tables and is quick.
 
 ## 2. Trial run
 

@@ -72,7 +72,7 @@ quick attempts on one device make the others wait.
 | --- | --- |
 | In a container with a published port ([macOS containers](macos-containers.md), or `docker run -p 127.0.0.1:3000:3000`) | `gateway` |
 | Directly on the machine | `127.0.0.1/32,::1/128` |
-| From the shipped `docker-compose.yml` | Set already, and it has its own Caddy in front. Turn Caddy off, or the server stays open to your local network and every device counts as one: `docker compose stop proxy`, and from then on start with `docker compose up -d server`. In step 2, use `http://127.0.0.1:13000` |
+| From the shipped `docker-compose.yml` | Set already, and it has its own Caddy in front. Turn Caddy off, or every device counts as one: `docker compose stop proxy`, and from then on start with `docker compose up -d server`. In step 2, use `http://127.0.0.1:13000` |
 
 `gateway` stands for the gateway of the container's network. That is where
 requests through a published port come from. The server looks its address up at

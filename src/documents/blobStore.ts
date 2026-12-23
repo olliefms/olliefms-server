@@ -34,8 +34,12 @@ export interface BlobStore {
   delete(sha256: string): Promise<void>;
   // Every stored key with its last change, in no particular order.
   list(): AsyncIterable<{ sha256: string; modifiedAt: Date }>;
+  // Everything in the current tenant's part of the store, half-written files
+  // too. Throws in the default tenant, whose part holds every other's.
+  wipe(): Promise<void>;
 }
 
+const WIPE_AT_ONCE = 8;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 export function sha256Of(bytes: Uint8Array): string {
@@ -55,6 +59,12 @@ const shardOf = (sha256: string) => join(sha256.slice(0, 2), sha256.slice(2, 4),
 export function blobNamespace(): string | undefined {
   const t = currentTenantId();
   return !t || t === DEFAULT_TENANT_ID ? undefined : join("t", t);
+}
+
+function ownNamespace(): string {
+  const ns = blobNamespace();
+  if (!ns) throw new Error("the default tenant's files are never wiped");
+  return ns;
 }
 
 export function fsBlobStore(root: string): BlobStore {
@@ -94,6 +104,9 @@ export function fsBlobStore(root: string): BlobStore {
     has: (sha256) => exists(pathOf(sha256)),
     async delete(sha256) {
       await rm(pathOf(sha256), { force: true });
+    },
+    async wipe() {
+      await rm(join(root0, ownNamespace()), { recursive: true, force: true });
     },
     async *list() {
       // The default tenant's directory holds t/ too; only two-hex shards are
@@ -220,6 +233,14 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
       const res = await send("DELETE", sha256);
       await res.body?.cancel();
       if (!res.ok && res.status !== 404) throw new BlobStoreError(`S3 DELETE answered ${res.status}`);
+    },
+    // A PUT is whole or not there, so what is listed is all there is.
+    async wipe() {
+      ownNamespace();
+      const keys: string[] = [];
+      for await (const { sha256 } of this.list()) keys.push(sha256);
+      for (let i = 0; i < keys.length; i += WIPE_AT_ONCE)
+        await Promise.all(keys.slice(i, i + WIPE_AT_ONCE).map((k) => this.delete(k)));
     },
     async *list() {
       const aws = await clientOf();

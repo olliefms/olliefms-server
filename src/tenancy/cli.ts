@@ -1,15 +1,28 @@
 import { type AuditDraft, audited } from "../cli/audit.js";
-import { usage } from "../cli/errors.js";
+import { notFound, refused, usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
 import type { Command } from "../cli/runner.js";
-import { CLOSED_REASONS, type ClosedReason } from "../db/schema/tenant.js";
-import { asSystem } from "./context.js";
+import { CLOSED_REASONS, type ClosedReason, DELETE_REASONS, type DeleteReason } from "../db/schema/tenant.js";
+import { blobStoreFor } from "../documents/blobStore.js";
+import { asSystem, DEFAULT_TENANT_ID } from "./context.js";
+import {
+  beginDeletion,
+  deleteFiles,
+  deleteRows,
+  deletionBlockers,
+  filesHeld,
+  finishDeletion,
+  holdingsOf,
+  jobsDone,
+} from "./deletion.js";
 import {
   addTenant,
+  cancelDeletion,
   changeTenantStatus,
   closeTenant,
   parseBaseUrl,
   reopenTenant,
+  scheduleDeletion,
   TENANT_NAME_MAX,
 } from "./ops.js";
 import {
@@ -21,8 +34,8 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
-import { closingOf, closureAudit, stateOf } from "./state.js";
-import { listTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
+import { closingOf, closureAudit, deletionAudit, shownState, stateOf } from "./state.js";
+import { findTenantBySlug, listTenants, lockTenantBySlug, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 
 // The tenants this instance serves (docs/operations/tenancy.md). Instance-level
 // commands: they act on the tenant list, not inside a tenant, and their audit
@@ -33,7 +46,7 @@ const shown = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: stateOf(t),
+  status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt,
@@ -143,7 +156,7 @@ const close: Command = {
   synopsis: `<slug> --reason ${CLOSED_REASONS.join("|")} [--from TIME] [--records-kept-until TIME]`,
   summary:
     "Close a tenant, now or from a time to come: its people can then only sign in and export its records. " +
-    "Nothing is deleted, whatever --records-kept-until says. To lock everyone out, suspend it instead.",
+    "Nothing is deleted by it, nor when --records-kept-until comes. To lock everyone out, suspend it instead.",
   args: [1, 1],
   options: {
     reason: { type: "string" },
@@ -196,6 +209,162 @@ const reopen: Command = {
         }),
       );
       return { data: shown(row), text: [`tenant ${row.slug} is ${stateOf(row)}`] };
+    };
+  },
+};
+
+const deletionSchedule: Command = {
+  name: "tenant deletion schedule",
+  synopsis: `<slug> --reason ${DELETE_REASONS.join("|")} [--after TIME]`,
+  summary:
+    "Say from when a closed tenant may be deleted. Its owners are warned by email two weeks and three days " +
+    "before. Nothing is deleted then either: that takes tenant delete. Opening the tenant calls it off.",
+  args: [1, 1],
+  options: { reason: { type: "string" }, after: { type: "string" } },
+  prepare(input) {
+    const slug = slugArg(input.positionals[0]);
+    const reason = input.string("reason");
+    if (!(DELETE_REASONS as readonly (string | undefined)[]).includes(reason))
+      throw usage(`--reason must be one of ${DELETE_REASONS.join(", ")}`);
+    const after = timeArg("after", input.string("after"));
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: slug, detail: { slug } };
+      const row = await asSystem(() =>
+        audited(db, "tenant deletion schedule", draft, async (tx) => {
+          const done = await scheduleDeletion(tx, slug, { reason: reason as DeleteReason, after });
+          Object.assign(draft.detail, deletionAudit(done.before, done.after));
+          return done.after;
+        }),
+      );
+      const at = row.deleteAfter?.toISOString();
+      return {
+        data: shown(row),
+        text: [
+          `tenant ${row.slug} may be deleted from ${at}`,
+          "nothing is deleted until tenant delete is run",
+        ],
+      };
+    };
+  },
+};
+
+const deletionCancel: Command = {
+  name: "tenant deletion cancel",
+  synopsis: "<slug>",
+  summary: "Call off a deletion that is scheduled. The tenant stays closed, with its records.",
+  args: [1, 1],
+  prepare(input) {
+    const slug = slugArg(input.positionals[0]);
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: slug, detail: { slug } };
+      const row = await asSystem(() =>
+        audited(db, "tenant deletion cancel", draft, async (tx) => {
+          const done = await cancelDeletion(tx, slug);
+          Object.assign(draft.detail, deletionAudit(done.before, done.after));
+          return done.after;
+        }),
+      );
+      return { data: shown(row), text: [`no deletion of tenant ${row.slug} is scheduled`] };
+    };
+  },
+};
+
+// Every process trusts a tenant's row for ten seconds (src/tenancy/service.ts):
+// after this, none serves the deleted one, so nothing is written behind the
+// deletion's back.
+const SETTLE_MS = 12_000;
+
+const missingFiles = (n: number): string[] =>
+  n === 0
+    ? []
+    : [
+        `${n} of its files are not in the document store: check that DOCUMENT_STORE and its settings are the ` +
+          "server's, or accept it with --allow-missing-files",
+      ];
+
+const remove: Command = {
+  name: "tenant delete",
+  synopsis: "<slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]",
+  summary:
+    "Delete a closed tenant for good: every row and every file. Without --confirm it is a trial run that " +
+    "counts what it has and says what stands in the way. It refuses until the scheduled time has come and " +
+    "its owners were warned a week before; --told-on says when you told them yourself instead. Safe to run " +
+    "again after a failure. Only the slug and the audit rows stay.",
+  args: [1, 1],
+  options: {
+    confirm: { type: "string" },
+    "told-on": { type: "string" },
+    "allow-missing-files": { type: "boolean" },
+  },
+  prepare(input, { config }) {
+    const slug = slugArg(input.positionals[0]);
+    const confirm = input.string("confirm");
+    if (confirm !== undefined && confirm !== slug) throw usage("--confirm must repeat the tenant's slug");
+    const toldOn = timeArg("told-on", input.string("told-on"));
+    const allowMissing = input.flag("allow-missing-files");
+    return async ({ db }) => {
+      const store = blobStoreFor(config.documents);
+      if (confirm === undefined) {
+        const row = await findTenantBySlug(db, slug);
+        if (!row) throw notFound("no_such_tenant", "no such tenant");
+        const blockers = deletionBlockers(row, toldOn);
+        if (row.id === DEFAULT_TENANT_ID) throw refused("default-tenant", blockers[0] ?? "");
+        const has = await holdingsOf(db, store, row.id);
+        if (!allowMissing) blockers.push(...missingFiles(has.missing));
+        const total = has.tables.reduce((n, t) => n + t.rows, 0);
+        return {
+          data: { dryRun: true, tenant: shown(row), blockers, ...has },
+          text: [
+            `trial run: nothing was deleted from tenant ${slug} (${row.name}, ${shownState(row)})`,
+            `it has ${total} rows in ${has.tables.length} tables, and ${has.files} files`,
+            ...table([["TABLE", "ROWS"], ...has.tables.map((t) => [t.table, String(t.rows)])]),
+            ...(blockers.length
+              ? ["it can't be deleted now:", ...blockers.map((b) => `- ${b}`)]
+              : [`to delete it for good: olliefms tenant delete ${slug} --confirm ${slug}`]),
+          ],
+        };
+      }
+      const begun: AuditDraft = { target: slug, detail: { slug } };
+      const id = await asSystem(() =>
+        audited(db, "tenant delete", begun, async (tx) => {
+          const row = await lockTenantBySlug(tx, slug);
+          if (!row) throw notFound("no_such_tenant", "no such tenant");
+          const blockers = deletionBlockers(row, toldOn);
+          if (blockers.length === 0 && !allowMissing) {
+            const files = await filesHeld(db, store, row.id);
+            // Taken up again, some may be gone already; all of them means the
+            // wrong store, as far as anyone can tell.
+            if (row.deletedAt === null || files.missing === files.recorded)
+              blockers.push(...missingFiles(files.missing));
+          }
+          if (blockers.length) throw refused("not-deletable", blockers.join("; "));
+          Object.assign(begun.detail, {
+            tenantId: row.id,
+            reason: row.deleteReason ?? undefined,
+            after: row.deleteAfter?.toISOString(),
+            closedFrom: row.closedFrom?.toISOString(),
+            noticedAt: row.deleteNoticedAt?.toISOString(),
+            toldOn: toldOn?.toISOString(),
+            again: row.deletedAt === null ? undefined : true,
+          });
+          await beginDeletion(tx, row);
+          return row.id;
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+      await jobsDone(db, id);
+      // The files first: until they are gone the rows say which there were.
+      const files = await deleteFiles(store, id);
+      const rows = await deleteRows(db, id);
+      const done: AuditDraft = { target: slug, detail: { slug, tenantId: id, ...rows, files } };
+      await asSystem(() => audited(db, "tenant delete finish", done, (tx) => finishDeletion(tx, id)));
+      return {
+        data: { dryRun: false, slug, tenantId: id, ...rows, files },
+        text: [
+          `tenant ${slug} is deleted: ${rows.rows} rows from ${rows.tables} tables, and ${files} files`,
+          "backups of the database and the document store keep them until they expire",
+        ],
+      };
     };
   },
 };
@@ -278,4 +447,7 @@ export const tenantCommands: readonly Command[] = [
   statusCommand("active"),
   close,
   reopen,
+  deletionSchedule,
+  deletionCancel,
+  remove,
 ];

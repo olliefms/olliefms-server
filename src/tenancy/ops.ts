@@ -2,6 +2,7 @@ import { notFound, refused } from "../cli/errors.js";
 import type { Config } from "../config.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
+import type { DeleteReason } from "../db/schema/tenant.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { DEFAULT_TENANT_ID } from "./context.js";
 import { stateOf } from "./state.js";
@@ -12,6 +13,7 @@ import {
   listTenants,
   lockTenantBySlug,
   setTenantClosure,
+  setTenantDeletion,
   setTenantStatus,
   type TenantRow,
 } from "./store.js";
@@ -74,13 +76,20 @@ export async function addTenant(
   }
 }
 
+// The tenant, its row locked, or a refusal. A deleted one is never changed again.
+async function changeable(tx: Tx, slug: string): Promise<TenantRow> {
+  const row = await lockTenantBySlug(tx, slug);
+  if (!row) throw notFound("no_such_tenant", "no such tenant");
+  if (row.deletedAt !== null) throw refused("tenant-deleted", "the tenant was deleted");
+  return row;
+}
+
 export async function changeTenantStatus(
   tx: Tx,
   slug: string,
   to: TenantRow["status"],
 ): Promise<{ before: TenantRow; after: TenantRow }> {
-  const before = await lockTenantBySlug(tx, slug);
-  if (!before) throw notFound("no_such_tenant", "no such tenant");
+  const before = await changeable(tx, slug);
   if (to === "suspended" && before.id === DEFAULT_TENANT_ID) {
     throw refused("default-tenant", "the default tenant cannot be suspended");
   }
@@ -96,8 +105,7 @@ export async function closeTenant(
   slug: string,
   input: Omit<Closure, "from"> & { from: Date | null },
 ): Promise<{ before: TenantRow; after: TenantRow }> {
-  const before = await lockTenantBySlug(tx, slug);
-  if (!before) throw notFound("no_such_tenant", "no such tenant");
+  const before = await changeable(tx, slug);
   if (before.id === DEFAULT_TENANT_ID) throw refused("default-tenant", "the default tenant cannot be closed");
   const now = new Date();
   const since = before.closedFrom !== null && before.closedFrom <= now ? before.closedFrom : now;
@@ -105,22 +113,72 @@ export async function closeTenant(
   if (input.recordsKeptUntil !== null && input.recordsKeptUntil <= from) {
     throw refused("kept-until-too-early", "the records must be kept until after the company closes");
   }
+  // The same terms again, such as a billing service repeating itself: a deletion
+  // that is scheduled stays so. Any change calls it off.
+  const same =
+    before.closedFrom?.getTime() === from.getTime() &&
+    before.closedReason === input.reason &&
+    before.recordsKeptUntil?.getTime() === input.recordsKeptUntil?.getTime();
+  if (same) return { before, after: before };
   return { before, after: await setTenantClosure(tx, before.id, { ...input, from }) };
 }
 
 export async function reopenTenant(tx: Tx, slug: string): Promise<{ before: TenantRow; after: TenantRow }> {
-  const before = await lockTenantBySlug(tx, slug);
-  if (!before) throw notFound("no_such_tenant", "no such tenant");
+  const before = await changeable(tx, slug);
   if (before.closedFrom === null) return { before, after: before };
   return { before, after: await setTenantClosure(tx, before.id, null) };
+}
+
+// The least time between scheduling a deletion and deleting: a week's warning,
+// and a day for it to be sent.
+export const DELETE_LEAD_DAYS = 8;
+const DAY_MS = 86_400_000;
+
+// Says from when a closed company may be deleted; nothing is deleted by this,
+// nor when the time comes (src/tenancy/deletion.ts). Setting the same again
+// changes nothing; anything else starts the warnings over.
+export async function scheduleDeletion(
+  tx: Tx,
+  slug: string,
+  input: { reason: DeleteReason; after: Date | null },
+): Promise<{ before: TenantRow; after: TenantRow }> {
+  const before = await changeable(tx, slug);
+  if (before.id === DEFAULT_TENANT_ID)
+    throw refused("default-tenant", "the default tenant cannot be deleted");
+  const now = Date.now();
+  if (before.closedFrom === null || before.closedFrom.getTime() > now) {
+    throw refused("tenant-open", "only a closed tenant can be deleted: close it first");
+  }
+  const kept = before.recordsKeptUntil;
+  if (input.reason === "year-over" && kept === null) {
+    throw refused("no-kept-until", "nothing says how long its records are kept: set that when closing it");
+  }
+  if (before.deleteReason === input.reason && before.deleteAfter !== null) {
+    const same = input.after === null || input.after.getTime() === before.deleteAfter.getTime();
+    if (same) return { before, after: before };
+  }
+  const soonest = Math.max(
+    now + DELETE_LEAD_DAYS * DAY_MS,
+    input.reason === "year-over" ? (kept?.getTime() ?? 0) : 0,
+  );
+  if (input.after !== null && input.after.getTime() < soonest) {
+    throw refused("too-early", `it cannot be deleted before ${new Date(soonest).toISOString()}`);
+  }
+  const after = input.after ?? new Date(soonest);
+  return { before, after: await setTenantDeletion(tx, before.id, { after, reason: input.reason }) };
+}
+
+export async function cancelDeletion(tx: Tx, slug: string): Promise<{ before: TenantRow; after: TenantRow }> {
+  const before = await changeable(tx, slug);
+  if (before.deleteAfter === null) return { before, after: before };
+  return { before, after: await setTenantDeletion(tx, before.id, null) };
 }
 
 // A tenant whose first owner may be made from outside: not the default one,
 // whose owner is made on the host, and not a suspended or closed one, where the
 // link would open nothing. Its row is locked, so it is not suspended meanwhile.
 export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> {
-  const tenant = await lockTenantBySlug(tx, slug);
-  if (!tenant) throw notFound("no_such_tenant", "no such tenant");
+  const tenant = await changeable(tx, slug);
   if (tenant.id === DEFAULT_TENANT_ID) {
     throw refused("default-tenant", "the default tenant's owner is made on the server's host");
   }

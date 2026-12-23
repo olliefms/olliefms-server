@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import type { Tx } from "../../db/client.js";
+import type { Db, Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
 import type { LimitClass } from "../http/limiter.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
@@ -95,6 +95,9 @@ export type BuiltinAccounts = {
   // caller's read-committed transaction, whose connection is the tenant's too.
   // Refused (a CliError) once an owner's account has been set up.
   inviteOwner(tx: Tx, input: OwnerInvite): Promise<OwnerInvited>;
+  // The email addresses of the current tenant's active owners, placeholders left
+  // out: whom the server writes to about the company itself.
+  ownerAddresses(db: Pick<Db, "select">): Promise<string[]>;
   // What a principal is entitled to now, for a write that administers
   // accounts or creates something durable (src/core/auth/authority.ts): null
   // when it is not active or the module does not know it. First in the

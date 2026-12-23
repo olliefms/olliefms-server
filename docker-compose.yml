@@ -37,7 +37,7 @@ services:
     environment:
       TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:-}
       # Where plain http on port 3000 answers. docs/operations/https.md
-      PROXY_HTTP_BIND: ${PROXY_HTTP_BIND:-0.0.0.0 ::}
+      PROXY_HTTP_BIND: ${PROXY_HTTP_BIND:-127.0.0.1}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./proxy:/etc/caddy/sites:ro

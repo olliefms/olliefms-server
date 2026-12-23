@@ -38,6 +38,7 @@ import { pushHandler } from "./push/deliver.js";
 import { fillHandler, queueRouteTick, routeHandler, routeTickHandler } from "./routing/job.js";
 import { truckRouter } from "./routing/provider.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
+import { deletionNoticesHandler, queueDeletionNotices } from "./tenancy/deletionNotices.js";
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
@@ -91,6 +92,7 @@ export function jobHandlers(
     webhookHandler(db, { config: n, ...(entitlement ? { entitlement } : {}) }),
     emailHandler(db, { config, blobs: blobStoreFor(config.documents) }),
     emailPruneHandler(db, config),
+    deletionNoticesHandler(db, { config, builtin }, opts.wake),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),
     accountingTickHandler(db),
@@ -208,6 +210,8 @@ export async function boot(
   await queueEmailPrune(db);
   // Daily: v2 exports sent to be imported and left lying (src/v2import/).
   await queueUploadPrune(db);
+  // Hourly: warns the owners of a company that is to be deleted.
+  await queueDeletionNotices(db);
   // Every minute: broker tracking updates (the journal, webhooks, email).
   await queueTrackingTick(db);
   // Every minute: money records that changed are posted to the ledger.

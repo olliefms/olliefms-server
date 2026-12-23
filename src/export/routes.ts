@@ -242,7 +242,7 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
     const id = requireTenantId();
     if (id !== DEFAULT_TENANT_ID) {
       const row = await tenantNow(db, id);
-      if (!row || stateOf(row) === "suspended") return false;
+      if (!row || ["suspended", "deleted"].includes(stateOf(row))) return false;
     }
     try {
       await db.transaction(async (tx) =>

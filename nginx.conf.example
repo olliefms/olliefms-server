@@ -19,6 +19,8 @@
 
 limit_req_zone $binary_remote_addr zone=auth_ip:10m rate=30r/m;
 
+# Passwords must not cross a network in the clear: outside a trial on one
+# machine, listen on 443 with your certificate, and only redirect from 80.
 server {
 	listen 80;
 	listen [::]:80;

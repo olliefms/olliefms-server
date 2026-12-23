@@ -1,7 +1,7 @@
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
-import type { ClosedReason } from "../db/schema/tenant.js";
+import type { ClosedReason, DeleteReason } from "../db/schema/tenant.js";
 import { runInTenant } from "./context.js";
 import { isActiveSql } from "./state.js";
 
@@ -80,7 +80,34 @@ export type Closure = {
   recordsKeptUntil: Date | null;
 };
 
-// Null opens the tenant again.
+const NO_DELETION = {
+  deleteAfter: null,
+  deleteReason: null,
+  deleteNoticedAt: null,
+  deleteWarnedAt: null,
+  deleteRemindedAt: null,
+} as const;
+
+// Null calls it off. Either way nobody has been warned of it yet.
+export async function setTenantDeletion(
+  tx: Tx,
+  id: string,
+  deletion: { after: Date; reason: DeleteReason } | null,
+): Promise<TenantRow> {
+  const [row] = await tx
+    .update(tenant)
+    .set({
+      ...NO_DELETION,
+      ...(deletion ? { deleteAfter: deletion.after, deleteReason: deletion.reason } : {}),
+    })
+    .where(eq(tenant.id, id))
+    .returning();
+  if (!row) throw new Error("tenant update returned no row");
+  return row;
+}
+
+// Null opens the tenant again. A deletion was scheduled on the terms it
+// replaces, so it is called off.
 export async function setTenantClosure(tx: Tx, id: string, closure: Closure | null): Promise<TenantRow> {
   const [row] = await tx
     .update(tenant)
@@ -88,6 +115,7 @@ export async function setTenantClosure(tx: Tx, id: string, closure: Closure | nu
       closedFrom: closure?.from ?? null,
       closedReason: closure?.reason ?? null,
       recordsKeptUntil: closure?.recordsKeptUntil ?? null,
+      ...NO_DELETION,
     })
     .where(eq(tenant.id, id))
     .returning();
@@ -110,6 +138,10 @@ export async function forEveryTenant(
   db: Pick<Db, "select">,
   fn: (t: TenantRow) => Promise<void>,
 ): Promise<void> {
-  const all = await db.select().from(tenant).orderBy(asc(tenant.createdAt), asc(tenant.id));
+  const all = await db
+    .select()
+    .from(tenant)
+    .where(isNull(tenant.deletedAt))
+    .orderBy(asc(tenant.createdAt), asc(tenant.id));
   for (const t of all) await runInTenant(t.id, () => fn(t));
 }

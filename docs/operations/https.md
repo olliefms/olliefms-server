@@ -1,7 +1,7 @@
 # HTTPS on your own domain
 
 For whoever runs the server with the shipped `docker-compose.yml`. Its proxy,
-Caddy, answers plain http on port 3000. Give it your addresses and it also
+Caddy, answers plain http on port 3000, on the machine itself only. Give it your addresses and it also
 answers https on them, with certificates that it gets from Let's Encrypt (or
 ZeroSSL) and renews by itself. The apps, phones and truck tablets need https.
 
@@ -52,9 +52,6 @@ logs.
    CORS_ORIGINS=https://fleet.example.com,https://driver.example.com
    # From: openssl rand -hex 32
    TRUSTED_PROXY_SECRET=
-   # Keeps plain http off the network. Leave it out until nobody uses
-   # http://...:3000 any more, tablets included
-   PROXY_HTTP_BIND=127.0.0.1
    ```
 
    Sign-in from the apps works only when the first two match the https address.
@@ -95,6 +92,10 @@ they come back after a reboot. Their guides run `olliefms` commands: write
   `/v1/events/stream` and `/v1/me/changes/stream` without buffering.
   `nginx.conf.example` shows all four. Don't put it in front of port 3000: every
   person would then count as one client in the sign-in limits.
-- **Upgrading** from a version without this page: `docker compose up -d --build`
+- **Upgrading** from a version without this page: port 3000 used to answer other
+  computers too, over plain http, where anyone on the network can read passwords.
+  Now it doesn't. If people or tablets use `http://...:3000`, put
+  `PROXY_HTTP_BIND=0.0.0.0 ::` in `.env` until they have moved to the https
+  address (`0.0.0.0` alone on a machine without IPv6). `docker compose up -d --build`
   builds the new server and makes the new volume. Before it, the proxy refused every document upload over 1 MiB,
   whatever `DOCUMENT_MAX_MB` said.

@@ -1600,12 +1600,18 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         v2Id,
       );
     }
+    const truckId = onTruck ? assetOf("truck", onTruck, createdAt) : null;
+    const tripTrailers = trailers.slice(0, 3).map((x) => assetOf("trailer", x, createdAt));
+    const hitched = rows.trailer_hitch.filter((h) => h.truckId === truckId).map((h) => h.trailerId);
     put(
       "trip",
       {
         id,
         tripNumber: number,
-        truckId: onTruck ? assetOf("truck", onTruck, createdAt) : null,
+        truckId,
+        // As migration 0094 has it for the trips of a v3 server.
+        trailersFollowTruck:
+          truckId !== null && !dispatchedAt && !isCancelled && hitched.join() === tripTrailers.join(),
         driverId: driver?.id ?? null,
         loadedMiles,
         deadheadMiles,
@@ -1637,8 +1643,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       },
       { table: "trips", id: v2Id },
     );
-    for (const [position, x] of trailers.slice(0, 3).entries())
-      rows.trip_trailer.push({ tripId: id, trailerId: assetOf("trailer", x, createdAt), position });
+    for (const [position, trailerId] of tripTrailers.entries())
+      rows.trip_trailer.push({ tripId: id, trailerId, position });
     const previous = tripIds.get(str(t.previous_trip_id) ?? "");
     if (previous && previous !== id) previousTrips.push({ id, previousTripId: previous });
     attach(idsOf(t.blob_ids), "tripId", id);

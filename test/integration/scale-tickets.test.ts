@@ -158,6 +158,34 @@ const finish = (trip: Rec) =>
   ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "no_driver_available" }));
 
 describe("entering a scale ticket", () => {
+  it("takes what is hooked, not a planned trailer still to be hooked", async () => {
+    const { truck, trailer: planned, trip } = await rig(dan.id);
+    const wrong = await newTrailer();
+    const hook = (...trailers: Rec[]) =>
+      ok(
+        send(danUser, "PUT", "/v1/me/equipment/trailers", {
+          trailers: trailers.map((x) => ({ trailerId: x.id })),
+        }),
+      );
+    const bobtail = { axleGroups: axles(11_000, 9_000, 0).slice(0, 2) };
+    const onTrip = async () =>
+      ((await ok(send(dispatcher, "GET", `/v1/trips/${trip.id}`))).trailers as Rec[]).map((x) => x.id);
+    // The hitches begin after the ticket's time: the trip's list stands.
+    const weighedAt = new Date().toISOString();
+    await hook(planned);
+    expect((await ok(enter(danUser, { grossLbs: 30_000, weighedAt }), 201)).trailerIds).toEqual([planned.id]);
+    // The trip waits for the second trailer; the first is what was weighed.
+    const second = await newTrailer();
+    await ok(send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { trailerIds: [planned.id, second.id] }));
+    expect((await ok(enter(danUser, { grossLbs: 30_000 }), 201)).trailerIds).toEqual([planned.id]);
+    // Dropped again, the truck alone is weighed.
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/trailers`, { trailerIds: [wrong.id] }));
+    await hook();
+    expect(await onTrip()).toEqual([planned.id, second.id]);
+    expect((await ok(enter(danUser, bobtail), 201)).trailerIds).toEqual([]);
+    await finish(trip);
+  });
+
   it("fills in a driver's trip, truck and trailer and says what to move", async () => {
     const { truck, trailer, trip, load } = await rig(dan.id);
     const ticket = await ok<Ticket>(

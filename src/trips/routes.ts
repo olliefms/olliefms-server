@@ -645,7 +645,7 @@ const tripFields = {
   trailersFollowTruck: z.boolean().openapi({
     description:
       "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). " +
-      "false: keep the trailers as they are. Left out: true when a new truck brings them, or trailerIds given " +
+      "false: keep the trailers as they are, whatever the truck pulls. Left out: true when a new truck brings them, or trailerIds given " +
       "with a new truck are just what it pulls; false when trailerIds names others",
   }),
   previousTripId: idField.nullable().openapi({

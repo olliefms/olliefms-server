@@ -177,6 +177,29 @@ async function hookedDuring(tx: Pick<Tx, "select">, truckId: string, from: Date,
   return [...new Set(rows.map((r) => r.id))];
 }
 
+// The trailers behind the trip's truck at that moment. The trip's list says so,
+// unless the truck's trailers changed since it was dispatched: a picked trailer
+// is on the trip before it is hooked (docs/design/trip-trailers.md).
+async function pulledOnTrip(tx: Tx, t: typeof trip.$inferSelect, truckId: string, at: Date) {
+  const listed = await trailersOfTrip(tx, t.id);
+  if (t.dispatchedAt === null) return listed;
+  const since = t.dispatchedAt;
+  const changes = await tx
+    .select({ droppedAt: trailerHitch.droppedAt })
+    .from(trailerHitch)
+    .where(
+      and(
+        eq(trailerHitch.truckId, truckId),
+        or(gt(trailerHitch.hookedAt, since), gt(trailerHitch.droppedAt, since)),
+      ),
+    );
+  if (!changes.length) return listed;
+  const hooked = (await hookedDuring(tx, truckId, at, at)).slice(0, 3);
+  // Nothing hooked and nothing dropped yet: the records began later.
+  const dropped = changes.some((c) => c.droppedAt !== null && c.droppedAt > since && c.droppedAt <= at);
+  return hooked.length || dropped ? hooked : listed;
+}
+
 type Subject = { truckId: string; driverId: string | null; tripId: string | null; trailerIds: string[] };
 
 // Each record named exists; for a :self caller each one it names is its own.
@@ -498,7 +521,7 @@ export async function createScaleTicket(
     driverId = t.driverId;
   }
   let trailerIds = input.trailerIds;
-  if (!trailerIds && t && t.truckId === truckId) trailerIds = await trailersOfTrip(tx, t.id);
+  if (!trailerIds && t && t.truckId === truckId) trailerIds = await pulledOnTrip(tx, t, truckId, weighedAt);
   if (!trailerIds?.length && input.trailerIds === undefined) {
     trailerIds = (await hookedDuring(tx, truckId, weighedAt, weighedAt)).slice(0, 3);
   }

@@ -494,6 +494,15 @@ describe("the trailers of a truck's trips", () => {
     const theirs = (them.truck as Rec).id;
     expect(ids(await patch(brought.id, { truckId: theirs }))).toEqual([first.id]);
     expect(ids(await patch(chosen.id, { truckId: theirs }))).toEqual([picked.id]);
+    // false with another truck keeps them.
+    const keep = await patch(filled.id, { truckId: theirs, trailersFollowTruck: false });
+    expect(keep.trailersFollowTruck).toBe(false);
+    expect(ids(keep)).toEqual([next.id]);
+    // Under way, another truck takes over what the first one was pulling.
+    const spare = await newTruck();
+    const taken = await patch(live.id, { truckId: spare.id });
+    expect(taken.trailersFollowTruck).toBe(false);
+    expect(ids(taken)).toEqual([next.id]);
     // With no truck there is nothing to follow.
     const none = await patch(brought.id, { truckId: null });
     expect(none).toMatchObject({ trailersFollowTruck: false, trailers: [] });
@@ -511,6 +520,9 @@ describe("the trailers of a truck's trips", () => {
     await hook(me.headers, first);
     const undone = await newTrip({ truckId: truck.id, driverId: me.driver.id });
     const cancelled = await newTrip({ truckId: truck.id, driverId: me.driver.id });
+    const sent = await newTrip({ truckId: truck.id, driverId: me.driver.id });
+    await dispatch(sent.id);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${sent.id}/cancellation`, { reason: "weather" }));
     await dispatch(undone.id);
     await ok(send(dispatcher, "PUT", `/v1/trips/${cancelled.id}/cancellation`, { reason: "weather" }));
     await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/trailers`, { trailerIds: [next.id] }));
@@ -519,6 +531,52 @@ describe("the trailers of a truck's trips", () => {
     expect(ids(await ok(send(dispatcher, "DELETE", `/v1/trips/${cancelled.id}/cancellation`)))).toEqual([
       next.id,
     ]);
+    // One that was dispatched is dispatched again with them, whoever has the old one.
+    const them = await crew();
+    await hook(them.headers, first);
+    await dispatch((await newTrip({ truckId: (them.truck as Rec).id, driverId: them.driver.id })).id);
+    const back = await ok(send(dispatcher, "DELETE", `/v1/trips/${sent.id}/cancellation`));
+    expect(back.status).toBe("dispatched");
+    expect(ids(back)).toEqual([next.id]);
+  });
+
+  it("dispatches the next trip by itself with what the truck pulls by then", async () => {
+    const me = await crew();
+    const [first, next] = [await newTrailer(), await newTrailer()];
+    await hook(me.headers, first);
+    const on = { truckId: (me.truck as Rec).id, driverId: me.driver.id };
+    const load = await ok(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: ["pickup", "delivery"].map((type) => ({
+          type,
+          facilityId: pickup,
+          appointmentStart: new Date().toISOString(),
+        })),
+        rateItems: [{ type: "linehaul", amount: 1000 }],
+      }),
+      201,
+    );
+    const one = await newTrip({
+      ...on,
+      stops: (load.stops as Rec[]).map((x) => ({ loadStopId: x.id })),
+    });
+    const two = await newTrip({ ...on, previousTripId: one.id });
+    await dispatch(one.id);
+    await hook(me.headers, next);
+    const at = new Date().toISOString();
+    for (const stop of one.stops as Rec[]) {
+      await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${one.id}/stops/${stop.id}`, {
+          actualArrival: at,
+          actualDeparture: at,
+        }),
+      );
+    }
+    expect((await read(one.id)).status).toBe("delivered");
+    const after = await read(two.id);
+    expect(after.status).toBe("dispatched");
+    expect(ids(after)).toEqual([next.id]);
   });
 });
 

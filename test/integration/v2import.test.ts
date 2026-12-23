@@ -604,6 +604,15 @@ describe("v2 data that is not tidy", () => {
         stops: JSON.stringify(stops),
         previous_trip_id: first.id,
       });
+      // Two still to be dispatched: one with what the truck pulls, one bobtail.
+      const plan = { ...trips[3], status: "assigned", stops: "[]", load_id: null, load_number: null };
+      trips.push({ ...plan, id: "88888888-0000-4000-8000-000000000001", trip_number: "PLAN-1" });
+      trips.push({
+        ...plan,
+        id: "88888888-0000-4000-8000-000000000002",
+        trip_number: "PLAN-2",
+        trailer_ids: "[]",
+      });
       (x.facilities as Rec[])[0] = { ...(x.facilities as Rec[])[0], tags: "not json" };
       // An older v2 that lacked these columns.
       for (const d of x.drivers as Rec[])
@@ -633,6 +642,14 @@ describe("v2 data that is not tidy", () => {
     ]) {
       expect(codes, c).toContain(c);
     }
-    expect(made).toBeTruthy();
+    // As migration 0094: a trip with just its truck's trailers follows it.
+    const trips = await runInTenant(made.id, () => t.db.select().from(s.trip).orderBy(s.trip.tripNumber));
+    expect(
+      trips.filter((x) => x.tripNumber.startsWith("PLAN")).map((x) => [x.status, x.trailersFollowTruck]),
+    ).toEqual([
+      ["assigned", true],
+      ["assigned", false],
+    ]);
+    expect(trips.filter((x) => x.dispatchedAt !== null).some((x) => x.trailersFollowTruck)).toBe(false);
   });
 });

@@ -1390,7 +1390,8 @@ function trailersOf(
   if (given) return { trailerIds: given, follows: may && sameList(given, pulled) };
   // Trailers that were only the old truck's stay with it. Under way they are
   // kept: the new truck takes over what the old one was pulling.
-  const leave = !before.trailerIds.length || (before.follows && !underWay);
+  const leave =
+    !before.trailerIds.length || (before.follows && !underWay && input.trailersFollowTruck !== false);
   if (leave) return { trailerIds: pulled, follows: may };
   return { trailerIds: kept, follows: false };
 }
@@ -1746,12 +1747,6 @@ export async function followTrucks(
     .orderBy(asc(trip.id));
   for (const { id } of trips) await updateTrip(tx, actor, id, { trailersFollowTruck: true }, now);
 }
-
-// A trip back before dispatch catches up with what its truck pulls by now.
-const followNow = async (tx: Tx, actor: SignedIn, row: TripRecord): Promise<TripRecord> =>
-  row.trailersFollowTruck && (row.status === "planned" || row.status === "assigned")
-    ? ((await updateTrip(tx, actor, row.id, { trailersFollowTruck: true })) as TripRecord)
-    : row;
 
 // Sets or clears the hours entered for hourly pay; true when any changed.
 // Only the trip's own drivers (after this write) may have hours.
@@ -2279,7 +2274,8 @@ export async function undispatchTrip(tx: Tx, actor: SignedIn, id: string) {
   await tx.update(trip).set({ dispatchedAt: null, dispatchedBy: null }).where(eq(trip.id, id));
   await tx.delete(tripPaySnapshot).where(eq(tripPaySnapshot.tripId, id));
   const row = await tripUpdated(tx, actor, was, ["status", "dispatch"]);
-  return followNow(tx, actor, row);
+  // Back before dispatch, it catches up with what its truck pulls by now.
+  return row.trailersFollowTruck ? updateTrip(tx, actor, id, { trailersFollowTruck: true }) : row;
 }
 
 export type TripCancellation = {
@@ -2383,8 +2379,14 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
       .where(and(eq(tripStop.tripId, id), isNotNull(tripStop.loadStopId), isNull(tripStop.skippedAt)))
   ).map((r) => r.id as string);
   await assertStopsFree(tx, id, linked);
-  if (before.dispatchedAt !== null) await assertDispatchable(tx, before);
   const was = await lockedTrip(tx, id);
+  const changed = ["status", "cancellation"];
+  // Trailers that were only the truck's are what it pulls by now.
+  if (before.trailersFollowTruck && before.truckId !== null) {
+    const pulled = (await crewOf(tx, [before.truckId])).get(before.truckId)?.trailerIds ?? [];
+    if (await writeTrailers(tx, id, await trailerIdsOf(tx, id), pulled)) changed.push("trailerIds");
+  }
+  if (before.dispatchedAt !== null) await assertDispatchable(tx, before);
   // No stop had been departed when the trip was cancelled (cancelTrip), so a
   // departure now is the one a TONU wrote at the stop the truck waited at: the
   // truck is back there, waiting, with nothing aboard.
@@ -2399,13 +2401,8 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await settleProgress(tx, row as TripRow);
-  const record = await tripUpdated(
-    tx,
-    actor,
-    was,
-    tonuStops.length ? ["status", "cancellation", "stops"] : ["status", "cancellation"],
-  );
-  return followNow(tx, actor, record);
+  if (tonuStops.length) changed.push("stops");
+  return tripUpdated(tx, actor, was, changed);
 }
 
 // Close a delivered trip; its stops and assignment are then fixed.

@@ -27,13 +27,22 @@ TR21 in `docs/STATE_MACHINES.md`.
   hooked). The trip would then claim a trailer nobody pulls: another truck
   could not take it on a trip (`on-another-trip`), and the driver has no way to
   take it off. The cost is that after hooking a wrong trailer by mistake the
-  plan is only in the trip's history, not on the trip.
+  plan is only in the trip's history, not on the trip. The same when two wrong
+  trailers leave no room for a second planned one: a trip has three at most.
 - **TT6. The office's own change of a truck's trailers does not touch the trip
   under way,** as before: it may be putting the records right.
 - **TT7. A truck changed before dispatch takes its trailers along** if they only
   followed it. Under way they stay: the new truck takes over the old one's.
 - **TT8. Trips already made** and not dispatched follow their truck after the
   upgrade when they have just what it pulls now, by the same reasoning as TT3.
+  So do trips imported from v2.
+- **TT9. A scale ticket reads the truck, not the plan.** With a planned trailer
+  on the trip before it is hooked, a ticket that names no trailers takes what
+  was hooked when it was weighed, once the truck's trailers have changed since
+  dispatch. Before that the trip's list stands, for offices that name trailers
+  on trips and don't keep the hitches.
+- **TT10. A cancelled trip that is reinstated** takes the truck's trailers first,
+  so that one it only assumed can't hold it up.
 
 No client has to change. The phone app and the Cab tablet send the truck's
 whole list as before.

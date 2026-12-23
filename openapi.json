@@ -21835,7 +21835,7 @@
           },
           "trailersFollowTruck": {
             "type": "boolean",
-            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
+            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are, whatever the truck pulls. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
           },
           "previousTripId": {
             "type": ["string", "null"],
@@ -21967,7 +21967,7 @@
           },
           "trailersFollowTruck": {
             "type": "boolean",
-            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
+            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are, whatever the truck pulls. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
           },
           "previousTripId": {
             "type": ["string", "null"],
@@ -46003,7 +46003,7 @@
         "tags": ["me"],
         "operationId": "me.hookTrailers",
         "summary": "Hook and drop trailers on your truck",
-        "description": "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit trip takes the new trailers. A trailer the records place on another truck is hooked anyway, and dispatch is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service (409 asset-unavailable); one already on the truck may stay in the list. Seats stay the office's. Accepts Idempotency-Key.",
+        "description": "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit trip takes the new trailers, and keeps one picked for it until that is hooked or another is hooked in its place; trips not dispatched yet that follow the truck (trailersFollowTruck) take them too. A trailer the records place on another truck is hooked anyway, and dispatch is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service (409 asset-unavailable); one already on the truck may stay in the list. Seats stay the office's. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {

@@ -43,8 +43,9 @@ tridem or each group of a set of doubles.
 
 The rest fills in from the moment the truck was weighed (`weighedAt`, now when
 left out): the trip the driver or truck was dispatched on, that trip's truck,
-driver and trailers, else the truck the driver sat in and what was hooked to
-it. Name any of them to say otherwise; `trailerIds: []` is a bobtail.
+driver and trailers (what was hooked to the truck then, if its trailers changed
+since the trip was dispatched), else the truck the driver sat in and what was
+hooked to it. Name any of them to say otherwise; `trailerIds: []` is a bobtail.
 
 - A **driver** enters tickets for their own trips and the trucks they sat in
   around that day, and a **truck device** for its own truck. The **office**

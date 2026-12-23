@@ -69,7 +69,8 @@ logs.
 
 4. Open `https://api.example.com/v1/system/health`. The first certificate can take
    a minute. If it doesn't come, `docker compose logs proxy` says why: most often
-   the DNS record or port 80. If port 3000 stopped answering too, another program
+   the DNS record or port 80. If `http://localhost:3000` on
+   the machine itself stopped answering too, another program
    holds port 80 or 443, or `proxy/https.caddy` has a mistake.
 
 Then host the [office app](https://github.com/olliefms/olliefms-app/blob/main/docs/self-hosting.md)
@@ -96,6 +97,8 @@ they come back after a reboot. Their guides run `olliefms` commands: write
   computers too, over plain http, where anyone on the network can read passwords.
   Now it doesn't. If people or tablets use `http://...:3000`, put
   `PROXY_HTTP_BIND=0.0.0.0 ::` in `.env` until they have moved to the https
-  address (`0.0.0.0` alone on a machine without IPv6). `docker compose up -d --build`
+  address (`0.0.0.0` alone on a machine without IPv6). Then delete the line and run
+  `docker compose up -d`. A proxy of yours on another machine, or in a container,
+  that sends requests to port 3000 needs that line too, with the one address it uses. `docker compose up -d --build`
   builds the new server and makes the new volume. Before it, the proxy refused every document upload over 1 MiB,
   whatever `DOCUMENT_MAX_MB` said.

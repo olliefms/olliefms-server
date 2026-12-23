@@ -1953,9 +1953,9 @@ CSRF checks on every post.
 ## Self-hosting
 
 `docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy
-uses the host network. It answers plain http on port 3000, on this machine
-only (`PROXY_HTTP_BIND`), and https on the addresses you
-[give it](docs/operations/https.md), so it accepts the client connection itself. The site address matches any
+uses the host network, so it accepts the client connection itself. It answers
+plain http on port 3000, on this machine only (`PROXY_HTTP_BIND`), and https on
+the addresses you [give it](docs/operations/https.md). The site address matches any
 Host header and does not choose the interface. A published container port is
 served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
@@ -2159,7 +2159,8 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 	order rate_limit before reverse_proxy
 }
 
-:3000 {
+# In the (api) snippet, so that every address has it
+(api) {
 	rate_limit /idp/sign-in {
 		zone auth_ip {
 			key {remote_host}
@@ -2167,6 +2168,7 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 			window 1m
 		}
 	}
+	# ... and what the shipped snippet has
 }
 ```
 
@@ -2174,7 +2176,8 @@ The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
 clients directly. The client address the limiters key on is not verified until you run this check
 from a machine other than the server. Loopback is not that check. Run both
 commands from that machine, over IPv4 and over IPv6. Replace SERVER with
-the server's https address.
+the host name of its https address, such as `api.example.com`. The second command
+needs an AAAA record.
 
 ```bash
 curl -4 -s -o /dev/null -w '%{http_code}\n' https://SERVER/v1/system/health

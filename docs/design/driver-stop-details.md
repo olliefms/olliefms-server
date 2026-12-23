@@ -25,7 +25,8 @@ that follows another did not say where the truck comes from.
   gate asks for to release a load, and stolen numbers are how freight is
   stolen. On a stop skipped or a trip cancelled, the load may be on another
   truck, so without `loads:read` the number is no longer shown. It stays after
-  delivery, for the paperwork.
+  delivery, for the paperwork. A write sent again with its Idempotency-Key still
+  gets the answer it got the first time.
 - **DS5. A new field for drivers, and the notes stay the office's.** Gate, dock
   and check-in go in the facility's `driverInstructions`. Showing the existing
   `notes` would have published whatever offices wrote there believing only the
@@ -49,8 +50,9 @@ And where a trip starts:
   place routing and suggested miles start from, worked out when read. Null
   after a trip that was cancelled or has no stop, when nobody knows.
 - **DS11. Shown to whoever drives on from there**, even when another driver
-  brought the truck. They have to go and get it. That trip's id and number are
-  given only to a caller who may read it.
+  brought the truck. They have to go and get it. Its number, and an id to
+  open it by, are given only to a caller who may read that trip.
+  `previousTripId` still holds the bare id, as before; it opens nothing.
 - **DS12. The route says the same.** The first leg of `GET
   /v1/trips/{id}/route` used to be hidden from a driver when the trip before
   was someone else's. With the place named, hiding the road to it only broke

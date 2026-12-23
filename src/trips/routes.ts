@@ -330,7 +330,12 @@ const Trip = z
       .openapi({ description: "The trip this one follows in the truck's run" }),
     origin: z
       .object({
-        tripId: z.string().nullable().openapi({ description: "Null when the caller may not read that trip" }),
+        tripId: z
+          .string()
+          .nullable()
+          .openapi({
+            description: "To open that trip; null when the caller may not (previousTripId still has its id)",
+          }),
         tripNumber: z.string().nullable().openapi({ description: "As tripId" }),
         facility: z.object({ name: z.string(), city: z.string(), state: z.string() }),
         timezone: z.string(),

@@ -18629,7 +18629,7 @@
             "properties": {
               "tripId": {
                 "type": ["string", "null"],
-                "description": "Null when the caller may not read that trip"
+                "description": "To open that trip; null when the caller may not (previousTripId still has its id)"
               },
               "tripNumber": {
                 "type": ["string", "null"],

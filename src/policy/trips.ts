@@ -128,8 +128,9 @@ const PERCENT_GROUP: Record<RateItemType, "revenue" | "fuelSurcharge" | "accesso
   lumper: null,
 };
 
-// Where a chained trip starts. The trip before is named only to a caller who
-// may read it; where it left the truck is shown to whoever drives on from there.
+// Where a chained trip starts. The trip before is given here, to open or to
+// name, only to a caller who may read it (previousTripId alone opens nothing);
+// where it left the truck is shown to whoever drives on from there.
 export type TripOriginView = {
   tripId: string | null;
   tripNumber: string | null;
@@ -620,8 +621,8 @@ export const presentTrip = (
 // A trip's events go to whoever reaches the trip: they name its drivers and
 // truck after the write (payload.owners). Old and new values
 // (src/events/changes.ts) are masked like the trip for that reader, judged on
-// those owners. Stops are viewed without their load stop's reference and
-// notes, which need loads:read and show on the load's own events.
+// those owners. Stops are viewed without what is their facility's or load
+// stop's, which shows on those records' own events.
 registerEventVisibility(TRIP_KIND, (p, e) => {
   if (p.kind === "anonymous") return false;
   const reach = tripReach(p);

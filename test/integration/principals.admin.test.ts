@@ -494,6 +494,7 @@ describe("disabling and enabling in built-in mode", () => {
       target: fleet.id,
       osUser: "(api)",
       actorPrincipalId: ops.id,
+      actorClientId: expect.any(String),
       result: "ok",
     });
     expect(rows[0]?.detail).toEqual({

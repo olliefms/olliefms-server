@@ -589,6 +589,13 @@
       "when": 1797981366194,
       "tag": "0083_client_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797981541397,
+      "tag": "0084_acting_client",
+      "breakpoints": true
     }
   ]
 }

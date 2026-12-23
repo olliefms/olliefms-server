@@ -25,6 +25,7 @@ import {
   unlockDevice,
 } from "../auth/devices.js";
 import {
+  clientIdOf,
   errorCodeOrName,
   isSignedIn,
   type PrincipalEnv,
@@ -298,6 +299,7 @@ function auditor(c: Context<PrincipalEnv>, p: SignedIn, command: AuditCommand, t
       target: (extra.deviceId as string | undefined) ?? target,
       osUser: "(api)",
       actorPrincipalId: p.principalId,
+      actorClientId: clientIdOf(p),
       result,
       detail: { ...detail, ...extra },
     });

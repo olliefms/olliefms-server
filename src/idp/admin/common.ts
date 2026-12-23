@@ -4,6 +4,7 @@ import { createMiddleware } from "hono/factory";
 import {
   type AuditDraft,
   type AuditedCommand,
+  apiActor,
   isRefusal,
   recordAudit,
   recordRefusal,
@@ -94,7 +95,7 @@ export async function adminChange(
   const { command, draft } = spec;
   // The kind of credential that acted. Never the credential itself.
   draft.detail.credentialKind = p.kind;
-  const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
+  const actor = apiActor(p);
   const prefix = deps.config.scopePrefix;
   const now = (tx: Tx) => callerNow(tx, p, spec.scope, prefix);
   const run = async (tx: Tx, current: AdminCaller) => {

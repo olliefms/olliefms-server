@@ -24,6 +24,10 @@ export const adminAudit = pgTable(
     // The principal that made an API call. NULL for the CLI and the server. Not a
     // foreign key: the record stands on its own.
     actorPrincipalId: uuid("actor_principal_id"),
+    // The OAuth client whose access token made the call: the program, where
+    // actorPrincipalId is whom it acted for. NULL for a device, the CLI, the
+    // server, and rows from before migration 0084.
+    actorClientId: text("actor_client_id"),
   },
   (t) => [check("admin_audit_result", sql`${t.result} IN ('ok', 'refused')`)],
 );

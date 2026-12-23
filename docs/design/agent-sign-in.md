@@ -41,6 +41,12 @@ without an administrator registering each program.
   company on a server, and one company's administrator can disable it without
   touching the others.
 
+- **AS10. A change names the program as well as the person.** Events and audit
+  rows keep `actorId` as whom it was done for and add `clientId`, the program
+  whose token did it. An agent acts for its person, so it is not an actor of its
+  own; but "did Dana change this, or did Dana's agent?" has an answer. The id is
+  stored, not the name, since a name is the program's own word and may change.
+
 Where the draft is not followed to the letter: up to 10 KiB is read, not the 5
 it recommends; and an address that failed is left alone for 10 seconds, so that
 a flood of sign-ins to a dead address is not a flood of fetches.
@@ -57,7 +63,9 @@ a flood of sign-ins to a dead address is not a flood of fetches.
 As those pages stood on 2026-12-22. What is better here: every person can
 connect an agent, it can change what they can change and nothing more, and the
 company, not the vendor, chooses whose programs may connect and the most they may
-be given. Each sign-in shows whose program it is and where the answer goes.
+be given. Each sign-in shows whose program it is and where the answer goes, and
+every change made with a token says which program made it (what a job does later,
+as a consequence, is recorded as the system's).
 
 ## Limits
 
@@ -65,5 +73,3 @@ be given. Each sign-in shows whose program it is and where the answer goes.
   programs, or tie up their fetches. Listing hosts ends that.
 - Any program on a person's computer can claim to be Claude Code, because its
   answers go to that computer. The page says so; it cannot be prevented.
-- Changes an agent makes are recorded as its person's. Recording the program
-  too is the next step.

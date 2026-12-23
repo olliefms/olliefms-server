@@ -1,10 +1,11 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, eq, gt, max, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, lt, max, type SQL } from "drizzle-orm";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
-import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeOrderedNumberCursor, orderedCursor, orderParam } from "../http/listFilters.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { presentEventPayload } from "./changes.js";
 import type { EventRow } from "./journal.js";
@@ -28,6 +29,7 @@ export function envelope(e: EventRow) {
     secondaryKind: e.secondaryKind,
     secondaryId: e.secondaryId,
     actorKind: e.actorKind,
+    clientId: e.clientId,
     occurredAt: e.occurredAt.toISOString(),
   };
 }
@@ -68,6 +70,15 @@ const Event = z
       .openapi({ description: "system, anonymous, device, user or service; apikey on old rows" }),
     actorId: z.string().nullable(),
     onBehalfOfUserId: z.string().nullable(),
+    clientId: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "The OAuth client whose access token acted: the program, where actorId is the person or service it " +
+          "acted for. An https address for a program that signs in by one. Null for a device, the system, and " +
+          "events from before this was recorded",
+      }),
     severity: z.string(),
     payload: z.record(z.string(), z.unknown()).openapi({
       description:
@@ -76,7 +87,7 @@ const Event = z
   })
   .openapi("Event");
 
-const ListQuery = listParamsSchema.merge(Filter);
+const ListQuery = listParamsSchema.merge(Filter).extend({ order: orderParam });
 
 const listEventsRoute = classifyRoute(
   createRoute({
@@ -121,20 +132,23 @@ const streamEventsRoute = classifyRoute(
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listEventsRoute, async (c) => {
-    const { limit, cursor, since, ...f } = c.req.valid("query");
+    const { limit, cursor, since, order, ...f } = c.req.valid("query");
     const conds = entityConds(f);
     if (since !== undefined) conds.push(gt(events.id, since));
-    if (cursor) conds.push(gt(events.id, decodeEventCursor(cursor).id));
+    if (cursor) {
+      const after = decodeOrderedNumberCursor(cursor, order);
+      conds.push(order === "newest" ? lt(events.id, after) : gt(events.id, after));
+    }
     const rows = await deps.db
       .select()
       .from(events)
       .where(and(...conds))
-      .orderBy(events.id)
+      .orderBy(order === "newest" ? desc(events.id) : events.id)
       .limit(limit + 1);
     // nextCursor must reflect the raw (limit+1) page boundary, not what
     // survives visibility filtering. Otherwise a page whose invisible rows
     // land inside the window would falsely report end-of-list.
-    const { nextCursor } = page(rows, limit, (e) => ({ id: e.id }));
+    const { nextCursor } = page(rows, limit, (e) => orderedCursor(e.id, order));
     const principal = c.get("principal");
     // Old and new values are cut down to the fields this caller sees on the
     // record itself (src/events/changes.ts).

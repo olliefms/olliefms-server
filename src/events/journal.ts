@@ -1,5 +1,5 @@
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Principal } from "../core/auth/principal.js";
+import { clientIdOf, type Principal } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { beforeCommit } from "../db/commit.js";
 import { lockForTenant } from "../db/locks.js";
@@ -20,15 +20,22 @@ export type NewEvent = {
 
 function actorColumns(actor: NewEvent["actor"]) {
   if (actor.kind === "system" || actor.kind === "anonymous") {
-    return { actorKind: actor.kind, actorId: null, onBehalfOfUserId: null };
+    return { actorKind: actor.kind, actorId: null, onBehalfOfUserId: null, clientId: null };
   }
   // A device records its principal, whose id is the device id. Who sat in the
   // truck is the domain row's to record, with the first route that takes a
   // device's action.
   if (actor.kind === "device")
-    return { actorKind: "device", actorId: actor.principalId, onBehalfOfUserId: null };
-  // An access token records its audit label: user, or service for client credentials.
-  return { actorKind: actor.label, actorId: actor.principalId, onBehalfOfUserId: null };
+    return { actorKind: "device", actorId: actor.principalId, onBehalfOfUserId: null, clientId: null };
+  // An access token records its audit label: user, or service for client
+  // credentials; and the client it was issued to, so that what an agent did for
+  // a person can be told from what they did in the app.
+  return {
+    actorKind: actor.label,
+    actorId: actor.principalId,
+    onBehalfOfUserId: null,
+    clientId: clientIdOf(actor),
+  };
 }
 
 // Event ids are a resume cursor (Last-Event-ID, since, list cursors), so an id

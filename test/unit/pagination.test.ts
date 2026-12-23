@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { decodeCursor, decodeEventCursor, encodeCursor, page } from "../../src/http/pagination.js";
+import { decodeOrderedNumberCursor } from "../../src/http/listFilters.js";
+import { decodeCursor, encodeCursor, page } from "../../src/http/pagination.js";
 
 describe("pagination", () => {
   it("round-trips a cursor", () => {
@@ -11,10 +12,10 @@ describe("pagination", () => {
   });
   it("rejects an events cursor whose id is not a safe integer", () => {
     const cursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    expect(decodeEventCursor(cursor({ id: 0 }))).toEqual({ id: 0 });
-    expect(decodeEventCursor(cursor({ id: 12 }))).toEqual({ id: 12 });
+    expect(decodeOrderedNumberCursor(cursor({ id: 0 }), "oldest")).toBe(0);
+    expect(decodeOrderedNumberCursor(cursor({ id: 12 }), "oldest")).toBe(12);
     for (const value of [null, { id: "no" }, { id: "x" }, { id: -1 }, { id: 1.5 }, {}, { id: 1e20 }]) {
-      expect(() => decodeEventCursor(cursor(value))).toThrow(/cursor/);
+      expect(() => decodeOrderedNumberCursor(cursor(value), "oldest")).toThrow(/cursor/);
     }
   });
   it("pages by limit+1 convention", () => {

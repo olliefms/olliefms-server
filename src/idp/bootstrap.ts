@@ -105,7 +105,7 @@ export async function bootstrapOwner(
         "bootstrap owner",
         draft,
         { result: "ok" },
-        { osUser: "(server)", actorPrincipalId: null },
+        { osUser: "(server)", actorPrincipalId: null, actorClientId: null },
       );
       return { id: user.id, username };
     },

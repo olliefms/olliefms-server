@@ -397,6 +397,37 @@ describe("events", () => {
     expect((list.items as Array<{ id: number }>)[0]?.id).toBe(after.id);
   });
 
+  it("lists newest first, page by page, and refuses a cursor from the other order", async () => {
+    registerEventVisibility("newest", () => true);
+    for (const entityId of ["n1", "n2", "n3"]) {
+      await writeEvent(t.db, { type: "mark.set", entityKind: "newest", entityId, actor: { kind: "system" } });
+    }
+    const list = async (query: string) => {
+      const res = await t.app.request(`/v1/events?entityKind=newest&limit=2${query}`, { headers: ownerH });
+      return { status: res.status, body: await res.json() };
+    };
+    const ids = (body: { items: Array<{ entityId: string }> }) => body.items.map((i) => i.entityId);
+    const first = await list("&order=newest");
+    const second = await list(`&order=newest&cursor=${first.body.nextCursor}`);
+    expect(ids(first.body).length + ids(second.body).length).toBe(3);
+    expect([...ids(first.body), ...ids(second.body)]).toEqual(["n3", "n2", "n1"]);
+    expect(second.body.nextCursor).toBeNull();
+    const oldest = await list("");
+    expect(ids(oldest.body)).toEqual(["n1", "n2"]);
+    for (const [order, cursor] of [
+      ["oldest", first.body.nextCursor],
+      ["newest", oldest.body.nextCursor],
+    ]) {
+      const wrong = await list(`&order=${order}&cursor=${cursor}`);
+      expect(wrong.status).toBe(400);
+      expect(wrong.body.type).toMatch(/invalid-cursor/);
+    }
+    // since still bounds it from below.
+    const since = (first.body.items as Array<{ id: number }>)[1]?.id;
+    expect(ids((await list(`&order=newest&since=${since}`)).body)).toEqual(["n3"]);
+    expect((await list("&order=sideways")).status).toBe(400);
+  });
+
   it("HEAD on the stream returns the headers and leaves no subscriber", async () => {
     const baseline = t.eventBus.subscriberCount();
     const live = await t.app.request("/v1/events/stream", { headers: ownerH });

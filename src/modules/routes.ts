@@ -1,9 +1,15 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { type AuditDraft, type AuditedCommand, recordAudit, recordRefusal } from "../cli/audit.js";
+import { type AuditDraft, type AuditedCommand, apiActor, recordAudit, recordRefusal } from "../cli/audit.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { toWire } from "../core/auth/prefix.js";
-import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
+import {
+  clientIdOf,
+  type PrincipalEnv,
+  requireScope,
+  type SignedIn,
+  signInRequired,
+} from "../core/auth/principal.js";
 import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
@@ -457,7 +463,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
   ): Promise<IdempotentResult> {
     const p = caller(c);
     draft.detail.credentialKind = p.kind;
-    const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
+    const actor = apiActor(p);
     const now = async (tx: Tx) => {
       const current = await currentAuthority(tx, deps.builtin, p);
       assertStillHolds(current, SCOPE.systemAdmin, c.get("scopePrefix"));
@@ -570,6 +576,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       });
       const link = await startConnect(deps.db, h, m, {
         principalId: p.principalId,
+        clientId: clientIdOf(p),
         returnTo,
         publicBaseUrl: deps.config.publicBaseUrl,
       });
@@ -592,7 +599,11 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     } catch (err) {
       throw asProblem(err) ?? err;
     }
-    const actor = { osUser: "(api)", actorPrincipalId: pending.principalId };
+    const actor = {
+      osUser: "(api)",
+      actorPrincipalId: pending.principalId,
+      actorClientId: pending.clientId,
+    };
     const draft: AuditDraft = { target: m.def.name, detail: { module: m.def.name, credentialKind: "token" } };
     const back = (outcome: "connected" | "error") => {
       if (!pending.returnTo) return null;

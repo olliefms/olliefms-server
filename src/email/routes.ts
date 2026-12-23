@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { type AuditDraft, type AuditedCommand, recordAudit, recordRefusal } from "../cli/audit.js";
+import { type AuditDraft, type AuditedCommand, apiActor, recordAudit, recordRefusal } from "../cli/audit.js";
 import { isEmailAddress } from "../config.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
@@ -363,7 +363,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   ): Promise<T> {
     const p = caller(c);
     draft.detail.credentialKind = p.kind;
-    const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
+    const actor = apiActor(p);
     try {
       return await deps.db.transaction(
         async (tx) => {

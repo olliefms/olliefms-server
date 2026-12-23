@@ -152,8 +152,12 @@ async function changedRows(tx: Tx): Promise<string[]> {
 }
 
 async function removeEarlier(tx: Tx, discardChanges: boolean): Promise<number> {
-  // Nobody edits a record between the check and its removal.
-  await tx.execute(sql`lock table ${sql.join(TABLES.map(name), sql`, `)} in share row exclusive mode`);
+  // Nobody edits a record between the check and its removal, or adds one that
+  // names it. The company's own rows only: locking the tables would hold up
+  // every company on the server.
+  for (const table of TABLES) {
+    await tx.execute(sql`select 1 from ${name(table)} order by id for update`);
+  }
   const added = [...(await foreignRows(tx)), ...(await dependents(tx))];
   if (added.length) {
     throw refused(
@@ -333,6 +337,12 @@ export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promis
   }
   for (const table of Object.keys(KEYLESS) as KeylessTable[])
     await insertAll(tx, KEYLESS[table], plan.rows[table]);
+  // The tables were as good as empty when Postgres last looked, after a trial
+  // run above all: planned for that, the queries below can take many minutes.
+  // This holds up no other write, only a vacuum or another import's analyze.
+  await tx.execute(
+    sql`analyze ${sql.join([...TABLES, ...Object.keys(KEYLESS)].map(name), sql`, `)}`,
+  );
   // Raw, so the trips keep the update time v2 gave them.
   for (const p of plan.previousTrips) {
     await tx.execute(sql`update trip set previous_trip_id = ${p.previousTripId} where id = ${p.id}`);

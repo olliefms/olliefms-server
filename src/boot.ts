@@ -45,6 +45,7 @@ import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { planHandler } from "./trips/planJob.js";
+import { queueUploadPrune, uploadPruneHandler, runHandler as v2RunHandler } from "./v2import/jobs.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -89,6 +90,8 @@ export function jobHandlers(
     trackingWebhookHandler(db, { config }),
     accountingTickHandler(db),
     trackingVerifyHandler(db, { config }),
+    v2RunHandler(db, config, blobStoreFor(config.documents)),
+    uploadPruneHandler(db, blobStoreFor(config.documents)),
     ...factoringHandlers(db, { modules: opts.modules, blobs: blobStoreFor(config.documents) }),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind
@@ -197,6 +200,8 @@ export async function boot(
   await queueNotificationsPrune(db);
   // Daily: the email log's prune (EMAIL_LOG_RETENTION_DAYS).
   await queueEmailPrune(db);
+  // Daily: v2 exports sent to be imported and left lying (src/v2import/).
+  await queueUploadPrune(db);
   // Every minute: broker tracking updates (the journal, webhooks, email).
   await queueTrackingTick(db);
   // Every minute: money records that changed are posted to the ledger.

@@ -14,12 +14,19 @@ import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, s
 // Each handler names its lane, and each lane has its own claim loops: one per
 // job it may run at once on this instance. `geocode` runs one at a time, which
 // keeps Nominatim's one request a second, and so does `routing`; `delivery` runs several, so a slow
-// receiver never holds up the rest; `default` runs one. A slow job in one lane
+// receiver never holds up the rest; `import` runs one, because it holds a whole
+// company in memory; `default` runs one. A slow job in one lane
 // never waits on, or holds up, another lane.
-export const JOB_LANES = ["default", "geocode", "routing", "delivery"] as const;
+export const JOB_LANES = ["default", "geocode", "routing", "delivery", "import"] as const;
 export type JobLane = (typeof JOB_LANES)[number];
 export type LaneConcurrency = Record<JobLane, number>;
-export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = { default: 1, geocode: 1, routing: 1, delivery: 8 };
+export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = {
+  default: 1,
+  geocode: 1,
+  routing: 1,
+  delivery: 8,
+  import: 1,
+};
 
 // The longest a service's own Retry-After may put a job off.
 export const MAX_RETRY_AFTER_MS = 12 * 3600_000;

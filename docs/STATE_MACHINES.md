@@ -1023,7 +1023,7 @@ Migration `0032` marks existing coordinates and time zones `manual`, and queues 
 
 ## 21. Job
 
-Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode`, `routing` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*). Since migration 0046 a job carries the tenant that queued it (or none for the server's own), is claimed only while that tenant is active, fairly across tenants, and runs as that tenant (section 35, T3 and T4); the queued-dedupe key is per tenant.
+Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode`, `routing`, `import` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*). Since migration 0046 a job carries the tenant that queued it (or none for the server's own), is claimed only while that tenant is active, fairly across tenants, and runs as that tenant (section 35, T3 and T4); the queued-dedupe key is per tenant.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2153,3 +2153,34 @@ Invariants:
 - **IN7.** Who reads a report: `maintenance:read`, every one; `maintenance:read:self`, those it signed (a device: its truck's) and those covering a unit it drives now (`ownReport`).
 - **IN8.** `maintenance.inspection_defects` (section 17) is raised once per report, and only when it has a new defect, one that came back or one that became unsafe. Events `inspection_report.submitted`, `.reviewed` and `inspection_checklist.updated` are shown to `maintenance:read`.
 - **IN9.** The company's own items are the tenant setting `inspection_checklist`, written only by `setChecklist` under its lock.
+
+## 57. Import from OllieFMS v2 through the API
+
+Since migration 0097 (`v2_upload`, `v2_upload_part`, `v2_import_run`; operations: docs/operations/v2-migration.md; decisions MV15 to MV22: docs/design/v2-migration.md). Code: src/v2import/uploads.ts, runs.ts, jobs.ts. Everything needs `company:import`, never a device.
+
+The export sent (at most one per tenant), worked out when read: *none*, *incomplete* (a part no larger than `PART_MAX` has no `received_at`), *complete*.
+
+| From | Event | To | Side effects |
+| --- | --- | --- | --- |
+| any | `PUT /v1/imports/v2/export` | incomplete or complete | the same export: nothing changes but `used_at`. Another: replaces it, keeps the parts both have, deletes the other parts' files |
+| incomplete | `PUT /v1/imports/v2/parts/{sha256}` with the bytes of that hash and size | incomplete or complete | the file in the document store, then the part's row |
+| complete | an import finds a part gone from the document store | incomplete | the run fails with `upload-incomplete` |
+| any | `DELETE /v1/imports/v2/export`, or the daily `v2.prune` 30 days after `used_at` | none | files no `blob` row names are deleted |
+
+A run (`v2_import_run.status`): 
+
+| From | Event | To | Side effects |
+| --- | --- | --- | --- |
+| (none) | `POST .../trials` on a complete export; `POST .../trials/{id}/import` on a trial that succeeded, of the export there now | `queued` | the `v2.import` job |
+| `queued` | the job starts | `running` | |
+| `running` | the trial run was made and rolled back | `succeeded` | summary and report |
+| `running` | the import commits | `succeeded` | in the import's own transaction: summary, report, `admin_audit` |
+| `queued`, `running` | a refusal, or the second failure of another kind | `failed` | `failure`; an import's refusal is audited |
+
+Invariants:
+
+- **VI1.** One run per tenant is queued or running (`v2_import_run_active`); while one is, the export can be neither replaced nor deleted.
+- **VI2.** An import has the options and the export digest of a trial that succeeded. With pay left unsettled in v2 it also needs `payFrom` (409 `pay-from-needed`).
+- **VI3.** A run claimed twice does its work once: the import locks the run's row first, and one that has ended is left alone.
+- **VI4.** A file is deleted from the document store only while neither a `blob` nor a `v2_upload_part` row names it, under its lock (`deleteFiles`, src/documents/sweep.ts). `document purge` keeps to the same rule.
+- **VI5.** Replacing an import locks the tenant's own rows, never a table.

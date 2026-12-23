@@ -158,7 +158,7 @@ const ServiceBody = z
     allowPrivileged: z
       .boolean()
       .optional()
-      .openapi({ description: "Needed for system:admin and users:write" }),
+      .openapi({ description: "Needed for system:admin, users:write, company:export and company:import" }),
   })
   .strict();
 const CreateBody = z.union([InteractiveBody, ServiceBody]);

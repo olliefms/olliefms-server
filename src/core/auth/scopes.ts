@@ -4,6 +4,7 @@
 export const SCOPE = {
   systemAdmin: "system:admin",
   companyExport: "company:export",
+  companyImport: "company:import",
   instanceRead: "instance:read",
   instanceWrite: "instance:write",
   usersRead: "users:read",
@@ -138,6 +139,10 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description:
       "Administer the company: its email, brand, fleet settings and modules, its OAuth clients and service " +
       "accounts, everyone's webhooks, and who is an owner",
+    reach: "all",
+  },
+  [SCOPE.companyImport]: {
+    description: "Bring all of a company's records in from OllieFMS v2, or replace an earlier import",
     reach: "all",
   },
   [SCOPE.companyExport]: {

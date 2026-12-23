@@ -14,6 +14,7 @@ import { queueRouteTick } from "../../src/routing/job.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant } from "../../src/tenancy/context.js";
 import { createTenant } from "../../src/tenancy/store.js";
 import { queueTrackingTick } from "../../src/tracking/updates.js";
+import { queueUploadPrune } from "../../src/v2import/jobs.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 // The jobs that repeat for as long as the server runs. Each queues its own
@@ -52,6 +53,7 @@ const RECURRING = {
   "notifications.prune": queueNotificationsPrune,
   "positions.prune": queuePrune,
   "tracking.tick": queueTrackingTick,
+  "v2.prune": queueUploadPrune,
 };
 
 describe("a job that repeats", () => {

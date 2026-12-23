@@ -67,6 +67,40 @@ as a name typed on each load, and pay worked out when asked for.
   pages are left out, because printing them faithfully needs an office
   program or a browser.
 
+### Through the API
+
+Added the same day. On a hosted server nobody but its operator reaches the
+command line, and the owner decided that companies moving from v2 bring their
+own records in, for free.
+
+- **MV15. The same import, two ways in.** The API only carries the export and
+  the choices to `applyImport`. The exporter stays the one tool a company runs,
+  and sends too, so an agent needs one program and one permission.
+- **MV16. An import is a trial run said yes to.** It names a trial that
+  succeeded and takes its options, on the same export. Nobody imports what they
+  could not have read first, and an agent cannot change a choice between the
+  report and the import.
+- **MV17. A permission of its own,** `company:import`, for owners only. It
+  replaces all of a company's records, so a program gets it only when an owner
+  says so, and an app that registered itself cannot ask for it. Truck tablets
+  never can.
+- **MV18. Sent in parts, by hash.** Each table in pieces of 8 MB and each file
+  whole, in any order, a few at a time. A dropped connection costs one part,
+  and a second export sends only what changed. Load balancers often stop at
+  32 MB, so a part is 25 MB at most.
+- **MV19. Parts live in the document store.** Most files become documents, and
+  then no byte moves again. A file goes only when no document and no export
+  names it.
+- **MV20. A job on a thread of its own, one at a time.** A trial reads the whole
+  company into memory. On its own thread it holds up no other request, and one
+  too large ends the run, not the server. A restart in the middle rolls it back
+  and it runs again; the run's outcome commits with the import, so it never
+  counts twice.
+- **MV21. Nothing is left lying.** An export is deleted on request or 30 days
+  after its last use, with old trial runs. What an import did is kept.
+- **MV22. `--replace` locks rows, not tables.** It used to lock every table it
+  wrote, which would have held up all companies on a shared server.
+
 ## What becomes what
 
 | v2 | v3 |
@@ -114,7 +148,10 @@ Where this goes further: the company can rehearse the move itself as often as
 it likes; the money is added up on both sides and a difference stops the
 import; an import can be replaced at any time, and refuses to when that would
 lose work; and the original of every record can still be read afterwards.
-None of those pages mentions the last three.
+None of those pages mentions the last three. Through the API, a company's own
+agent can do the whole move, rehearsals included, with a permission for that
+and nothing else; the pages above describe imports by the vendor's staff or by a
+person at a screen.
 
 ## How it was tested
 
@@ -123,3 +160,8 @@ Its export is the fixture of `test/integration/v2import.test.ts`, which also
 imports a deliberately untidy version. A copy grown to 10,000 loads, 6,250
 trips and 67,500 history entries was tried once by hand. The database files
 were the same byte for byte after the export.
+
+Through the API, the built server was tried with a copy grown to 5,600 loads:
+stopped in the middle of an import, which then ran again and imported once; with
+too little memory, which failed the run and left the server up; and with other
+requests during a trial run, the slowest of which took 23 milliseconds.

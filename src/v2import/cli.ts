@@ -5,7 +5,7 @@ import type { Command } from "../cli/runner.js";
 import { blobStoreFor } from "../documents/blobStore.js";
 import { UUID_RE } from "../ids.js";
 import { applyImport, checkReady, findByV3Id, findHistory, findOriginal, type Imported } from "./apply.js";
-import { takeFiles } from "./files.js";
+import { folderSource, takeFiles } from "./files.js";
 import { customerKey } from "./plan.js";
 import { day, readExport } from "./read.js";
 import { reportLines } from "./report.js";
@@ -94,7 +94,7 @@ const importCommand: Command = {
         payFrom,
         termsDays: terms === undefined ? null : Number(terms),
         customerMap,
-        files: await takeFiles(v2, input.flag("no-files") ? null : files, store),
+        files: await takeFiles(v2, files && !input.flag("no-files") ? folderSource(files) : null, store),
         replace,
         discardChanges,
         dryRun,

@@ -15,8 +15,11 @@ const dollars = (n: number) => n.toFixed(2);
 const NEVER_MOVED = [
   "Passwords, PINs, passkeys, API keys and connected apps: everyone gets a new v3 account.",
   "v2's AI summaries, its search index, average dwell times and miles per leg. The summaries stay with the original records.",
-  "v2's activity history as v3 events. It is kept, and `olliefms v2 show <id>` prints it.",
 ];
+const KEPT_HISTORY =
+  "v2's activity history as v3 events. It is kept, and comes with the company's own export.";
+const SHOWN_HISTORY =
+  "v2's activity history as v3 events. It is kept, and `olliefms v2 show <id>` prints it.";
 
 // Quoted for a POSIX shell: names come from v2's data.
 const quoted = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
@@ -28,6 +31,17 @@ export function accountCommand(p: Person): string {
     .replace(/^\.+|\.+$/g, "");
   return `olliefms user add --username ${base || "user"} --role ${p.role} --name ${quoted(p.name)}${p.email ? ` --email ${quoted(p.email)}` : ""}`;
 }
+
+// The API's words for what the command line calls --pay-from and the like.
+export const forApi = (text: string) =>
+  text
+    .replaceAll(
+      "--pay-from YYYY-MM-DD (that day and later), --pay-from all, or --pay-from none",
+      "payFrom: a date (that day and later), all or none",
+    )
+    .replace(/--([a-z]+(?:-[a-z]+)*)/g, (_, option: string) =>
+      option.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase()),
+    );
 
 function issueLines(issues: Issue[], severity: Severity, full: boolean): string[] {
   const groups = new Map<string, Issue[]>();
@@ -48,8 +62,9 @@ function issueLines(issues: Issue[], severity: Severity, full: boolean): string[
 export function reportLines(
   v2: V2Export,
   r: Imported,
-  o: { dryRun: boolean; full: boolean; payFrom: string | null; external: boolean },
+  o: { dryRun: boolean; full: boolean; payFrom: string | null; external: boolean; api?: boolean },
 ): string[] {
+  const words = o.api ? forApi : (text: string) => text;
   const out: string[] = [
     o.dryRun ? "TRIAL RUN: nothing was saved. This is what an import would do." : "The import is done.",
     "",
@@ -79,8 +94,8 @@ export function reportLines(
       "",
       `Driver pay v2 never marked as paid: ${pay.length} items, ${dollars(pay.reduce((s, p) => s + p.amount, 0))}`,
       o.payFrom === null
-        ? "  An import needs --pay-from, to know which of these v3 still owes: a date, all, or none."
-        : `  --pay-from ${o.payFrom}: ${pay.filter((p) => o.payFrom === "all" || (o.payFrom !== "none" && p.on >= (o.payFrom as string))).length} go to v3 as still to be paid; the rest are marked as paid before v3.`,
+        ? words("  An import needs --pay-from, to know which of these v3 still owes: a date, all, or none.")
+        : `  ${words("--pay-from")} ${o.payFrom}: ${pay.filter((p) => o.payFrom === "all" || (o.payFrom !== "none" && p.on >= (o.payFrom as string))).length} go to v3 as still to be paid; the rest are marked as paid before v3.`,
       ...[...pay]
         .sort((a, b) => a.on.localeCompare(b.on))
         .slice(o.full ? 0 : -EXAMPLES)
@@ -126,19 +141,28 @@ export function reportLines(
     for (const l of r.plan.rows.load) loads.set(l.customerId, (loads.get(l.customerId) ?? 0) + 1);
     out.push(
       "",
-      "Customers, and how many loads each has. To join some, list them in a --customer-map",
+      words("Customers, and how many loads each has. To join some, list them in a --customer-map"),
       ...r.plan.rows.customer
         .map((c) => ({ name: c.name, n: loads.get(c.id as string) ?? 0 }))
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((c) => `  ${c.name}: ${c.n}`),
     );
   }
-  out.push("", "Never moved", ...NEVER_MOVED.map((n) => `  ${n}`));
+  out.push(
+    "",
+    "Never moved",
+    ...NEVER_MOVED.map((n) => `  ${n}`),
+    `  ${o.api ? KEPT_HISTORY : SHOWN_HISTORY}`,
+  );
   const without = r.people.filter((p) => !p.matched);
   if (without.length) {
     out.push("", `People without a v3 account: ${without.length}`);
-    if (o.external) {
-      out.push("  Accounts are kept at your identity provider: add them there.");
+    if (o.external || o.api) {
+      out.push(
+        o.external
+          ? "  Accounts are kept at your identity provider: add them there."
+          : "  Add an account for each, with this role:",
+      );
       for (const p of without) out.push(`    ${p.name}${p.email ? ` <${p.email}>` : ""}: ${p.role}`);
     } else {
       for (const p of without) {

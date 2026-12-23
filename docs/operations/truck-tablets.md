@@ -173,11 +173,47 @@ when the tablet last called at all (to within 5 minutes). Only the last report
 is kept (`device_health`, migration 0090).
 
 - **Not seen for hours, and its truck is moving:** no signal, switched off, or
-  the app was closed.
+  the app was closed. The office is told of this one, below.
 - **On power false in a truck that keeps it mounted:** the mount or its cable.
 - **`unsent` high and not falling:** it has signal trouble, or the server
   refuses something it saved.
 - **An old `appVersion`:** it needs an update.
+
+### A tablet that goes quiet
+
+No setting stops every driver from closing or removing the app, so the server
+tells the office when a tablet stops calling
+([why it works this way](../design/silent-tablets.md)). Any call counts, so
+`less` and `paused` location never look like silence.
+
+| The truck | The tablet last had power | Told after |
+| --- | --- | --- |
+| At work: a trip dispatched, from `ATTENTION_SILENT_MINUTES` before its first appointment | yes | `ATTENTION_SILENT_MINUTES` (240), at least an hour |
+| At work | no, or it never said | twelve hours, or `ATTENTION_SILENT_MINUTES` if that is longer |
+| No trip | yes | three days, in the list only |
+| No trip | no | never: it was put away or ran flat |
+
+At work the time counts from the later of the last word and the start of the
+trip, and a driver alone who was entered as resting gets ten hours first.
+
+- **In the list** of [what needs attention](attention.md) it is
+  `tablet_silent`, with when the tablet was last heard, its power, battery and
+  unsent items. When nothing else was heard from the trip either, the trip's
+  own `trip_silent` item says it all instead.
+- **As a notification**, `tablet.silent` goes once for each silence, for trucks
+  at work, to whoever reads every trip and holds `devices:read` (owner, fleet
+  manager, dispatcher), within about an hour. Each person can turn it off for themselves. After the server
+  itself was down or could not be reached, it waits at least half an hour, so the tablets have time
+  to come back.
+
+**What to do.** Call the driver: most often the tablet lost its power or the
+app was closed, and opening it is enough. If the app was removed, install it
+and pair it again with a code for the same device. If the tablet is lost or was
+replaced, revoke it: an old tablet still paired is listed too.
+
+**Told when nothing is wrong?** A truck that works where there is no signal
+for hours needs a longer `ATTENTION_SILENT_MINUTES`, which each company can
+set; it moves `trip_silent` too.
 
 ## The company's look
 

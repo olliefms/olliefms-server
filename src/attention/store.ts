@@ -43,6 +43,7 @@ import { closedAtEta } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { type HoursTrip, hoursShortfalls } from "./hours.js";
 import type { AttentionSection, Candidate, Facts, Ref, Urgency } from "./kinds.js";
+import { latestOf, pairedTablets, quietSince, type Tablet } from "./tablets.js";
 
 // What needs attention, worked out from the records now (docs/STATE_MACHINES.md
 // section 51). Each section is read in a few queries however many records
@@ -169,7 +170,7 @@ async function openTrips(db: Db, reach: Reach): Promise<TripFacts[]> {
 // drivers, a check call, hours a driver entered, a stop time or its dispatch.
 // `quiet`: from when silence counts, which a driver alone on a ten-hour rest
 // puts off until it is over.
-type Heard = { last: Date; quiet: Date };
+type Heard = { last: Date; quiet: Date; resting: Date | null };
 async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Heard>> {
   const out = new Map<string, Heard>();
   if (!trips.length) return out;
@@ -205,9 +206,30 @@ async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Heard>
     const last = Math.max(...times);
     const resting = reported.get(t.id)?.resting;
     const quiet = Math.max(last, resting ? new Date(resting).getTime() : 0);
-    out.set(t.id, { last: new Date(last), quiet: new Date(quiet) });
+    out.set(t.id, {
+      last: new Date(last),
+      quiet: new Date(quiet),
+      resting: resting ? new Date(resting) : null,
+    });
   }
   return out;
+}
+
+// Since when a dispatched trip has been the truck's work: `lead` before its
+// first appointment, or its first recorded stop time if that came sooner, and
+// never before its dispatch. The same however far it has got since. Null: with
+// no appointment and no time, nobody knows.
+export function workSince(
+  t: { dispatchedAt: Date | null; stops: TripStopRecord[] },
+  lead: number,
+): Date | null {
+  const live = t.stops.filter((s) => s.skippedAt === null);
+  const due = live.map(dueOf).find((d) => d !== null);
+  const times = live
+    .flatMap((s) => [s.actualArrival, s.actualDeparture])
+    .flatMap((d) => (d ? [d.getTime()] : []));
+  if (due) times.push(due.getTime() - lead);
+  return times.length ? new Date(Math.max(t.dispatchedAt?.getTime() ?? 0, Math.min(...times))) : null;
 }
 
 async function tripItems(ctx: Ctx): Promise<Candidate[]> {
@@ -235,7 +257,20 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
     const due = dueOf(next);
     return t.status === "in_transit" || (due !== null && due.getTime() <= now.getTime() + threshold);
   });
-  const heard = await lastHeard(db, silentOnes);
+  // The trips under way that have begun, or nearly, and since when.
+  const started = new Map<TripFacts, Date>();
+  for (const t of trips) {
+    const from = underWay(t) ? workSince(t, threshold) : null;
+    if (from && from <= now) started.set(t, from);
+  }
+  // One who sees only their own trips can't tell which other trucks have work.
+  const tablets = ctx.trips.kind === "all" ? await pairedTablets(db) : [];
+  const tabletsOf = new Map<string, Tablet[]>();
+  for (const t of tablets) tabletsOf.set(t.truckId, [...(tabletsOf.get(t.truckId) ?? []), t]);
+  const heard = await lastHeard(db, [
+    ...new Set([...silentOnes, ...[...started.keys()].filter((t) => t.truckId && tabletsOf.has(t.truckId))]),
+  ]);
+  const listens = new Set(silentOnes.map((t) => t.id));
   // A parked truck whose tablet reports less often off its charger is not
   // silent until it has missed two reports.
   const slowest = 2 * PARKED_LESS_MINUTES * MINUTE;
@@ -402,7 +437,7 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       }
     }
 
-    const word = heard.get(t.id);
+    const word = listens.has(t.id) ? heard.get(t.id) : undefined;
     const next = ahead[0];
     const wait = slow.has(t.truckId) ? slowest : threshold;
     if (word && next && now.getTime() - word.quiet.getTime() >= wait) {
@@ -419,6 +454,7 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
             ...stopFacts(next),
             lastReportAt: last.toISOString(),
             minutesSilent: minutesSince(last, now),
+            ...tabletFacts(latestOf(tabletsOf.get(t.truckId ?? "") ?? [])),
           },
           fixes: ["checkCalls.create", "trips.updateStop"],
         },
@@ -426,8 +462,59 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       );
     }
   }
+
+  // Tablets gone quiet.
+  const working = new Map([...started.keys()].map((t) => [t.truckId, t]));
+  for (const tablet of tablets) {
+    const t = working.get(tablet.truckId);
+    // Not while the trip's driver, alone, is on a ten-hour rest.
+    const from = t
+      ? new Date(Math.max(started.get(t)?.getTime() ?? 0, heard.get(t.id)?.resting?.getTime() ?? 0))
+      : null;
+    const spokenFor =
+      from !== null &&
+      tabletsOf
+        .get(tablet.truckId)
+        ?.some((o) => o.id !== tablet.id && !quietSince(o, from, tunables.attentionSilentMinutes, now));
+    const atWork = t && !spokenFor;
+    const since = quietSince(tablet, atWork ? from : null, tunables.attentionSilentMinutes, now);
+    if (!since) continue;
+    const related: Ref[] = [{ type: "truck", id: tablet.truckId, label: tablet.unitNumber }];
+    if (atWork) {
+      related.push({ type: "trip", id: t.id, label: t.tripNumber });
+      for (const id of t.driverIds) related.push({ type: DRIVER_KIND, id, label: names.get(id) ?? "" });
+    }
+    out.push({
+      kind: "tablet_silent",
+      key: `tablet_silent:${tablet.id}`,
+      urgency: atWork ? "today" : "soon",
+      dueAt: since,
+      subject: { type: "device", id: tablet.id, label: tablet.name },
+      related,
+      ...(atWork ? { owners: { driverProfileIds: t.driverIds, truckId: t.truckId } } : {}),
+      facts: tabletFacts(tablet),
+      reads: ["device"],
+      // Calling the driver comes first: most often it only needs its power back.
+      fixes: [
+        ...(atWork ? (["checkCalls.create"] as const) : []),
+        "devices.createPairingCode",
+        "devices.revoke",
+      ],
+      ...(atWork ? { unless: `trip_silent:${t.id}` } : {}),
+    });
+  }
   return out;
 }
+
+const tabletFacts = (t: Tablet | undefined): Facts =>
+  t
+    ? {
+        tabletSeenAt: t.seenAt?.toISOString() ?? null,
+        tabletOnPower: t.onPower,
+        tabletBatteryPercent: t.batteryPercent,
+        tabletUnsent: t.unsent,
+      }
+    : {};
 
 // ---- loads and what is ready to bill ----
 

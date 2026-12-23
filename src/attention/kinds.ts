@@ -21,6 +21,7 @@ export const ATTENTION_KINDS = {
   trip_unassigned: "trips",
   trip_held: "trips",
   trip_unconfirmed: "trips",
+  tablet_silent: "trips",
   load_uncovered: "loads",
   load_papers_missing: "loads",
   load_rate_missing: "loads",
@@ -48,6 +49,7 @@ export const SUBJECT_TYPES = [
   "maintenance_defect",
   "compliance_record",
   "ifta_return",
+  "device",
 ] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 export type Ref = { type: SubjectType; id: string; label: string };
@@ -79,6 +81,11 @@ export type Facts = {
   splitHelps?: boolean;
   lastReportAt?: string;
   minutesSilent?: number;
+  // The truck's tablet as it last was.
+  tabletSeenAt?: string | null;
+  tabletOnPower?: boolean | null;
+  tabletBatteryPercent?: number | null;
+  tabletUnsent?: number | null;
   missing?: Array<"truck" | typeof DRIVER_KIND>;
   minutesHeld?: number;
   minutesOver?: number;
@@ -120,7 +127,8 @@ export type Reading =
   | "compliance"
   | typeof DRIVER_KIND
   | "asset"
-  | "ifta";
+  | "ifta"
+  | "device";
 
 // The operations that put items right, by operation id. What each asks of its
 // caller is in src/policy/attention.ts, held to the routes by a test.
@@ -153,6 +161,8 @@ export const FIXES = [
   "trucks.update",
   "trailers.update",
   "ifta.returns.file",
+  "devices.createPairingCode",
+  "devices.revoke",
 ] as const;
 export type Fix = (typeof FIXES)[number];
 
@@ -176,4 +186,7 @@ export type Candidate = {
   // Of those, the ones that put it right only in the hands of someone with the
   // plain scope: not for whoever holds the :self form.
   officeOnly?: Fix[];
+  // The key of an item that says the same and more: whoever is given that one
+  // is not given this.
+  unless?: string;
 };

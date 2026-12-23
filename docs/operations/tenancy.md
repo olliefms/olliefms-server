@@ -80,7 +80,8 @@ host name, say); an unknown host answers 404 with an empty body, and a
 suspended tenant 403 `tenant-suspended` (problem+json), before authentication. A
 closed one is served only in part ([closing a company](#closing-a-company)).
 The 404 to `GET /v1/brand` may be read by a page on any origin, so that an app
-on an address of its own can say that no company has this one.
+on an address of its own can say that no company has this one. The company's own
+apps (`CORS_ORIGINS`) can read the 403 too, and say that it is suspended.
 
 The tenant is then set on each database connection as it is borrowed from the
 pool (`app.tenant_id`), and every table's policy shows and accepts only rows
@@ -396,7 +397,7 @@ preferences, and a tenant may set its own value, which wins for that tenant:
 | `HOS_SERVICE_MINUTES` | time on duty at a pickup or delivery with no usual time yet |
 | `HOS_PRE_TRIP_MINUTES` | time on duty before setting off, and after each 10-hour rest |
 | `HOS_SPLIT_SLEEPER` | `suggest` a split sleeper berth where full rests are late, or `off` |
-| `ATTENTION_SILENT_MINUTES` | time without word from a trip under way before it [needs attention](attention.md) |
+| `ATTENTION_SILENT_MINUTES` | time without word from a trip under way, or the tablet of a truck at work, before it [needs attention](attention.md) |
 | `ATTENTION_FREE_MINUTES` | time at a stop before a truck counts as held |
 | `ATTENTION_PICKUP_HOURS` | how long before a pickup a load or trip still missing something is listed |
 | `MILES_FILL` | `auto` fills in the miles nobody entered from a routing service, `all` from the built-in map too, `suggest` [only shows them](computed-miles.md) |

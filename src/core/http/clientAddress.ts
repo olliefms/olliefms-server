@@ -220,9 +220,15 @@ export function resolveClientAddress(
   return isLoopback(client) ? null : client;
 }
 
+// Tailscale's IPv6 range. Every device of every tailnet has one address in it,
+// given by Tailscale and not the device's to change.
+const TAILSCALE_IPV6 = "fd7a:115c:a1e0:";
+
 // The network an address is counted in: its /24 for IPv4, its /56 for IPv6
 // (the smallest prefix providers commonly delegate to one customer, who can
-// otherwise move between 256 /64s at will).
+// otherwise move between 256 /64s at will). A Tailscale IPv6 address is counted
+// alone, or a whole tailnet would be one network. Tailscale's IPv4 addresses
+// need no such rule: they are spread over 16,384 /24s.
 export function clientNetwork(address: string): string {
   const normal = normalizeAddress(address);
   if (!normal) throw new Error("not an address");
@@ -230,6 +236,7 @@ export function clientNetwork(address: string): string {
     const [a, b, c] = normal.split(".");
     return `${a}.${b}.${c}.0/24`;
   }
+  if (normal.startsWith(TAILSCALE_IPV6)) return `${normal}/128`;
   const groups = normal.split(":");
   const fourth = (Number.parseInt(groups[3] ?? "0", 16) & 0xff00).toString(16);
   return `${groups.slice(0, 3).join(":")}:${fourth}::/56`;
@@ -290,8 +297,9 @@ export function limitWarnings(
     lines.push({
       level: "info",
       message:
-        "TRUSTED_PROXY_SECRET is unset: anything that connects from an address in TRUSTED_PROXIES, such as " +
-        "another program on the proxy's host, can name any client address. Set it here and on the proxy.",
+        `TRUSTED_PROXY_SECRET is unset: anything that connects from ${config.trustedProxies.join(", ")} ` +
+        "(TRUSTED_PROXIES), such as another program on the proxy's host, can name any client address. If the " +
+        "proxy can send a header of your choosing, set the secret here and there.",
     });
   }
   if (!on) {

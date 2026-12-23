@@ -17,8 +17,8 @@ import type { Db } from "../db/client.js";
 import { session as sessionTable, user as userTable } from "../db/schema/auth.js";
 import { oauthConsent } from "../db/schema/idp.js";
 import {
+  admitSignIn,
   afterCharge,
-  chargeSignIn,
   resetSignIn,
   signInFailureKey,
   signInKeys,
@@ -356,8 +356,17 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       // A name no account can have: refused with the same answer, no row, no hash.
       if (!LOOKED_UP_USERNAME.test(username) || password.length > 1024) return wrong();
       const keys = signInKeys(signInFailureKey(username), requestClientNetwork(c, proxies));
-      const charge = await chargeSignIn(db, keys);
-      if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, typed);
+      const charge = await admitSignIn(db, keys);
+      if (!charge.ok) {
+        const seconds = Math.max(1, Math.ceil(charge.waitSeconds));
+        const wait =
+          seconds < 60
+            ? `${seconds} second${seconds === 1 ? "" : "s"}`
+            : `${Math.ceil(seconds / 60)} minute${seconds <= 60 ? "" : "s"}`;
+        const res = again(`Too many sign-in attempts for this username. Try again in ${wait}.`, 429, typed);
+        res.headers.set("retry-after", String(seconds));
+        return res;
+      }
       // Only a success or a wrong password (the instance's 401) settles the
       // charge. Any other answer, or an error, puts every row back, the pace
       // included, so it delays no other network.
@@ -526,7 +535,8 @@ ${items(rest)}
       .limit(1);
     return (
       consent?.updatedAt != null &&
-      consent.updatedAt.getTime() < issuedAt &&
+      // Stored in whole seconds, rounded down.
+      consent.updatedAt.getTime() + 1000 <= issuedAt &&
       scopes.every((scope) => consent.scopes.includes(scope)) &&
       resources.length > 0 &&
       resources.every((resource) => consent.resources?.includes(resource))

@@ -16,8 +16,11 @@ A record of what was chosen for running the server in Apple's `container`
 - **MC3. No pinned subnet.** The Docker file pins one so that it can trust
   exactly the gateway. Here a network with a fixed subnet could not be made
   again after `container` was upgraded under it, and it held up every other
-  container on the Mac. So a proxy is trusted by range and has to send
-  `TRUSTED_PROXY_SECRET`.
+  container on the Mac. So `TRUSTED_PROXIES=gateway` has the server look the
+  gateway up at each start (it was a whole range before, which let every other
+  container in). The proxy sends `TRUSTED_PROXY_SECRET` where it can;
+  `tailscale serve` can't, and its guide states the risk
+  ([tailscale.md](../operations/tailscale.md#what-stays-open)).
 - **MC4. The server waits for its database.** `depends_on` is not enough: after
   a restart the database's name led to its old address for some seconds, and
   the server gave up. It now tries for `DATABASE_WAIT_SECONDS`, on every

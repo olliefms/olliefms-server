@@ -221,8 +221,9 @@ async function admitPace(db: SqlDb, key: string): Promise<FailureCharge> {
   return chargedRow(firstRow(result));
 }
 
+// A refusal says how long the row that refused has left.
 export type SignInCharge =
-  | { ok: false }
+  | { ok: false; waitSeconds: number }
   | { ok: true; keys: SignInKeys; charge: FailureCharge; pace: FailureCharge | null };
 
 // Charges one password attempt before any hash: the failure row first, so an
@@ -231,18 +232,60 @@ export type SignInCharge =
 // A known network (a password sign-in for this identifier from it within the
 // last 90 days) neither checks nor takes the pace; its own failure row still
 // applies.
-export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
-  const charge = await chargeFailure(db, keys.failure);
-  if (!charge.ok) return { ok: false };
+export async function chargeSignIn(
+  db: SqlDb,
+  keys: SignInKeys,
+  opts?: { prune?: boolean },
+): Promise<SignInCharge> {
+  const charge = await chargeFailure(db, keys.failure, opts);
+  if (!charge.ok) return { ok: false, waitSeconds: await waitLeft(db, keys.failure) };
   if (keys.pace === null || (await isKnownNetwork(db, keys.failure))) {
     return { ok: true, keys, charge, pace: null };
   }
   const pace = await admitPace(db, keys.pace);
   if (!pace.ok) {
     await undoCharge(db, keys.failure, charge);
-    return { ok: false };
+    return { ok: false, waitSeconds: await waitLeft(db, keys.pace) };
   }
   return { ok: true, keys, charge, pace };
+}
+
+async function waitLeft(db: SqlDb, key: string): Promise<number> {
+  const result = await db.execute(sql`
+    select extract(epoch from next_allowed_at - ${limiterNow()})::float8 as wait from auth_failure where key = ${key}
+  `);
+  // No row: the attempt it stood for has just succeeded.
+  return Math.max(0, asNumber(firstRow(result)?.wait) ?? 0);
+}
+
+// How long an attempt is held for a wait that is about to end, and how often it
+// looks again: another attempt on the name may succeed, which ends the wait.
+const HOLD_MS = 2_500;
+const LOOK_AGAIN_MS = 250;
+// Held attempts at once in this process. One more is refused as it stands.
+const HELD_MAX = 32;
+let held = 0;
+
+// Charges an attempt, holding it for a short wait first. Every attempt is
+// charged before its password is looked at, so two devices signing in with one
+// name at the same moment meet each other's charge though both are right. A
+// held attempt is admitted by the same rows as one that came later by itself,
+// so the guess budget is the same. A long wait is refused at once.
+export async function admitSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
+  const deadline = performance.now() + HOLD_MS;
+  let charge = await chargeSignIn(db, keys);
+  if (charge.ok || held >= HELD_MAX) return charge;
+  held += 1;
+  try {
+    while (!charge.ok && performance.now() + charge.waitSeconds * 1000 < deadline) {
+      const pause = Math.min(Math.max(charge.waitSeconds * 1000, 20), LOOK_AGAIN_MS);
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      charge = await chargeSignIn(db, keys, { prune: false });
+    }
+    return charge;
+  } finally {
+    held -= 1;
+  }
 }
 
 // Neither a success nor a wrong password, answered with this status (or an

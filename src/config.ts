@@ -15,6 +15,7 @@ import {
 } from "./core/auth/provisioningConfig.js";
 import { isScope, SCOPE, scopeDef } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
+import { defaultGateway } from "./core/http/defaultGateway.js";
 import { mcpResource } from "./http/mcpResource.js";
 import type { RouteProvider } from "./routing/router.js";
 
@@ -592,17 +593,24 @@ function trustedProxySecret(value: string | undefined): string | null {
 
 // TRUSTED_PROXIES: a comma list of CIDR blocks (or single addresses). Only a
 // request whose socket peer is in one of them has its X-Forwarded-For read.
+// The word gateway stands for the gateway of the container's network, whose
+// address can change each time the network is made.
 function trustedProxies(value: string | undefined): string[] {
-  const entries = list(value ?? "");
-  for (const entry of entries) {
+  return list(value ?? "").map((entry) => {
+    if (entry === "gateway") {
+      return (
+        defaultGateway() ??
+        fail("TRUSTED_PROXIES", "gateway works only in a container whose network has an IPv4 gateway")
+      );
+    }
     if (parseCidr(entry) === null) {
       fail(
         "TRUSTED_PROXIES",
-        "must be a comma list of IP addresses or CIDR blocks, such as 127.0.0.1/32,::1/128",
+        "must be a comma list of IP addresses or CIDR blocks, such as 127.0.0.1/32,::1/128, or gateway",
       );
     }
-  }
-  return entries;
+    return entry;
+  });
 }
 
 // RATE_LIMIT: the per-network limiter (src/core/http/limiter.ts), exactly on

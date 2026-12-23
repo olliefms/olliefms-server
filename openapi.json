@@ -110528,7 +110528,7 @@
         "tags": ["v2-import"],
         "operationId": "v2Import.discard",
         "summary": "Delete the export that was sent",
-        "description": "What was imported stays, with its documents. Runs stay listed.",
+        "description": "What was imported stays, with its documents. Runs stay listed. The files are deleted in the background, within minutes.",
         "responses": {
           "204": {
             "description": "Deleted, or there was none"

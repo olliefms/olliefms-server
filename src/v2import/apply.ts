@@ -5,7 +5,10 @@ import { UNLINKED_ISSUER } from "../core/auth/directory.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { accountingBook, blob, principal, tenant, trip, v2ImportRecord } from "../db/schema/index.js";
+import type { BlobStore } from "../documents/blobStore.js";
+import { holdDeletions, withoutRow } from "../documents/sweep.js";
 import { queueGeocode } from "../facilities/store.js";
+import { lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { type DriverPayView, payOf } from "../policy/trips.js";
 import { requireTenantId } from "../tenancy/context.js";
@@ -155,6 +158,7 @@ async function removeEarlier(tx: Tx, discardChanges: boolean): Promise<number> {
   // Nobody edits a record between the check and its removal, or adds one that
   // names it. The company's own rows only: locking the tables would hold up
   // every company on the server.
+  await lockFleet(tx);
   for (const table of TABLES) {
     await tx.execute(sql`select 1 from ${name(table)} order by id for update`);
   }
@@ -284,7 +288,23 @@ export type ApplyOptions = Omit<PlanOptions, "namespace" | "principalOf"> & {
   replace: boolean;
   discardChanges: boolean;
   dryRun: boolean;
+  // Where the files are that the import will name; null when it saves nothing.
+  store: BlobStore | null;
 };
+
+// Files put in the store before this transaction were named by nothing, so a
+// document purge could have taken them. From here until the import commits none
+// is deleted.
+async function requireStored(tx: Tx, store: BlobStore, files: string[]) {
+  await holdDeletions(tx);
+  for (let i = 0; i < files.length; i += CHUNK) {
+    const loose = await withoutRow(tx, files.slice(i, i + CHUNK));
+    for (let n = 0; n < loose.length; n += 16) {
+      const there = await Promise.all(loose.slice(n, n + 16).map((sha) => store.has(sha)));
+      if (there.includes(false)) throw new Error("a stored file was deleted during the import: run it again");
+    }
+  }
+}
 
 export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promise<Imported> {
   await lockForTenant(tx, IMPORT_LOCK);
@@ -319,6 +339,12 @@ export async function applyImport(tx: Tx, v2: V2Export, o: ApplyOptions): Promis
       )
       .onConflictDoNothing();
   }
+  if (o.store)
+    await requireStored(
+      tx,
+      o.store,
+      [...plan.blobs.values()].map((f) => f.sha256),
+    );
   const files = [...plan.blobs.values()].map((f) => ({
     sha256: f.sha256,
     size: f.size,

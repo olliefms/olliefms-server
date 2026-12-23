@@ -78,8 +78,10 @@ For a company's owner, or a program they allow. It replaces steps 2 and 3; read
    Whoever runs the server can make one with `olliefms idp service-account
    create --name "Move from v2" --scope company:import --allow-privileged`. The
    answer holds a client id and a secret, shown once. With an external identity
-   provider, make the client there. Delete the account after the move: it can
-   replace the company's records.
+   provider, make the client there, or, if it wants more than a client id and a
+   secret (some ask for an audience or a scope), get an access token from it
+   yourself and set `OLLIEFMS_TOKEN` instead. Delete the account after the
+   move: it can replace the company's records.
 2. **Send the export and try it.** In `packages/v2-export`, where step 1 was
    done:
 
@@ -95,7 +97,8 @@ For a company's owner, or a program they allow. It replaces steps 2 and 3; read
    `--files` and `--no-files`. Leave `--pay-from` out the first time to see what
    it is about.
 3. **Read the report**, decide, fix v2 or change the options, and send again as
-   often as needed. Only what changed is sent.
+   often as needed. Only what changed is sent. A file that is damaged in v2 is
+   left out and named, and the report lists it as missing.
 4. **Import** exactly what a trial run showed:
 
    ```bash
@@ -104,7 +107,8 @@ For a company's owner, or a program they allow. It replaces steps 2 and 3; read
 
 5. **Delete the export from the server**, once the import is checked:
    `npm start -- discard --to https://acme.example.com`. The imported documents
-   stay. One left there is deleted 30 days after it was last used.
+   stay. The files are gone within minutes. An export left there is deleted 30
+   days after it was last used, also when the company has closed its account.
 
 The container image does the same: `docker run --rm -e OLLIEFMS_CLIENT_ID -e
 OLLIEFMS_CLIENT_SECRET -v ~/v2:/out olliefms-v2-export send /out/v2-export --to
@@ -127,7 +131,8 @@ choices. The import refuses to start while v2 has unsettled pay and `payFrom`
 was not given.
 
 Limits: 100 MB of records and 20 GB of files. A file over 25 MB is left out, and
-the report names it. A larger company needs whoever runs the server.
+the report names it. A run may take 30 minutes. A larger company needs whoever
+runs the server.
 
 ### For whoever runs the server
 
@@ -144,7 +149,9 @@ the report names it. A larger company needs whoever runs the server.
   The shipped `Caddyfile` and `nginx.conf.example` do. The tool sends records in
   parts of 8 MB, and each file whole.
 - Exports are in the document store until they are deleted, up to 20 GB for each
-  company. `document purge` leaves them alone.
+  company. `document purge` leaves them alone. The background job `v2.sweep`
+  deletes the files afterwards and tries again when the store refuses; the
+  daily `v2.prune` starts it too. Both need an instance that runs jobs.
 - Each import is in the admin audit log with who asked for it.
 - Migration 0098 adds three empty tables and is quick.
 
@@ -222,7 +229,9 @@ notification or webhook goes out for the import, and one entry is added to the
 admin audit log. 10,000 loads take well under a minute.
 
 If it ends with an error after files were stored, the stored files stay in the
-document store, and the next import uses them again.
+document store, and the next import uses them again. `document purge` deletes
+them once they are a day old. If one runs during an import and takes a file it
+needs, the import stops without saving anything: run it again.
 
 ### Importing again
 
@@ -236,8 +245,10 @@ step. Records keep their ids. It refuses if:
   to a table can look like a change to every row of it.
 
 Opening an invoice's PDF or a document does not count. Sending an invoice does.
-While it runs, changes to this company's records wait. Other companies on the
-server are not held up.
+Nobody in the company should work in v3 while it runs. A change to an imported
+record waits and can then be refused or lost, since the record was taken out and
+put back, and with `--discard-changes` everything changed up to that moment goes,
+also after the trial run. Other companies on the server are not held up.
 
 ## 4. After it
 
@@ -282,5 +293,6 @@ originals stay in `v2_import_record`, which only this command reads.
 | The server has several companies and its role ignores row-level security | Use an ordinary database role, or a server of its own. |
 | Parts of the export are missing (`upload-incomplete`) | Run `send` again. |
 | A run is under way (`import-running`) | Wait for it: one at a time for each company. |
+| Records were imported since that trial run | Run another trial, then import that one. |
 | The export is too large for this server | Whoever runs the server can import it with `olliefms v2 import`. |
 | The totals differ | Nothing was imported. Please report it with the lines shown. |

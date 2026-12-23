@@ -1,11 +1,12 @@
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
-import { type AuditActor, type AuditDraft, recordAudit } from "../cli/audit.js";
+import { and, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { CliError, errorChain, refused, sanitise } from "../cli/errors.js";
 import type { Db, Tx } from "../db/client.js";
 import { principal, v2ImportRun, v2Upload } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { conflict, notFound, Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
+import { active, actorOf, endFailed, RUN_JOB, refuseWhileRunning } from "./active.js";
 import { applyImport, checkReady, type Imported } from "./apply.js";
 import { takeFiles } from "./files.js";
 import { customerKey, type Issue } from "./plan.js";
@@ -14,9 +15,9 @@ import { forApi, reportLines } from "./report.js";
 import {
   currentUpload,
   lockUpload,
+  noteLoose,
   readUpload,
   recheckStored,
-  refuseWhileRunning,
   requireComplete,
   type UploadManifest,
   uploadSource,
@@ -27,7 +28,6 @@ import {
 // the same export with the same choices, so nobody imports what they could not
 // have read first.
 
-export const RUN_JOB = "v2.import";
 const RUNS_SHOWN = 20;
 
 export type RunOptions = {
@@ -37,7 +37,7 @@ export type RunOptions = {
   replace: boolean;
   discardChanges: boolean;
 };
-type RunRow = typeof v2ImportRun.$inferSelect;
+export type RunRow = typeof v2ImportRun.$inferSelect;
 export type Asker = { principalId: string; clientId: string | null };
 
 export type RunSummary = {
@@ -91,6 +91,19 @@ export async function startImport(tx: Tx, by: Asker, trialId: string): Promise<R
   const upload = await requireComplete(tx);
   if (upload.digest !== trial.uploadDigest)
     throw conflict("Another export was sent since that trial run. Run a trial of it first");
+  // It showed the company as it was before that import, not what is there now.
+  const [since] = await tx
+    .select({ id: v2ImportRun.id })
+    .from(v2ImportRun)
+    .where(
+      and(
+        eq(v2ImportRun.kind, "import"),
+        eq(v2ImportRun.status, "succeeded"),
+        gt(v2ImportRun.createdAt, trial.createdAt),
+      ),
+    )
+    .limit(1);
+  if (since) throw conflict("Records were imported since that trial run. Run another one first");
   const options = trial.options as RunOptions;
   if (options.payFrom === null && (trial.summary as RunSummary | null)?.unsettled.count) {
     throw new Problem(
@@ -168,20 +181,11 @@ class TrialRun extends Error {
   }
 }
 
-const active = (id: string) =>
-  and(eq(v2ImportRun.id, id), inArray(v2ImportRun.status, ["queued", "running"]));
-
 const done = (tx: Pick<Tx, "update">, id: string, o: ReturnType<typeof outcome>) =>
   tx
     .update(v2ImportRun)
     .set({ status: "succeeded", finishedAt: new Date(), summary: o.summary, report: o.report })
     .where(active(id));
-
-const actorOf = (run: RunRow): AuditActor => ({
-  osUser: "(api)",
-  actorPrincipalId: run.createdBy,
-  actorClientId: run.createdClientId,
-});
 
 // Does the run and writes how it ended, in the import's own transaction. A run
 // can be claimed twice, when its first runner stalls: the second waits for the
@@ -199,12 +203,16 @@ export async function executeRun(
   const { payFrom, ...options } = run.options as RunOptions;
   const dryRun = run.kind === "trial";
   await db.transaction((tx) => checkReady(tx, options));
-  if (!dryRun && (await recheckStored(db, store))) {
+  if (await recheckStored(db, store)) {
     throw refused(
       "upload_incomplete",
-      "part of the export is gone from the document store: send the missing parts again, then import again",
+      "part of the export is gone from the document store: send it again, which sends only what is missing, then try again",
     );
   }
+  const put = async (sha: string, bytes: Uint8Array) => {
+    await noteLoose(db, sha, bytes.length);
+    await store.put(sha, bytes);
+  };
   const v2 = await readUpload(upload.manifest as UploadManifest, store);
   const settings = {
     ...options,
@@ -212,7 +220,8 @@ export async function executeRun(
     now: new Date(),
     dryRun,
     customerMap: new Map(options.customerMap.map((c) => [customerKey(c.from), c.to])),
-    files: await takeFiles(v2, await uploadSource(db, store), dryRun ? null : store),
+    files: await takeFiles(v2, await uploadSource(db, store), dryRun ? null : put),
+    store: dryRun ? null : store,
   };
   const show = { dryRun, payFrom, external: o.external };
   try {
@@ -281,19 +290,8 @@ export const markRunning = (db: Db, id: string) =>
     .where(active(id))
     .returning({ id: v2ImportRun.id });
 
-export async function markFailed(db: Db, id: string, failure: { reason: string; detail: string }) {
-  await db.transaction(async (tx) => {
-    const [run] = await tx
-      .update(v2ImportRun)
-      .set({ status: "failed", finishedAt: new Date(), failure })
-      .where(active(id))
-      .returning();
-    if (run?.kind !== "import") return;
-    const { replace, discardChanges, payFrom } = run.options as RunOptions;
-    const draft = { target: null, detail: { replace, discardChanges, payFrom } };
-    await recordAudit(tx, "v2 import", draft, { result: "refused", refusal: failure.reason }, actorOf(run));
-  });
-}
+export const markFailed = (db: Db, id: string, failure: { reason: string; detail: string }) =>
+  db.transaction((tx) => endFailed(tx, id, failure));
 
 // What an import did is kept; trial runs, and imports that failed, are not.
 export const pruneRuns = (db: Db, before: Date) =>

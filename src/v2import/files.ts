@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type BlobStore, sha256Of } from "../documents/blobStore.js";
+import { sha256Of } from "../documents/blobStore.js";
 import { sniffMediaType } from "../documents/sniff.js";
 import { textPdf } from "../pdf/text.js";
 import type { LeftOut, PlanOptions, V2File } from "./plan.js";
@@ -68,13 +68,13 @@ export const folderSource =
     return { mediaType: sniffMediaType(bytes), size: bytes.length, stored: false, bytes: async () => bytes };
   };
 
-// With a store, the files v3 keeps are put there, a text file as a PDF: before
-// any database transaction, as an upload does, so no row ever names a file
-// that is missing.
+// With `put`, the files v3 keeps are stored, a text file as a PDF: before any
+// database transaction, as an upload does. applyImport looks again that they
+// are there.
 export async function takeFiles(
   v2: V2Export,
   source: FileSource | null,
-  store: BlobStore | null,
+  put: ((sha256: string, bytes: Uint8Array) => Promise<void>) | null,
 ): Promise<PlanOptions["files"]> {
   const found = new Map<string, V2File | LeftOut>();
   for (const b of v2.tables.blobs) {
@@ -87,7 +87,7 @@ export async function takeFiles(
     }
     const { mediaType, size } = file;
     if (mediaType) {
-      if (store && !file.stored && !(await store.has(sha))) await store.put(sha, await file.bytes());
+      if (put && !file.stored) await put(sha, await file.bytes());
       found.set(sha, { sha256: sha, mediaType, size, fromText: false });
       continue;
     }
@@ -109,7 +109,7 @@ export async function takeFiles(
       continue;
     }
     const pdfSha = sha256Of(pdf.bytes);
-    if (store && !(await store.has(pdfSha))) await store.put(pdfSha, pdf.bytes);
+    if (put) await put(pdfSha, pdf.bytes);
     found.set(sha, {
       sha256: pdfSha,
       mediaType: "application/pdf",

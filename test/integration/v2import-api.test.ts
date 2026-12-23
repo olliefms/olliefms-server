@@ -12,12 +12,12 @@ import { type BlobStore, blobStoreFor } from "../../src/documents/blobStore.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { runInTenant } from "../../src/tenancy/context.js";
-import { createTenant } from "../../src/tenancy/store.js";
+import { createTenant, setTenantClosure } from "../../src/tenancy/store.js";
 import { applyImport } from "../../src/v2import/apply.js";
 import { queueUploadPrune } from "../../src/v2import/jobs.js";
 import { readExport } from "../../src/v2import/read.js";
 import { executeRun } from "../../src/v2import/runs.js";
-import { PART_MAX } from "../../src/v2import/uploads.js";
+import { PART_MAX, sweepDropped } from "../../src/v2import/uploads.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -63,6 +63,11 @@ const slugOf = (r: { body: Json }) => String(r.body.type).split("/").pop();
 const work = async () => {
   while (await runner.runOnce("import"));
 };
+const prune = async () => {
+  await queueUploadPrune(t.db);
+  while (await runner.runOnce("default"));
+  await work();
+};
 const at = (credential: Json) =>
   client.serverAt(HOME, credential, {
     fetch: (u: string, init?: RequestInit) => t.app.request(u, init),
@@ -77,6 +82,8 @@ const stored = async () => {
   for await (const f of store.list()) keys.push(f.sha256);
   return keys.sort();
 };
+
+let partsOfFixture: string[] = [];
 // The fixture with one file more, too large to send, that v2 knows of.
 const BIG = "b".repeat(64);
 function withMore(): string {
@@ -101,6 +108,7 @@ beforeAll(async () => {
   t = await testApp({ DOCUMENT_STORE_PATH: docs });
   store = blobStoreFor(t.config.documents);
   client = await import(CLIENT);
+  partsOfFixture = [...(await client.describe(EXPORT)).parts.keys()];
   await createUser(t, { username: "v2-owner", password: PASSWORD, roles: ["owner"] });
   owner = (await accessTokenFor(t, "v2-owner")).headers;
   agent = await t.db.transaction((tx) =>
@@ -168,6 +176,7 @@ describe("sending the export", () => {
     const again = await call("PUT", `${V2}/export`, tiny([{ sha256: sha, size: pdf.length }]));
     expect(again.body.upload.complete).toBe(true);
     expect((await call("PUT", `${V2}/export`, tiny(null))).body.upload.parts.total).toBe(0);
+    await work();
     expect(await stored()).toEqual([]);
   });
 
@@ -236,6 +245,30 @@ describe("a whole move, by an agent", () => {
     expect(trial.status).toBe("succeeded");
   });
 
+  it("never names a file that was deleted while it was imported", async () => {
+    const queued = await call("POST", `${V2}/trials/${trial.id}/import`);
+    const made: string[] = [];
+    // A purge takes the PDFs made of text files before the import names them.
+    const purged = new Proxy(store, {
+      get: (of, key) =>
+        key === "put"
+          ? async (sha: string, bytes: Uint8Array) => {
+              made.push(sha);
+              await of.put(sha, bytes);
+              await of.delete(sha);
+            }
+          : (Reflect.get(of, key).bind?.(of) ?? Reflect.get(of, key)),
+    });
+    await expect(executeRun(t.db, purged, queued.body.id, { external: false })).rejects.toThrow(
+      /run it again/,
+    );
+    expect(made.length).toBeGreaterThan(0);
+    expect(await rows("load")).toBe(0);
+    await t.db.execute(sql`delete from job where kind = 'v2.import'`);
+    await prune();
+    expect((await call("GET", `${V2}/runs/${queued.body.id}`)).body.status).toBe("failed");
+  });
+
   it("imports what the trial run showed, once, and audits it", async () => {
     const { rows: audit } = await auditDuring(t, async () => {
       const run = await at(agent).import(trial.id);
@@ -257,9 +290,13 @@ describe("a whole move, by an agent", () => {
   });
 
   it("says why an import is refused, and changes nothing", async () => {
+    // The trial run showed the company before the import.
     const again = await call("POST", `${V2}/trials/${trial.id}/import`);
+    expect(again.status).toBe(409);
+    expect(again.body.detail).toContain("since that trial run");
+    const second = await call("POST", `${V2}/trials`, OPTIONS);
     await work();
-    const { body } = await call("GET", `${V2}/runs/${again.body.id}`);
+    const { body } = await call("GET", `${V2}/runs/${second.body.id}`);
     expect(body).toMatchObject({ status: "failed", summary: null, failure: { reason: "already-imported" } });
     expect(body.failure.detail).not.toContain("--");
     await expect(at(agent).trial(OPTIONS)).rejects.toThrow(/already has an import/);
@@ -275,7 +312,7 @@ describe("a whole move, by an agent", () => {
       .where(eq(s.v2UploadPart.mediaType, "application/pdf"));
     const bytes = (await store.get(part?.sha256 as string)) as Uint8Array;
     await store.delete(part?.sha256 as string);
-    await expect(at(agent).import(good.id)).rejects.toThrow(/missing parts/);
+    await expect(at(agent).trial({ ...OPTIONS, replace: true })).rejects.toThrow(/only what is missing/);
     expect((await call("GET", V2)).body.upload.missing).toEqual([part?.sha256]);
     expect((await call("PUT", `${V2}/parts/${part?.sha256}`, bytes)).status).toBe(204);
     expect((await at(agent).import(good.id)).status).toBe("succeeded");
@@ -286,6 +323,7 @@ describe("a whole move, by an agent", () => {
     const named = (await t.db.select().from(s.blob)).map((b) => b.sha256).sort();
     expect(before.length).toBeGreaterThan(named.length);
     await at(agent).discard();
+    await work();
     expect(await stored()).toEqual(named);
     expect((await call("GET", V2)).body).toMatchObject({ upload: null, imported: true });
     expect((await call("DELETE", `${V2}/export`)).status).toBe(204);
@@ -297,10 +335,6 @@ describe("an export left lying", () => {
   it("is deleted after 30 days, with old trial runs, and imports stay listed", async () => {
     await at(agent).send(EXPORT);
     const kept = (await t.db.select().from(s.blob)).map((b) => b.sha256).sort();
-    const prune = async () => {
-      await queueUploadPrune(t.db);
-      while (await runner.runOnce("default"));
-    };
     await prune();
     expect(await t.db.select().from(s.v2Upload)).toHaveLength(1);
     const old = new Date(Date.now() - 31 * 86_400_000);
@@ -312,6 +346,134 @@ describe("an export left lying", () => {
     const left = await t.db.select().from(s.v2ImportRun);
     expect(left.length).toBeGreaterThan(0);
     expect(left.every((r) => r.kind === "import" && r.status === "succeeded")).toBe(true);
+  });
+});
+
+describe("when things go wrong", () => {
+  it("deletes files later when the store refuses, and with the server restarted", async () => {
+    await at(agent).send(EXPORT);
+    const kept = (await t.db.select().from(s.blob)).map((b) => b.sha256).sort();
+    await at(agent).discard();
+    const broken = { ...store, delete: () => Promise.reject(new Error("no")) } as unknown as BlobStore;
+    broken.has = (k) => store.has(k);
+    await expect(sweepDropped(t.db, broken, 500)).rejects.toThrow("no");
+    expect((await stored()).length).toBeGreaterThan(kept.length);
+    expect((await call("GET", V2)).body.upload).toBeNull();
+    await prune();
+    expect(await stored()).toEqual(kept);
+    expect(await t.db.select().from(s.v2UploadPart)).toEqual([]);
+  });
+
+  it("takes a part again that was dropped and not deleted yet", async () => {
+    const pdf = new TextEncoder().encode("%PDF-1.4 two");
+    const sha = createHash("sha256").update(pdf).digest("hex");
+    const m = {
+      format: "olliefms-v2-export",
+      version: 1,
+      tables: {},
+      files: [{ sha256: sha, size: pdf.length }],
+    };
+    await call("PUT", `${V2}/export`, m);
+    await call("PUT", `${V2}/parts/${sha}`, pdf);
+    await call("DELETE", `${V2}/export`);
+    expect((await call("PUT", `${V2}/parts/${sha}`, pdf)).status).toBe(404);
+    expect((await call("PUT", `${V2}/export`, m)).body.upload.missing).toEqual([sha]);
+    expect((await call("PUT", `${V2}/parts/${sha}`, pdf)).status).toBe(204);
+    await work();
+    expect(await stored()).toContain(sha);
+    await at(agent).discard();
+    await work();
+    expect(await stored()).not.toContain(sha);
+  });
+
+  it("ends a run that lost its job, and goes on", async () => {
+    await at(agent).send(EXPORT);
+    const run = await call("POST", `${V2}/trials`, { ...OPTIONS, replace: true });
+    await t.db.execute(sql`delete from job where kind = 'v2.import'`);
+    const next = await call("POST", `${V2}/trials`, { ...OPTIONS, replace: true });
+    expect(next.status, next.text).toBe(202);
+    expect((await call("GET", `${V2}/runs/${run.body.id}`)).body.status).toBe("failed");
+    await work();
+    expect((await call("GET", `${V2}/runs/${next.body.id}`)).body.status).toBe("succeeded");
+  });
+
+  it("leaves a damaged file out and says so", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "v2-damaged-"));
+    cpSync(EXPORT, dir, { recursive: true });
+    const { manifest } = await client.describe(dir);
+    const sha = manifest.files[0].sha256;
+    writeFileSync(join(dir, "files", sha.slice(0, 2), sha.slice(2, 4), sha), "cut");
+    const said: string[] = [];
+    const state = await client
+      .serverAt(HOME, agent, {
+        fetch: (u: string, init?: RequestInit) => t.app.request(u, init),
+        wait: work,
+        log: (l: string) => said.push(l),
+      })
+      .send(dir);
+    expect(state.upload.complete).toBe(true);
+    expect(said.join("\n")).toContain(sha);
+  });
+
+  it("deletes a closed company's export when its time is up", async () => {
+    const gone = await createTenant(t.db, { slug: "gone", name: "Gone" });
+    const [me] = await t.db.select().from(s.customer).limit(1);
+    const pdf = new TextEncoder().encode("%PDF-1.4 three");
+    const sha256 = createHash("sha256").update(pdf).digest("hex");
+    const long = new Date(Date.now() - 31 * 86_400_000);
+    await runInTenant(gone.id, async () => {
+      const createdBy = me?.createdBy as string;
+      await t.db.insert(s.v2Upload).values({ manifest: {}, digest: "x", createdBy, usedAt: long });
+      await t.db.insert(s.v2UploadPart).values({ sha256, size: pdf.length, receivedAt: long });
+      await store.put(sha256, pdf);
+    });
+    const closure = { from: long, reason: "canceled" as const, recordsKeptUntil: null };
+    await t.db.transaction((tx) => setTenantClosure(tx, gone.id, closure));
+    await prune();
+    await runInTenant(gone.id, async () => {
+      expect(await t.db.select().from(s.v2Upload)).toEqual([]);
+      expect(await stored()).toEqual([]);
+    });
+  });
+});
+
+describe("the client", () => {
+  it("renews a token that several sends found expired", async () => {
+    let tokens = 0;
+    const got = new Set<string>();
+    const parts = partsOfFixture;
+    const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const fake = async (u: string, init?: RequestInit) => {
+      if (u.endsWith("oauth-protected-resource"))
+        return answer({ resource: HOME, authorization_servers: ["http://localhost:3000"] });
+      if (u.endsWith("oauth-authorization-server")) return answer({}, 404);
+      if (u.endsWith("openid-configuration")) return answer({ token_endpoint: `${HOME}/token` });
+      if (u.endsWith("/token")) return answer({ access_token: `t${++tokens}`, expires_in: 900 });
+      const state = { parts: { total: 1, received: 0 }, complete: false };
+      const missing = parts.filter((p) => !got.has(p));
+      if (!u.includes("/parts/")) return answer({ maxPartBytes: 1, upload: { ...state, missing } });
+      await new Promise((r) => setTimeout(r, 5));
+      if (new Headers(init?.headers).get("authorization") === "Bearer t1") return answer({}, 401);
+      got.add(u.split("/").pop() as string);
+      return new Response(null, { status: 204 });
+    };
+    await client.serverAt(HOME, agent, { fetch: fake, wait: async () => {} }).send(EXPORT);
+    expect(got.size).toBe(parts.length);
+    expect(tokens).toBeLessThanOrEqual(3);
+  });
+
+  it("sends the secret to no address that is not https", async () => {
+    const asked: string[] = [];
+    const fake = async (u: string) => {
+      asked.push(u);
+      return new Response(
+        JSON.stringify({ resource: "x", authorization_servers: ["http://login.example.com"] }),
+      );
+    };
+    await expect(
+      client.serverAt("https://fms.example.com", agent, { fetch: fake }).send(EXPORT),
+    ).rejects.toThrow(/no safe address/);
+    expect(asked).toHaveLength(1);
   });
 });
 
@@ -334,6 +496,7 @@ describe("other companies on the server", () => {
           replace: true,
           discardChanges: true,
           dryRun: true,
+          store: null,
         });
         await runInTenant(other.id, () =>
           t.db.transaction(async (theirs) => {

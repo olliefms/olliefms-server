@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { and, count, eq, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { v2ImportRun, v2Upload, v2UploadPart } from "../db/schema/index.js";
+import { v2Upload, v2UploadPart } from "../db/schema/index.js";
 import { type BlobStore, sha256Of } from "../documents/blobStore.js";
 import { sniffMediaType } from "../documents/sniff.js";
 import { lockBlob } from "../documents/store.js";
-import { deleteFiles } from "../documents/sweep.js";
+import { deleteFiles, deleteUnnamed, lockForDeletion } from "../documents/sweep.js";
 import { conflict, notFound, Problem } from "../http/problems.js";
+import { refuseWhileRunning } from "./active.js";
 import type { FileSource } from "./files.js";
 import { type Manifest, type ManifestTable, parseExport, V2_TABLES, type V2Export } from "./read.js";
 
@@ -32,21 +33,14 @@ const UPLOAD_LOCK = 0x76327570;
 // Held by whatever changes the upload or queues a run of it.
 export const lockUpload = (tx: Tx) => lockForTenant(tx, UPLOAD_LOCK);
 
-export const running = () =>
-  new Problem(409, "import-running", "Conflict", "A trial run or an import is under way. Wait for it to end");
 const invalid = (path: string, message: string) =>
   new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
     errors: [{ path, message }],
   });
 const nothingSent = () => notFound("No v2 export has been sent, or it was deleted");
 
-export async function refuseWhileRunning(tx: Tx) {
-  const [run] = await tx
-    .select({ id: v2ImportRun.id })
-    .from(v2ImportRun)
-    .where(inArray(v2ImportRun.status, ["queued", "running"]));
-  if (run) throw running();
-}
+// Of the rows, those the export holds now.
+const wanted = isNull(v2UploadPart.droppedAt);
 
 const total = (parts: readonly Part[]) => parts.reduce((n, p) => n + p.size, 0);
 
@@ -82,13 +76,8 @@ function partsOf(m: UploadManifest): Part[] {
 }
 
 // Starts sending an export, in place of one sent before. Sending the same one
-// again goes on where it stopped. Returns the files to delete after commit.
-export async function startUpload(
-  tx: Tx,
-  by: string,
-  m: UploadManifest,
-  now = new Date(),
-): Promise<string[]> {
+// again goes on where it stopped. Parts it no longer has are dropped.
+export async function startUpload(tx: Tx, by: string, m: UploadManifest, now = new Date()) {
   const parts = partsOf(m);
   const digest = createHash("sha256").update(JSON.stringify(m)).digest("hex");
   await lockUpload(tx);
@@ -96,21 +85,24 @@ export async function startUpload(
   const [before] = await tx.select().from(v2Upload);
   if (before?.digest === digest) {
     await tx.update(v2Upload).set({ usedAt: now });
-    return [];
+    return;
   }
   await tx.delete(v2Upload);
   const { files: _, ...manifest } = m;
   await tx.insert(v2Upload).values({ manifest, digest, createdBy: by, createdAt: now, usedAt: now });
-  const had = await tx.select().from(v2UploadPart);
-  const wanted = new Set(parts.map((p) => p.sha256));
-  const gone = had.filter((p) => !wanted.has(p.sha256));
+  const had = await tx.select({ sha256: v2UploadPart.sha256 }).from(v2UploadPart).where(wanted);
+  const keep = new Set(parts.map((p) => p.sha256));
+  const gone = had.filter((p) => !keep.has(p.sha256));
   for (let i = 0; i < gone.length; i += CHUNK) {
-    await tx.delete(v2UploadPart).where(
-      inArray(
-        v2UploadPart.sha256,
-        gone.slice(i, i + CHUNK).map((p) => p.sha256),
-      ),
-    );
+    await tx
+      .update(v2UploadPart)
+      .set({ droppedAt: now })
+      .where(
+        inArray(
+          v2UploadPart.sha256,
+          gone.slice(i, i + CHUNK).map((p) => p.sha256),
+        ),
+      );
   }
   for (let i = 0; i < parts.length; i += CHUNK) {
     await tx
@@ -119,12 +111,15 @@ export async function startUpload(
       .onConflictDoUpdate({
         target: [v2UploadPart.tenantId, v2UploadPart.sha256],
         // A size said wrongly before is not kept; one received was measured.
+        // One dropped is sent again: its file may be gone already.
         set: {
-          size: sql`case when ${v2UploadPart.receivedAt} is null then excluded.size else ${v2UploadPart.size} end`,
+          size: sql`case when ${v2UploadPart.receivedAt} is null or ${v2UploadPart.droppedAt} is not null
+            then excluded.size else ${v2UploadPart.size} end`,
+          receivedAt: sql`case when ${v2UploadPart.droppedAt} is null then ${v2UploadPart.receivedAt} end`,
+          droppedAt: null,
         },
       });
   }
-  return gone.filter((p) => p.receivedAt).map((p) => p.sha256);
 }
 
 // One part's bytes. `authorize` judges the caller in the write's transaction.
@@ -135,42 +130,88 @@ export async function receivePart(
   bytes: Uint8Array,
   authorize: (tx: Tx) => Promise<unknown>,
 ) {
-  const [part] = await db.select().from(v2UploadPart).where(eq(v2UploadPart.sha256, sha256));
+  const mine = and(eq(v2UploadPart.sha256, sha256), wanted);
+  const [part] = await db.select().from(v2UploadPart).where(mine);
   if (!part) throw notFound("The export being sent has no such part");
   if (part.receivedAt) return;
   if (bytes.length !== part.size || sha256Of(bytes) !== sha256) {
     throw invalid("body", "these are not the bytes this hash and size were given for");
   }
   await store.put(sha256, bytes);
-  await db.transaction(
-    async (tx) => {
-      await authorize(tx);
-      await lockBlob(tx, sha256, true);
-      const done = await tx
-        .update(v2UploadPart)
-        .set({ receivedAt: new Date(), mediaType: sniffMediaType(bytes) })
-        .where(eq(v2UploadPart.sha256, sha256));
-      if (!done.rowCount) throw conflict("Another export was sent meanwhile, and it has no such part");
-    },
-    { isolationLevel: "read committed" },
-  );
+  try {
+    await db.transaction(
+      async (tx) => {
+        await authorize(tx);
+        await lockBlob(tx, sha256, true);
+        const done = await tx
+          .update(v2UploadPart)
+          .set({ receivedAt: new Date(), mediaType: sniffMediaType(bytes) })
+          .where(mine);
+        if (!done.rowCount) throw conflict("Another export was sent meanwhile, and it has no such part");
+      },
+      { isolationLevel: "read committed" },
+    );
+  } catch (err) {
+    // While the part is wanted its row keeps the file, and drops it later.
+    await deleteFiles(db, store, [sha256]).catch(() => {});
+    throw err;
+  }
   // Deleted between the two by a sweep that saw no row for it (lockBlob).
   if (!(await store.has(sha256))) await store.put(sha256, bytes);
 }
 
-// Forgets the export. Returns the files to delete after commit; those an
-// import made documents of stay (deleteFiles).
-export async function dropUpload(tx: Tx): Promise<string[]> {
+// Forgets the export. Its files go after it (sweepDropped).
+export async function dropUpload(tx: Tx) {
   await lockUpload(tx);
   await refuseWhileRunning(tx);
   await tx.delete(v2Upload);
-  const gone = await tx.delete(v2UploadPart).returning();
-  return gone.filter((p) => p.receivedAt).map((p) => p.sha256);
+  await tx.update(v2UploadPart).set({ droppedAt: new Date() }).where(wanted);
 }
 
-export const sweep = (db: Db, store: BlobStore, files: string[]) => deleteFiles(db, store, files);
+// Notes a file before it is stored that no document names yet, so that it goes
+// again if none ever does.
+export async function noteLoose(db: Db, sha256: string, size: number) {
+  await db.insert(v2UploadPart).values({ sha256, size, droppedAt: new Date() }).onConflictDoNothing();
+}
 
-const fits = lte(v2UploadPart.size, PART_MAX);
+const SWEEP_AT_ONCE = 4;
+
+// Deletes up to `limit` dropped files, or forgets them where a document names
+// them. A row goes with its file, so one the store refuses, or a restart, only
+// leaves the rest for the next time. Returns how many rows are left.
+export async function sweepDropped(db: Db, store: BlobStore, limit: number): Promise<number> {
+  const dropped = isNotNull(v2UploadPart.droppedAt);
+  const rows = await db
+    .select({ sha256: v2UploadPart.sha256 })
+    .from(v2UploadPart)
+    .where(dropped)
+    .orderBy(v2UploadPart.droppedAt, v2UploadPart.sha256)
+    .limit(limit);
+  let refused: unknown;
+  for (let i = 0; i < rows.length; i += SWEEP_AT_ONCE) {
+    const done = await Promise.allSettled(
+      rows.slice(i, i + SWEEP_AT_ONCE).map(({ sha256 }) =>
+        db.transaction(
+          async (tx) => {
+            await lockForDeletion(tx, sha256);
+            const gone = await tx
+              .delete(v2UploadPart)
+              .where(and(eq(v2UploadPart.sha256, sha256), dropped))
+              .returning({ sha256: v2UploadPart.sha256 });
+            if (gone.length) await deleteUnnamed(tx, store, sha256);
+          },
+          { isolationLevel: "read committed" },
+        ),
+      ),
+    );
+    refused ??= done.find((d) => d.status === "rejected")?.reason;
+  }
+  if (refused) throw refused;
+  const [left] = await db.select({ n: count() }).from(v2UploadPart).where(dropped);
+  return left?.n ?? 0;
+}
+
+const fits = and(wanted, lte(v2UploadPart.size, PART_MAX));
 const awaited = and(isNull(v2UploadPart.receivedAt), fits);
 
 export const currentUpload = async (tx: Pick<Tx, "select">) => (await tx.select().from(v2Upload))[0];
@@ -183,7 +224,7 @@ export async function uploadState(tx: Pick<Tx, "select">) {
   const [got] = await tx
     .select({ n: count(), bytes: size })
     .from(v2UploadPart)
-    .where(isNotNull(v2UploadPart.receivedAt));
+    .where(and(wanted, isNotNull(v2UploadPart.receivedAt)));
   const missing = await tx
     .select({ sha256: v2UploadPart.sha256 })
     .from(v2UploadPart)
@@ -232,7 +273,7 @@ export async function readUpload(manifest: UploadManifest, store: BlobStore): Pr
 }
 
 export async function uploadSource(db: Db, store: BlobStore): Promise<FileSource> {
-  const parts = new Map((await db.select().from(v2UploadPart)).map((p) => [p.sha256, p]));
+  const parts = new Map((await db.select().from(v2UploadPart).where(wanted)).map((p) => [p.sha256, p]));
   return async (sha) => {
     const part = parts.get(sha);
     if (!part) return "missing";
@@ -250,10 +291,12 @@ export async function uploadSource(db: Db, store: BlobStore): Promise<FileSource
   };
 }
 
-// Of the files an import is about to name, those the store no longer has are
-// asked for again. Returns how many.
+// The parts the store no longer has are asked for again. Returns how many.
 export async function recheckStored(db: Db, store: BlobStore): Promise<number> {
-  const parts = await db.select().from(v2UploadPart).where(isNotNull(v2UploadPart.receivedAt));
+  const parts = await db
+    .select({ sha256: v2UploadPart.sha256 })
+    .from(v2UploadPart)
+    .where(and(wanted, isNotNull(v2UploadPart.receivedAt)));
   const lost: string[] = [];
   for (let i = 0; i < parts.length; i += 16) {
     await Promise.all(

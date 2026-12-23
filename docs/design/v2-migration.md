@@ -79,7 +79,8 @@ own records in, for free.
 - **MV16. An import is a trial run said yes to.** It names a trial that
   succeeded and takes its options, on the same export. Nobody imports what they
   could not have read first, and an agent cannot change a choice between the
-  report and the import.
+  report and the import. A trial run from before the last import no longer
+  counts: it showed what that import replaced.
 - **MV17. A permission of its own,** `company:import`, for owners only. It
   replaces all of a company's records, so a program gets it only when an owner
   says so, and an app that registered itself cannot ask for it. Truck tablets
@@ -95,11 +96,19 @@ own records in, for free.
   company into memory. On its own thread it holds up no other request, and one
   too large ends the run, not the server. A restart in the middle rolls it back
   and it runs again; the run's outcome commits with the import, so it never
-  counts twice.
+  counts twice. After 30 minutes it is stopped, since the next company waits.
 - **MV21. Nothing is left lying.** An export is deleted on request or 30 days
-  after its last use, with old trial runs. What an import did is kept.
+  after its last use, with old trial runs, in a closed company too. What an
+  import did is kept. The rows are marked first and a job deletes the files, so
+  a store that refuses, or a restart, only delays it. The PDFs an import makes
+  of text files are marked the same way before they are stored.
 - **MV22. `--replace` locks rows, not tables.** It used to lock every table it
-  wrote, which would have held up all companies on a shared server.
+  wrote, which would have held up all companies on a shared server. The price:
+  a change that waited for it can find its record taken out and put back, and
+  be refused, so the guide asks that nobody works in v3 meanwhile.
+- **MV23. No file goes missing while it is imported.** Files are stored before
+  the transaction, when nothing names them. The import then holds back every
+  deletion of the company's files, and looks once more that each is there.
 
 ## What becomes what
 
@@ -164,4 +173,6 @@ were the same byte for byte after the export.
 Through the API, the built server was tried with a copy grown to 5,600 loads:
 stopped in the middle of an import, which then ran again and imported once; with
 too little memory, which failed the run and left the server up; and with other
-requests during a trial run, the slowest of which took 23 milliseconds.
+requests during a trial run, the slowest of which took 23 milliseconds. The
+automated tests run the import without its own thread, so a change to
+`worker.ts` needs a try on the built server.

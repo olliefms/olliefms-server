@@ -13,6 +13,7 @@ import { replayOrRun } from "../http/idempotency.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { hasImport } from "./apply.js";
+import { queueSweep } from "./jobs.js";
 import { customerKey } from "./plan.js";
 import { day, V2_TABLES } from "./read.js";
 import {
@@ -31,7 +32,6 @@ import {
   PART_MAX,
   receivePart,
   startUpload,
-  sweep,
   type UploadManifest,
   uploadState,
 } from "./uploads.js";
@@ -286,7 +286,9 @@ const discardRoute = classifyRoute(
     tags,
     operationId: "v2Import.discard",
     summary: "Delete the export that was sent",
-    description: "What was imported stays, with its documents. Runs stay listed.",
+    description:
+      "What was imported stays, with its documents. Runs stay listed. The files are deleted in the background, " +
+      "within minutes.",
     middleware,
     responses: { 204: { description: "Deleted, or there was none" }, 409: busy },
   }),
@@ -414,6 +416,11 @@ export function mountV2ImportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const authority = authorityFor(deps, c, caller(c), SCOPE.companyImport);
     return db.transaction(async (tx) => work(tx, await authority.current(tx)), authority.config);
   };
+  // The daily prune looks too, should this be missed.
+  const swept = async () => {
+    await queueSweep(db).catch(() => {});
+    deps.jobs?.wake();
+  };
   const queue = async (c: Context<PrincipalEnv>, work: (tx: Tx, by: Asker) => Promise<{ id: string }>) => {
     const p = caller(c);
     const authority = authorityFor(deps, c, p, SCOPE.companyImport);
@@ -441,8 +448,8 @@ export function mountV2ImportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   });
   app.openapi(uploadRoute, async (c) => {
     const { format: _f, version: _v, ...manifest } = c.req.valid("json");
-    const gone = await write(c, (tx, p) => startUpload(tx, p.principalId, manifest as UploadManifest));
-    await sweep(db, store, gone);
+    await write(c, (tx, p) => startUpload(tx, p.principalId, manifest as UploadManifest));
+    await swept();
     return c.json(await state(), 200);
   });
   app.openapi(partRoute, async (c) => {
@@ -453,7 +460,8 @@ export function mountV2ImportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     return c.body(null, 204);
   });
   app.openapi(discardRoute, async (c) => {
-    await sweep(db, store, await write(c, (tx) => dropUpload(tx)));
+    await write(c, dropUpload);
+    await swept();
     return c.body(null, 204);
   });
   app.openapi(trialRoute, async (c) => {

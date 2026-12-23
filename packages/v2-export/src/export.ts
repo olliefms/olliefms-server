@@ -4,6 +4,7 @@ import { copyFile, mkdir, open, readdir, rename, rm, stat, writeFile } from "nod
 import { dirname, join, relative, resolve } from "node:path";
 import { type Connection, connect, type Table } from "@lancedb/lancedb";
 import { ExportError } from "./errors.ts";
+import { hashOf } from "./hash.ts";
 
 // Reads v2's LanceDB tables and writes one <table>.ndjson each, plus
 // manifest.json, written last: a folder without one is an unfinished export.
@@ -105,6 +106,11 @@ async function copyFiles(from: string, to: string, checksums: string[]) {
     }
     const at = join(sha.slice(0, 2), sha.slice(2, 4), sha);
     if (!(await stat(join(from, at)).catch(() => null))?.isFile()) {
+      missing.push(sha);
+      continue;
+    }
+    // Cut short or damaged in v2: v3 would refuse it, so it counts as missing.
+    if ((await hashOf(join(from, at))) !== sha) {
       missing.push(sha);
       continue;
     }

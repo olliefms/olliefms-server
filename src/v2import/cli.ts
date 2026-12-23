@@ -89,12 +89,18 @@ const importCommand: Command = {
       // Refused before any file is stored.
       await db.transaction((tx) => checkReady(tx, { replace }));
       const store = dryRun ? null : blobStoreFor(config.documents);
+      const put =
+        store &&
+        (async (sha: string, bytes: Uint8Array) => {
+          if (!(await store.has(sha))) await store.put(sha, bytes);
+        });
       const options = {
         now: new Date(),
         payFrom,
         termsDays: terms === undefined ? null : Number(terms),
         customerMap,
-        files: await takeFiles(v2, files && !input.flag("no-files") ? folderSource(files) : null, store),
+        files: await takeFiles(v2, files && !input.flag("no-files") ? folderSource(files) : null, put),
+        store,
         replace,
         discardChanges,
         dryRun,

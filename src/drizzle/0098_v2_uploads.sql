@@ -35,6 +35,7 @@ CREATE TABLE "v2_upload_part" (
 	"size" bigint NOT NULL,
 	"media_type" text,
 	"received_at" timestamp with time zone,
+	"dropped_at" timestamp with time zone,
 	CONSTRAINT "v2_upload_part_tenant_id_sha256_pk" PRIMARY KEY("tenant_id","sha256"),
 	CONSTRAINT "v2_upload_part_sha256_form" CHECK ("v2_upload_part"."sha256" ~ '^[0-9a-f]{64}$')
 );

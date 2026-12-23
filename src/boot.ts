@@ -45,7 +45,12 @@ import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { planHandler } from "./trips/planJob.js";
-import { queueUploadPrune, uploadPruneHandler, runHandler as v2RunHandler } from "./v2import/jobs.js";
+import {
+  queueUploadPrune,
+  sweepHandler,
+  uploadPruneHandler,
+  runHandler as v2RunHandler,
+} from "./v2import/jobs.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -91,7 +96,8 @@ export function jobHandlers(
     accountingTickHandler(db),
     trackingVerifyHandler(db, { config }),
     v2RunHandler(db, config, blobStoreFor(config.documents)),
-    uploadPruneHandler(db, blobStoreFor(config.documents)),
+    sweepHandler(db, blobStoreFor(config.documents)),
+    uploadPruneHandler(db),
     ...factoringHandlers(db, { modules: opts.modules, blobs: blobStoreFor(config.documents) }),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind

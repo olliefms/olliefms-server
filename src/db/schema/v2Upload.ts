@@ -37,7 +37,7 @@ export const v2Upload = pgTable(
       .notNull()
       .references(() => principal.id),
     createdAt: at("created_at").notNull().defaultNow(),
-    // Sent, or last tried. It is deleted a while after (src/v2import/prune.ts).
+    // Sent, or last tried. It is deleted a while after (src/v2import/jobs.ts).
     usedAt: at("used_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("v2_upload_one").on(t.tenantId)],
@@ -55,6 +55,10 @@ export const v2UploadPart = pgTable(
     mediaType: text("media_type"),
     // Null: still to come, or, larger than a part may be, never.
     receivedAt: at("received_at"),
+    // No longer part of the export: its file is to be deleted, unless a
+    // document names it (sweepDropped), and then this row. Also the PDFs an
+    // import makes, which nothing else names until it commits.
+    droppedAt: at("dropped_at"),
   },
   (t) => [
     primaryKey({ columns: [t.tenantId, t.sha256] }),

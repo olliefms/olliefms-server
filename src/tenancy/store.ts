@@ -103,3 +103,13 @@ export async function forEachTenant(
 ): Promise<void> {
   for (const t of await activeTenants(db)) await runInTenant(t.id, () => fn(t));
 }
+
+// The same for closed and suspended tenants too: deleting what has a time limit
+// goes on there (docs/design/closed-companies.md, CC11).
+export async function forEveryTenant(
+  db: Pick<Db, "select">,
+  fn: (t: TenantRow) => Promise<void>,
+): Promise<void> {
+  const all = await db.select().from(tenant).orderBy(asc(tenant.createdAt), asc(tenant.id));
+  for (const t of all) await runInTenant(t.id, () => fn(t));
+}

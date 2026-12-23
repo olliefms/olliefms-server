@@ -88,6 +88,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "DELETE /v1/instance/tenants/{slug}/suspension": any(SCOPE.instanceWrite),
   "PUT /v1/instance/tenants/{slug}/closure": any(SCOPE.instanceWrite),
   "DELETE /v1/instance/tenants/{slug}/closure": any(SCOPE.instanceWrite),
+  "PUT /v1/instance/tenants/{slug}/deletion": any(SCOPE.instanceWrite),
+  "DELETE /v1/instance/tenants/{slug}/deletion": any(SCOPE.instanceWrite),
   "GET /v1/export": any(SCOPE.companyExport),
   "GET /v1/export/records": any(SCOPE.companyExport),
   "GET /v1/export/files": any(SCOPE.companyExport),

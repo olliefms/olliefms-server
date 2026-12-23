@@ -274,7 +274,7 @@ describe("closing a company", () => {
     const { from } = closed.body.closing as { from: string };
     // With no time given it stays closed since when it was; the rest is replaced.
     const again = await close("acme", { reason: "unpaid" });
-    expect(again.body.closing).toEqual({ from, reason: "unpaid", recordsKeptUntil: null });
+    expect(again.body.closing).toEqual({ from, reason: "unpaid", recordsKeptUntil: null, deletion: null });
     expect((await call("GET", "/v1/instance/tenants/acme", operator)).body).toEqual(again.body);
     for (let i = 0; i < 2; i++)
       expect((await open("acme")).body).toMatchObject({ status: "active", closing: null });
@@ -333,6 +333,46 @@ describe("closing a company", () => {
     expect((await cli(t, ["tenant", "close", "acme", "--reason", "paused", "--from", "soon"])).code).toBe(2);
     const opened = await cli(t, ["tenant", "reopen", "acme", "--json"]);
     expect(opened.json()).toMatchObject({ status: "active", closing: null });
+  });
+});
+
+describe("a scheduled deletion", () => {
+  it("is the operator's to set, shown to the owner, and ends with the closing", async () => {
+    const path = "/v1/instance/tenants/acme/deletion";
+    expect(slugOf(await call("PUT", path, operator, { reason: "requested" }))).toBe("tenant-open");
+    await close("acme");
+    expect((await call("PUT", path, operator, { reason: "whim" })).status).toBe(400);
+    expect(slugOf(await call("PUT", path, operator, { reason: "year-over" }))).toBe("no-kept-until");
+    const after = new Date(Date.now() + 20 * 86_400_000).toISOString();
+    const set = await call("PUT", path, operator, { reason: "requested", after });
+    expect(set.status, set.text).toBe(200);
+    expect(set.body.closing).toMatchObject({ deletion: { after, reason: "requested" } });
+    later();
+    const me = await call("GET", at("acme", "/v1/me"), owner);
+    expect(me.body.company).toMatchObject({ closing: { deletion: { after, reason: "requested" } } });
+    expect((await call("PUT", at("acme", path), owner, { reason: "requested" })).status).toBe(403);
+    expect((await call("DELETE", path, operator)).body.closing).toMatchObject({ deletion: null });
+    await call("PUT", path, operator, { reason: "requested" });
+    expect((await open("acme")).body.closing).toBeNull();
+    await close("acme");
+    expect((await call("GET", "/v1/instance/tenants/acme", operator)).body.closing).toMatchObject({
+      deletion: null,
+    });
+  });
+
+  it("answers nothing at a deleted company's address", async () => {
+    await newCompany("gone");
+    const h = await signIn("gone");
+    await t.pool.query(`update tenant set closed_from = now() - interval '9 days', closed_reason = 'canceled',
+      delete_after = now() - interval '1 day', delete_reason = 'requested', deleted_at = now() where slug = 'gone'`);
+    later();
+    for (const path of ["/v1/me", "/v1/export", "/idp/sign-in", "/v1/system/version"]) {
+      const res = await call("GET", at("gone", path), h);
+      expect([res.status, res.text], path).toEqual([404, ""]);
+    }
+    expect(slugOf(await call("DELETE", "/v1/instance/tenants/gone/closure", operator))).toBe(
+      "tenant-deleted",
+    );
   });
 });
 

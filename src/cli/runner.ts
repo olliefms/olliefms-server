@@ -5,6 +5,7 @@ import type { OwnerGuard } from "../core/auth/builtin.js";
 import { createDb, type Db, surviveDrops } from "../db/client.js";
 import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
 import { DEFAULT_TENANT_SLUG, runInTenant, setFallbackTenant } from "../tenancy/context.js";
+import { stateOf } from "../tenancy/state.js";
 import { findTenantBySlug, TENANT_SLUG_RE } from "../tenancy/store.js";
 import { noteTenant, tenantConfig } from "../tenancy/urls.js";
 import { CliError, EXIT, failed, notFound, refused, sanitise, usage } from "./errors.js";
@@ -174,6 +175,8 @@ async function tenantFor(db: Db, slug: string | undefined) {
   if (!TENANT_SLUG_RE.test(want)) throw usage("--tenant must be a tenant's slug");
   const found = await findTenantBySlug(db, want);
   if (!found) throw notFound("no_such_tenant", "no such tenant");
+  // Nothing may be put into a company that was deleted.
+  if (stateOf(found) === "deleted") throw refused("tenant-deleted", "the tenant was deleted");
   return found;
 }
 

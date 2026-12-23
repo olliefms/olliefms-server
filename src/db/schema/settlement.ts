@@ -134,6 +134,8 @@ export const payAdjustment = pgTable(
   },
   (t) => [
     index("pay_adjustment_driver_idx").on(t.driverId, t.occurredOn),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("pay_adjustment_document_idx").on(t.documentId).where(sql`${t.documentId} is not null`),
     index("pay_adjustment_settlement_idx").on(t.settlementId).where(sql`${t.settlementId} is not null`),
     check("pay_adjustment_kind_known", sql`${t.kind} in (${listOf(PAY_ADJUSTMENT_KINDS)})`),
     check("pay_adjustment_amount_positive", sql`${t.amount} > 0`),
@@ -248,6 +250,8 @@ export const escrowEntry = pgTable(
   },
   (t) => [
     index("escrow_entry_account_idx").on(t.accountId, t.occurredOn),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("escrow_entry_settlement_idx").on(t.settlementId),
     check("escrow_entry_kind_known", sql`${t.kind} in (${listOf(ESCROW_ENTRY_KINDS)})`),
     check("escrow_entry_amount_nonzero", sql`${t.amount} <> 0`),
   ],

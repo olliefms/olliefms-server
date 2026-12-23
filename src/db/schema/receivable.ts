@@ -71,6 +71,8 @@ export const payment = pgTable(
   (t) => [
     index("payment_customer_idx").on(t.customerId, t.receivedOn),
     index("payment_received_idx").on(t.receivedOn),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("payment_document_idx").on(t.documentId).where(sql`${t.documentId} is not null`),
     check("payment_amount_positive", sql`${t.amount} > 0`),
     check("payment_method_known", sql`${t.method} in (${listOf(PAYMENT_METHODS)})`),
     check(

@@ -44,6 +44,8 @@ export const invoiceRendition = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("invoice_rendition_invoice_idx").on(t.invoiceId),
     uniqueIndex("invoice_rendition_version").on(TENANT_COLUMN, t.invoiceId, t.version),
     check("invoice_rendition_version_positive", sql`${t.version} > 0`),
   ],
@@ -102,6 +104,8 @@ export const invoiceDelivery = pgTable(
   },
   (t) => [
     index("invoice_delivery_invoice_idx").on(t.invoiceId, t.createdAt),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("invoice_delivery_rendition_idx").on(t.renditionId),
     check("invoice_delivery_method_known", sql`${t.method} in (${listOf(INVOICE_DELIVERY_METHODS)})`),
     check("invoice_delivery_status_known", sql`${t.status} in (${listOf(INVOICE_DELIVERY_STATUSES)})`),
   ],

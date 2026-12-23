@@ -44,7 +44,7 @@ export {
   retireServicePrincipal,
   setStatus,
 } from "./directory.js";
-export { isReservedEmail } from "./email.js";
+export { isRealEmail, isReservedEmail } from "./email.js";
 export type { IssuerAlgorithm } from "./issuerConfig.js";
 export { fromWire, toWire } from "./prefix.js";
 export { type Caller, type PrincipalEnv, requireCaller, requireScope } from "./principal.js";

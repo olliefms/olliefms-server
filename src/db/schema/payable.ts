@@ -111,6 +111,8 @@ export const bill = pgTable(
       .on(t.vendorId, sql`lower(${t.billNumber})`)
       .where(sql`${t.voidedAt} is null`),
     index("bill_due_idx").on(t.tenantId, t.dueOn),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("bill_document_idx").on(t.documentId).where(sql`${t.documentId} is not null`),
     check("bill_total_positive", sql`${t.total} > 0`),
     check("bill_due_after", sql`${t.dueOn} >= ${t.billedOn}`),
     check("bill_void_whole", voidWhole(t)),

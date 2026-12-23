@@ -15,7 +15,7 @@ import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { CLOSED_REASONS } from "../db/schema/tenant.js";
+import { CLOSED_REASONS, DELETE_REASONS } from "../db/schema/tenant.js";
 import { problemResponse, singleLine } from "../http/fields.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -25,11 +25,14 @@ import { classifyRoute } from "../policy/credentials.js";
 import { trucksThatRan } from "../trips/activity.js";
 import {
   addTenant,
+  cancelDeletion,
   changeTenantStatus,
   closeTenant,
+  DELETE_LEAD_DAYS,
   invitableTenant,
   parseBaseUrl,
   reopenTenant,
+  scheduleDeletion,
   TENANT_NAME_MAX,
 } from "./ops.js";
 import {
@@ -42,7 +45,7 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
-import { closingOf, closureAudit, stateOf } from "./state.js";
+import { closingOf, closureAudit, deletionAudit, shownState } from "./state.js";
 import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 import { noteTenant } from "./urls.js";
 import { inTenantOf } from "./within.js";
@@ -95,7 +98,33 @@ const Closing = z.object({
   from: z.string().datetime(),
   reason: z.enum(CLOSED_REASONS),
   recordsKeptUntil: z.string().datetime().nullable(),
+  deletion: z
+    .object({ after: z.string().datetime(), reason: z.enum(DELETE_REASONS) })
+    .nullable()
+    .openapi({
+      description:
+        "Its records are deleted for good on or after this time, unless the account is switched back on " +
+        "first. requested: the company asked; year-over: the time they were kept is over. null: not planned",
+    }),
 });
+
+const DeletionInput = z
+  .object({
+    reason: z.enum(DELETE_REASONS).openapi({
+      description: "requested: the company asked for it. year-over: the time its records were kept is over",
+    }),
+    after: z
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .openapi({
+        description:
+          `From when it may be deleted, at least ${DELETE_LEAD_DAYS} days ahead, and for year-over not before ` +
+          "recordsKeptUntil. Left out: the soonest allowed",
+      }),
+  })
+  .strict()
+  .openapi("InstanceTenantDeletion");
 
 const ClosureInput = z
   .object({
@@ -116,8 +145,8 @@ const ClosureInput = z
       .optional()
       .openapi({
         description:
-          "What the company is told of how long its records are kept, after from. The server deletes nothing " +
-          "when it comes",
+          "What the company is told of how long its records are kept, after from. Nothing is deleted " +
+          "by itself when it comes",
       }),
   })
   .strict()
@@ -128,10 +157,12 @@ const Tenant = z
     id: z.string().uuid(),
     slug: z.string(),
     name: z.string(),
-    status: z.enum(["active", "closed", "suspended"]).openapi({
+    status: z.enum(["active", "closed", "suspended", "deleting", "deleted"]).openapi({
       description:
         "active: served in full. closed: its people may only sign in and export its records, since closing.from. " +
-        "suspended: nothing works, whether or not it is closed too",
+        "suspended: nothing works, whether or not it is closed too. deleting: being deleted, or " +
+        "stopped half way: run the command on the host again. deleted: gone for good; only this entry stays, " +
+        "so that the slug is never used again",
     }),
     closing: Closing.nullable().openapi({
       description:
@@ -422,6 +453,37 @@ const closure = <M extends "put" | "delete">(method: M) =>
 const closeRoute = classifyRoute(closure("put"), scoped(SCOPE.instanceWrite));
 const reopenRoute = classifyRoute(closure("delete"), scoped(SCOPE.instanceWrite));
 
+const deletion = <M extends "put" | "delete">(method: M) =>
+  createRoute({
+    method,
+    path: "/v1/instance/tenants/{slug}/deletion",
+    tags: ["instance"],
+    operationId: method === "put" ? "instance.tenants.scheduleDeletion" : "instance.tenants.cancelDeletion",
+    summary: method === "put" ? "Say from when a closed tenant may be deleted" : "Call a deletion off",
+    description:
+      method === "put"
+        ? "Deletes nothing, then or later: it warns the tenant's owners by email, two weeks and three days " +
+          "before, and deleting is a command on the server's host (olliefms tenant delete) that refuses until " +
+          "this time has come. Opening the tenant again, or closing it on other terms, calls it off. Audited."
+        : "The tenant stays closed and its records stay. Calling off nothing changes nothing. Audited.",
+    middleware: [requireScope(SCOPE.instanceWrite)],
+    request: { params: slugParam, ...(method === "put" ? body(DeletionInput) : {}) },
+    responses: {
+      200: json(Tenant, "The tenant, after the change"),
+      404: problemResponse("No such tenant"),
+      409: problemResponse(
+        method === "put"
+          ? "The tenant is not closed (tenant-open), is the default one (default-tenant) or was deleted " +
+              "(tenant-deleted), the time is too early (too-early), or nothing says how long its records are " +
+              "kept (no-kept-until)"
+          : "The tenant was deleted (tenant-deleted)",
+      ),
+      ...(method === "put" ? { 400: problemResponse("A bad time or reason (validation)") } : {}),
+    },
+  });
+const scheduleDeletionRoute = classifyRoute(deletion("put"), scoped(SCOPE.instanceWrite));
+const cancelDeletionRoute = classifyRoute(deletion("delete"), scoped(SCOPE.instanceWrite));
+
 const badInput = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
 
 // A person or a service. A device administers nothing, whatever it holds.
@@ -436,7 +498,7 @@ const present = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: stateOf(t),
+  status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt.toISOString(),
@@ -687,6 +749,44 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       async (tx) => {
         const { before, after } = await reopenTenant(tx, slug);
         Object.assign(draft.detail, closureAudit(before, after));
+        return after;
+      },
+    );
+    return c.json(present(row), 200);
+  });
+
+  app.openapi(scheduleDeletionRoute, async (c) => {
+    const { slug } = c.req.valid("param") as { slug: string };
+    const input = c.req.valid("json" as never) as z.infer<typeof DeletionInput>;
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const draft: AuditDraft = { target: slug, detail: { slug } };
+    const row = await adminWrite(
+      c,
+      SCOPE.instanceWrite,
+      [{ command: "tenant deletion schedule", draft }],
+      async (tx) => {
+        const { before, after } = await scheduleDeletion(tx, slug, {
+          reason: input.reason,
+          after: input.after === undefined ? null : new Date(input.after),
+        });
+        Object.assign(draft.detail, deletionAudit(before, after));
+        return after;
+      },
+    );
+    return c.json(present(row), 200);
+  });
+
+  app.openapi(cancelDeletionRoute, async (c) => {
+    const { slug } = c.req.valid("param") as { slug: string };
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const draft: AuditDraft = { target: slug, detail: { slug } };
+    const row = await adminWrite(
+      c,
+      SCOPE.instanceWrite,
+      [{ command: "tenant deletion cancel", draft }],
+      async (tx) => {
+        const { before, after } = await cancelDeletion(tx, slug);
+        Object.assign(draft.detail, deletionAudit(before, after));
         return after;
       },
     );

@@ -269,7 +269,8 @@ sends nothing to (an address refused for good is added as `rejected`).
 GET /v1/system/brand `{name, displayName, replyTo, mainColor, logo: {url, mediaType, width, height} | null}`; PATCH
 `{displayName?, replyTo?, mainColor? (#rrggbb)}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
-(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
+(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited. Public, no credential: GET /v1/brand
+answers `{brand: {name, mainColor, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
 
 ## Fleet settings
 
@@ -684,7 +685,7 @@ and ignored, as is one within POSITION_MIN_INTERVAL_SECONDS (default 5) of anoth
 a truck device or driver over POSITION_HOURLY_LIMIT points in an hour gets 429 `too-many-requests`: keep the batch and
 send it after `Retry-After`. Older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
-/v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
+/v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position, near}`, near being the closest town) need `positions:read`.
 With `positions:read:self` (drivers) the second answers only the truck of the caller's own trip dispatched or in transit,
 from since it was dispatched with this truck and these drivers, else an empty list.
 

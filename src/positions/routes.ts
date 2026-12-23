@@ -5,6 +5,7 @@ import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { POSITION_SOURCES } from "../db/schema/index.js";
 import { authorityFor, caller, idField, keyResponses } from "../fleet/http.js";
+import { placeNearAgain } from "../geocoding/places.js";
 import { problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeCursor, encodeCursor } from "../http/pagination.js";
@@ -160,7 +161,14 @@ const latestRoute = classifyRoute(
         content: json(
           z.object({
             items: z.array(
-              z.object({ truck: z.object({ id: z.string(), unitNumber: z.string() }), position: Position }),
+              z.object({
+                truck: z.object({ id: z.string(), unitNumber: z.string() }),
+                position: Position,
+                near: z.string().nullable().openapi({
+                  description:
+                    'The town the truck is in or nearest to, such as "Jackson, TN"; null with none within 50 miles',
+                }),
+              }),
             ),
           }),
         ),
@@ -267,6 +275,7 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       const items = own.map((r) => ({
         truck: r.truck,
         position: presentPosition(p, r.position, true) as PositionBody,
+        near: placeNearAgain(r.position.lat, r.position.lng),
       }));
       return c.json({ items }, 200);
     }
@@ -275,6 +284,7 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       {
         items: rows.map((r) => ({
           truck: { id: r.truck_id, unitNumber: r.unit_number },
+          near: placeNearAgain(r.lat, r.lng),
           position: presentPosition(p, {
             id: r.id,
             truckId: r.truck_id,

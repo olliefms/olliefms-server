@@ -1981,6 +1981,27 @@
         "required": ["username"],
         "additionalProperties": false
       },
+      "ShownBrand": {
+        "type": "object",
+        "properties": {
+          "brand": {
+            "type": ["object", "null"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "mainColor": {
+                "type": ["string", "null"]
+              },
+              "logoUrl": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["name", "mainColor", "logoUrl"]
+          }
+        },
+        "required": ["brand"]
+      },
       "LoadTracking": {
         "type": "object",
         "properties": {
@@ -39311,6 +39332,26 @@
           }
         ],
         "x-required-scopes": ["olliefms:instance:write"]
+      }
+    },
+    "/v1/brand": {
+      "get": {
+        "tags": ["email"],
+        "operationId": "brand.shown",
+        "summary": "The company, as its sign-in page shows it",
+        "description": "Public, for an app's page before sign-in. brand is null until the company has a name of its own. logoUrl is a path on this server.",
+        "responses": {
+          "200": {
+            "description": "The company's name, main color and logo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShownBrand"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/loads/{id}/tracking": {
@@ -106196,9 +106237,13 @@
                           },
                           "position": {
                             "$ref": "#/components/schemas/Position"
+                          },
+                          "near": {
+                            "type": ["string", "null"],
+                            "description": "The town the truck is in or nearest to, such as \"Jackson, TN\"; null with none within 50 miles"
                           }
                         },
-                        "required": ["truck", "position"]
+                        "required": ["truck", "position", "near"]
                       }
                     }
                   },

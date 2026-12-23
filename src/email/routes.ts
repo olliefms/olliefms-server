@@ -14,7 +14,16 @@ import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeCursor, decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { clearLogo, getBrand, LogoRefused, logoBytes, logoPath, setBrandText, setLogo } from "./brand.js";
+import {
+  clearLogo,
+  getBrand,
+  LogoRefused,
+  logoBytes,
+  logoPath,
+  setBrandText,
+  setLogo,
+  shownBrand,
+} from "./brand.js";
 import { renderEmail } from "./render.js";
 import { emailAvailable, emailDomain } from "./send.js";
 import {
@@ -620,9 +629,42 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 }
 
-// The logo, public, on the tenant's own host (no sign-in, outside /v1). The
-// hash in the path makes it cacheable for ever.
+const companyRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/brand",
+    tags,
+    operationId: "brand.shown",
+    summary: "The company, as its sign-in page shows it",
+    description:
+      "Public, for an app's page before sign-in. brand is null until the company has a name of its own. " +
+      "logoUrl is a path on this server.",
+    responses: {
+      200: json(
+        z
+          .object({
+            brand: z
+              .object({
+                name: z.string(),
+                mainColor: z.string().nullable(),
+                logoUrl: z.string().nullable(),
+              })
+              .nullable(),
+          })
+          .openapi("ShownBrand"),
+        "The company's name, main color and logo",
+      ),
+    },
+  }),
+  { kind: "public" },
+);
+
+// Public, on the tenant's own host: what its sign-in page shows, and the logo
+// (outside /v1). The hash in the logo's path makes it cacheable for ever.
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  app.openapi(companyRoute, async (c) => {
+    return c.json({ brand: await shownBrand(deps.db) }, 200, { "cache-control": "no-cache" });
+  });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });
   app.get("/brand/logo/:file", async (c) => {
     const m = LOGO_FILE.exec(c.req.param("file"));

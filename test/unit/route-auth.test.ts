@@ -16,6 +16,8 @@ const PROBE = "POST /v1/probes/{id}/probe";
 const PUBLIC_OPERATIONS = [
   "GET /v1/system/health",
   "GET /v1/system/version",
+  // What the sign-in page shows of the company, for an app's own page before it.
+  "GET /v1/brand",
   "POST /v1/devices/pair",
   "POST /v1/devices/{id}/unlock",
   "GET /v1/document-links/{id}/{page}",

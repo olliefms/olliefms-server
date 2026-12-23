@@ -22,7 +22,7 @@ export {
 export { advertisedScopeNames, supportedScopeNames } from "../../system/scopeList.js";
 export { inDefaultTenant } from "../../tenancy/context.js";
 // Each tenant's addresses (docs/operations/tenancy.md, "Addresses and sign-in").
-export { tenantAddressKey, tenantConfig } from "../../tenancy/urls.js";
+export { TENANT_PLACEHOLDER, tenantAddressKey, tenantConfig, tenantSlug } from "../../tenancy/urls.js";
 export {
   requestClientNetwork,
   type TrustedProxies,

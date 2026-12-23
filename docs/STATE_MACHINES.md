@@ -1501,6 +1501,7 @@ Invariants:
 - **T7.** Blob files of a tenant other than `default` live under `t/<tenant id>/` in the blob store.
 - **T8.** A tenant with a base URL answers at its own addresses (`src/tenancy/urls.ts`, `tenantConfig`): public links, passkey RP ID, and in built-in mode its own issuer `<base URL>/idp`, signing keys, discovery, key set, cookies and API resource. A token signed by one tenant's issuer is refused at every other tenant. An instance learns a base URL from the request, job or command that names the tenant; a non-default tenant it hasn't learned has no address. With an external issuer the issuer and resource are the server's, not the tenant's.
 - **T9.** An operator scope (`operatorOnly` in src/core/auth/scopes.ts: `instance:read`, `instance:write`) is in no role bundle, is never given to a user, a self-registered client or over HTTP, and is given by the CLI only to a service account of the default tenant. A token's operator scopes are dropped outside the default tenant (`scopesHere`). A caller changing a service account that holds one must hold it too, so a tenant's owner cannot take it over. Pinned by test/idp/operator-access.test.ts and test/integration/tenancy.test.ts.
+- **T10.** `POST /v1/instance/tenants/{slug}/owner-invitation` (`src/idp/ownerInvitation.ts`) makes an owner only in a tenant with none, and issues a new link only to a sole owner of the same username, and does neither once any account of the tenant has had a password or a passkey (`user.set_up_at`, set by triggers on `account` and `passkey` since migration `0095` and never cleared, so removing the credential changes nothing): under the target tenant's owner lock and the user's row lock, so not while a link is being redeemed. A new link ends every earlier one of the account. Refused for the default tenant, a suspended one and one with no base URL. It writes in the target tenant within the operator's transaction (`inTenantOf`, src/tenancy/within.ts, the one place besides the pool that sets `app.tenant_id`), so the owner, the link and the audit row in the default tenant commit together. Pinned by test/integration/tenancy-provisioning.test.ts and test/unit/tenancy-boundary.test.ts.
 
 ## 36. Email message
 
@@ -1511,8 +1512,8 @@ Since migration 0048 (R26, decisions B1 to B3; operations: docs/operations/email
 | (none) | queued, address not suppressed | queued (one `email.send` job) |
 | (none) | queued, address on the tenant's suppression list | suppressed (no job, no body) |
 | queued | the transport accepts it | sent (`sent_at`, `transport`; body deleted) |
-| queued | a temporary failure (connection, timeout, 4xx, our own sign-in refused) | queued (`attempts`, `last_error`; retried on the schedule) |
-| queued | an SMTP 5xx about the recipient | failed (body deleted; address suppressed `rejected`) |
+| queued | a temporary failure (connection, timeout, 4xx, or the relay refusing this server: its sign-in, its address, a sending limit) | queued (`attempts`, `last_error`; retried on the schedule) |
+| queued | any other SMTP 5xx | failed (body deleted; address suppressed `rejected`, unless the refusal was a policy, 5.7.x) |
 | queued | the eighth failure, or no transport (`EMAIL_PROVIDER=off` and no tenant SMTP) | failed (body deleted) |
 | any | older than `EMAIL_LOG_RETENTION_DAYS` | deleted (`email.prune`) |
 

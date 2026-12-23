@@ -38,7 +38,22 @@ describe("CORS_ORIGINS", () => {
     ]);
   });
 
+  it("keeps {tenant} where it is a whole first label over a domain of its own", () => {
+    expect(origins("HTTPS://{tenant}.Driver.Example.com:443/,http://{tenant}.localhost:5173")).toEqual([
+      "https://{tenant}.driver.example.com",
+      "http://{tenant}.localhost:5173",
+    ]);
+  });
+
   it.each([
+    "https://{tenant}.com",
+    "https://{tenant}",
+    "https://{tenant}.example.",
+    "https://app-{tenant}.example.com",
+    "https://app.{tenant}.example.com",
+    "https://{tenant}.{tenant}.example.com",
+    "https://{company}.example.com",
+    "https://{tenant}.example.com/app",
     "*",
     "null",
     "https://*.example.com",

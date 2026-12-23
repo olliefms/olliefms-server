@@ -1,6 +1,6 @@
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { currentTenantId, DEFAULT_TENANT_ID } from "./context.js";
+import { currentTenantId, DEFAULT_TENANT_ID, DEFAULT_TENANT_SLUG } from "./context.js";
 
 // Where a tenant is reached (decision T18, docs/operations/tenancy.md "Addresses
 // and sign-in"). A tenant's base URL, when it has one, stands in for
@@ -9,15 +9,16 @@ import { currentTenantId, DEFAULT_TENANT_ID } from "./context.js";
 // A tenant with none (the default tenant, normally) uses the environment's.
 //
 // Read synchronously on every request, so each process keeps a map from tenant
-// to base URL, filled by whatever enters a tenant: the tenant middleware, the
-// job runner and the CLI. A non-default tenant this process has not entered
+// to base URL and slug, filled by whatever enters a tenant: the tenant
+// middleware, the job runner, the CLI and the operator's API. A non-default tenant this process has not entered
 // through one of them has no known address, and reading it throws rather than
 // fall back to another tenant's.
 
-const known = new Map<string, string | null>();
+type Known = { slug: string; baseUrl: string | null };
+const known = new Map<string, Known>();
 
-export function noteTenantBaseUrl(tenantId: string, baseUrl: string | null): void {
-  known.set(tenantId, baseUrl);
+export function noteTenant(tenant: { id: string; slug: string; baseUrl: string | null }): void {
+  known.set(tenant.id, { slug: tenant.slug, baseUrl: tenant.baseUrl });
 }
 
 // Before entering a tenant from outside a request (a job, a command): learn
@@ -26,16 +27,38 @@ export async function learnTenantAddress(db: Db, tenantId: string): Promise<void
   if (known.has(tenantId)) return;
   const { findTenant } = await import("./store.js");
   const row = await findTenant(db, tenantId);
-  known.set(tenantId, row?.baseUrl ?? null);
+  known.set(tenantId, { slug: row?.slug ?? "", baseUrl: row?.baseUrl ?? null });
+}
+
+function knownTenant(id: string): Known {
+  const tenant = known.get(id);
+  if (tenant === undefined) throw new Error("tenant address unknown in this process");
+  return tenant;
 }
 
 // The current tenant's base URL, or null for the environment's.
 export function tenantBaseUrl(): string | null {
   const id = currentTenantId();
-  if (id === undefined || id === DEFAULT_TENANT_ID) return known.get(DEFAULT_TENANT_ID) ?? null;
-  const url = known.get(id);
-  if (url === undefined) throw new Error("tenant address unknown in this process");
-  return url;
+  if (id === undefined || id === DEFAULT_TENANT_ID) return known.get(DEFAULT_TENANT_ID)?.baseUrl ?? null;
+  return knownTenant(id).baseUrl;
+}
+
+// The current tenant's slug.
+export function tenantSlug(): string {
+  const id = currentTenantId();
+  return id === undefined || id === DEFAULT_TENANT_ID ? DEFAULT_TENANT_SLUG : knownTenant(id).slug;
+}
+
+// Where a setting shared by every tenant names the one it is read for: an app's
+// address in CORS_ORIGINS or IDP_TENANT_CLIENTS_FILE.
+export const TENANT_PLACEHOLDER = "{tenant}";
+
+// The browser origins the current tenant's apps are on: an entry with
+// {tenant} is this tenant's address only, never another's.
+function originsHere(origins: string[]): string[] {
+  if (!origins.some((origin) => origin.includes(TENANT_PLACEHOLDER))) return origins;
+  const slug = tenantSlug();
+  return origins.map((origin) => origin.replace(TENANT_PLACEHOLDER, slug));
 }
 
 type Derived = Pick<Config, "publicBaseUrl" | "apiResource" | "rpId" | "idp">;
@@ -68,14 +91,15 @@ function derived(config: Config, baseUrl: string): Derived {
 const RAW = Symbol("raw config");
 
 // The config as the current tenant sees it: the same object, except that
-// publicBaseUrl, apiResource, rpId and idp follow the tenant's base URL, read
-// whenever they are read. Code that keeps one of them past a request (a mount
+// publicBaseUrl, apiResource, rpId and idp follow the tenant's base URL, and
+// corsOrigins its slug, read whenever they are read. Code that keeps one of them past a request (a mount
 // that copies config.idp, say) keeps the tenant it was read in.
 export function tenantConfig<C extends Config>(config: C): C {
   if ((config as { [RAW]?: C })[RAW]) return config;
   return new Proxy(config, {
     get(target, prop, receiver) {
       if (prop === RAW) return target;
+      if (prop === "corsOrigins") return originsHere(target.corsOrigins);
       if (typeof prop === "string" && TENANT_FIELDS.has(prop)) {
         const base = tenantBaseUrl();
         if (base !== null) return derived(target, base)[prop as keyof Derived];

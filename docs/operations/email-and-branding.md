@@ -35,7 +35,7 @@ commands for support. Every other setting is split the same way:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `EMAIL_PROVIDER` | `off` | `smtp` sends through `SMTP_HOST`; `log` writes each message's recipient and subject (never its body) to the server log instead of sending, for development; `off` sends nothing unless a tenant has its own SMTP server. |
-| `EMAIL_FROM` | none | The address the server's mail comes from, a plain address (`dispatch@mail.example.com`, no display name: each tenant's name is used). Needed with `smtp` or `log`. Its domain is also the domain of every `Message-ID`. Pick a domain whose SPF and DKIM records allow `SMTP_HOST` to send for it, or receivers will junk the mail. |
+| `EMAIL_FROM` | none | The address the server's mail comes from, a plain address (`dispatch@mail.example.com`, no display name: each tenant's name is used). Needed with `smtp` or `log`. Its domain is also the domain of every `Message-ID`, and what the server calls itself to `SMTP_HOST` (EHLO). Pick a domain whose SPF and DKIM records allow `SMTP_HOST` to send for it, or receivers will junk the mail. |
 | `SMTP_HOST` | none | The SMTP relay. Needed with `EMAIL_PROVIDER=smtp`; refused otherwise. Amazon SES, Postmark, SendGrid, Mailgun, Microsoft 365 and Google Workspace all take SMTP. |
 | `SMTP_PORT` | 587 (465 with `implicit`) | |
 | `SMTP_TLS` | `starttls` | `starttls` requires STARTTLS (port 587); `implicit` is TLS from the first byte (port 465); `none` is plain text and only allowed to `localhost`, `127.0.0.1` or `::1` (a local relay). TLS 1.2 or newer, certificate checked. |
@@ -44,6 +44,27 @@ commands for support. Every other setting is split the same way:
 | `EMAIL_TENANT_SMTP` | `on` | `off` refuses tenants their own SMTP server (`409 tenant-smtp-off`) and ignores any already stored: every tenant sends through the server's default. |
 | `EMAIL_LOG_RETENTION_DAYS` | 30 | Messages older than this are deleted from the log, daily (`email.prune`). |
 | `MODULES_SECRET_KEY` | none | Already used by modules. Also encrypts tenants' SMTP passwords; without it a tenant cannot store one (`409 secret-key-missing`). Losing it means each tenant re-enters its password. |
+
+### Google Workspace's relay, by network address
+
+For a server whose outgoing address never changes, with no password to keep. In
+the Admin console, under Gmail's routing settings, add an SMTP relay service:
+allowed senders "Only addresses in my domains", "Only accept mail from the
+specified IP addresses" with the server's public address, and TLS required. Google
+says a change can take up to 24 hours. Then:
+
+```bash
+EMAIL_PROVIDER=smtp
+EMAIL_FROM=dispatch@example.com   # in a domain of that Workspace account
+SMTP_HOST=smtp-relay.gmail.com
+```
+
+Leave `SMTP_USER` unset. Google's
+[guide](https://knowledge.workspace.google.com/admin/gmail/advanced/route-outgoing-smtp-relay-messages-through-google)
+has the sending limits. On a cloud platform, check that outgoing
+connections leave from one reserved address (on Google Cloud Run that takes a VPC
+network with Cloud NAT). When the relay refuses the address, messages stay
+queued and are tried again, with its answer as the error in the email log.
 
 ## How a message is sent
 
@@ -61,12 +82,13 @@ commands for support. Every other setting is split the same way:
    and its body is deleted (bodies can hold a secret link; the log keeps the
    subject, recipient and outcome).
 4. A temporary failure (no connection, a timeout, an SMTP 4xx answer, or the
-   relay refusing our own sign-in) is tried again after about 1 minute, 5
-   minutes, 30 minutes, 2, 4, 8 and 8 hours: eight tries over about a day,
-   then `failed`.
-5. A refusal for good (an SMTP 5xx answer about the recipient) marks the
-   message `failed` and puts the address on the tenant's suppression list
-   (`rejected`). Bounces that arrive later by email are not read: the server
+   relay refusing this server: its sign-in, its network address or a sending
+   limit (5.4.5)) is tried again after about 1 minute, 5 minutes, 30 minutes, 2,
+   4, 8 and 8 hours: eight tries over about a day, then `failed`.
+5. A refusal for good (any other SMTP 5xx answer) marks the message `failed` at
+   once. It also puts the address on the tenant's suppression list (`rejected`),
+   unless the refusal was a policy (5.7.x: taken for spam, a DMARC failure, a
+   group closed to outsiders), which says nothing about the next message. Bounces that arrive later by email are not read: the server
    has no inbound mail.
 
 A tenant's own SMTP host is checked like a webhook URL: it must resolve only

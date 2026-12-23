@@ -24,8 +24,12 @@ const SYSTEM_CALLERS = [
   "src/webhooks/cli.ts", // push rotate-key: the instance's VAPID key and every tenant's subscriptions
 ];
 
-// Setting the tenant settings by hand bypasses the context; only the pool wrapper does.
-const SET_CONFIG_WRITERS = ["src/db/client.ts"];
+// Setting the tenant settings by hand bypasses the context; only the pool
+// wrapper does, and inTenantOf, for part of one transaction.
+const SET_CONFIG_WRITERS = ["src/db/client.ts", "src/tenancy/within.ts"];
+
+// Acting in a tenant the caller is not in: the operator's API alone.
+const OTHER_TENANT_CALLERS = ["src/tenancy/routes.ts", "src/tenancy/within.ts"];
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -46,7 +50,12 @@ describe("tenancy boundary", () => {
     expect(callers.sort()).toEqual([...SYSTEM_CALLERS].sort());
   });
 
-  it("sets the tenant on a connection only in the pool wrapper", () => {
+  it("acts in another tenant only from the operator's API", () => {
+    const callers = sources.filter((s) => /\binTenantOf\b/.test(s.text)).map((s) => s.path);
+    expect(callers.sort()).toEqual(OTHER_TENANT_CALLERS);
+  });
+
+  it("sets the tenant on a connection only where listed", () => {
     const writers = sources
       .filter(
         (s) => /app\.tenant_(id|scope)/.test(s.text) && /set_config|\bset\s+(local\s+)?app\./i.test(s.text),

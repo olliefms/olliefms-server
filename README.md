@@ -1367,6 +1367,7 @@ page.
 | `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
+| `IDP_TENANT_CLIENTS_FILE` | unset | With several tenants: the same kind of file, for every tenant but the default one ([Setting a company up](docs/operations/tenancy.md#setting-a-company-up-from-outside)) |
 | `IDP_BOOTSTRAP_OWNER_USERNAME`, `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` | unset | Both or neither: the first owner, created at boot only while there are no users ([Quick start](#quick-start)) |
 | `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
 | `IDP_DCR` | `off` | `on` lets a public client register itself ([Dynamic registration](#dynamic-registration)) |
@@ -1919,7 +1920,9 @@ that, for no credential or no `users:write`, writes none. No event is written.
 `CORS_ORIGINS` is a comma list of the web origins whose pages may call the API,
 for example `https://fleet-web.example.com,http://localhost:5173`. Each is an
 exact `http` or `https` origin: a path, query, wildcard or `null` stops the
-server at boot. A default port and letter case are normalised. Unset or empty
+server at boot. On a server with several tenants, `https://{tenant}.app.example.com`
+is each tenant's own origin, with its slug, and may call that tenant only
+([tenancy](docs/operations/tenancy.md#setting-a-company-up-from-outside)). A default port and letter case are normalised. Unset or empty
 means no CORS headers at all.
 
 For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`

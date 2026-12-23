@@ -84,6 +84,18 @@ const DETAIL_FIELDS = {
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
   "tenant create": ["slug", "name", "baseUrl", "tenantId", "credentialKind"],
+  // created: false when an owner who has not set the account up was sent a new link.
+  "tenant owner invite": [
+    "slug",
+    "tenantId",
+    "username",
+    "userId",
+    "created",
+    "purpose",
+    "linkId",
+    "expiresAt",
+    "credentialKind",
+  ],
   "tenant suspend": ["slug", "tenantId", "previousStatus", "credentialKind"],
   "tenant resume": ["slug", "tenantId", "previousStatus", "credentialKind"],
   "tenant settings set": ["setting", "value", "credentialKind"],

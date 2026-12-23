@@ -6,7 +6,7 @@ import { createDb, type Db, surviveDrops } from "../db/client.js";
 import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
 import { DEFAULT_TENANT_SLUG, runInTenant, setFallbackTenant } from "../tenancy/context.js";
 import { findTenantBySlug, TENANT_SLUG_RE } from "../tenancy/store.js";
-import { noteTenantBaseUrl, tenantConfig } from "../tenancy/urls.js";
+import { noteTenant, tenantConfig } from "../tenancy/urls.js";
 import { CliError, EXIT, failed, notFound, refused, sanitise, usage } from "./errors.js";
 import { schemaState } from "./migrations.js";
 import { type CommandResult, presenter, table } from "./output.js";
@@ -258,7 +258,7 @@ export async function runCli(
     // shows it that tenant's rows only (docs/operations/tenancy.md).
     const tenant = await tenantFor(db, input.string("tenant") ?? io.env.OLLIE_TENANT);
     setFallbackTenant(tenant.id);
-    noteTenantBaseUrl(tenant.id, tenant.baseUrl);
+    noteTenant(tenant);
     const result = await runInTenant(tenant.id, () => execute({ db }));
     out.result(result);
     return result.refused ? EXIT.refused : 0;

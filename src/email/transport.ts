@@ -32,12 +32,15 @@ export interface EmailTransport {
 }
 
 // Why a send failed: `permanent` when the receiving server refused the message
-// for good (an SMTP 5xx answer), so trying again will not help and the address
-// goes on the suppression list; `retryable` otherwise (connection, timeout, 4xx).
+// for good (an SMTP 5xx answer), so trying again will not help; retryable
+// otherwise (connection, timeout, 4xx, a relay refusing this server).
+// `aboutAddress` when it is the address that is no good, which puts it on the
+// suppression list; a refusal by policy says nothing about the next message.
 export class EmailSendError extends Error {
   constructor(
     message: string,
     public readonly permanent: boolean,
+    public readonly aboutAddress = permanent,
   ) {
     super(message);
   }
@@ -49,6 +52,8 @@ export type SmtpSettings = {
   tls: SmtpTlsMode;
   user: string | null;
   password: string | null;
+  // What the server calls itself (EHLO). Unset: the machine's own host name.
+  clientName?: string;
 };
 
 // nodemailer's error: an SMTP reply code when the server answered.
@@ -61,9 +66,20 @@ export function classifySmtpError(err: unknown): EmailSendError {
   const reply = (e?.response ?? e?.message ?? "send failed").replace(/\p{Cc}/gu, " ").slice(0, 300);
   if (code !== null && code >= 500 && code < 600) {
     // 530/535: our own sign-in failed, not the recipient: retry (and the log
-    // shows why), rather than suppressing a good address.
-    const ours = code === 530 || code === 534 || code === 535 || code === 538;
-    return new EmailSendError(`SMTP ${code}: ${reply}`, !ours);
+    // shows why), rather than suppressing a good address. So is a relay that does
+    // not know this server's address, and a sending limit (5.4.5). "User unknown in
+    // relay recipient table" is about the recipient.
+    const enhanced = /^\d{3}[ -](5\.\d{1,3}\.\d{1,3})\b/.exec(reply)?.[1];
+    const policy = enhanced?.startsWith("5.7.") ?? false;
+    const ours =
+      code === 530 ||
+      code === 534 ||
+      code === 535 ||
+      code === 538 ||
+      enhanced === "5.4.5" ||
+      ((policy || !enhanced) && /\brelay(?:ing)?\b(?! recipient)/i.test(reply));
+    // Any other 5.7.x (RFC 3463) is a policy: spam, DMARC, a closed group.
+    return new EmailSendError(`SMTP ${code}: ${reply}`, !ours, !ours && !policy);
   }
   return new EmailSendError(
     code !== null ? `SMTP ${code}: ${reply}` : `${e?.code ?? "error"}: ${reply}`,
@@ -75,6 +91,7 @@ export function smtpTransport(s: SmtpSettings, opts: { pinnedAddress?: string } 
   const mailer = nodemailer.createTransport({
     host: opts.pinnedAddress ?? s.host,
     port: s.port,
+    ...(s.clientName ? { name: s.clientName } : {}),
     secure: s.tls === "implicit",
     requireTLS: s.tls === "starttls",
     ignoreTLS: s.tls === "none",
@@ -139,12 +156,14 @@ export function logTransport(log: (line: string) => void = console.log): EmailTr
 }
 
 // The server's default transport, or null when EMAIL_PROVIDER is off.
-export async function serverTransport(cfg: EmailConfig): Promise<EmailTransport | null> {
+// clientName: the From address's domain. A relay that knows its senders by
+// network address may refuse a container's name for itself, such as "localhost".
+export async function serverTransport(cfg: EmailConfig, clientName?: string): Promise<EmailTransport | null> {
   if (cfg.provider === "log") return logTransport();
   if (cfg.provider !== "smtp" || !cfg.smtp) return null;
   const pw = cfg.smtp.password;
   const password = pw === null ? null : "value" in pw ? pw.value : (await readFile(pw.file, "utf8")).trim();
-  return smtpTransport({ ...cfg.smtp, password });
+  return smtpTransport({ ...cfg.smtp, password, ...(clientName ? { clientName } : {}) });
 }
 
 // The ports a tenant's own SMTP server may use.

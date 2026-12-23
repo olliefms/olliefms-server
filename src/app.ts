@@ -375,7 +375,7 @@ export function buildApp(given: AppDeps) {
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
-  mountCors(app, deps.config.corsOrigins, builtin?.corsPaths ?? []);
+  mountCors(app, deps.config, builtin?.corsPaths ?? []);
   // Before the body limits and the resolver: a retired path reads nothing.
   mountRetired(app);
   // After CORS, so a 429 carries its headers; before every body limit (the
@@ -582,14 +582,10 @@ function builtinIssuerOf(deps: AppDeps): string {
   return idp.issuer;
 }
 
-function mountCors(
-  app: OpenAPIHono<PrincipalEnv>,
-  origins: string[] | undefined,
-  extraPaths: readonly string[],
-) {
+function mountCors(app: OpenAPIHono<PrincipalEnv>, config: Config, extraPaths: readonly string[]) {
   // Declared whether or not CORS is on: the paths are the same in every configuration.
   for (const path of extraPaths) declareRoute("ALL", path);
-  if (!origins?.length) return;
-  const handler = corsFor(origins);
+  if (!config.corsOrigins?.length) return;
+  const handler = corsFor(() => config.corsOrigins);
   for (const path of [...CORS_PATHS, ...extraPaths]) app.use(path, handler);
 }

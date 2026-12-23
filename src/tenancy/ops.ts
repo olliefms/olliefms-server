@@ -84,3 +84,18 @@ export async function changeTenantStatus(
   if (before.status === to) return { before, after: before };
   return { before, after: (await setTenantStatus(tx, before.id, to)) ?? before };
 }
+
+// A tenant whose first owner may be made from outside: not the default one,
+// whose owner is made on the host, and not a suspended one, where the link
+// would open nothing. Its row is locked, so it is not suspended meanwhile.
+export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> {
+  const tenant = await lockTenantBySlug(tx, slug);
+  if (!tenant) throw notFound("no_such_tenant", "no such tenant");
+  if (tenant.id === DEFAULT_TENANT_ID) {
+    throw refused("default-tenant", "the default tenant's owner is made on the server's host");
+  }
+  if (tenant.status !== "active") throw refused("tenant-suspended", "the tenant is suspended");
+  // Its links would name the server's own address, where they can't work.
+  if (!tenant.baseUrl) throw refused("no-base-url", "the tenant has no base URL for its links to name");
+  return tenant;
+}

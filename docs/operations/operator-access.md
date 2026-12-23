@@ -22,7 +22,7 @@ Nothing needs setting up for that: the operator scopes are optional.
 | Modules | Turn on, set up and connect a loaded one (`/v1/modules`) | Which are loaded (`OLLIE_MODULES`), `MODULES_SECRET_KEY` |
 | Users, roles, owners, OAuth clients, service accounts | Its own | Break-glass commands (`olliefms user ...`, `create-owner`); `IDP_*` settings |
 | Everyone's webhooks | List and turn off its own people's | `WEBHOOKS=off` for all |
-| Tenants: add, suspend, resume | No | `olliefms tenant ...` or `/v1/instance/tenants` |
+| Tenants: add, invite the first owner, suspend, resume | No | `olliefms tenant ...` or `/v1/instance/tenants` |
 | Rate limits, retention, storage, jobs, signing and push keys, IFTA rate table | No | Environment and CLI only |
 
 ## Upgrading
@@ -71,7 +71,8 @@ the default tenant's address, and call:
 | Call | Scope | What it does |
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status, base URL |
-| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Make its first owner on the host: `olliefms --tenant <slug> create-owner ...` |
+| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
+| `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |
 
@@ -88,6 +89,9 @@ What the server enforces:
 - An owner of the default tenant sees the operator's service account in
   `/v1/idp/clients` but can't rotate its secret, disable, enable or delete it
   (403 naming `instance:read` or `instance:write`). Use the CLI.
+- With `instance:write` it can make a new company's first owner, and holds that
+  person's link until they use it. It can't make a second owner or reach an
+  account that has been set up, nor the default tenant's.
 - It opens no company's records: `system:admin`, loads, users and the rest are
   separate scopes. Keep them off the operator's account.
 
@@ -112,12 +116,13 @@ olliefms idp service-account rotate-secret <client>
 
 Every change writes an `admin_audit` row under the CLI's command name. One made
 over the API has `os_user` `(api)`, the account's principal, and belongs to the
-default tenant; a `tenant create`, `suspend` or `resume` made with the CLI belongs to no
+default tenant (a `tenant owner invite` too, never with the link or the email
+address); a `tenant create`, `suspend` or `resume` made with the CLI belongs to no
 tenant, and the service-account commands above to the default tenant. As a superuser:
 
 ```sql
 select at, command, target, os_user, actor_principal_id, actor_client_id, result, detail
 from admin_audit
-where command in ('tenant create', 'tenant suspend', 'tenant resume')
+where command in ('tenant create', 'tenant owner invite', 'tenant suspend', 'tenant resume')
 order by at desc;
 ```

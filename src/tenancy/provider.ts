@@ -10,7 +10,7 @@ import type {
 } from "../module-api/index.js";
 import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
 import { findTenant, findTenantBySlug, listTenants, type TenantRow } from "./store.js";
-import { noteTenantBaseUrl } from "./urls.js";
+import { noteTenant } from "./urls.js";
 
 // Which tenant a request is for (ADR 0002 section 5, docs/operations/tenancy.md).
 // Without a provider from a module the server serves its one tenant, `default`,
@@ -91,14 +91,14 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     return p;
   };
   const statuses = new Map<string, { status: TenantRow["status"] | "missing"; at: number }>();
-  // The tenant's base URL is learnt with its status (src/tenancy/urls.ts).
+  // The tenant's base URL and slug are learnt with its status (src/tenancy/urls.ts).
   const statusOf = async (id: string) => {
     const now = Date.now();
     const hit = statuses.get(id);
     if (hit && now - hit.at < STATUS_TTL_MS) return hit.status;
     const t = await findTenant(db, id);
     const status = t?.status ?? "missing";
-    if (t) noteTenantBaseUrl(t.id, t.baseUrl);
+    if (t) noteTenant(t);
     statuses.set(id, { status, at: now });
     return status;
   };

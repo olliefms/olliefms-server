@@ -1,5 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { UNSAFE_NAME } from "../cli/args.js";
 import {
   type AuditDraft,
   type AuditedCommand,
@@ -8,16 +9,19 @@ import {
   recordAudit,
   recordRefusal,
 } from "../cli/audit.js";
+import { refused } from "../cli/errors.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { problemResponse, singleLine } from "../http/fields.js";
+import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { forbidden, notFound, Problem } from "../http/problems.js";
+import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { addTenant, changeTenantStatus, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
+import { addTenant, changeTenantStatus, invitableTenant, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
 import {
   clearTunable,
   describeTunables,
@@ -29,6 +33,8 @@ import {
   type TunableName,
 } from "./settings.js";
 import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
+import { noteTenant } from "./urls.js";
+import { inTenantOf } from "./within.js";
 
 // The two sides of administration (docs/operations/operator-access.md):
 //
@@ -99,6 +105,42 @@ const TenantCreate = z
   })
   .strict()
   .openapi("InstanceTenantCreate");
+
+const OwnerInvitation = z
+  .object({
+    username: z
+      .string()
+      .regex(/^[a-z0-9._-]{3,64}$/, "3 to 64 characters from a-z 0-9 . _ -")
+      .refine((v) => !UUID_RE.test(v), "must not have the form of a user id"),
+    displayName: singleLine(200)
+      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls")
+      .optional(),
+    email: z.string().max(254).email().optional(),
+    ttlSeconds: z
+      .number()
+      .int()
+      .min(5 * 60)
+      .max(72 * 60 * 60)
+      .default(24 * 60 * 60)
+      .openapi({ description: "How long the link works" }),
+  })
+  .strict()
+  .openapi("InstanceOwnerInvitation");
+
+const OwnerInvited = z
+  .object({
+    userId: z.string(),
+    username: z.string(),
+    created: z.boolean().openapi({
+      description: "false: the account was made by an earlier invitation, and only its link is new",
+    }),
+    url: z.string().openapi({ description: "The one-time link, at the company's own address. A secret" }),
+    purpose: z.enum(["password-reset", "passkey-enrol"]).openapi({
+      description: "What the link asks for: a password, or a passkey where password sign-in is off",
+    }),
+    expiresAt: z.string().datetime(),
+  })
+  .openapi("InstanceOwnerInvited");
 
 const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
 const json = (schema: z.ZodTypeAny, description: string) => ({
@@ -180,8 +222,8 @@ const createTenantRoute = classifyRoute(
     operationId: "instance.tenants.create",
     summary: "Add a tenant",
     description:
-      "An empty fleet with no users: its first owner is made on the server's host with olliefms --tenant " +
-      "<slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same " +
+      "An empty fleet with no users: its first owner is made with instance.tenants.inviteOwner, or on " +
+      "the server's host with olliefms --tenant <slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same " +
       "slug is 409. Audited.",
     middleware: [requireScope(SCOPE.instanceWrite)],
     request: body(TenantCreate),
@@ -190,6 +232,39 @@ const createTenantRoute = classifyRoute(
       400: problemResponse("A bad slug, name or base URL (validation)"),
       409: problemResponse(
         "A tenant has that slug (tenant-exists), or the server or a tenant uses that host name (base-url-taken)",
+      ),
+    },
+  }),
+  scoped(SCOPE.instanceWrite),
+);
+const inviteOwnerRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/instance/tenants/{slug}/owner-invitation",
+    tags: ["instance"],
+    operationId: "instance.tenants.inviteOwner",
+    summary: "Make a tenant's first owner, with a one-time link to set the account up",
+    description:
+      "Makes the account with no password and answers a link for its person, for the caller to send. Until " +
+      "the person has set a password or a passkey, the same username may be invited again: the new link ends " +
+      "the one before, and a displayName or email given replaces the account's. After that, even if " +
+      "the credential is removed later, or with another username, it is 409 owner-exists: it never opens an account a company already uses. Built-in accounts " +
+      "only. The response is a secret: Idempotency-Key is refused (400). Audited.",
+    middleware: [
+      requireScope(SCOPE.instanceWrite),
+      refuseIdempotencyKey("This response holds a one-time link, which is never stored for replay"),
+    ],
+    request: { params: slugParam, ...body(OwnerInvitation) },
+    responses: {
+      201: json(OwnerInvited, "Invited"),
+      400: problemResponse("A bad body, or an Idempotency-Key (validation)"),
+      404: problemResponse("No such tenant"),
+      409: problemResponse(
+        "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended " +
+          "(tenant-suspended) or has no base URL (no-base-url), the username or address is another user's " +
+          "(username-taken, email-taken), the address is a reserved one (reserved-email), the " +
+          "invited account was disabled (account-inactive), or the server trusts an outside identity " +
+          "provider (external-accounts)",
       ),
     },
   }),
@@ -366,6 +441,57 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       },
     );
     return c.json(present(row), 201);
+  });
+
+  app.openapi(inviteOwnerRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const input = c.req.valid("json") as z.infer<typeof OwnerInvitation>;
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const { builtin } = deps;
+    const { username } = input;
+    const draft: AuditDraft = { target: slug, detail: { slug, username } };
+    const invited = await adminWrite(
+      c,
+      SCOPE.instanceWrite,
+      [{ command: "tenant owner invite", draft }],
+      async (tx) => {
+        if (!builtin)
+          throw refused("external-accounts", "accounts are managed at this server's identity provider");
+        const tenant = await invitableTenant(tx, slug);
+        draft.detail.tenantId = tenant.id;
+        // The link names the company's own address, which this process may not have met.
+        noteTenant(tenant);
+        const made = await inTenantOf(tx, tenant.id, () =>
+          builtin.inviteOwner(tx, {
+            username,
+            ttlSeconds: input.ttlSeconds,
+            ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+            ...(input.email !== undefined ? { email: input.email } : {}),
+          }),
+        );
+        Object.assign(draft.detail, {
+          userId: made.userId,
+          created: made.created,
+          purpose: made.link.purpose,
+          linkId: made.link.linkId,
+          expiresAt: made.link.expiresAt.toISOString(),
+        });
+        return made;
+      },
+    );
+    const { url, purpose, expiresAt } = invited.link;
+    return c.json(
+      {
+        userId: invited.userId,
+        username,
+        created: invited.created,
+        url,
+        purpose: purpose as "password-reset" | "passkey-enrol",
+        expiresAt: expiresAt.toISOString(),
+      },
+      201,
+      { "cache-control": "no-store" },
+    );
   });
 
   for (const [method, to, command] of [

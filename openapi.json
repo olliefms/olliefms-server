@@ -1906,6 +1906,63 @@
         "required": ["slug", "name"],
         "additionalProperties": false
       },
+      "InstanceOwnerInvited": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "false: the account was made by an earlier invitation, and only its link is new"
+          },
+          "url": {
+            "type": "string",
+            "description": "The one-time link, at the company's own address. A secret"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": ["password-reset", "passkey-enrol"],
+            "description": "What the link asks for: a password, or a passkey where password sign-in is off"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["userId", "username", "created", "url", "purpose", "expiresAt"]
+      },
+      "InstanceOwnerInvitation": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "pattern": "^[a-z0-9._-]{3,64}$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": 300,
+            "maximum": 259200,
+            "default": 86400,
+            "description": "How long the link works"
+          }
+        },
+        "required": ["username"],
+        "additionalProperties": false
+      },
       "LoadTracking": {
         "type": "object",
         "properties": {
@@ -38255,7 +38312,7 @@
         "tags": ["instance"],
         "operationId": "instance.tenants.create",
         "summary": "Add a tenant",
-        "description": "An empty fleet with no users: its first owner is made on the server's host with olliefms --tenant <slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same slug is 409. Audited.",
+        "description": "An empty fleet with no users: its first owner is made with instance.tenants.inviteOwner, or on the server's host with olliefms --tenant <slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same slug is 409. Audited.",
         "requestBody": {
           "required": true,
           "content": {
@@ -38550,6 +38607,205 @@
           }
         ],
         "x-required-scopes": ["olliefms:instance:read"]
+      }
+    },
+    "/v1/instance/tenants/{slug}/owner-invitation": {
+      "post": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.inviteOwner",
+        "summary": "Make a tenant's first owner, with a one-time link to set the account up",
+        "description": "Makes the account with no password and answers a link for its person, for the caller to send. Until the person has set a password or a passkey, the same username may be invited again: the new link ends the one before, and a displayName or email given replaces the account's. After that, even if the credential is removed later, or with another username, it is 409 owner-exists: it never opens an account a company already uses. Built-in accounts only. The response is a secret: Idempotency-Key is refused (400). Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceOwnerInvitation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Invited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceOwnerInvited"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad body, or an Idempotency-Key (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended (tenant-suspended) or has no base URL (no-base-url), the username or address is another user's (username-taken, email-taken), the address is a reserved one (reserved-email), the invited account was disabled (account-inactive), or the server trusts an outside identity provider (external-accounts)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:write"]
       }
     },
     "/v1/instance/tenants/{slug}/suspension": {

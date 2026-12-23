@@ -119,19 +119,29 @@ const isSet = (value: string | undefined): value is string => value !== undefine
 // backslash, whitespace and wildcards all fail it.
 const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
 
+// An origin of each tenant's: {tenant}, its slug, as the whole first label of
+// the host name. The rest must have a dot of its own (or be localhost), so a slug
+// never completes a name under a top-level domain. A suffix shared by strangers
+// (co.uk, run.app) is not recognized: the domain has to be the operator's.
+export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.]+\.[^/:.])/i;
+
 // The browser origins CORS answers, each as a browser sends it in Origin:
-// scheme://host[:port], lowercased, without a default port.
+// scheme://host[:port], lowercased, without a default port. One with {tenant}
+// keeps it, and is read as the current tenant's (tenantConfig, src/tenancy/urls.ts).
 function corsOrigins(value: string | undefined): string[] {
   const invalid = () =>
     fail(
       "CORS_ORIGINS",
-      "must be a comma list of exact http or https origins, such as https://app.example.com; " +
-        "no path, wildcard or null",
+      "must be a comma list of exact http or https origins, such as https://app.example.com, or " +
+        "https://{tenant}.app.example.com for each tenant's own; no path, wildcard or null",
     );
   const origins = list(value ?? "").map((entry) => {
-    if (!WEB_ORIGIN.test(entry)) return invalid();
+    const perTenant = TENANT_ORIGIN.test(entry);
+    const url = perTenant ? entry.replace(TENANT_ORIGIN, "$1") : entry;
+    if (!WEB_ORIGIN.test(url) || /[{}]/.test(url)) return invalid();
     try {
-      return new URL(entry).origin;
+      const { origin } = new URL(url);
+      return perTenant ? origin.replace("://", "://{tenant}.") : origin;
     } catch {
       return invalid();
     }
@@ -246,6 +256,7 @@ const IDP_SETTINGS = [
   "IDP_SIGNING_ALG",
   "IDP_ACCESS_TOKEN_TTL",
   "IDP_CLIENTS_FILE",
+  "IDP_TENANT_CLIENTS_FILE",
   "IDP_INSTANCE_NAME",
   "IDP_LOGO_FILE",
   "IDP_BOOTSTRAP_OWNER_USERNAME",
@@ -270,8 +281,10 @@ export type IdpConfig = {
   issuer: string;
   signingAlg: IdpSigningAlgorithm;
   accessTokenTtlSeconds: number;
-  // Null: no seed file.
+  // The default tenant's clients. Null: no seed file.
   clientsFile: string | null;
+  // Every other tenant's clients, one file for them all. Null: none.
+  tenantClientsFile: string | null;
   // What the sign-in, consent and sign-out pages call this server.
   instanceName: string;
   // A PNG, JPEG or WebP image the pages show, read once at boot (src/idp/branding.ts).
@@ -466,6 +479,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
   }
 
   const clientsFile = pathSetting(env, "IDP_CLIENTS_FILE");
+  const tenantClientsFile = pathSetting(env, "IDP_TENANT_CLIENTS_FILE");
   const logoFile = pathSetting(env, "IDP_LOGO_FILE");
   const ownerName = isSet(env.IDP_BOOTSTRAP_OWNER_USERNAME)
     ? (env.IDP_BOOTSTRAP_OWNER_USERNAME as string)
@@ -504,6 +518,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     signingAlg,
     accessTokenTtlSeconds,
     clientsFile,
+    tenantClientsFile,
     instanceName,
     logoFile,
     bootstrapOwner,

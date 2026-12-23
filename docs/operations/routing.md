@@ -338,8 +338,8 @@ Each service's time is its own guess for a truck on open roads, with no traffic.
 
 | | Where the time comes from |
 | --- | --- |
-| Valhalla | Its speeds for each road, 60 mph at most |
-| openrouteservice | Its speeds, which stop at 80 km/h (50 mph) for trucks, raised to 60 mph on the fastest roads |
+| Valhalla | Its speeds for each road, held to 60 mph |
+| openrouteservice | Its speeds, which stop at 80 km/h (50 mph) for trucks, raised to 60 mph on the fastest roads. It times every other main road at 37 mph, raised to 50 where a road runs five miles or more without a turn; shorter stretches stay slow |
 | OSRM | The profile its map was built with |
 | Built-in map | The kind of road: 58 mph on freeways, 48 and 40 on highways, 20 on streets. Rougher near and in towns |
 
@@ -379,9 +379,9 @@ service and host that coordinates are sent to.
 **Migration 0096** adds an empty column, `pace`, to `route_leg`. The service that answers
 now is asked once more, in the background, for the legs of every open trip and load, to
 get their times: with a hosted openrouteservice key that counts against the day's
-allowance. Until a leg is answered its road and miles stay as they were and
+allowance. New trips and loads go first. Until a leg is answered its road and miles stay as they were and
 `minutesToNextStop` is null. Calculated miles can move slightly, as they do whenever a
-road is asked for again. Valhalla is now told a top speed of 60 mph, which can change its choice of road.
+road is asked for again.
 
 ## A route without its road
 

@@ -320,18 +320,20 @@ export async function loadRoutesOf(
 
 // The legs of the current tenant's open trips and loads the service has yet to
 // answer for, or should be asked about again. Each once, however many drive it.
-// forTrip: a trip drives it, and plans wait for it, so it is asked for first.
+// fresh: nothing is known of it yet, so it is asked for first. forTrip: a trip
+// drives it, and plans wait for it, so it comes before the rest.
 export async function legsToAsk(
   db: Pick<Db, "select" | "execute">,
   provider: RouteProvider,
-): Promise<Array<Wanted & { forTrip: boolean }>> {
+): Promise<Asked[]> {
   const out: ToAsk = new Map();
   await tripsToAsk(db, provider, out);
   await loadsToAsk(db, provider, out);
   return [...out.values()];
 }
 
-type ToAsk = Map<string, Wanted & { forTrip: boolean }>;
+type Asked = Wanted & { fresh: boolean; forTrip: boolean };
+type ToAsk = Map<string, Asked>;
 
 // Adds the legs of these not answered, or answered long ago or by another
 // service.
@@ -346,7 +348,7 @@ async function addUnanswered(
   const kept = await keptFor(db, wanted, { asking: provider });
   for (const [key, w] of wanted) {
     const answer = kept.get(key);
-    if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, forTrip });
+    if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, fresh: !answer, forTrip });
   }
 }
 

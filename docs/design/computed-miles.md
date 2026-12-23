@@ -54,7 +54,7 @@ rather than the shortest
   asked for once, a moved facility is a new question by itself, and an outage
   leaves known trips as they were.
 - **CM11. Miles only** (but see TR20 in [truck-routes.md](truck-routes.md)). Valhalla's drive times are not used: ADR 0002 and the
-  roadmap make routed drive times a premium module. Plans go on dividing miles
+  roadmap made routed drive times a premium module then. Plans go on dividing miles
   by the fleet's average speed. A commercial mileage service (PC*MILER and the
   like) and a module contract for one wait for the owner.
 - **CM12. For the office.** Suggestions need `trips:read`. A driver sees the

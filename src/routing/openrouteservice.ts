@@ -1,10 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
-import { OPEN_ROAD_KMH, type Pace, paceOf } from "./pace.js";
+import { kmhOf, OPEN_ROAD_KMH, paceOf, type Step, stepsOf } from "./pace.js";
 import {
   askService,
-  METERS_PER_MILE,
   milesOf,
   OFF_ROAD_METERS,
   type RouterOptions,
@@ -27,7 +26,7 @@ type Answer = {
   routes?: Array<{
     summary?: { distance?: unknown };
     geometry?: unknown;
-    segments?: Array<{ steps?: Array<{ distance?: unknown; duration?: unknown }> }>;
+    segments?: Array<{ steps?: unknown }>;
   }>;
 } | null;
 
@@ -50,22 +49,23 @@ function limitedFor(res: Response, retryAfterMs: number | undefined): number | u
 }
 
 // It takes trucks to drive at 80 km/h at most, as in Europe, on motorways and
-// trunk roads, and at 60 on the main roads below them. What it says of a road
-// faster than those is stretched to what a truck does here.
+// trunk roads, and at 60 on the main roads below them, whatever is posted. What
+// it says of a road faster than those is stretched to what a truck does here.
 const ITS_TOP_KMH = 80;
 const ITS_MAIN_ROAD_KMH = 60;
 const STRETCH = (OPEN_ROAD_KMH - ITS_MAIN_ROAD_KMH) / (ITS_TOP_KMH - ITS_MAIN_ROAD_KMH);
+// Miles on one main road without a turn are in the country, where one posted at
+// 55 or 65 mph is timed by it like a street in town: taken as 50 mph.
+const COUNTRY_MILES = 5;
+const COUNTRY_FROM_KMH = 55;
+const COUNTRY_KMH = 80;
 
-function paceHere(steps: Array<{ distance?: unknown; duration?: unknown }>): Pace {
-  return paceOf(
-    steps.map((s) => {
-      // Nothing is left out of its answer, as a distance of nothing is.
-      const [miles, seconds] = [Number(s.distance ?? 0), Number(s.duration ?? 0)];
-      const kmh = seconds > 0 ? (miles * METERS_PER_MILE * 3.6) / seconds : 0;
-      const here = Math.min(OPEN_ROAD_KMH, ITS_MAIN_ROAD_KMH + (kmh - ITS_MAIN_ROAD_KMH) * STRETCH);
-      return { miles, seconds: here > kmh ? (seconds * kmh) / here : seconds };
-    }),
-  );
+function here(step: Step): Step {
+  const kmh = kmhOf(step);
+  const stretched = Math.min(OPEN_ROAD_KMH, ITS_MAIN_ROAD_KMH + (kmh - ITS_MAIN_ROAD_KMH) * STRETCH);
+  const country = step.miles >= COUNTRY_MILES && kmh >= COUNTRY_FROM_KMH ? COUNTRY_KMH : 0;
+  const real = Math.max(kmh, stretched, country);
+  return real > kmh ? { ...step, seconds: (step.seconds * kmh) / real } : step;
 }
 
 // everyMs: the least time between two questions, for the hosted service, which
@@ -132,7 +132,12 @@ export function openRouteServiceRouter(
       return {
         miles: milesOf(route.summary.distance ?? 0),
         line: lineOf(route.geometry, 5),
-        pace: paceHere(route.segments?.flatMap((s) => s.steps ?? []) ?? []),
+        // Two places make one segment. Nothing is left out here too.
+        pace: paceOf(
+          stepsOf(route.segments?.[0]?.steps, (s) =>
+            here({ miles: Number(s.distance ?? 0), seconds: Number(s.duration ?? 0) }),
+          ),
+        ),
       };
     },
   };

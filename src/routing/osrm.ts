@@ -1,6 +1,6 @@
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
-import { paceOf } from "./pace.js";
+import { paceOf, stepsOf } from "./pace.js";
 import {
   askService,
   METERS_PER_MILE,
@@ -23,7 +23,7 @@ type Answer = {
   routes?: Array<{
     distance?: unknown;
     geometry?: unknown;
-    legs?: Array<{ steps?: Array<{ distance?: unknown; duration?: unknown }> }>;
+    legs?: Array<{ steps?: unknown }>;
   }>;
 } | null;
 
@@ -49,7 +49,7 @@ export function osrmRouter(opts: RouterOptions): TruckRouter {
         miles: milesOf(route?.distance, METERS_PER_MILE),
         line: lineOf(route?.geometry, 6),
         pace: paceOf(
-          (route?.legs?.[0]?.steps ?? []).map((s) => ({
+          stepsOf(route?.legs?.[0]?.steps, (s) => ({
             miles: Number(s.distance) / METERS_PER_MILE,
             seconds: Number(s.duration),
           })),

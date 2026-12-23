@@ -9,14 +9,27 @@
 export type Pace = Array<[number, number]>;
 export type Step = { miles: number; seconds: number };
 
-// What a loaded truck does on an open freeway, in km/h (60 mph): the top speed
-// given to a service that takes one, and what one with lower limits is raised to.
+// What a loaded truck does on an open freeway, in km/h (60 mph): a service's time
+// is held to it, and one with lower limits is raised to it.
 export const OPEN_ROAD_KMH = 97;
 
 // The miles left at which the time is kept: every quarter more, from half a mile.
 const RUNGS = Array.from({ length: 48 }, (_, i) => 0.5 * 1.25 ** i);
-// An average faster than this is garbled.
+// An average faster than this is garbled, but for a road so short that its time
+// is rounded away.
 const MAX_MPH = 90;
+
+// What a truck does on streets no service was asked about.
+export const STREETS_MPH = 20;
+
+export const kmhOf = ({ miles, seconds }: Step) => (seconds > 0 ? (miles * 1.609344 * 3_600) / seconds : 0);
+
+// The steps of a service's answer, each read by read. The time is an extra: one
+// left out or garbled is none, and never costs the route.
+export function stepsOf(answer: unknown, read: (step: Record<string, unknown>) => Step): Step[] {
+  if (!Array.isArray(answer) || !answer.every((s) => typeof s === "object" && s !== null)) return [];
+  return answer.map(read);
+}
 
 const kept = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
 
@@ -35,7 +48,7 @@ export function paceOf(steps: readonly Step[]): Pace {
     miles += s.miles;
     seconds += s.seconds;
   }
-  if (miles > (seconds / 3_600) * MAX_MPH) return [];
+  if (miles > 1 && miles > (seconds / 3_600) * MAX_MPH) return [];
   if (miles > 0) out.push([kept(miles, 2), kept(seconds, 0)]);
   return out;
 }

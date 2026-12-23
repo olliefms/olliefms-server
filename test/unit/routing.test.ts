@@ -185,7 +185,7 @@ describe("the Valhalla client", () => {
           {
             shape: encodeLine([A, B], 6),
             maneuvers: [
-              { length: 452, time: 26_000 },
+              { length: 452, time: 28_000 },
               { length: 0.3, time: 60 },
               { length: 0, time: 0 },
             ],
@@ -196,7 +196,7 @@ describe("the Valhalla client", () => {
     const road = await router.route(A, B, true);
     expect(road).toMatchObject({ miles: 452.3, line: [A, B] });
     expect(road?.pace[0]).toEqual([0, 0]);
-    expect(road?.pace.at(-1)).toEqual([452.3, 26_060]);
+    expect(road?.pace.at(-1)).toEqual([452.3, 28_060]);
     expect(seen).toEqual([
       {
         url: "http://router:8002/route",
@@ -208,7 +208,7 @@ describe("the Valhalla client", () => {
           ],
           costing: "truck",
           costing_options: {
-            truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28, top_speed: 97 }),
+            truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28 }),
           },
           units: "miles",
           directions_type: "maneuvers",
@@ -243,6 +243,46 @@ describe("the Valhalla client", () => {
     const err = await router.route(A, B, false).catch((e) => e);
     expect(err.retryAfterMs).toBeGreaterThan(29_000);
     expect(err.retryAfterMs).toBeLessThanOrEqual(30_000);
+  });
+});
+
+describe("a service's times", () => {
+  const roads = (steps: unknown) => {
+    const line = encodeLine([A, B], 6);
+    return [
+      valhallaRouter(
+        service(200, {
+          trip: { units: "miles", summary: { length: 450 }, legs: [{ shape: line, maneuvers: steps }] },
+        }).opts,
+      ),
+      osrmRouter(
+        service(200, { code: "Ok", routes: [{ distance: 724_000, geometry: line, legs: [{ steps }] }] }).opts,
+      ),
+      openRouteServiceRouter({
+        ...service(200, {
+          routes: [{ summary: { distance: 450 }, geometry: encodeLine([A, B]), segments: [{ steps }] }],
+        }).opts,
+        apiKey: "k3y",
+      }),
+    ];
+  };
+
+  it("never cost a route when garbled", async () => {
+    for (const steps of [{}, [null], "x", 5, [{ length: "x", distance: {}, time: 1, duration: 1 }]]) {
+      for (const r of roads(steps)) expect(await r.route(A, B, false)).toMatchObject({ pace: [] });
+    }
+  });
+
+  it("are held to a truck's on Valhalla's fastest roads, with no top speed asked for", async () => {
+    // 60 miles at 75 mph, and 10 at 30.
+    const [valhalla] = roads([
+      { length: 60, time: 2_880 },
+      { length: 10, time: 1_200 },
+    ]);
+    const pace = (await valhalla?.route(A, B, false))?.pace;
+    expect(pace?.at(-1)?.[1]).toBeCloseTo(3_584 + 1_200, -1);
+    // To within a minute, between the distances kept.
+    expect(Math.abs((secondsLeft(pace, 10, 70) ?? 0) - 1_200)).toBeLessThan(60);
   });
 });
 
@@ -334,22 +374,25 @@ describe("the openrouteservice client", () => {
   });
 
   it("raises its European truck speeds to what trucks do here", async () => {
-    // Ten miles each at a speed in km/h.
-    const at = (kmh: number) => ({ distance: 10, duration: (10 * 1609.344 * 3.6) / kmh });
-    const timeOf = async (kmh: number) => {
+    const timeOf = async (kmh: number, miles = 2) => {
+      const seconds = (miles * 1609.344 * 3.6) / kmh;
       const s = service(200, {
         routes: [
           {
-            summary: { distance: 10 },
+            summary: { distance: miles },
             geometry: encodeLine([A, B]),
-            segments: [{ steps: [at(kmh), { duration: 0 }] }],
+            segments: [{ steps: [{ distance: miles, duration: seconds }, { duration: 0 }] }],
           },
         ],
       });
       const road = await router(s).route(A, B, false);
-      return Math.round((10 * 1609.344 * 3.6) / (road?.pace.at(-1)?.[1] as number));
+      return Math.round((miles * 1609.344 * 3.6) / (road?.pace.at(-1)?.[1] as number));
     };
-    expect(await Promise.all([30, 60, 70, 80, 90, 110].map(timeOf))).toEqual([30, 60, 79, 97, 97, 110]);
+    const speeds = await Promise.all([30, 60, 70, 80, 90].map((kmh) => timeOf(kmh)));
+    for (const [i, kmh] of [30, 60, 78.5, 97, 97].entries())
+      expect(Math.abs((speeds[i] ?? 0) - kmh)).toBeLessThan(2);
+    // A long way on one main road is in the country.
+    expect(await Promise.all([40, 60, 80].map((kmh) => timeOf(kmh, 40)))).toEqual([40, 80, 97]);
   });
 
   it("takes only its word for no route, and a used up allowance for busy", async () => {
@@ -619,6 +662,11 @@ describe("a route on a map", () => {
     expect(timed(32.25)).toMatchObject({ milesToNextStop: 75, minutesToNextStop: 85 });
     expect(timed(32.95)).toMatchObject({ milesToNextStop: 5, minutesToNextStop: 10 });
     expect(timed(33)).toMatchObject({ milesToNextStop: 0, minutesToNextStop: 0 });
+    const same = view({
+      legs: [legs[0], leg("b", 33, 33, { miles: 0, provider: null }), legs[2]] as RoutedLeg[],
+      fix: { ...at(33.01), recordedAt: T(3) },
+    }).truck;
+    expect(same).toMatchObject({ milesToNextStop: 0.7, minutesToNextStop: 2 });
     expect(timed(32.25, -95)).toMatchObject({ milesToNextStop: null, minutesToNextStop: null });
   });
 

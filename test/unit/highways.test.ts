@@ -103,6 +103,24 @@ describe("driving over it", () => {
     expect(way?.line.at(-1)).toEqual(at(10, 0.2));
   });
 
+  it("counts the slow miles at the end they are at", async () => {
+    // Forty miles or so of freeway, then a road.
+    const m = await mapOf(
+      [
+        [RAMP, at(0, 0), at(0, 0.1)],
+        [FREEWAY, at(0, 0), at(8, 0)],
+        [ROAD, at(8, 0), at(10, 0)],
+      ],
+      [at(0, 0.1)],
+    );
+    const mph = async (from: Point, to: Point) => {
+      const [miles, seconds] = (await driveOver(m, from, to))?.pace.findLast(([left]) => left < 9) ?? [0, 1];
+      return miles / (seconds / 3_600);
+    };
+    expect(await mph(at(0, 0.1), at(10, 0))).toBeCloseTo(40, 0);
+    expect(await mph(at(10, 0), at(0, 0.1))).toBeGreaterThan(50);
+  });
+
   it("says there is no way where there is none", async () => {
     const m = await mapOf([
       [ROAD, at(0, 0), at(3, 0)],

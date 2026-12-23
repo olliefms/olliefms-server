@@ -5,7 +5,7 @@ import { brotliDecompress } from "node:zlib";
 import { jurisdictionAt, US_STATES } from "../ifta/jurisdictions.js";
 import type { Point } from "./legs.js";
 import { thinLine } from "./line.js";
-import { paceOf, type Step } from "./pace.js";
+import { paceOf, STREETS_MPH, type Step } from "./pace.js";
 import { type RoadRoute, RouterUnavailable, type TruckRouter } from "./router.js";
 
 // The router the server has of its own: the main roads of the United States
@@ -24,7 +24,6 @@ const COST = [1, 1.25, 1.5, 1.3];
 // About what a truck averages on each, in miles an hour, and on the streets this
 // map leaves out. A little low, as it knows no town or light on the way.
 const MPH = [58, 48, 40, 30];
-const STREETS_MPH = 20;
 
 // Coordinates are kept in units of 0.00001 degree, about a metre.
 export const UNITS = 100_000;

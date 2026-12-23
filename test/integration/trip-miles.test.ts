@@ -992,7 +992,11 @@ describe("a route to draw", () => {
     expect((await routeOf(`/v1/trips/${made.id}`)).legs[1]?.kind).toBe("road");
     expect(await routeIfNeeded(t.db, "highways")).toBe(false);
     expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
+    // A load nobody has an answer for goes before a trip that lacks only this.
+    await loadOf(b, await place(34));
+    asked.length = 0;
     await route();
+    expect(asked.map((l) => l.to.lat)).toEqual([34, 33]);
     expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
     // One the service gave no time for is not asked for again.
     await t.db.update(routeLeg).set({ pace: [] });

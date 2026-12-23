@@ -1,7 +1,7 @@
 import { haversineMiles } from "../ifta/distance.js";
 import type { LegIssue, Point, RoutedLeg } from "./legs.js";
 import { splitLine } from "./line.js";
-import { secondsLeft } from "./pace.js";
+import { STREETS_MPH, secondsLeft } from "./pace.js";
 import { METERS_PER_MILE, ROUTE_CREDIT, ROUTES_HAZMAT, type RouteProvider } from "./router.js";
 
 // A trip's or a load's route as a map draws it: each leg's line by road, or a
@@ -95,7 +95,12 @@ export function alongLeg(leg: RoutedLeg, at: Point) {
   const end = leg.line.at(-1) as Point;
   const left = Math.max((leg.miles ?? 0) * cut.left, haversineMiles(at.lat, at.lng, end.lat, end.lng));
   const known = near && leg.miles !== null;
-  const seconds = known ? secondsLeft(leg.pace, left, leg.miles as number) : null;
+  // Two stops at one place: nobody was asked, and streets are all there is.
+  const seconds = !known
+    ? null
+    : leg.miles === 0
+      ? (left / STREETS_MPH) * 3_600
+      : secondsLeft(leg.pace, left, leg.miles as number);
   return {
     cut,
     off,

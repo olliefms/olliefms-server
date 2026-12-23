@@ -97,8 +97,9 @@ It is a paid navigation product on Samsara's own hardware and maps.
   the seconds left at some 30 distances from the stop.
 - **TR22. Truck speeds as here.** openrouteservice has trucks do 80 km/h (50 mph) at
   most, as in Europe, which would add an hour and a half to 450 miles. Its times on roads
-  faster than 60 km/h are raised so that its 80 is 97 km/h (60 mph). Valhalla is told 97 km/h
-  as the truck's top speed. OSRM's are its profile's. The built-in map knows no
+  faster than 60 km/h are raised so that its 80 is 97 km/h (60 mph), and its 60 on five miles or
+  more of one main road is taken as 80. Valhalla's are held to 97 km/h here, and not by giving it a top
+  speed, which would also send trucks round the interstates. OSRM's are its profile's. The built-in map knows no
   speeds, and goes by the kind of road: 58 mph on a freeway, 48 and 40 on
   highways, 20 on streets. None of this has been compared with a fleet's real drives.
 

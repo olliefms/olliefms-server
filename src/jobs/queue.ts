@@ -4,6 +4,7 @@ import { job, tenant } from "../db/schema/index.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { uuidv7 } from "../ids.js";
 import { asSystem } from "../tenancy/context.js";
+import { isActiveSql } from "../tenancy/state.js";
 
 // The connection's tenant, null for system work: what a job queued now gets.
 const CONNECTION_TENANT = sql`(nullif(current_setting('app.tenant_id', true), ''))::uuid`;
@@ -74,6 +75,8 @@ export async function claim(
   kinds: readonly string[],
   runner: string,
   leaseMs: number,
+  // Of the kinds, those that wait while their tenant is closed.
+  heldWhenClosed: readonly string[] = [],
 ): Promise<JobRow | undefined> {
   if (!kinds.length) return undefined;
   const kindList = sql.join(
@@ -81,7 +84,9 @@ export async function claim(
     sql`, `,
   );
   // System work: the claim looks at every tenant's jobs. A suspended tenant's
-  // jobs wait until it is resumed.
+  // jobs wait until it is resumed. A closed one's go on: nothing queues new ones
+  // there, so what was under way when it closed (an invoice's email, a webhook)
+  // is finished then rather than sent a year later, when it opens again.
   const result = await asSystem(() =>
     db.transaction(async (tx) => {
       // Held while it counts what runs, so two claims never both take a last
@@ -115,7 +120,8 @@ export async function claim(
         and ((status = 'queued' and run_after <= now())
           or (status = 'running' and locked_until < now()))
         and (c.tenant_id is null
-          or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active'))
+          or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active'
+            and (${isActiveSql(sql`t`)} or not (c.kind = any(${sql.param([...heldWhenClosed])}::text[])))))
         and (c.concurrency_key is null or (
           not exists (select 1 from full_keys f
             where f.key = c.concurrency_key and f.tenant_id is not distinct from c.tenant_id)

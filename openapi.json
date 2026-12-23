@@ -1871,7 +1871,27 @@
           },
           "status": {
             "type": "string",
-            "enum": ["active", "suspended"]
+            "enum": ["active", "closed", "suspended"],
+            "description": "active: served in full. closed: its people may only sign in and export its records, since closing.from. suspended: nothing works, whether or not it is closed too"
+          },
+          "closing": {
+            "type": ["object", "null"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["canceled", "paused", "unpaid"]
+              },
+              "recordsKeptUntil": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              }
+            },
+            "required": ["from", "reason", "recordsKeptUntil"],
+            "description": "When it closes or closed; from is still to come while the company's paid time runs. null: open"
           },
           "baseUrl": {
             "type": ["string", "null"],
@@ -1882,7 +1902,7 @@
             "format": "date-time"
           }
         },
-        "required": ["id", "slug", "name", "status", "baseUrl", "createdAt"]
+        "required": ["id", "slug", "name", "status", "closing", "baseUrl", "createdAt"]
       },
       "InstanceTruckActivity": {
         "type": "object",
@@ -1979,6 +1999,27 @@
           }
         },
         "required": ["username"],
+        "additionalProperties": false
+      },
+      "InstanceTenantClosure": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it closes, such as the end of the time it has paid for; until then everything works. Left out: now, or when it closed if it is closed already"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["canceled", "paused", "unpaid"]
+          },
+          "recordsKeptUntil": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "What the company is told of how long its records are kept, after from. The server deletes nothing when it comes"
+          }
+        },
+        "required": ["reason"],
         "additionalProperties": false
       },
       "ShownBrand": {
@@ -23490,7 +23531,7 @@
           },
           "via": {
             "type": "string",
-            "enum": ["bearer", "link", "permit_book"],
+            "enum": ["bearer", "link", "permit_book", "export"],
             "description": "link: through a signed link the principal asked for; permit_book: printed in their permit book PDF"
           },
           "accessedAt": {
@@ -23677,6 +23718,93 @@
           }
         },
         "required": ["truck", "trailers", "drivers", "items", "missing"]
+      },
+      "CompanyExport": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "GET it with the same credential: a ZIP with a spreadsheet and a data file per kind of record"
+              },
+              "filename": {
+                "type": "string"
+              }
+            },
+            "required": ["url", "filename"]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "integer"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "description": "Of the files; the ZIP is a little larger"
+                }
+              },
+              "required": ["url", "filename", "files", "bytes"]
+            },
+            "description": "The files of documents, invoice PDFs, customer statements and factoring schedules, in ZIPs of up to about 250 MB each. A part that failed can be downloaded again"
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            },
+            "required": ["files", "bytes"]
+          },
+          "downloads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "part": {
+                  "type": "string",
+                  "enum": ["records", "files"]
+                },
+                "files": {
+                  "type": ["integer", "null"]
+                },
+                "by": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["id", "name"]
+                }
+              },
+              "required": ["at", "part", "files", "by"]
+            },
+            "description": "The last 20 downloads, newest first"
+          }
+        },
+        "required": ["records", "files", "totals", "downloads"]
       }
     },
     "parameters": {},
@@ -30246,6 +30374,41 @@
                       "required": ["name", "mainColor", "logoUrl"],
                       "description": "The company, as its apps show it (PATCH /v1/system/brand)"
                     },
+                    "company": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": ["active", "closed"],
+                          "description": "closed: only signing in, the export (GET /v1/export, with company:export) and taking a person's or a program's access away still work; every other request answers 403 company-closed"
+                        },
+                        "closing": {
+                          "type": ["object", "null"],
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": ["canceled", "paused", "unpaid"]
+                            },
+                            "recordsKeptUntil": {
+                              "type": ["string", "null"],
+                              "format": "date-time"
+                            }
+                          },
+                          "required": ["from", "reason", "recordsKeptUntil"],
+                          "description": "Only to a caller with company:export or system:admin: when the company closes (from still to come) or closed. null: no end is set, or the caller may not know"
+                        },
+                        "accountUrl": {
+                          "type": ["string", "null"],
+                          "description": "Only to a caller with system:admin: where the company manages its account with whoever hosts it, and switches a closed one back on (ACCOUNT_URL). null: there is no such place"
+                        }
+                      },
+                      "required": ["status", "closing", "accountUrl"],
+                      "description": "Whether the company's account is open"
+                    },
                     "preferences": {
                       "$ref": "#/components/schemas/Preferences"
                     }
@@ -30260,6 +30423,7 @@
                     "expiresAt",
                     "issuer",
                     "brand",
+                    "company",
                     "preferences"
                   ]
                 }
@@ -39001,7 +39165,7 @@
             }
           },
           "409": {
-            "description": "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended (tenant-suspended) or has no base URL (no-base-url), the username or address is another user's (username-taken, email-taken), the address is a reserved one (reserved-email), the invited account was disabled (account-inactive), or the server trusts an outside identity provider (external-accounts)",
+            "description": "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended (tenant-suspended), closed (tenant-closed) or has no base URL (no-base-url), the username or address is another user's (username-taken, email-taken), the address is a reserved one (reserved-email), the invited account was disabled (account-inactive), or the server trusts an outside identity provider (external-accounts)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39205,6 +39369,342 @@
         "operationId": "instance.tenants.resume",
         "summary": "Resume a suspended tenant",
         "description": "Its requests and jobs run again. Resuming an active tenant changes nothing. Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceTenant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:write"]
+      }
+    },
+    "/v1/instance/tenants/{slug}/closure": {
+      "put": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.close",
+        "summary": "Close a tenant, now or at a time to come",
+        "description": "For a company that left, paused or has not paid. From then its people can only sign in and export its records; every other request is 403 company-closed, within ten seconds. Nothing is deleted. A repeat replaces what was set. To lock everyone out instead, suspend it. Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceTenantClosure"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tenant, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceTenant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad time or reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The default tenant cannot be closed (default-tenant), or the records would be kept until before it closes (kept-until-too-early)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:write"]
+      },
+      "delete": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.reopen",
+        "summary": "Open a closed tenant again",
+        "description": "Everything works again within ten seconds, and a closing to come is called off. A tenant that is suspended stays suspended. Opening an open tenant changes nothing. Audited.",
         "parameters": [
           {
             "schema": {
@@ -108372,6 +108872,440 @@
           }
         ],
         "x-required-scopes": ["olliefms:me:read"]
+      }
+    },
+    "/v1/export": {
+      "get": {
+        "tags": ["export"],
+        "operationId": "export.get",
+        "summary": "What there is to download of the company's records and files",
+        "description": "Everything the company has on this server, to keep or to take elsewhere. Works in a closed company too.",
+        "responses": {
+          "200": {
+            "description": "The downloads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyExport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:company:export"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:company:export"]
+      }
+    },
+    "/v1/export/records": {
+      "get": {
+        "tags": ["export"],
+        "operationId": "export.records",
+        "summary": "Every record of the company, as a ZIP",
+        "description": "spreadsheets/ holds a CSV file per kind of record, data/ the same as JSON lines with every value exact, README.txt explains them and manifest.json counts them. Passwords, keys and secret links are left out. All of it is as of one moment. One at a time per company, for an hour at most. Audited.",
+        "responses": {
+          "200": {
+            "description": "The records",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many exports are being downloaded (export-busy)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:company:export"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:company:export"]
+      }
+    },
+    "/v1/export/files": {
+      "get": {
+        "tags": ["export"],
+        "operationId": "export.files",
+        "summary": "One part of the company's files, as a ZIP",
+        "description": "Use the urls export.get gives, and get them again if files were added since. An index in the ZIP says which record each file is about. Audited, and every document page in it is noted in that document's access log.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(page|invoice|statement|schedule|logo):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+            },
+            "required": true,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(page|invoice|statement|schedule|logo):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+            },
+            "required": true,
+            "name": "through",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The files",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad range (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No files in that range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many exports are being downloaded (export-busy)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:company:export"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:company:export"]
       }
     }
   },

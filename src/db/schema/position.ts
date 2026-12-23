@@ -16,6 +16,7 @@ import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { truck } from "./asset.js";
 import { driver } from "./driver.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // Who sent a position: a truck device about its truck, a driver's own app about
 // the driver (and the truck they sat in then), or a telematics integration
@@ -58,6 +59,8 @@ export const position = pgTable(
     unique("position_once")
       .on(table.reportedBy, table.recordedAt, table.truckId, table.driverId)
       .nullsNotDistinct(),
+    // One company's export, on a server with many (src/export/records.ts).
+    index("position_tenant_idx").on(TENANT_COLUMN, table.id),
     index("position_truck_idx").on(table.truckId, table.recordedAt),
     // For a truck's latest odometer reading, among many points that carry none.
     index("position_odometer_idx")

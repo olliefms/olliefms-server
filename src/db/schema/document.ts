@@ -324,8 +324,9 @@ export type AudienceKind = (typeof AUDIENCE_KINDS)[number];
 // or through a signed link (the principal that asked for the link). Pruned by
 // the documents.access-prune job after DOCUMENT_ACCESS_LOG_RETENTION_DAYS.
 // Not in the event journal.
+// export: in a download of all the company's documents (src/export/files.ts).
 // permit_book: printed into a crew's permit book PDF (/v1/me/permit-book/pdf).
-export const DOCUMENT_ACCESS_VIA = ["bearer", "link", "permit_book"] as const;
+export const DOCUMENT_ACCESS_VIA = ["bearer", "link", "permit_book", "export"] as const;
 export const documentAccess = pgTable(
   "document_access",
   {

@@ -79,7 +79,7 @@ export function assertServiceScopes(
   }
 }
 
-export const PRIVILEGED_SCOPES: readonly Scope[] = [SCOPE.systemAdmin, SCOPE.usersWrite];
+export const PRIVILEGED_SCOPES: readonly Scope[] = [SCOPE.systemAdmin, SCOPE.usersWrite, SCOPE.companyExport];
 
 export type ServiceAccountInput = {
   name: string;

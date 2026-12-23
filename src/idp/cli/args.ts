@@ -59,10 +59,8 @@ export function assertGrantable(scopes: readonly Scope[], allowPrivileged: boole
       throw refused("unavailable-scope", `${scope} cannot be granted to a user`);
     }
   }
-  if (!allowPrivileged && scopes.includes(SCOPE.usersWrite)) {
-    throw refused(
-      "privileged-scope",
-      `${SCOPE.usersWrite} is privileged; add --allow-privileged to grant it`,
-    );
+  const privileged = [SCOPE.usersWrite, SCOPE.companyExport].find((s) => scopes.includes(s));
+  if (!allowPrivileged && privileged) {
+    throw refused("privileged-scope", `${privileged} is privileged; add --allow-privileged to grant it`);
   }
 }

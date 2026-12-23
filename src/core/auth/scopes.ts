@@ -3,6 +3,7 @@
 
 export const SCOPE = {
   systemAdmin: "system:admin",
+  companyExport: "company:export",
   instanceRead: "instance:read",
   instanceWrite: "instance:write",
   usersRead: "users:read",
@@ -137,6 +138,11 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description:
       "Administer the company: its email, brand, fleet settings and modules, its OAuth clients and service " +
       "accounts, everyone's webhooks, and who is an owner",
+    reach: "all",
+  },
+  [SCOPE.companyExport]: {
+    description:
+      "Download all of the company's records and documents at once, pay, licences and medical cards included",
     reach: "all",
   },
   [SCOPE.instanceRead]: {

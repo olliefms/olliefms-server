@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { streamPrincipalLive, tokenPrincipalLive } from "../../src/core/auth/principal.js";
@@ -15,6 +14,17 @@ import { cli } from "../helpers/cli.js";
 import { enrol, seedCredential, seedDevice, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
+
+// No tablet setting gives events:read. While this is on, devices hold it anyway,
+// so the stream's device branch can be driven end to end.
+const streaming = vi.hoisted(() => ({ on: false }));
+vi.mock("../../src/core/auth/deviceScopes.js", async (original) => {
+  const real = await original<typeof import("../../src/core/auth/deviceScopes.js")>();
+  return {
+    ...real,
+    tabletScopes: (s: never) => [...real.tabletScopes(s), ...(streaming.on ? ["events:read"] : [])],
+  };
+});
 
 const PASSWORD = "correct horse battery";
 const HEARTBEAT_MS = 300;
@@ -54,14 +64,11 @@ async function user(username: string) {
 type StreamDevice = { id: string; headers: Record<string, string>; owner: Record<string, string> };
 let devices = 0;
 
-// A device that may open the events stream. The truck bundle holds no
-// events:read, so the row is written with it added; it unlocks like any other.
+// A device that may open the events stream, which no tablet setting allows.
 async function streamDevice(username: string): Promise<StreamDevice> {
+  streaming.on = true;
   const owner = await user(username);
-  const seeded = await seedDevice(t.db, {
-    enrolledBy: owner.id,
-    scopes: [...TRUCK_DEVICE_SCOPES, SCOPE.eventsRead],
-  });
+  const seeded = await seedDevice(t.db, { enrolledBy: owner.id });
   const { headers } = await unlock(t.app, seeded.id, seeded.secret);
   return { id: seeded.id, headers, owner: owner.headers };
 }
@@ -347,7 +354,16 @@ describe("SSE streams end when the principal is revoked", () => {
     expect((await me(d.headers)).status).toBe(200);
   });
 
+  it("ends a device's stream within one heartbeat of losing a scope it opened with", async () => {
+    const d = await streamDevice("sse.device.narrowed");
+    const res = await openStream(d.headers);
+    streaming.on = false;
+    await expectClosedWithin(res, Date.now());
+    expect((await me(d.headers)).status).toBe(200);
+  });
+
   it("refuses the truck bundle the events stream: it holds no events:read", async () => {
+    streaming.on = false;
     const owner = await user("sse.device.bundle");
     const { device, secret } = await enrol(t, owner.headers);
     const { headers } = await unlock(t.app, device.id, secret);

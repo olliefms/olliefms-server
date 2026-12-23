@@ -43,6 +43,7 @@ describe("limited routes", () => {
   it("are the design's class table, with registration only under IDP_DCR=on", () => {
     const expected = [
       "POST /v1/devices/:id/unlock unlock",
+      "POST /v1/devices/pair pair",
       "GET /track/:token tracking+tracking-failure",
       "GET /v1/tracking/:token tracking+tracking-failure",
       ...SIGNUP,
@@ -63,15 +64,17 @@ describe("limited routes", () => {
     expect(table(true).sort()).toEqual([...expected, "POST /idp/oauth2/register register"].sort());
   });
 
-  it("are external mode's unlock alone", () => {
+  it("are external mode's unlock, pairing and tracking alone", () => {
     expect(limitedRoutesFor(stub, undefined).map((r) => r.limitClass)).toEqual([
       "unlock",
+      "pair",
       "tracking",
       "tracking",
       ...SIGNUP.map(() => "tracking-signup"),
     ]);
     expect(coreLimitedRoutes(stub).map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /v1/devices/:id/unlock",
+      "POST /v1/devices/pair",
       "GET /track/:token",
       "GET /v1/tracking/:token",
       ...SIGNUP.map((s) => s.replace(/ tracking-signup$/, "")),
@@ -109,7 +112,11 @@ describe("limited routes", () => {
         // A broker's system sends no Origin; only the tracking page's own posts carry one.
         expect(spends(post(null)), route.path).toBe(true);
         expect(spends(post("https://app.example.com")), route.path).toBe(false);
-      } else if (["/idp/oauth2/token", "/idp/oauth2/revoke", "/v1/devices/:id/unlock"].includes(route.path)) {
+      } else if (
+        ["/idp/oauth2/token", "/idp/oauth2/revoke", "/v1/devices/:id/unlock", "/v1/devices/pair"].includes(
+          route.path,
+        )
+      ) {
         // Server and device clients send no Origin; a listed browser client may call them.
         expect(spends(post(null)), route.path).toBe(true);
         expect(spends(post("https://app.example.com")), route.path).toBe(true);

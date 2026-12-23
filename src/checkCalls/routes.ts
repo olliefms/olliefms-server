@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope, scopeMissing } from "../core/auth/principal.js";
 import { inReach, reachFilter } from "../core/auth/reach.js";
 import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
@@ -18,7 +18,7 @@ import { ownDriverIds } from "../hos/store.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { insufficientScope, notFound } from "../http/problems.js";
+import { notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import {
   canReadCheckCall,
@@ -222,7 +222,7 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
     const id = idOf(c.req.valid("param").id);
     const input = c.req.valid("json");
     if (input.hours && !covers(p.scopes, SCOPE.hosWriteSelf)) {
-      throw insufficientScope(SCOPE.hosWrite, c.get("scopePrefix"), [SCOPE.hosWriteSelf]);
+      throw scopeMissing(p, SCOPE.hosWrite, c.get("scopePrefix"), [SCOPE.hosWriteSelf]);
     }
     const authority = authorityFor(deps, c, p, SCOPE.checkCallsWriteSelf);
     const { body } = await replayOrRun(

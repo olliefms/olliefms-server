@@ -10,8 +10,8 @@ import { UUID_RE } from "../../ids.js";
 import { classifyRoute } from "../../policy/credentials.js";
 import {
   assertCanManageDevices,
+  assertCoversTruckDevice,
   type DeviceView,
-  enrolmentScopes,
   presentDevice,
 } from "../../policy/devices.js";
 import { assertStillHolds, currentAuthority } from "../auth/authority.js";
@@ -53,7 +53,14 @@ const Device = z
       description:
         "revoked is terminal. disabled: the device's principal is disabled, and it can be enabled again.",
     }),
-    scopes: z.array(z.string()).openapi({ description: "The scopes stored at enrolment, with the prefix" }),
+    scopes: z.array(z.string()).openapi({
+      description:
+        "What the device may do now, with the prefix: it follows the company's and the truck's tablet settings",
+    }),
+    ownSettings: z.boolean().openapi({
+      description:
+        "Its truck sets some tablet settings itself; false: it follows the company's (/v1/trucks/{id}/tablet-settings)",
+    }),
     enrolledBy: z.string().openapi({ description: "The principal that enrolled the device" }),
     createdAt: z.string().datetime(),
     secretRotatedAt: z.string().datetime().nullable(),
@@ -119,8 +126,9 @@ const enrolRoute = classifyRoute(
     operationId: "devices.enrol",
     summary: "Enrol a device for a truck",
     description:
-      "Creates the device and its principal, for an existing truck that is not archived. The device holds the truck-device scopes, each of which the " +
-      `caller must hold (a plain scope covers its :self form). A device cannot enrol another. ${NO_IDEMPOTENCY}`,
+      "Creates the device and its principal, for an existing truck that is not archived. What it may do follows the company's and the truck's tablet " +
+      "settings, now and later. The caller must hold every truck-device scope, whatever is switched on (a plain " +
+      `scope covers its :self form). A device cannot enrol another. ${NO_IDEMPOTENCY}`,
     middleware: [requireScope(SCOPE.devicesWrite), refuseKey()],
     request: { body: { content: { "application/json": { schema: EnrolBody } }, required: true } },
     responses: {
@@ -337,16 +345,15 @@ export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const body = c.req.valid("json");
     const audit = auditor(c, p, "device enrol", null);
     try {
-      enrolmentScopes(p, audit.prefix);
+      assertCoversTruckDevice(p, audit.prefix);
       const enrolled = await deps.db.transaction(
         async (tx) => {
-          // Judged again on the caller's authority now: a device holds what its
-          // enroller holds, never what it held when its token was minted.
-          const current = await managerNow(tx, p, audit.prefix);
+          // Judged again on the caller's authority now, never only on what it
+          // held when its token was minted.
+          assertCoversTruckDevice(await managerNow(tx, p, audit.prefix), audit.prefix);
           const made = await enrolDevice(tx, {
             truckId: body.truckId.toLowerCase(),
             name: body.name,
-            scopes: enrolmentScopes(current, audit.prefix),
             enrolledBy: p.principalId,
           });
           await audit.record(tx, "ok", { deviceId: made.device.id, truckId: made.device.truckId });

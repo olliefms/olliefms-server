@@ -17,7 +17,7 @@ deployments.
 ## Placement
 `src/core/http/limiter.ts` (the buckets), applied only by `mountRateLimits` in
 `src/app.ts`, the composition root. Each route is declared either by the core
-(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock, the public tracking page and
+(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock and pairing, the public tracking page and
 JSON, and the tracking page's sign-ups (`tracking-signup`, a burst of 5 then 10 an hour),
 both modes) or by the built-in
 identity provider (`BuiltinAccounts.limitedRoutes`, built in `src/idp/limits.ts`, built-in
@@ -95,6 +95,7 @@ stay cross-instance.
 | reset | POST /idp/account/reset and /idp/account/enrol | 20/min | 10 | HTML page |
 | reset | POST /idp/account/reset/account and /idp/account/enrol/options (same bucket) | | | page JSON |
 | unlock | POST /v1/devices/{id}/unlock (core, both modes) | 60/min | 30 | problem+json |
+| pair | POST /v1/devices/pair (core, both modes) | 10/min | 10 | problem+json |
 | register | POST /idp/oauth2/register (`IDP_DCR=on` only) | 5/h | 2 | OAuth JSON |
 
 Per signed-in caller, not per network (`mountWriteLimit` in `src/app.ts`):
@@ -140,11 +141,11 @@ not guessing.
   visits cannot spend that user's network budget with cross-site form posts; a forged
   `Origin` outside a browser is charged. Registration spends only for a JSON body, which
   the route refuses otherwise.
-- Token, revoke and unlock refuse, in their handlers and before any work, an `Origin` a
+- Token, revoke, unlock and pair refuse, in their handlers and before any work, an `Origin` a
   hostile browser page could send: an http or https origin that is neither the issuer's
   (or the server's) nor listed in `CORS_ORIGINS`, or `null` (sandboxed frames, data: and
   file: pages), and also a repeated, comma-joined or unparsable value (`foreignOrigin` in
-  `src/http/cors.ts`). Token and revoke answer OAuth `invalid_request`, unlock 403
+  `src/http/cors.ts`). Token and revoke answer OAuth `invalid_request`, unlock and pair 403
   `forbidden` (also with `RATE_LIMIT=off`), and such a request spends nothing in any class.
   Allowed, and charged as usual: no `Origin` (server and device clients), and any other
   well-formed scheme origin, which is a hybrid app's webview (`capacitor://localhost`,

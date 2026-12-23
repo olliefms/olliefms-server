@@ -1,7 +1,7 @@
 import type { Tx } from "../../db/client.js";
-import { insufficientScope, principalDisabled } from "../../http/problems.js";
+import { principalDisabled } from "../../http/problems.js";
 import type { BuiltinAccounts } from "./builtin.js";
-import type { SignedIn } from "./principal.js";
+import { type SignedIn, scopeMissing } from "./principal.js";
 import { covers, type Scope } from "./scopes.js";
 
 // What a caller may do now, for a write that administers accounts or creates
@@ -13,7 +13,8 @@ import { covers, type Scope } from "./scopes.js";
 // account's rows share locked, so no role or status change commits between
 // the judgement and the write. An account that is not active has none.
 //
-// A device holds the scopes stored at enrolment, which never change.
+// A device's scopes were worked out from the company's choices when this
+// request began (src/core/auth/devices.ts).
 // External mode: the external issuer's token is the authority, unchanged.
 //
 // Domain writes (terminals and facilities, src/terminals and src/facilities)
@@ -40,5 +41,5 @@ export async function currentAuthority<P extends SignedIn>(
 
 // The route's scope, judged again on the caller's current authority.
 export function assertStillHolds(p: SignedIn, scope: Scope, prefix: string): void {
-  if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
+  if (!covers(p.scopes, scope)) throw scopeMissing(p, scope, prefix);
 }

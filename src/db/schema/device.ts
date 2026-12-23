@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { truck } from "./asset.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // A truck-bound device. Its id is its principal's id (kind and issuer device,
 // subject the id), created in the same transaction. Rows are never deleted: a
@@ -21,8 +22,6 @@ export const device = pgTable(
     name: text("name").notNull(),
     // SHA-256 of the device secret, hex. The secret itself is never stored.
     secretHash: text("secret_hash").notNull(),
-    // The concrete scopes stored at enrolment. Never re-derived.
-    scopes: text("scopes").array().notNull(),
     // The principal that enrolled it.
     enrolledBy: uuid("enrolled_by")
       .notNull()
@@ -32,9 +31,61 @@ export const device = pgTable(
     lastUnlockAt: timestamp("last_unlock_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
+  (table) => [index("device_truck_id_idx").on(table.truckId)],
+);
+
+// What a truck chose for its tablets where it differs from the company's
+// default (tenant_setting truckTablets, src/core/auth/deviceScopes.ts): the
+// settings it sets itself. No row: the company's for all.
+export const truckTablet = pgTable(
+  "truck_tablet",
+  {
+    truckId: uuid("truck_id")
+      .primaryKey()
+      .references(() => truck.id, { onDelete: "cascade" }),
+    settings: jsonb("settings").$type<Record<string, unknown>>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [check("truck_tablet_settings_object", sql`jsonb_typeof(${table.settings}) = 'object'`)],
+);
+
+// A one-time code that pairs a tablet to a truck (src/core/auth/pairing.ts).
+// Its state is derived: used, cancelled, expired, else waiting. Only a
+// waiting code has its hash.
+export const devicePairing = pgTable(
+  "device_pairing",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    truckId: uuid("truck_id")
+      .notNull()
+      .references(() => truck.id, { onDelete: "cascade" }),
+    // The name the new device gets, or the existing one has.
+    name: text("name").notNull(),
+    // The device the code is for, or once used, the one it made.
+    deviceId: uuid("device_id").references(() => device.id),
+    // SHA-256 of the code, hex. Null once used or cancelled.
+    codeHash: text("code_hash"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  },
   (table) => [
-    index("device_truck_id_idx").on(table.truckId),
-    check("device_scopes_not_empty", sql`cardinality(${table.scopes}) > 0`),
+    uniqueIndex("device_pairing_code").on(TENANT_COLUMN, table.codeHash),
+    // One code waits per truck.
+    uniqueIndex("device_pairing_waiting")
+      .on(TENANT_COLUMN, table.truckId)
+      .where(sql`${table.codeHash} is not null`),
+    index("device_pairing_device_idx").on(table.deviceId),
+    check(
+      "device_pairing_done",
+      sql`(${table.codeHash} is null) = (${table.usedAt} is not null or ${table.cancelledAt} is not null)`,
+    ),
   ],
 );
 

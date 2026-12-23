@@ -42,8 +42,8 @@ the built-in identity provider get it from their role. On an external
 identity provider, add `olliefms:loads:read:self` to the driver role (and the
 owner and fleet manager roles) as `docs/identity-providers.md` lists; without
 it a driver still sees trips and stops, but `GET /v1/loads` answers 403.
-Truck devices already enrolled keep the scopes they were enrolled with:
-re-enrol a device to give it `loads:read:self`.
+A truck's tablet has it while `trip` is on for it, as it is by default
+([truck-tablets.md](truck-tablets.md)).
 
 Who can do what:
 

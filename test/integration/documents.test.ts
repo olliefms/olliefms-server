@@ -8,7 +8,7 @@ import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
 import { lockBlob } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -39,6 +39,7 @@ let n = 0;
 beforeAll(async () => {
   storeDir = await mkdtemp(join(tmpdir(), "olliefms-docs-"));
   t = await testApp({ DOCUMENT_STORE_PATH: storeDir, DOCUMENT_MAX_MB: "1" });
+  await switchTabletsOn(t.db);
   await createUser(t, { username: "doc-owner", password: PASSWORD, roles: ["owner"] });
   await createUser(t, { username: "doc-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
   await createUser(t, { username: "doc-safety", password: PASSWORD, roles: ["safety"] });

@@ -1,0 +1,109 @@
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import pg from "pg";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
+import { endPool } from "../helpers/db.js";
+
+// Migration 0085 drops the scopes stored with a tablet. A truck whose live
+// tablet could do something the company default leaves off keeps it as the
+// truck's own choice; a revoked tablet leaves nothing.
+const TARGET = 85;
+
+let container: StartedPostgreSqlContainer;
+let pool: pg.Pool;
+
+async function migrate(before?: number) {
+  const saved = process.env.MIGRATIONS_DIR;
+  let dir: string | undefined;
+  if (before !== undefined) {
+    dir = mkdtempSync(join(tmpdir(), "olliefms-migrations-"));
+    cpSync(migrationsFolderPath(), dir, { recursive: true });
+    const path = join(dir, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(path, "utf8")) as { entries: Array<{ idx: number }> };
+    journal.entries = journal.entries.filter((entry) => entry.idx < before);
+    writeFileSync(path, JSON.stringify(journal));
+    process.env.MIGRATIONS_DIR = dir;
+  }
+  try {
+    await runMigrations(pool);
+  } finally {
+    if (saved === undefined) delete process.env.MIGRATIONS_DIR;
+    else process.env.MIGRATIONS_DIR = saved;
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const id = (n: number) => `0190a0a0-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const OFFICE = id(1);
+
+async function principal(pid: string, kind: string) {
+  await pool.query(
+    `insert into principal (id, kind, issuer, subject, status, display_name)
+     values ($1, $2, $3, $4, 'active', 'p')`,
+    [pid, kind, kind === "device" ? "device" : "test", pid],
+  );
+}
+async function truck(n: number) {
+  await pool.query(`insert into truck (id, unit_number, created_by) values ($1, $2, $3)`, [
+    id(n),
+    String(n),
+    OFFICE,
+  ]);
+}
+async function device(n: number, truckId: string, scopes: string[], revoked = false) {
+  await principal(id(n), "device");
+  await pool.query(
+    `insert into device (id, truck_id, name, secret_hash, scopes, enrolled_by, revoked_at)
+     values ($1, $2, 'tablet', 'x', $3, $4, $5)`,
+    [id(n), truckId, scopes, OFFICE, revoked ? "2026-01-01T00:00:00Z" : null],
+  );
+}
+
+const OLD = ["me:read", "positions:write:self", "trips:read:self"];
+
+beforeAll(async () => {
+  container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
+  pool = new pg.Pool({
+    connectionString: container.getConnectionUri(),
+    options: "-c app.tenant_id=00000000-0000-0000-0000-000000000001",
+  });
+  await migrate(TARGET);
+  await principal(OFFICE, "service");
+  for (const n of [100, 101, 102, 103]) await truck(n);
+  // Two tablets in one truck add up.
+  await device(10, id(100), [...OLD, "maintenance:write:self"]);
+  await device(11, id(100), [...OLD, "blobs:read:self", "blobs:write:self"]);
+  await device(12, id(101), OLD);
+  await device(13, id(102), [...OLD, "scale-tickets:write:self"], true);
+  await device(14, id(103), [
+    ...OLD,
+    "maintenance:write:self",
+    "scale-tickets:write:self",
+    "blobs:write:self",
+  ]);
+  await migrate();
+});
+afterAll(async () => {
+  await endPool(pool);
+  await container?.stop();
+});
+
+it("keeps what each truck's live tablets could do", async () => {
+  const { rows } = await pool.query("select truck_id, settings from truck_tablet order by truck_id");
+  expect(rows).toEqual([
+    { truck_id: id(100), settings: { defects: true, photos: true } },
+    { truck_id: id(103), settings: { defects: true, photos: true, scaleTickets: true } },
+  ]);
+});
+
+it("keeps every tablet and its secret, and stores no scopes", async () => {
+  const { rows } = await pool.query("select id, secret_hash from device order by id");
+  expect(rows.map((r) => [r.id, r.secret_hash])).toEqual([10, 11, 12, 13, 14].map((n) => [id(n), "x"]));
+  const columns = await pool.query(
+    "select 1 from information_schema.columns where table_name = 'device' and column_name = 'scopes'",
+  );
+  expect(columns.rowCount).toBe(0);
+});

@@ -32,7 +32,7 @@ shows money (a rate confirmation) only with `rates:read`.
 | --- | --- | --- |
 | `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it | now; by the plan alone before departure, today |
 | `trip_hours_short` | The drivers' hours, as entered, force a stop that makes the trip late. Only when every driver on it has usable hours | now once dispatched, else today |
-| `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES`. A driver alone who was entered as off duty or in the sleeper gets ten hours first | today; now when the next stop is due within four hours, or after twice as long |
+| `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES`. A driver alone who was entered as off duty or in the sleeper gets ten hours first, and a truck whose tablet reports less often off its charger gets at least an hour ([truck-tablets.md](truck-tablets.md)) | today; now when the next stop is due within four hours, or after twice as long |
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
 | `trip_held` | At a pickup, delivery or other service stop for `ATTENTION_FREE_MINUTES`, counted from the appointment when the truck came early | now |
 | `load_uncovered` | A stop of a load not delivered is due within `ATTENTION_PICKUP_HOURS` and no trip makes it: usually the pickup, or a later leg nobody planned | by the time left |

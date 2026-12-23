@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { documentAccess, principal } from "../../src/db/schema/index.js";
@@ -129,6 +129,25 @@ describe("permit book", () => {
     const seen = await ok(send(headers, "GET", "/v1/me/permit-book"));
     expect((seen.items as Rec[]).map((i) => i.id).sort()).toEqual([cabCard.id, policy.id].sort());
 
+    // It reads their pages too, with documents of its own switched off
+    // (photos), and no page of a paper that is not in the book.
+    const page = (id: string, n = 1, h = headers) =>
+      send(h, "GET", `/v1/me/permit-book/documents/${id}/pages/${n}`);
+    for (const id of [cab.id, coi.id]) {
+      const res = await page(id);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("application/pdf");
+    }
+    expect((await send(headers, "GET", `/v1/documents/${cab.id}`)).status).toBe(403);
+    const stranger = await upload("registration");
+    for (const res of [await page(stranger.id), await page(cab.id, 2), await page(cab.id, 1, other.headers)])
+      expect(res.status).toBe(404);
+    const reads = await t.db
+      .select()
+      .from(documentAccess)
+      .where(eq(documentAccess.principalId, device.device.id));
+    expect(reads.map((r) => r.documentId).sort()).toEqual([cab.id, coi.id].sort());
+
     // An office principal with me:read has no book.
     const empty0 = await ok(send(owner, "GET", "/v1/me/permit-book"));
     expect(empty0.items).toEqual([]);
@@ -157,7 +176,10 @@ describe("permit book", () => {
     expect(res.headers.get("content-type")).toBe("application/pdf");
     const pdf = await PDFDocument.load(new Uint8Array(await res.arrayBuffer()));
     expect(pdf.getPageCount()).toBe(3);
-    const logged = await t.db.select().from(documentAccess).where(eq(documentAccess.via, "permit_book"));
+    const logged = await t.db
+      .select()
+      .from(documentAccess)
+      .where(and(eq(documentAccess.via, "permit_book"), ne(documentAccess.principalId, device.device.id)));
     expect(logged.map((l) => l.documentId).sort()).toEqual([cab.id, coi.id].sort());
   });
 });

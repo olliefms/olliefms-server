@@ -169,6 +169,17 @@ export const lastOwner = () =>
 // principal cannot be enabled. Enrol a new device instead.
 export const deviceRevoked = () =>
   new Problem(409, "device-revoked", "Conflict", "The device is revoked; enrol a new one");
+// A truck's tablet asked for something its company's choices leave off (any one
+// of features would allow it). Not insufficient_scope: the tablet's bearer is
+// good, and what it was refused can be switched on without pairing it again.
+export const tabletFeatureOff = (features: readonly string[]) =>
+  new Problem(
+    403,
+    "tablet-feature-off",
+    "Forbidden",
+    "Your company has switched this off for this truck's tablet",
+    { features },
+  );
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);

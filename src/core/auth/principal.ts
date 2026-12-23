@@ -12,6 +12,7 @@ import {
   principalAmbiguous,
   principalDisabled,
   principalNotProvisioned,
+  tabletFeatureOff,
   unauthenticated,
   userinfoRefused,
   userinfoUnavailable,
@@ -19,6 +20,7 @@ import {
 import { routeAuthFor } from "../../policy/credentials.js";
 import { inDefaultTenant } from "../../tenancy/context.js";
 import type { AppDeps } from "../http/deps.js";
+import { featuresGiving, type TabletSettings } from "./deviceScopes.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, noteSeen } from "./directory.js";
 import type { TokenVerifier } from "./issuer.js";
@@ -44,8 +46,8 @@ export type TokenPrincipal = {
   expiresAt: Date;
 };
 // An olldv_ bearer from a device unlock. principalId is the device's principal,
-// whose id is the device id. scopes are the ones stored at enrolment, never
-// re-derived. truckId is what "own" means for it. credentialId and expiresAt are
+// whose id is the device id. scopes are the ones the company's choices for its
+// tablets give it now (tablet, src/core/auth/deviceScopes.ts). truckId is what "own" means for it. credentialId and expiresAt are
 // the bearer's, for the stream re-check and its end. It is not a person: routes
 // about accounts, credentials and principals refuse it whatever it holds.
 export type DevicePrincipal = {
@@ -56,6 +58,7 @@ export type DevicePrincipal = {
   credentialId: string;
   truckId: string;
   displayName: string;
+  tablet: TabletSettings;
   scopes: Scope[];
   expiresAt: Date;
 };
@@ -96,8 +99,8 @@ export type PrincipalEnv = {
 // One indexed read for an open SSE stream. A stream stays open only while its
 // credential is live and still holds every scope the stream opened with,
 // because events are filtered with that first principal. Callers check this on
-// the heartbeat, not per event. A device's scopes are stored at enrolment and
-// never change, so only its credential, device and principal are re-checked.
+// the heartbeat, not per event. A device's scopes follow the company's
+// choices, so they are read again with its credential, device and principal.
 export async function streamPrincipalLive(deps: Pick<AppDeps, "db">, principal: Principal): Promise<boolean> {
   if (principal.kind === "token") return tokenPrincipalLive(deps.db, principal);
   if (principal.kind === "device") return deviceCredentialLive(deps.db, principal);
@@ -156,6 +159,7 @@ async function resolveDeviceBearer(db: Db, bearer: string): Promise<Resolved> {
       credentialId: row.credentialId,
       truckId: row.truckId,
       displayName: row.displayName,
+      tablet: row.tablet,
       scopes: row.scopes,
       expiresAt: row.expiresAt,
     },
@@ -368,6 +372,18 @@ export const requireCaller = () =>
     return next();
   });
 
+// The refusal of a caller without the scope: for a truck's tablet, that its
+// company switched the feature off, where one of the features would give it.
+export function scopeMissing(
+  p: SignedIn,
+  scope: Scope,
+  prefix: string,
+  alsoAccepted: readonly Scope[] = [],
+): Problem {
+  const features = p.kind === "device" ? featuresGiving([scope, ...alsoAccepted]) : [];
+  return features.length ? tabletFeatureOff(features) : insufficientScope(scope, prefix, alsoAccepted);
+}
+
 // scope is what the route needs. alsoAccepted is the route's declaration of
 // other scopes that also admit a caller, such as the :self form of a scope; the
 // handler of such a route limits what the caller reaches. A refusal names both.
@@ -376,7 +392,7 @@ export const requireScope = (scope: Scope, ...alsoAccepted: Scope[]) =>
     const p = c.get("principal");
     if (p.kind === "anonymous") throw signInRequired(c);
     if (![scope, ...alsoAccepted].some((accepted) => covers(p.scopes, accepted))) {
-      throw insufficientScope(scope, c.get("scopePrefix"), alsoAccepted);
+      throw scopeMissing(p, scope, c.get("scopePrefix"), alsoAccepted);
     }
     return next();
   });

@@ -2,7 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
-import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { DEFAULT_TABLET_SETTINGS, TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
   adminAudit,
@@ -19,12 +19,12 @@ import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import {
+  DEFAULT_DEVICE_SCOPES,
   DEVICE_SECRET_SHAPE,
   DEVICE_TOKEN_SHAPE,
   enrol,
   enrolRequest,
   seedCredential,
-  seedDevice,
   seedTruck,
   sha256Hex,
   unlock,
@@ -35,7 +35,7 @@ import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const PROBLEM = "https://olliefms.org/problems/";
-const BUNDLE_WIRE = onWire(TRUCK_DEVICE_SCOPES);
+const BUNDLE_WIRE = onWire(DEFAULT_DEVICE_SCOPES);
 
 type H = Record<string, string>;
 type Note = { id: string };
@@ -142,7 +142,6 @@ describe("enrolling a device", () => {
     const id = body.device.id as string;
     const [row] = await t.db.select().from(deviceTable).where(eq(deviceTable.id, id));
     expect(row?.secretHash).toBe(sha256Hex(body.secret));
-    expect(row?.scopes).toEqual([...TRUCK_DEVICE_SCOPES]);
     expect(JSON.stringify(row)).not.toContain(body.secret);
     const [principal] = await t.db.select().from(principalTable).where(eq(principalTable.id, id));
     expect(principal).toMatchObject({
@@ -368,8 +367,9 @@ describe("unlocking a device", () => {
       driverProfileId: null,
       expiresAt: new Date(expires).toISOString(),
       issuer: null,
-      truck: { id: truckId },
+      truck: { id: truckId, unitNumber: `T-${truckId}` },
       roster: [],
+      tablet: DEFAULT_TABLET_SETTINGS,
       preferences: {
         timeZone: null,
         distanceUnit: null,
@@ -484,7 +484,7 @@ describe("a device bearer", () => {
     await problem(await me({ authorization: "Bearer olld_abc" }), 401, "invalid_token");
   });
 
-  it("holds exactly its stored scopes: every other scoped route is 403", async () => {
+  it("holds only its feature scopes: every other scoped route is 403", async () => {
     const { device, secret } = await enrol(t, ownerH);
     const { headers } = await unlock(t.app, device.id, secret);
     for (const [path, scope] of [
@@ -499,39 +499,6 @@ describe("a device bearer", () => {
     }
     // Signed in, so an unknown path is a plain 404.
     expect((await get("/v1/no-such-route", headers)).status).toBe(404);
-  });
-
-  it("can never enrol, rotate or revoke, even holding devices:write", async () => {
-    const real = await enrol(t, ownerH);
-    const realH = (await unlock(t.app, real.device.id, real.secret)).headers;
-    await problem(await enrolRequest(t, realH), 403, "insufficient_scope");
-    // A device row that claims the management scopes: the kind refuses it.
-    const forged = await seedDevice(t.db, {
-      enrolledBy: ownerId,
-      scopes: [...TRUCK_DEVICE_SCOPES, SCOPE.devicesWrite, SCOPE.devicesRead, SCOPE.assetsWrite],
-    });
-    const forgedH = (await unlock(t.app, forged.id, forged.secret)).headers;
-    const before = await deviceCount();
-    await problem(await enrolRequest(t, forgedH), 403, "forbidden");
-    expect(await deviceCount()).toBe(before);
-    await problem(await post(`/v1/devices/${real.device.id}/rotate-secret`, forgedH), 403, "forbidden");
-    await problem(await post(`/v1/devices/${real.device.id}/revoke`, forgedH), 403, "forbidden");
-    expect((await me(realH)).status).toBe(200);
-  });
-
-  it("is refused where only people belong", async () => {
-    const forged = await seedDevice(t.db, {
-      enrolledBy: ownerId,
-      scopes: [...TRUCK_DEVICE_SCOPES, SCOPE.usersRead, SCOPE.usersWrite],
-    });
-    const headers = (await unlock(t.app, forged.id, forged.secret)).headers;
-    await problem(await get(`/v1/users/${ownerId}/credentials`, headers), 403, "forbidden");
-    // The passkey count on the admin user record too (#26).
-    await problem(await get(`/v1/idp/users/${ownerId}`, headers), 403, "forbidden");
-    await problem(await get("/v1/principals", headers), 403, "forbidden");
-    await problem(await post(`/v1/principals/${ownerId}/disable`, headers), 403, "forbidden");
-    // /v1/auth is retired for everyone (#18).
-    expect((await get("/v1/auth/get-session", headers)).status).toBe(404);
   });
 
   it("keys idempotency by principal, records the truck, writes events as the device", async () => {
@@ -550,7 +517,7 @@ describe("a device bearer", () => {
     expect(key).toEqual({
       principal_id: `principal:${device.id}`,
       principal_fingerprint: {
-        scopes: [...TRUCK_DEVICE_SCOPES].sort(),
+        scopes: [...DEFAULT_DEVICE_SCOPES].sort(),
         driverProfileId: null,
         truckId: device.truckId,
       },
@@ -594,6 +561,7 @@ describe("reading devices", () => {
         "id",
         "lastUnlockAt",
         "name",
+        "ownSettings",
         "revokedAt",
         "scopes",
         "secretRotatedAt",

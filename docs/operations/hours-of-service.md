@@ -21,10 +21,9 @@ are now in use; `hos:write:self` is new.
   forms. People get them at their next token.
 - **External identity provider:** add the four scopes and grant them as above
   ([identity-providers.md](../identity-providers.md)).
-- **Truck devices** keep the scopes they were enrolled with. One enrolled
-  before this version must be enrolled again to enter or show hours.
-  Whoever enrols one needs the hos scopes too, as an owner or fleet manager
-  has.
+- **Truck tablets** enter and show hours while `hours` is on for them, as it
+  is by default ([truck-tablets.md](truck-tablets.md)). Whoever pairs one
+  needs the hos scopes too, as an owner or fleet manager has.
 
 Migration 0074 (`0074_hos_split_and_check_call_hours`) adds five empty columns
 to `driver_hours` (the first part of a split rest), `hours_id` to `check_call`

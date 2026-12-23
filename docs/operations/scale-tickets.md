@@ -26,10 +26,9 @@ The four `scale-tickets:*` scopes were reserved before and are now in use.
   get them at their next token.
 - **External identity provider:** add the four scopes and grant them as above
   ([identity-providers.md](../identity-providers.md)).
-- **Truck devices** now get the two `:self` scopes when they are enrolled. One
-  enrolled before this version must be enrolled again to enter or show
-  tickets. Whoever enrols one needs the scopes too, as an owner or fleet
-  manager has.
+- **Truck tablets** enter and show tickets only while `scaleTickets` is
+  switched on for them ([truck-tablets.md](truck-tablets.md)). Whoever pairs
+  one needs the scopes too, as an owner or fleet manager has.
 
 ## Entering a ticket
 

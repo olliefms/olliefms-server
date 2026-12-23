@@ -1,9 +1,9 @@
-import { TRUCK_DEVICE_SCOPES } from "../core/auth/deviceScopes.js";
+import { type TabletFeature, TRUCK_DEVICE_SCOPES } from "../core/auth/deviceScopes.js";
 import type { DeviceWithStatus } from "../core/auth/devices.js";
 import { toWire } from "../core/auth/prefix.js";
 import type { SignedIn } from "../core/auth/principal.js";
-import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
-import { forbidden, insufficientScope } from "../http/problems.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { forbidden, insufficientScope, tabletFeatureOff } from "../http/problems.js";
 import { fields, internal, present } from "./present.js";
 
 // Who may manage truck devices, what a device is enrolled with, and what of
@@ -17,6 +17,7 @@ export type DeviceView = {
   name: string;
   status: DeviceStatus;
   scopes: string[];
+  ownSettings: boolean;
   enrolledBy: string;
   createdAt: string;
   secretRotatedAt: string | null;
@@ -30,6 +31,7 @@ const SHOWN = fields<DeviceView>()(
   "name",
   "status",
   "scopes",
+  "ownSettings",
   "enrolledBy",
   "createdAt",
   "secretRotatedAt",
@@ -51,7 +53,8 @@ function viewOf(row: DeviceWithStatus, prefix: string): DeviceView {
     truckId: row.truckId,
     name: row.name,
     status: deviceStatus(row),
-    scopes: row.scopes.map((s) => toWire(s as Scope, prefix)),
+    scopes: row.scopes.map((s) => toWire(s, prefix)),
+    ownSettings: Object.keys(row.ownSettings).length > 0,
     enrolledBy: row.enrolledBy,
     createdAt: row.createdAt.toISOString(),
     secretRotatedAt: row.secretRotatedAt?.toISOString() ?? null,
@@ -63,18 +66,24 @@ function viewOf(row: DeviceWithStatus, prefix: string): DeviceView {
 export const presentDevice = (p: SignedIn, row: DeviceWithStatus, prefix: string) =>
   present(internal(viewOf(row, prefix)), deviceFieldMask(p));
 
-// Enrolling, rotating and revoking ask beyond the route's devices:write: a
-// person or a service, never a device, whatever its scopes.
+// Everything under devices:write asks beyond the scope: a person or a
+// service, never a device, whatever its scopes.
 export function assertCanManageDevices(p: SignedIn): void {
-  if (p.kind === "device") throw forbidden("A device credential cannot enrol, rotate or revoke a device");
+  if (p.kind === "device") throw forbidden("A device credential cannot manage devices");
 }
 
-// What a new device stores: the truck-device bundle exactly. The enroller must
-// cover every scope of it, a plain scope covering its :self form; the refusal
-// names the first one missing.
-export function enrolmentScopes(p: SignedIn, prefix: string): readonly Scope[] {
+// Whoever pairs a tablet, or gives tablets a feature, must cover everything a
+// truck device may ever hold (a plain scope covers its :self form), whatever is
+// chosen now: the choices can change later. The refusal names the first scope
+// missing.
+export function assertCoversTruckDevice(p: SignedIn, prefix: string): void {
   assertCanManageDevices(p);
   const missing = TRUCK_DEVICE_SCOPES.find((scope) => !covers(p.scopes, scope));
   if (missing) throw insufficientScope(missing, prefix);
-  return TRUCK_DEVICE_SCOPES;
+}
+
+// For a route with no scope of its own to follow the company's choice: a
+// truck's tablet is refused while the feature is off. Anyone else passes.
+export function assertTabletFeature(p: SignedIn, feature: TabletFeature): void {
+  if (p.kind === "device" && !p.tablet[feature]) throw tabletFeatureOff([feature]);
 }

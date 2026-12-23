@@ -29,16 +29,18 @@ import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
-import { rosterAt } from "./assets/store.js";
+import { seatedNow, truckLabel } from "./assets/store.js";
 import { mountCheckCallRoutes } from "./checkCalls/routes.js";
 import { mountComplianceRoutes } from "./compliance/routes.js";
 import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
+import { mountDevicePairing } from "./core/http/devicePairing.js";
 import { mountDevices } from "./core/http/devices.js";
 import { bucketKey, noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
+import { mountTabletSettings, TabletSettingsView } from "./core/http/tabletSettings.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import {
@@ -109,8 +111,11 @@ export type { AppDeps };
 
 // Public: it reads its body with no credential, so it gets a smaller cap.
 const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
+// Public too: a one-time pairing code in the body is the credential.
+const DEVICE_PAIR_PATH = "/v1/devices/pair";
+const DEVICE_PUBLIC_PATHS = [DEVICE_UNLOCK_PATH, DEVICE_PAIR_PATH];
 
-// The browser origins device unlock answers: this server's and the ones
+// The browser origins device unlock and pairing answer: this server's and the ones
 // CORS_ORIGINS lists. A device sends no Origin; any other Origin is a page on
 // another site, refused before any work and charged nothing.
 const unlockOrigins = (config: Config) => [new URL(config.publicBaseUrl).origin, ...config.corsOrigins];
@@ -129,6 +134,17 @@ export function coreLimitedRoutes(config: Config): LimitedRoute[] {
       spends: (req) => !foreignOrigin(req.headers, allowed()),
       refusal: (retryAfterSeconds) =>
         tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
+    },
+    {
+      method: "POST",
+      path: DEVICE_PAIR_PATH,
+      limitClass: "pair",
+      spends: (req) => !foreignOrigin(req.headers, allowed()),
+      refusal: (retryAfterSeconds) =>
+        tooManyRequests(
+          "Too many pairing codes tried from this client network",
+          retryAfterSeconds,
+        ).toResponse(),
     },
     // The public tracking page and JSON: guessing tokens is charged as failure.
     ...[TRACKING_PAGE_PATH, TRACKING_JSON_PATH].map(
@@ -168,7 +184,7 @@ export function limitedRoutesFor(
 }
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
-declareRoute("ALL", DEVICE_UNLOCK_PATH);
+for (const path of DEVICE_PUBLIC_PATHS) declareRoute("ALL", path);
 declareRoute("ALL", "/track/:token/*");
 declareRoute("ALL", "/v1/*");
 // The tenant middleware, before everything (src/tenancy/provider.ts).
@@ -176,7 +192,7 @@ declareRoute("ALL", "/*");
 // CORS is registered as ALL too, on these paths.
 for (const path of CORS_PATHS) declareRoute("ALL", path);
 
-// Device unlock reads its body with no credential. One anonymous payload must
+// Device unlock and pairing read their body with no credential. One anonymous payload must
 // not exhaust the process.
 export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
 export const AUTHENTICATED_BODY_MAX = 1024 * 1024;
@@ -234,7 +250,7 @@ const Me = z.object({
   scopePrefix: z.string(),
   driverProfileId: z.string().nullable(),
   truck: z
-    .object({ id: z.string() })
+    .object({ id: z.string(), unitNumber: z.string() })
     .optional()
     .openapi({ description: "A device only: the truck it belongs to" }),
   roster: z
@@ -244,6 +260,11 @@ const Me = z.object({
       description:
         "A device only: the drivers seated in its truck now, in the order they were seated (together: id order).",
     }),
+  tablet: TabletSettingsView.optional().openapi({
+    description:
+      "A device only: the features its company lets it use, and how often it sends its location, on and off " +
+      "its charger. Read it again when a request answers tablet-feature-off.",
+  }),
   expiresAt: z.string().datetime().nullable().openapi({
     description: "When the presented credential expires: an access token's exp or a device bearer's expiry.",
   }),
@@ -349,15 +370,15 @@ export function buildApp(given: AppDeps) {
   // no body and verifies no credential.
   mountRateLimits(app, deps, limitedRoutesFor(deps.config, builtin));
   // Whatever RATE_LIMIT says, before the body limit and the resolver.
-  app.on("POST", DEVICE_UNLOCK_PATH, async (c, next) => {
+  app.on("POST", DEVICE_PUBLIC_PATHS, async (c, next) => {
     if (foreignOrigin(c.req.raw.headers, unlockOrigins(deps.config))) {
-      throw forbidden("A browser page on another origin may not unlock a device");
+      throw forbidden("A browser page on another origin may not unlock or pair a device");
     }
     return next();
   });
   // The smaller unauthenticated cap is registered first, so an anonymous unlock
   // body never reaches the wider limit that covers the authenticated routes.
-  app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
+  for (const path of DEVICE_PUBLIC_PATHS) app.use(path, limitUnauthenticatedAuthBody());
   // The public tracking page's forms (sign-up, confirm, unsubscribe) read
   // their bodies with no credential too.
   app.use(`${TRACKING_PAGE_PATH}/*`, limitUnauthenticatedAuthBody());
@@ -377,6 +398,8 @@ export function buildApp(given: AppDeps) {
   builtin?.mountAccountRoutes(app);
   builtin?.mountAuthorizationServer(app);
   mountDevices(app, bound);
+  mountDevicePairing(app, bound);
+  mountTabletSettings(app, bound);
   app.openapi(meRoute, async (c) => {
     const p = c.get("principal");
     const caller = c.get("caller");
@@ -401,10 +424,9 @@ export function buildApp(given: AppDeps) {
       preferences: await preferencesOf(bound.db, p),
       ...(p.kind === "device"
         ? {
-            truck: { id: p.truckId },
-            roster: (await rosterAt(bound.db, p.truckId, new Date())).map((driverProfileId) => ({
-              driverProfileId,
-            })),
+            truck: await truckLabel(bound.db, p.truckId),
+            roster: await seatedNow(bound.db, p.truckId),
+            tablet: p.tablet,
           }
         : {}),
     });

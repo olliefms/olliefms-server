@@ -98,14 +98,12 @@ describe("who may call", () => {
     const dispatcher = await call("POST", `/v1/idp/users/${ids.drew}/disable`, as.dan ?? null);
     expect(dispatcher.status).toBe(403);
     expect(dispatcher.body.requiredScope).toBe("olliefms:users:write");
-    const device = await seedDevice(t.db, {
-      scopes: [SCOPE.usersRead, SCOPE.usersWrite],
-      enrolledBy: ids.olive ?? "",
-    });
+    // One holding the scopes anyway is refused too: devices.forged.test.ts.
+    const device = await seedDevice(t.db, { enrolledBy: ids.olive ?? "" });
     const { headers } = await unlock(t.app, device.id, device.secret);
     const refused = await auditDuring(t, () => call("GET", "/v1/idp/users", headers));
     expect(refused.result.status).toBe(403);
-    expect(refused.result.body.type).toBe(`${TYPE}forbidden`);
+    expect(refused.result.body.type).toBe(`${TYPE}insufficient_scope`);
     expect((await call("POST", `/v1/idp/users/${ids.drew}/enable`, headers)).status).toBe(403);
     expect(refused.rows).toEqual([]);
   });

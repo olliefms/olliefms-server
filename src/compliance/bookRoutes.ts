@@ -4,11 +4,13 @@ import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { COMPLIANCE_KINDS, documentAccess } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
-import { caller } from "../fleet/http.js";
+import { servePage } from "../documents/routes.js";
+import { caller, idOf } from "../fleet/http.js";
 import { problemResponse } from "../http/fields.js";
-import { Problem } from "../http/problems.js";
+import { notFound, Problem } from "../http/problems.js";
 import { ownEquipment } from "../maintenance/defects.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { assertTabletFeature } from "../policy/devices.js";
 import { HOLDER_KINDS } from "./catalog.js";
 import { permitBookOf, permitBookPdf } from "./permitBook.js";
 import { complianceClock } from "./routes.js";
@@ -56,6 +58,10 @@ const Book = z
   })
   .openapi("PermitBook");
 
+const switchedOff = problemResponse(
+  "A truck's tablet whose company switched the permit book off (tablet-feature-off)",
+);
+
 const bookRoute = route({
   method: "get",
   path: "/v1/me/permit-book",
@@ -65,7 +71,10 @@ const bookRoute = route({
     "For a driver, the truck they are seated in, its trailers, themselves and the company; for a truck device, " +
     "its truck and crew. Permits, filings and insurance marked carryInCab that have not run out, the permits " +
     "for the truck's open trips, and what is missing. Insurance shows no limits or premium.",
-  responses: { 200: { description: "Your permit book", content: json(Book) } },
+  responses: {
+    200: { description: "Your permit book", content: json(Book) },
+    403: switchedOff,
+  },
 });
 
 const pdfRoute = route({
@@ -81,19 +90,51 @@ const pdfRoute = route({
       description: "The PDF",
       content: { "application/pdf": { schema: z.string().openapi({ format: "binary" }) } },
     },
+    403: switchedOff,
     503: problemResponse("A page could not be read from the document store (store-unavailable)"),
+  },
+});
+
+const pageRoute = route({
+  method: "get",
+  path: "/v1/me/permit-book/documents/{id}/pages/{page}",
+  operationId: "me.permitBookPage",
+  summary: "One page of a paper in your permit book",
+  description:
+    "The bytes of a page of a document your permit book lists now, to keep for when there is no signal. The " +
+    "ETag is the page's SHA-256 and never changes; If-None-Match answers 304. Written to the document access log.",
+  request: { params: z.object({ id: z.string(), page: z.coerce.number().int().min(1) }) },
+  responses: {
+    200: { description: "The page's bytes" },
+    304: { description: "Not modified" },
+    403: switchedOff,
+    404: problemResponse("Not a page of a document in your permit book (not-found)"),
+    503: problemResponse("The document store did not answer (store-unavailable)"),
   },
 });
 
 export function mountPermitBookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, blobs: BlobStore) {
   const bookOf = async (c: Parameters<Parameters<typeof app.openapi>[1]>[0]) => {
     const p = caller(c);
+    assertTabletFeature(p, "permitBook");
     return deps.db.transaction(async (tx) =>
       permitBookOf(tx, p, await ownEquipment(tx, p), await complianceClock(tx)),
     );
   };
 
   app.openapi(bookRoute, async (c) => c.json((await bookOf(c)).book as z.infer<typeof Book>, 200));
+
+  app.openapi(pageRoute, async (c) => {
+    const { id: given, page } = c.req.valid("param");
+    const id = idOf(given);
+    // Only what the book holds now, whatever else of the caller's own it is.
+    const pages = (await bookOf(c)).pages.filter((pg) => pg.documentId === id);
+    if (id === null || !pages.length) throw notFound("Document not found");
+    return servePage(c, deps.db, blobs, { id, pages: pages.map((pg) => ({ ...pg, filename: null })) }, page, {
+      principalId: caller(c).principalId,
+      via: "permit_book",
+    });
+  });
 
   app.openapi(pdfRoute, async (c) => {
     const p = caller(c);

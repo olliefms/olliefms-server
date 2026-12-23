@@ -5,6 +5,7 @@ import type { Context } from "hono";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import type { Db } from "../db/client.js";
 import {
   AUDIENCE_KINDS,
   DOCUMENT_ACCESS_VIA,
@@ -511,6 +512,67 @@ export const DOCUMENT_UPLOAD_BODY = {
   },
 } as const;
 
+// One page's bytes, or 304 for a copy the client has. Writes who opened it.
+// The caller has checked the reader may.
+export async function servePage(
+  c: Context<PrincipalEnv>,
+  db: Db,
+  store: BlobStore,
+  row: {
+    id: string;
+    pages: Pick<DocumentRecord["pages"][number], "position" | "sha256" | "mediaType" | "filename">[];
+  },
+  pageNumber: number,
+  access: { principalId: string; via: (typeof DOCUMENT_ACCESS_VIA)[number] },
+) {
+  const pg = row.pages.find((p) => p.position === pageNumber);
+  if (!pg) throw notFound("Document page not found");
+  const etag = `"${pg.sha256}"`;
+  const headers = {
+    etag,
+    "cache-control": "private, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+  if (
+    c.req
+      .header("if-none-match")
+      ?.split(/\s*,\s*/)
+      .includes(etag)
+  ) {
+    return c.body(null, 304, headers);
+  }
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await store.get(pg.sha256);
+  } catch (err) {
+    console.warn(`document store read failed: ${(err as Error).message}`);
+    throw new Problem(503, "store-unavailable", "Service Unavailable", "The document store did not answer");
+  }
+  if (!bytes) {
+    console.warn(`document store has no file ${pg.sha256} (page ${pageNumber} of ${row.id})`);
+    throw new Problem(
+      503,
+      "store-unavailable",
+      "Service Unavailable",
+      "The page's file is missing from the document store",
+    );
+  }
+  await db.insert(documentAccess).values({
+    documentId: row.id,
+    page: pageNumber,
+    principalId: access.principalId,
+    via: access.via,
+  });
+  const filename = pg.filename ?? `page-${pageNumber}`;
+  return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+    ...headers,
+    "content-type": pg.mediaType,
+    "content-length": String(bytes.byteLength),
+    "content-disposition": contentDisposition(filename),
+  });
+}
+
 export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, store: BlobStore) {
   app.openAPIRegistry.register("DocumentCreate", Metadata);
   const cfg = deps.config.documents;
@@ -519,60 +581,6 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   const key = () => {
     derived ??= linkKey(deps.config.authSecret);
     return derived;
-  };
-
-  const serve = async (
-    c: Context<PrincipalEnv>,
-    row: DocumentRecord,
-    pageNumber: number,
-    access: { principalId: string; via: "bearer" | "link" },
-  ) => {
-    const pg = row.pages.find((p) => p.position === pageNumber);
-    if (!pg) throw notFound("Document page not found");
-    const etag = `"${pg.sha256}"`;
-    const headers = {
-      etag,
-      "cache-control": "private, max-age=31536000, immutable",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox",
-    };
-    if (
-      c.req
-        .header("if-none-match")
-        ?.split(/\s*,\s*/)
-        .includes(etag)
-    ) {
-      return c.body(null, 304, headers);
-    }
-    let bytes: Uint8Array | null;
-    try {
-      bytes = await store.get(pg.sha256);
-    } catch (err) {
-      console.warn(`document store read failed: ${(err as Error).message}`);
-      throw new Problem(503, "store-unavailable", "Service Unavailable", "The document store did not answer");
-    }
-    if (!bytes) {
-      console.warn(`document store has no file ${pg.sha256} (page ${pageNumber} of ${row.id})`);
-      throw new Problem(
-        503,
-        "store-unavailable",
-        "Service Unavailable",
-        "The page's file is missing from the document store",
-      );
-    }
-    await deps.db.insert(documentAccess).values({
-      documentId: row.id,
-      page: pageNumber,
-      principalId: access.principalId,
-      via: access.via,
-    });
-    const filename = pg.filename ?? `page-${pageNumber}`;
-    return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
-      ...headers,
-      "content-type": pg.mediaType,
-      "content-length": String(bytes.byteLength),
-      "content-disposition": contentDisposition(filename),
-    });
   };
 
   const readable = async (c: Context<PrincipalEnv>, id: string | null) => {
@@ -755,7 +763,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(contentRoute, async (c) => {
     const params = c.req.valid("param");
     const { p, row } = await readable(c, idOf(params.id));
-    return serve(c, row, params.page, { principalId: p.principalId, via: "bearer" });
+    return servePage(c, deps.db, store, row, params.page, { principalId: p.principalId, via: "bearer" });
   });
 
   app.openapi(linkRoute, async (c) => {
@@ -811,6 +819,6 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (asker?.status !== "active") {
       throw new Problem(403, "forbidden", "Forbidden", "The link is expired or not genuine");
     }
-    return serve(c, row, params.page, { principalId: by, via: "link" });
+    return servePage(c, deps.db, store, row, params.page, { principalId: by, via: "link" });
   });
 }

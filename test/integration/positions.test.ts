@@ -9,7 +9,7 @@ import { geofenceHandler } from "../../src/positions/geofence.js";
 import { pruneHandler } from "../../src/positions/prune.js";
 import { recordPositions } from "../../src/positions/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -37,6 +37,7 @@ let n = 0;
 
 beforeAll(async () => {
   t = await testApp({ GEOFENCE_DWELL_SECONDS: "120" });
+  await switchTabletsOn(t.db);
   runner = createJobRunner({
     db: t.db,
     handlers: [geofenceHandler(t.db, t.config.positions), pruneHandler(t.db, t.config.positions)],

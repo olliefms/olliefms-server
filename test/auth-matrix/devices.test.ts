@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
@@ -5,7 +6,7 @@ import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { principal as principalTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, enrolRequest, unlock, unlockRequest } from "../helpers/devices.js";
+import { enrol, enrolRequest, seedTruck, unlock, unlockRequest } from "../helpers/devices.js";
 import { onWire } from "../helpers/fixtures.js";
 import { LocalIssuer } from "./localIssuer.js";
 
@@ -87,6 +88,38 @@ describe("device credentials with an external issuer", () => {
     const res = await enrolRequest(onExt(), await tokenFor([SCOPE.devicesRead, ...TRUCK_DEVICE_SCOPES]));
     expect(res.status).toBe(403);
     expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:devices:write");
+  });
+
+  it("pairs by a code from a token principal, while that principal is active", async () => {
+    const headers = {
+      ...(await tokenFor([SCOPE.devicesWrite, ...TRUCK_DEVICE_SCOPES])),
+      "content-type": "application/json",
+    };
+    const code = async () => {
+      const res = await ext.request("/v1/devices/pairing-codes", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ truckId: await seedTruck(t.db), name: "Cab tablet" }),
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as { code: string; pairing: { createdBy: string } };
+    };
+    const pair = (made: { code: string }) =>
+      ext.request("/v1/devices/pair", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: made.code }),
+      });
+    const good = await pair(await code());
+    expect(good.status).toBe(200);
+    const paired = (await good.json()) as { device: { id: string }; secret: string };
+    expect((await unlockRequest(ext, paired.device.id, { secret: paired.secret })).status).toBe(200);
+    const late = await code();
+    await t.db
+      .update(principalTable)
+      .set({ status: "disabled" })
+      .where(eq(principalTable.id, late.pairing.createdBy));
+    expect((await pair(late)).status).toBe(401);
   });
 
   it("unlocks with the secret alone, whatever bearer is sent, and refuses an unknown olldv_", async () => {

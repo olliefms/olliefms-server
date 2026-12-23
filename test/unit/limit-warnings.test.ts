@@ -45,7 +45,7 @@ describe("limitWarnings", () => {
     expect(lines[0]).not.toMatch(/bucket/);
     expect(info(env)).toEqual([
       "RATE_LIMIT is off: no per-network limits; your reverse proxy must limit token, sign-in, authorize, " +
-        "link and unlock routes",
+        "link, unlock and pairing routes",
     ]);
   });
 

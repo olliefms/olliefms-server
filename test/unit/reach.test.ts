@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { mountActions, registerAction, resetRegistry } from "../../src/actions/registry.js";
 import type { AppDeps } from "../../src/app.js";
+import { DEFAULT_TABLET_SETTINGS } from "../../src/core/auth/deviceScopes.js";
 import type { Principal, PrincipalEnv } from "../../src/core/auth/principal.js";
 import { inReach, type PlainScope, type Reach, reachFilter, reachOf } from "../../src/core/auth/reach.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
@@ -44,6 +45,7 @@ const device = (scopes: Scope[], truckId: string): Principal => ({
   credentialId: "c1",
   truckId,
   displayName: "tablet",
+  tablet: DEFAULT_TABLET_SETTINGS,
   scopes,
   expiresAt: new Date(),
 });

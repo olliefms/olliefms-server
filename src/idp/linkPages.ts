@@ -37,6 +37,7 @@ import {
   spendLink,
   TOKEN_RE,
 } from "./links.js";
+import { passkeyAlgorithms } from "./passkeyAlgorithms.js";
 
 // The pages a one-time link opens (src/idp/links.ts): set a new password, or
 // enrol a passkey. The link authenticates only that one change: no IdP session
@@ -274,8 +275,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
         ...(p.transports ? { transports: p.transports.split(",").filter(Boolean) as never[] } : {}),
       })),
       authenticatorSelection: { residentKey: "required", userVerification: "required" },
-      // ES256 and RS256.
-      supportedAlgorithmIDs: [-7, -257],
+      supportedAlgorithmIDs: passkeyAlgorithms(),
     });
     const now = idpNow();
     await db.insert(verification).values({
@@ -328,7 +328,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
         expectedRPID: config.rpId,
         expectedType: "webauthn.create",
         requireUserVerification: true,
-        supportedAlgorithmIDs: [-7, -257],
+        supportedAlgorithmIDs: passkeyAlgorithms(),
       });
     } catch {
       return again("The passkey was not created. Try again.");

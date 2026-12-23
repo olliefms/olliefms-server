@@ -1044,6 +1044,32 @@ describe("passkey sign-in", () => {
   const setCounter = (counter: number) =>
     t.db.update(passkeyTable).set({ counter }).where(eq(passkeyTable.id, keyRowId));
 
+  it.each(["ES384", "ML-DSA-65"] as const)("signs in with a passkey of %s", async (alg) => {
+    const held = key;
+    key = createSoftwarePasskey(alg);
+    const store = (k: SoftwarePasskey) =>
+      t.db
+        .update(passkeyTable)
+        .set({ credentialID: k.id, publicKey: storedPublicKey(k) })
+        .where(eq(passkeyTable.id, keyRowId));
+    try {
+      await store(key);
+      const b = new Browser();
+      // The same credential, signed by another key.
+      const own = key;
+      key = { ...createSoftwarePasskey(alg), id: own.id };
+      const forged = await ceremony(b);
+      key = own;
+      expect((await submit(b, forged.s, forged.answer)).status).toBe(401);
+      const { s, answer } = await ceremony(b);
+      const res = await submit(b, s, answer);
+      expect(queryOf(res.headers.get("location") ?? "").get("code")).toBeTruthy();
+    } finally {
+      key = held;
+      await store(key);
+    }
+  });
+
   it("signs in with a discoverable credential, never consulting the password limiter", async () => {
     // The password is locked out on this network.
     for (let i = 0; i < 3; i++) {

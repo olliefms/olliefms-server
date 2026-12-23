@@ -58,6 +58,7 @@ export const RESERVED_NAMES = new Set([
   "notifications",
   "compliance",
   "ifta",
+  "tls",
   "v2",
 ]);
 

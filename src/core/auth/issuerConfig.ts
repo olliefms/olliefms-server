@@ -12,6 +12,10 @@ export const ISSUER_ALGORITHMS = [
   "ES384",
   "ES512",
   "EdDSA",
+  // Post-quantum. Needs Node 24.7, which the container image has.
+  "ML-DSA-44",
+  "ML-DSA-65",
+  "ML-DSA-87",
 ] as const;
 export type IssuerAlgorithm = (typeof ISSUER_ALGORITHMS)[number];
 

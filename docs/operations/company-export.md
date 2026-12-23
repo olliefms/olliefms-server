@@ -40,8 +40,7 @@ jq -r '.files[] | "\(.url) \(.filename)"' plan.json | while read -r url name; do
 done
 ```
 
-A token lasts 15 minutes by default and is checked when a download starts, so a long
-download is not cut off, but a script with many parts needs a new token now and then.
+A token lasts 15 minutes by default. One that runs out during a download doesn't stop it, but a script with many parts needs a new token now and then.
 
 **In the records archive**
 
@@ -58,8 +57,12 @@ Everything is as of the moment the download began.
 factoring schedule has a name that says what it is, and `index ....csv` lists the record
 each belongs to. A file the store no longer has is marked `missing` there.
 
-**Not in it:** passwords, passkeys, API and signing keys, tracking links, the text of
-emails, and what add-on modules keep for themselves (the README names them).
+**Not in it:** passwords, passkeys, API and signing keys, tracking links, all but the host
+of a webhook's address, the text of emails, the email server's settings, and what add-on
+modules keep for themselves (the README names them).
+
+`notInTheBooksYet` in the manifest is normally 0 and 0. Above 0, some changes have no journal
+entry yet: `waiting` ones will be in the next export, `failed` ones are listed in accounting.
 
 ## Good to know
 
@@ -67,7 +70,10 @@ emails, and what add-on modules keep for themselves (the README names them).
   records from the beginning, or that one part of the files.
 - One records download and three file parts run at a time per company; another answers
   429 `export-busy`. On one server process, two and twelve for all companies together.
-- A client that stops reading for two minutes is cut off.
+- A client that stops reading for two minutes is cut off, and a download may take an hour at
+  most. It also ends within a minute when the person's account is disabled or loses the
+  scope, when the company is suspended, and when the server restarts.
+- If files were added after you asked for the list of parts, ask for it again.
 - Every download is in the audit log as `company export`, and each document page in it is in
   that document's access log (`via` `export`).
 - A records download uses one database connection while it runs. On a proxy in front of the

@@ -14,6 +14,7 @@ import { driverProfileIdFor } from "./drivers/store.js";
 import { emailHandler, emailPruneHandler, queueEmailPrune } from "./email/send.js";
 import { createEventBus } from "./events/bus.js";
 import { liveEventReader } from "./events/names.js";
+import { endDownloads } from "./export/body.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { factoringHandlers } from "./factoring/backend.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
@@ -244,6 +245,8 @@ export async function boot(
       unwatch();
       await jobs.stop();
       await eventBus.stop();
+      // Else the pool waits for them, however long they take.
+      endDownloads();
       await pool.end();
     },
   };

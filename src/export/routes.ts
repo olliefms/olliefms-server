@@ -23,7 +23,9 @@ import { problemResponse } from "../http/fields.js";
 import { forbidden, notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { EXPORT_PATHS } from "../tenancy/closed.js";
-import { requireTenantId, runInTenant } from "../tenancy/context.js";
+import { DEFAULT_TENANT_ID, requireTenantId, runInTenant } from "../tenancy/context.js";
+import { tenantNow } from "../tenancy/service.js";
+import { stateOf } from "../tenancy/state.js";
 import { bodyOf } from "./body.js";
 import { FILE_REF, filesOf, noteAccess, parseRef, partFiles, planParts, refText } from "./files.js";
 import { recordFiles } from "./records.js";
@@ -104,7 +106,7 @@ const recordsRoute = classifyRoute(
     description:
       "spreadsheets/ holds a CSV file per kind of record, data/ the same as JSON lines with every value exact, " +
       "README.txt explains them and manifest.json counts them. Passwords, keys and secret links are left out. " +
-      "All of it is as of one moment. One at a time per company. Audited.",
+      "All of it is as of one moment. One at a time per company, for an hour at most. Audited.",
     middleware: [requireScope(SCOPE.companyExport)],
     responses: { 200: zipFile("The records"), 429: busy },
   }),
@@ -119,7 +121,7 @@ const filesRoute = classifyRoute(
     operationId: "export.files",
     summary: "One part of the company's files, as a ZIP",
     description:
-      "Use the urls export.get gives. An index in the ZIP says which record each file is about. Audited, and " +
+      "Use the urls export.get gives, and get them again if files were added since. An index in the ZIP says which record each file is about. Audited, and " +
       "every document page in it is noted in that document's access log.",
     middleware: [requireScope(SCOPE.companyExport)],
     request: { query: z.object({ from: ref, through: ref }) },
@@ -175,13 +177,16 @@ const caller = (c: Context<PrincipalEnv>): SignedIn => {
 };
 
 // A pool connection for as long as the download runs, in one read-only
-// snapshot. A client that stops reading stops the queries too, and the database
-// then ends the transaction by itself.
+// snapshot. bodyOf ends it when the client stops reading; the timeouts are
+// for when this process can't.
 async function snapshot(db: Db): Promise<pg.PoolClient> {
   const client = await (db as unknown as { $client: pg.Pool }).$client.connect();
   try {
     await client.query("begin isolation level repeatable read read only");
     await client.query("set local idle_in_transaction_session_timeout = '3min'");
+    await client.query("set local statement_timeout = '10min'");
+    // Every row is read, so the cheapest plan is the one for all of them.
+    await client.query("set local cursor_tuple_fraction = 1");
     await client.query("set local timezone = 'UTC'");
     // The snapshot is taken by the first query that reads.
     await client.query("select 1 from tenant limit 1");
@@ -231,6 +236,27 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       },
       { isolationLevel: "read committed" },
     );
+  };
+  // Whoever is cut off, or whose company is locked out, stops receiving it.
+  const allowed = (c: Context<PrincipalEnv>) => async () => {
+    const id = requireTenantId();
+    if (id !== DEFAULT_TENANT_ID) {
+      const row = await tenantNow(db, id);
+      if (!row || stateOf(row) === "suspended") return false;
+    }
+    try {
+      await db.transaction(async (tx) =>
+        assertStillHolds(
+          await currentAuthority(tx, deps.builtin, caller(c)),
+          SCOPE.companyExport,
+          c.get("scopePrefix"),
+        ),
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof Problem) return false;
+      throw err;
+    }
   };
   const failed = (what: string) => (err: unknown) =>
     console.error(`export: the ${what} download broke off: ${errorCodeOrName(err)}`);
@@ -292,6 +318,7 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       const { name } = await getBrand(db);
       await note(c, { part: "records" });
       // What waits to be posted to the books: no job does it in a closed company.
+      // Bounded, so the manifest says what was left.
       await drain(db, 25);
       client = await snapshot(db);
       const held = client;
@@ -303,6 +330,7 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       });
       const body = bodyOf(zipStream(entries, at), {
         run: (fn) => runInTenant(tenantId, fn),
+        allowed: allowed(c),
         failed: failed("records"),
         done: (broken) => {
           // A connection left in the middle of the snapshot is closed, not used again.
@@ -343,6 +371,7 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       );
       const body = bodyOf(zipStream(partFiles(db, store, files), at), {
         run: (fn) => runInTenant(tenantId, fn),
+        allowed: allowed(c),
         failed: failed("files"),
         done: release,
       });

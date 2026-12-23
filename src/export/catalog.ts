@@ -6,9 +6,30 @@
 // omit: columns never exported: secrets, their hashes, and links that open
 // something for whoever has them. Files (bytea columns) are left out by their
 // type and come with the documents (src/export/files.ts).
-export type ExportedTable = { about: string; omit?: readonly string[] };
+//
+// only: the columns exported, when most are not. where: which rows, in SQL.
+// replace: a column's value in SQL, for a secret inside one. The table is t.
+export type ExportedTable = {
+  about: string;
+  omit?: readonly string[];
+  only?: readonly string[];
+  where?: string;
+  replace?: Readonly<Record<string, string>>;
+};
 
 const HOOK_SECRETS = ["secret", "previous_secret", "previous_expires_at"];
+// The address of a Slack, Teams or Zapier webhook is itself the key to it, so
+// only its host is exported.
+const HOST_ONLY = { url: "substring(t.url from '^[a-z]+://[^/?#]*')" };
+// What a receiver answered is its text, not the company's record.
+const RECEIVERS_WORDS = ["response_snippet"];
+
+export const SETTINGS_KEPT = [
+  "settlements.pay_schedule",
+  "documents.required_default",
+  "inspection_checklist",
+  "truckTablets",
+];
 
 export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   // Loads and trips
@@ -32,8 +53,16 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
     omit: ["token", "confirm_hash", "confirm_expires_at"],
   },
   tracking_update: { about: "Updates about loads for customers" },
-  tracking_webhook: { about: "Customers' webhooks for load updates", omit: HOOK_SECRETS },
-  tracking_webhook_delivery: { about: "What was sent to customers' webhooks" },
+  tracking_webhook: {
+    about: "Customers' webhooks for load updates; only the host of their address",
+    omit: HOOK_SECRETS,
+    replace: HOST_ONLY,
+  },
+  tracking_webhook_delivery: {
+    about: "What was sent to customers' webhooks, without the tracking link",
+    omit: RECEIVERS_WORDS,
+    replace: { body: "t.body - 'link'" },
+  },
 
   // Customers, invoices and payments
   customer: { about: "Customers" },
@@ -141,17 +170,30 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   user: { about: "Accounts and their roles; no password or passkey" },
   principal: { about: "Everyone and everything that acts: the ids in created_by and the like" },
   events: { about: "The history: what happened to every record" },
-  admin_audit: { about: "What administrators did" },
-  notification: { about: "Notifications" },
+  admin_audit: { about: "What administrators did", replace: { detail: "t.detail - 'url'" } },
+  oauth_client: {
+    about: "Apps and programs: the names behind client_id",
+    only: ["client_id", "name", "kind", "description", "disabled", "created_at"],
+  },
+  notification: { about: "Notifications", replace: { payload: "t.payload - 'url'" } },
   notification_setting: { about: "What each person chose to be told" },
-  webhook: { about: "People's webhooks", omit: HOOK_SECRETS },
-  webhook_delivery: { about: "What was sent to them" },
+  webhook: {
+    about: "People's webhooks; only the host of their address",
+    omit: HOOK_SECRETS,
+    replace: HOST_ONLY,
+  },
+  webhook_delivery: { about: "What was sent to them", omit: RECEIVERS_WORDS },
   email_message: {
     about: "Emails sent: to whom, about what, and whether they arrived",
     // The words hold links that open something for whoever has them.
     omit: ["body_text", "body_html", "headers"],
   },
   email_suppression: { about: "Addresses that refuse the company's email" },
+  tenant_setting: {
+    about: "The company's settings: pay schedule, required documents, tablets, inspections, fleet settings",
+    // By name: others are the SMTP server's password and the server's own marks.
+    where: `t.key in (${SETTINGS_KEPT.map((k) => `'${k}'`).join(", ")}) or t.key like 'tunable:%'`,
+  },
   tenant_brand: { about: "The company's name, color and logo in its emails and apps" },
   module_state: {
     about: "Add-on modules: which are on, and their settings",
@@ -173,7 +215,6 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   jwks: CREDENTIALS,
   module_connect_state: CREDENTIALS,
   oauth_access_token: CREDENTIALS,
-  oauth_client: CREDENTIALS,
   oauth_client_assertion: CREDENTIALS,
   oauth_client_resource: CREDENTIALS,
   oauth_consent: CREDENTIALS,
@@ -191,8 +232,6 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   notification_audience: WORKING,
   route_leg: WORKING,
   settlement_number_counter: WORKING,
-  // Scan markers, and the SMTP server's sealed password.
-  tenant_setting: WORKING,
   tracking_snapshot: WORKING,
   trip_number_counter: WORKING,
 };

@@ -1,5 +1,5 @@
 {
-  "id": "4f214ec7-ebee-4812-b3b6-13e190fb31ea",
+  "id": "23bb6325-d5da-4f4e-97bf-6a75cf5a63e4",
   "prevId": "4cb24acf-b201-4605-902b-b86fecd6d5b7",
   "version": "7",
   "dialect": "postgresql",
@@ -8204,6 +8204,27 @@
         }
       },
       "indexes": {
+        "events_tenant_idx": {
+          "name": "events_tenant_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "events_entity_idx": {
           "name": "events_entity_idx",
           "columns": [
@@ -19857,6 +19878,27 @@
         }
       },
       "indexes": {
+        "position_tenant_idx": {
+          "name": "position_tenant_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "position_truck_idx": {
           "name": "position_truck_idx",
           "columns": [

@@ -1,18 +1,20 @@
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
-import { adminAudit, job, position, principal, truck } from "../../src/db/schema/index.js";
+import { adminAudit, job, notification, position, principal, truck } from "../../src/db/schema/index.js";
+import { pruneAccessLog } from "../../src/documents/prune.js";
+import { pruneMessages } from "../../src/email/store.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner, type JobHandler } from "../../src/jobs/runner.js";
+import { pruneNotifications } from "../../src/notifications/jobs.js";
 import { prunePositions } from "../../src/positions/store.js";
 import { OPEN_WHEN_CLOSED } from "../../src/tenancy/closed.js";
 import {
@@ -25,6 +27,7 @@ import {
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { findTenantBySlug, forEachTenant } from "../../src/tenancy/store.js";
 import { tenantConfig } from "../../src/tenancy/urls.js";
+import { unzipped } from "../helpers/archive.js";
 import { cli } from "../helpers/cli.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 import { pkce } from "../helpers/oauth.js";
@@ -152,7 +155,9 @@ async function signIn(slug: string, username = "olive") {
   const scope = [
     ...EVERY_SCOPE.split(" "),
     ...discovery.scopes_supported.filter((s) =>
-      /^olliefms:(me:read|system:admin|company:export|users:read|users:write|assets:read)$/.test(s),
+      /^olliefms:(me:read|system:admin|company:export|users:read|users:write|assets:read|blobs:read|blobs:write)$/.test(
+        s,
+      ),
     ),
   ].join(" ");
   const authorize = await b.go(
@@ -517,6 +522,74 @@ describe("behind a closed company", () => {
     expect(await left(acme)).toBe(0);
   });
 
+  it("nor are its notifications, emails and access log pruned", async () => {
+    const other = (await findTenantBySlug(t.db, "other"))?.id as string;
+    const old = new Date("2020-01-01T00:00:00Z");
+    for (const tenant of [acme, other])
+      await runInTenant(tenant, async () => {
+        const { createdBy } = await newTruck("OLD-2");
+        await t.db
+          .insert(notification)
+          .values({ recipientPrincipalId: createdBy, type: "x", createdAt: old });
+        await t.db.execute(sql`
+          insert into document (id, type, uploaded_by) values (gen_random_uuid(), 'other', ${createdBy})`);
+        await t.db.execute(sql`
+          insert into document_access (id, document_id, page, principal_id, via, accessed_at)
+          select gen_random_uuid(), id, 1, ${createdBy}, 'bearer', ${old.toISOString()} from document`);
+        await t.db.execute(sql`
+          insert into email_message (id, to_address, purpose, subject, message_id_header, status, created_at)
+          values (gen_random_uuid(), 'a@b.test', 'test', 's', gen_random_uuid()::text, 'sent', ${old.toISOString()})`);
+      });
+    await close("acme", LONG_AGO);
+    await asSystem(async () => {
+      await pruneNotifications(t.db, config.notifications);
+      await pruneAccessLog(t.db, new Date("2026-01-01"), 100);
+      await pruneMessages(t.db, new Date("2026-01-01"));
+    });
+    const left = (tenant: string) =>
+      runInTenant(tenant, async () => {
+        const { rows } = await t.db.execute<{ n: number }>(sql`
+          select (select count(*) from notification where type = 'x')::int + (select count(*) from document_access)::int
+            + (select count(*) from email_message)::int as n`);
+        return rows[0]?.n;
+      });
+    expect([await left(acme), await left(other)]).toEqual([3, 0]);
+  });
+
+  it("its documents still download, from its own part of the store", async () => {
+    const h = await signIn("acme");
+    const form = new FormData();
+    form.set("metadata", JSON.stringify({ type: "other", title: "Kept" }));
+    form.append("page", new Blob([new TextEncoder().encode("%PDF-1.7\n%acme only\n")]), "a.pdf");
+    const made = await app.request(at("acme", "/v1/documents"), { method: "POST", headers: h, body: form });
+    expect(made.status, await made.clone().text()).toBe(201);
+    await close("acme", LONG_AGO);
+    const plan = (await call("GET", at("acme", "/v1/export"), h)).body as { files: { url: string }[] };
+    const res = await app.request(at("acme", String(plan.files[0]?.url)), { headers: h });
+    expect(await unzipped(res)).toContain("%acme only");
+  });
+
+  it("a download ends when its company is suspended", async () => {
+    // The check is made every 30 seconds; the clock is moved past it.
+    const h = await signIn("acme");
+    await runInTenant(acme, () =>
+      t.db.execute(sql`
+        insert into email_suppression (id, address, reason) select gen_random_uuid(), 'a' || i || '@b.test', 'rejected'
+        from generate_series(1, 200000) i`),
+    );
+    const res = await app.request(at("acme", "/v1/export/records"), { headers: h });
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    await reader.read();
+    await call("PUT", "/v1/instance/tenants/acme/suspension", operator);
+    later(31_000);
+    const rest = (async () => {
+      while (!(await reader.read()).done) {}
+    })();
+    await expect(rest).rejects.toThrow(/no longer allowed/);
+    await call("DELETE", "/v1/instance/tenants/acme/suspension", operator);
+    later();
+  });
+
   it("one company's export holds nothing of another's", async () => {
     const other = (await findTenantBySlug(t.db, "other"))?.id as string;
     for (const [tenant, unitNumber] of [
@@ -525,9 +598,7 @@ describe("behind a closed company", () => {
     ] as const)
       await runInTenant(tenant, () => newTruck(unitNumber));
     const res = await app.request(at("acme", "/v1/export/records"), { headers: await signIn("acme") });
-    const file = join(dir, "acme.zip");
-    writeFileSync(file, Buffer.from(await res.arrayBuffer()));
-    const text = execFileSync("unzip", ["-p", file], { maxBuffer: 1e9 }).toString("utf8");
+    const text = await unzipped(res);
     expect(text).toContain("ACME-1");
     expect(text).not.toContain("OTHER-1");
     expect(text).not.toContain(other);

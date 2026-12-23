@@ -17,7 +17,8 @@ const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 export type RecordsLimits = { fetch: number; rows: number };
 
-type Column = { name: string; key: boolean };
+// value: what is read, when not the column itself.
+type Column = { name: string; key: boolean; value?: string | undefined };
 
 // The table's columns that are exported, those of its key marked.
 async function columnsOf(client: pg.PoolClient, table: string, def: ExportedTable): Promise<Column[]> {
@@ -32,7 +33,8 @@ async function columnsOf(client: pg.PoolClient, table: string, def: ExportedTabl
   );
   return rows
     .filter((c) => c.name !== "tenant_id" && c.type !== "bytea" && !def.omit?.includes(c.name))
-    .map(({ name, key }) => ({ name, key }));
+    .filter((c) => !def.only || def.only.includes(c.name))
+    .map(({ name, key }) => ({ name, key, value: def.replace?.[name] }));
 }
 
 type Format = "csv" | "jsonl";
@@ -40,13 +42,14 @@ type Format = "csv" | "jsonl";
 // The query of one table. The tenant is named besides row-level security,
 // which a database role that skips it would not apply.
 function queryOf(table: string, columns: readonly Column[], format: Format): string {
-  const names = columns.map((c) => `t.${ident(c.name)}`);
+  const def = EXPORTED[table];
+  const values = columns.map((c) => c.value ?? `t.${ident(c.name)}`);
   const keys = columns.filter((c) => c.key).map((c) => `t.${ident(c.name)}`);
-  const from = `from public.${ident(table)} t where t.tenant_id = ollie_current_tenant()`;
+  const from = `from public.${ident(table)} t where t.tenant_id = ollie_current_tenant()${def?.where ? ` and (${def.where})` : ""}`;
   const order = keys.length ? `order by ${keys.join(", ")}` : "";
   return format === "csv"
-    ? `select ${names.map((n) => `${n}::text`).join(", ")} ${from} ${order}`
-    : `select row_to_json(r)::text from (select ${names.join(", ")} ${from} ${order}) r`;
+    ? `select ${values.map((v) => `(${v})::text`).join(", ")} ${from} ${order}`
+    : `select row_to_json(r)::text from (select ${columns.map((c, i) => `${values[i]} as ${ident(c.name)}`).join(", ")} ${from} ${order}) r`;
 }
 
 const FOLDER: Record<Format, string> = { csv: "spreadsheets", jsonl: "data" };
@@ -111,8 +114,9 @@ Records name each other by id: a trip's truck_id is the id of a row in truck.
 Times are in UTC. In spreadsheets/, a cell that a spreadsheet would run as a
 formula has a ' in front of it.
 
-Not here: passwords, passkeys, keys and secret links; the words of emails sent
-(their links open things); and working data the server makes again by itself.
+Not here: passwords, passkeys, keys and secret links; all but the host of a
+webhook's address; the words of emails sent (their links open things); the email
+server's settings; and working data the server makes again by itself.
 ${info.modules.length ? `What these add-on modules keep for themselves is not here either: ${info.modules.join(", ")}.\n` : ""}
 These files hold pay, licence numbers and medical card dates. Keep them safe.
 
@@ -138,11 +142,18 @@ export async function* recordFiles(
     });
     if (records[table]) yield* tableFiles(client, table, columns, "jsonl", limits, () => {});
   }
+  // Changes the books don't have yet: see src/export/routes.ts.
+  const { rows: books } = await client.query<{ waiting: number; failed: number }>(
+    `select count(*) filter (where failed_at is null)::int as waiting,
+       count(*) filter (where failed_at is not null)::int as failed
+     from ledger_dirty where tenant_id = ollie_current_tenant()`,
+  );
   const manifest = {
     company: info.company,
     exportedAt: info.at.toISOString(),
     server: info.version,
     records,
+    notInTheBooksYet: books[0],
     omittedColumns: Object.fromEntries(
       Object.entries(EXPORTED).flatMap(([table, { omit }]) => (omit ? [[table, omit]] : [])),
     ),

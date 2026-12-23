@@ -182,7 +182,8 @@ const safe = (words: string) =>
     .replace(/[\p{C}<>:"/\\|?*]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 80)
+    // By character: half an emoji is no name.
+    .replace(/^(.{80}).*$/u, "$1")
     .replace(/[. ]+$/, "");
 
 // pod/2026-12-23 load 1042 9f3ac01d2b44 p1.pdf. The id's random end keeps two

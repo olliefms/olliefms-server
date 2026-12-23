@@ -48,9 +48,9 @@ downloaded it.
   (`src/tenancy/closed.ts`), so a route added later is closed until someone decides
   otherwise. A test walks every route in the API document.
 - **CC5. An owner can still cut someone off.** Besides the export and `GET /v1/me`, the
-  list has disabling, signing out and resetting an account or an app. A person
-  who left must not keep a year's access to pay and licences. Nobody can be added, and
-  nobody given more access.
+  list has disabling and signing out an account or an app, and resetting a password. A
+  person who left must not keep a year's access to pay and licences. Nobody can be added,
+  enabled again or given more access.
 - **CC6. The refusal says so, in a way an app can act on.** It is sent after the CORS
   headers, so an app at its own address can read it. `GET /v1/me` has `company`:
   whether it is closed; since when and why, to who may export; and to an administrator
@@ -84,12 +84,16 @@ downloaded it.
   company data as exported, with a line for the README, or as left out, with why.
   A new table fails the test until it is in one of the two.
 - **EX4. No secret leaves.** Passwords, passkeys, keys, tokens, tracking links and the text of
-  emails (it holds links) are left out. A test looks for columns that sound like one.
+  emails (it holds links) are left out. A webhook's address is cut to its host, since for
+  Slack or Zapier the address is the key. One test looks for columns that sound like a
+  secret; another downloads the export after real links and webhooks were sent, and looks
+  for them in every byte.
 - **EX5. Made while it is sent, never stored.** No archive of a whole company's pay and
   medical dates lies in a bucket waiting to leak, and there is no link to forward. The
   price is that a records download that breaks off starts again.
 - **EX6. One moment.** The records are read in one database snapshot, after what waits to be
-  posted to the books is posted, so an invoice and its journal entry agree.
+  posted to the books is posted, so an invoice and its journal entry agree. A change that
+  can't be posted, or a very long queue, is counted in the manifest.
 - **EX7. Files in parts.** Documents come in archives of about 250 MB, small enough for a
   browser to hold and to repeat alone. Their names say what they are
   (`pod/2026-12-23 load 1042 ... p1.pdf`), and an index ties each to its record. A file missing
@@ -101,10 +105,23 @@ downloaded it.
   `GET /v1/export` shows, and each document page in it goes in that document's access log.
 - **EX10. A few at a time.** One records download per company and two on a server process, so
   exports can't use up the database connections. The next one is told to wait (429
-  `export-busy`).
+  `export-busy`). A client that reads nothing for two minutes is cut off, and no download runs
+  longer than an hour, so nobody can hold a place.
+- **EX11. Cutting someone off ends their download.** Every 30 seconds the server asks again
+  whether they may have it, and whether the company was suspended.
+- **EX12. A small company's export doesn't read everyone's rows.** `position` and `events` have an
+  index by company, since on a shared server they hold millions of others' rows. The other
+  tables are smaller and have none.
 
 What modules keep in their own tables is not in the export; its README names the modules.
 Offering modules a way to add theirs changes the module interface, so it is left for later.
+
+## Known limits
+
+- Pruning by age reads past the old rows of closed companies each time. That is fine for
+  dozens of companies; with many large ones, prune company by company.
+- The list of file parts is made when it is asked for. Files added afterwards may need a new
+  list, which can't happen in a closed company.
 
 ## Not built: deleting after the year
 

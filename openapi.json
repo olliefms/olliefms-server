@@ -108755,7 +108755,7 @@
         "tags": ["export"],
         "operationId": "export.records",
         "summary": "Every record of the company, as a ZIP",
-        "description": "spreadsheets/ holds a CSV file per kind of record, data/ the same as JSON lines with every value exact, README.txt explains them and manifest.json counts them. Passwords, keys and secret links are left out. All of it is as of one moment. One at a time per company. Audited.",
+        "description": "spreadsheets/ holds a CSV file per kind of record, data/ the same as JSON lines with every value exact, README.txt explains them and manifest.json counts them. Passwords, keys and secret links are left out. All of it is as of one moment. One at a time per company, for an hour at most. Audited.",
         "responses": {
           "200": {
             "description": "The records",
@@ -108885,7 +108885,7 @@
         "tags": ["export"],
         "operationId": "export.files",
         "summary": "One part of the company's files, as a ZIP",
-        "description": "Use the urls export.get gives. An index in the ZIP says which record each file is about. Audited, and every document page in it is noted in that document's access log.",
+        "description": "Use the urls export.get gives, and get them again if files were added since. An index in the ZIP says which record each file is about. Audited, and every document page in it is noted in that document's access log.",
         "parameters": [
           {
             "schema": {

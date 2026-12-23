@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
-import { adminAudit, documentAccess, position } from "../../src/db/schema/index.js";
+import { adminAudit, documentAccess, position, setTenantSetting } from "../../src/db/schema/index.js";
+import { bodyOf, endDownloads } from "../../src/export/body.js";
 import { EXPORTED, LEFT_OUT } from "../../src/export/catalog.js";
-import { planParts } from "../../src/export/files.js";
+import { nameOf, planParts } from "../../src/export/files.js";
 import { recordFiles } from "../../src/export/records.js";
 import { exportSlots } from "../../src/export/routes.js";
 import { type StreamEntry, zipStream } from "../../src/export/zip.js";
@@ -97,6 +98,8 @@ beforeAll(async () => {
   ownerId = (await createUser(t, { username: "boss", password: PASSWORD, roles: ["owner"] })).id;
   owner = (await accessTokenFor(t, "boss")).headers;
   const customer = await json(send(owner, "POST", "/v1/customers", { name: '=HYPERLINK(1), Été "x"' }), 201);
+  await json(send(owner, "PATCH", "/v1/settings/fleet", { GEOFENCE: "off" }));
+  await setTenantSetting(t.db, "email.smtp", { password: "sealed" });
   const form = new FormData();
   form.set(
     "metadata",
@@ -128,15 +131,20 @@ describe("what is exported", () => {
       `select table_name as name, column_name as col from information_schema.columns
        where table_schema = 'public' and data_type <> 'bytea'`,
     );
+    const left = (name: string, col: string) => {
+      const def = EXPORTED[name];
+      return !def || def.omit?.includes(col) || (def.only && !def.only.includes(col)) || def.replace?.[col];
+    };
     const looksSecret = /secret|token|password|credential|hash|cipher|private|_key$|signature|confirm|cookie/;
     const kept = rows
-      .filter((r) => EXPORTED[r.name] && looksSecret.test(r.col) && !EXPORTED[r.name]?.omit?.includes(r.col))
+      .filter((r) => looksSecret.test(r.col) && !left(r.name, r.col))
       .map((r) => `${r.name}.${r.col}`)
       .sort();
     // Each looked at: none opens anything.
     expect(kept).toEqual(HARMLESS);
     for (const [name, def] of Object.entries(EXPORTED))
-      for (const col of def.omit ?? []) expect(rows, `${name}.${col}`).toContainEqual({ name, col });
+      for (const col of [...(def.omit ?? []), ...(def.only ?? []), ...Object.keys(def.replace ?? {})])
+        expect(rows, `${name}.${col}`).toContainEqual({ name, col });
   });
 });
 
@@ -164,13 +172,26 @@ describe("the records", () => {
     expect(text("spreadsheets/customer.csv").startsWith("\ufeffid,")).toBe(true);
     expect(text("spreadsheets/customer.csv")).toContain(`"'=HYPERLINK(1), Été ""x"""`);
     expect(text("README.txt")).toContain("Customers");
+    // The company's settings are in it; the SMTP server's and the scan marks are not.
+    const settings = text("data/tenant_setting.jsonl").split("\n").filter(Boolean);
+    expect(settings.map((l) => (JSON.parse(l) as { key: string }).key).sort()).toEqual([
+      "truckTablets",
+      "tunable:GEOFENCE",
+    ]);
+    expect(Object.keys(JSON.parse(text("data/oauth_client.jsonl").split("\n")[0] ?? "{}"))).toEqual([
+      "client_id",
+      "disabled",
+      "created_at",
+      "name",
+      "kind",
+      "description",
+    ]);
+    expect((manifest as unknown as Json).notInTheBooksYet).toEqual({ waiting: 0, failed: 0 });
     // The owner's account is in it, how the owner signs in is not.
     const all = [...files.values()].map((b) => b.toString("utf8")).join("\n");
     expect(text("data/user.jsonl")).toContain('"boss"');
     expect(all).not.toMatch(/[0-9a-f]{32}:[0-9a-f]{128}/);
-    expect([...files.keys()].filter((f) => /account|session|oauth|setting\b.*tenant/.test(f))).toEqual(
-      ["data/ledger_account.jsonl", "spreadsheets/ledger_account.csv"].filter((f) => files.has(f)),
-    );
+    for (const name of Object.keys(LEFT_OUT)) expect(files.has(`data/${name}.jsonl`), name).toBe(false);
   });
 
   it("split a table of many rows, and miss none", async () => {
@@ -247,6 +268,24 @@ describe("the files", () => {
       `/v1/export/files?from=page:${parts[1]?.from.id}&through=page:${parts[1]?.through.id}`,
     );
     expect(one.files.size).toBe(2);
+  });
+
+  it("never cut a character in half", () => {
+    const name = nameOf({
+      n: 0,
+      id: "x",
+      size: 1,
+      made_at: "2026-12-23",
+      type: "other",
+      about: `${"a".repeat(79)}🚚🚚`,
+      title: null,
+      document_id: null,
+      page: null,
+      sha256: null,
+      media_type: "image/png",
+      archived: false,
+    });
+    expect(name).toContain(`${"a".repeat(79)}🚚 x.png`);
   });
 
   it("say which file the store no longer has", async () => {
@@ -340,6 +379,61 @@ describe("a download under way", () => {
     a();
     take("records", "c");
     expect(() => take("records", "d")).toThrow();
+  });
+});
+
+describe("a download that must end", () => {
+  const limits = { idleMs: 60_000, totalMs: 60_000, checkMs: 60_000 };
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const start = (
+    given: Partial<typeof limits>,
+    options: { slowMs?: number; allowed?: () => Promise<boolean> } = {},
+  ) => {
+    const done: boolean[] = [];
+    let closed = false;
+    async function* source() {
+      try {
+        for (let i = 0; i < 50; i++) {
+          if (options.slowMs) await wait(options.slowMs);
+          yield new Uint8Array(1);
+        }
+      } finally {
+        closed = true;
+      }
+    }
+    const body = bodyOf(source(), {
+      run: (fn) => fn(),
+      done: (broken) => done.push(broken),
+      ...(options.allowed ? { allowed: options.allowed } : {}),
+      limits: { ...limits, ...given },
+    });
+    return { done, closed: () => closed, all: () => new Response(body).arrayBuffer() };
+  };
+
+  it("waits for a slow server, not for a client that stopped reading", async () => {
+    const slow = start({ idleMs: 20 }, { slowMs: 25 });
+    expect((await slow.all()).byteLength).toBe(50);
+    expect(slow.done).toEqual([false]);
+    const unread = start({ idleMs: 20 });
+    await wait(80);
+    expect(unread.done).toEqual([true]);
+    expect(unread.closed()).toBe(true);
+    await expect(unread.all()).rejects.toThrow(/stopped reading/);
+  });
+
+  it("ends at its longest, when it is no longer allowed, and with the server", async () => {
+    const long = start({ totalMs: 60 }, { slowMs: 10 });
+    await expect(long.all()).rejects.toThrow(/too long/);
+    let may = true;
+    const cut = start({ checkMs: 0 }, { slowMs: 5, allowed: async () => may });
+    setTimeout(() => {
+      may = false;
+    }, 30);
+    await expect(cut.all()).rejects.toThrow(/no longer allowed/);
+    const last = start({}, { slowMs: 10 });
+    setTimeout(endDownloads, 30);
+    await expect(last.all()).rejects.toThrow(/stopping/);
+    for (const d of [long, cut, last]) expect(d.done).toEqual([true]);
   });
 });
 

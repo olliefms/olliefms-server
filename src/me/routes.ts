@@ -258,7 +258,8 @@ const hookRoute = route(
     summary: "Hook and drop trailers on your truck",
     description:
       "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit " +
-      "trip takes the new trailers. A trailer the records place on another truck is hooked anyway, and dispatch " +
+      "trip takes the new trailers, and keeps one picked for it until that is hooked or another is hooked in its " +
+      "place; trips not dispatched yet that follow the truck (trailersFollowTruck) take them too. A trailer the records place on another truck is hooked anyway, and dispatch " +
       "is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service " +
       "(409 asset-unavailable); one already on the truck may stay in the list. " +
       `Seats stay the office's. ${IDEMPOTENT}`,

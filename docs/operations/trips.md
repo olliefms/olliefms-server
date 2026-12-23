@@ -73,7 +73,7 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
 1. Set up drivers, trucks and trailers, and seat drivers in trucks and hook
    trailers to them (`docs/operations/drivers-and-assets.md`). Naming a truck
    on a trip with no driver or trailers brings along whoever is seated in it
-   and whatever is hooked to it.
+   and whatever is hooked to it ([A trip's trailers](#a-trips-trailers)).
 2. Set pay rates on terminals and drivers if you want pay worked out. A trip
    can override any of them (`payRates`, `pay:write`).
 3. Create loads with their planned stops (`docs/operations/loads-and-customers.md`).
@@ -154,6 +154,29 @@ set its times.
   `trip-in-use`). Otherwise cancel it.
 - **Archiving**: a driver, truck or trailer on a trip that is not completed
   or cancelled cannot be archived (409 `driver-in-use`, `asset-in-use`).
+
+## A trip's trailers
+
+Drivers swap trailers in the yard, so a trip knows whether its trailers were
+picked for it or are only what its truck pulls (`trailersFollowTruck`):
+
+- **They follow the truck** when the truck brought them, or when the list given
+  with the truck is just what it pulls. Until the trip is dispatched they
+  change whenever the truck's trailers do, by a driver, a tablet or the office.
+  Another truck brings its own.
+- **They were picked** when `trailerIds` names others. Nothing changes them
+  before dispatch but an edit of the trip. To keep the trailer the truck
+  happens to pull today for a later trip, send `trailersFollowTruck: false`.
+  Send `true` to go back to following.
+- **Under way**, a driver or tablet that hooks or drops a trailer changes the
+  trip as well. A picked trailer stays on it until it is hooked, so a wrong one
+  can be dropped first. A trailer hooked that nobody planned takes the place of
+  one still waited for. The office's own change of the truck's trailers does
+  not touch a trip under way: edit the trip.
+
+Migration 0094 adds this. Trips not dispatched yet that have just the trailers
+their truck pulls at the upgrade follow it from then on. There is no setting.
+Why it works this way: [design/trip-trailers.md](../design/trip-trailers.md).
 
 ## Changes a driver has to confirm
 

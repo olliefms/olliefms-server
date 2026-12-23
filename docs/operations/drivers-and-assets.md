@@ -264,7 +264,8 @@ their own truck, as v2's driver portal allowed. Seats stay the office's.
   `unitNumber` (with `ownerName` for another owner's trailer), and
   `dropFacilityId` for where the ones taken off were left. It writes the same
   hitch history as `PUT /v1/trucks/{id}/trailers`, credited to the driver, and
-  the truck's dispatched or in-transit trip takes the new trailers.
+  the truck's trips take the new trailers
+  ([which ones](trips.md#a-trips-trailers)).
 - **A trailer nobody recorded** (a Landstar BCO hooking a Landstar trailer) is
   added on the spot when the driver gives `ownerName`, `ownership` (`carrier`,
   `customer` or `other`; never `fleet`) and `type`, plus the plate if they

@@ -20533,6 +20533,10 @@
             },
             "description": "Front to back"
           },
+          "trailersFollowTruck": {
+            "type": "boolean",
+            "description": "The trailers are whatever the truck pulls, not ones picked for the trip: until it is dispatched they change when the truck's do, and after that when its driver hooks or drops one. false: picked, and a picked trailer stays on the trip until it is hooked or another is hooked in its place"
+          },
           "previousTripId": {
             "type": ["string", "null"],
             "description": "The trip this one follows in the truck's run"
@@ -20803,6 +20807,7 @@
           "truck",
           "drivers",
           "trailers",
+          "trailersFollowTruck",
           "previousTripId",
           "loadedMiles",
           "deadheadMiles",
@@ -21828,6 +21833,10 @@
             "maxItems": 3,
             "description": "Front to back; the whole list"
           },
+          "trailersFollowTruck": {
+            "type": "boolean",
+            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are, whatever the truck pulls. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
+          },
           "previousTripId": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
@@ -21955,6 +21964,10 @@
             },
             "maxItems": 3,
             "description": "Front to back; the whole list"
+          },
+          "trailersFollowTruck": {
+            "type": "boolean",
+            "description": "true: the trailers are the truck's, now and as they change until dispatch (leave trailerIds out). false: keep the trailers as they are, whatever the truck pulls. Left out: true when a new truck brings them, or trailerIds given with a new truck are just what it pulls; false when trailerIds names others"
           },
           "previousTripId": {
             "type": ["string", "null"],
@@ -45990,7 +46003,7 @@
         "tags": ["me"],
         "operationId": "me.hookTrailers",
         "summary": "Hook and drop trailers on your truck",
-        "description": "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit trip takes the new trailers. A trailer the records place on another truck is hooked anyway, and dispatch is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service (409 asset-unavailable); one already on the truck may stay in the list. Seats stay the office's. Accepts Idempotency-Key.",
+        "description": "Writes the same hitch history the office does, credited to you. The truck's dispatched or in-transit trip takes the new trailers, and keeps one picked for it until that is hooked or another is hooked in its place; trips not dispatched yet that follow the truck (trailersFollowTruck) take them too. A trailer the records place on another truck is hooked anyway, and dispatch is told (trailer.moved_by_driver). Refused: an archived trailer, or hooking one that is out of service (409 asset-unavailable); one already on the truck may stay in the list. Seats stay the office's. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {

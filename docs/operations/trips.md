@@ -55,7 +55,14 @@ Who can do what:
 - Drivers see their own trips (as driver or co-driver) and truck devices see
   their truck's trips. Both may record only the ETA, arrival and departure at
   those trips' stops; anything else is refused with 403 naming `stops:write`.
-  They never see office notes or pay.
+  They never see office notes or pay. Each stop gives them the facility's
+  address and coordinates, its instructions for drivers, the contacts marked for
+  them, and the pickup or delivery number
+  ([facilities.md](facilities.md#for-drivers)).
+- A trip that follows another (`previousTripId`) shows where it starts
+  (`origin`): the last stop, not skipped, of that trip, with its city and when the
+  truck left. A driver sees it, and the road from there, even when someone else
+  drove the trip before; that trip's number only if it was theirs too.
 
 A service account that runs dispatch needs `trips:read`, `trips:write`,
 `stops:read` and `stops:write`, plus `loads:read` to look up loads

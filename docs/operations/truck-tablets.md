@@ -10,7 +10,7 @@ acts for the truck it was paired to, and shows who is seated there.
 
 ## Upgrading
 
-Migration 0085 (`0085_truck_tablets`) adds `truck_tablet` and `device_pairing`,
+Migration 0087 (`0087_truck_tablets`) adds `truck_tablet` and `device_pairing`,
 each with tenant row-level security, and drops the `scopes` column of
 `device`. There are no environment variables.
 

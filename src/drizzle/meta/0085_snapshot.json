@@ -1,5 +1,5 @@
 {
-  "id": "7bfccaab-2797-4f6a-b396-9ff1b68e29b4",
+  "id": "20506fa6-e653-4fdc-8f6f-a99d8ba1305a",
   "prevId": "b15af09a-80c2-4f16-a51f-7fe53fb8ca32",
   "version": "7",
   "dialect": "postgresql",
@@ -5538,6 +5538,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
         "enrolled_by": {
           "name": "enrolled_by",
           "type": "uuid",
@@ -5631,7 +5637,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "device_scopes_not_empty": {
+          "name": "device_scopes_not_empty",
+          "value": "cardinality(\"device\".\"scopes\") > 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.device_credential": {
@@ -5714,235 +5725,6 @@
       },
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.device_pairing": {
-      "name": "device_pairing",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "device_id": {
-          "name": "device_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cancelled_at": {
-          "name": "cancelled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "device_pairing_code": {
-          "name": "device_pairing_code",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "code_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_pairing_waiting": {
-          "name": "device_pairing_waiting",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"device_pairing\".\"code_hash\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "device_pairing_device_idx": {
-          "name": "device_pairing_device_idx",
-          "columns": [
-            {
-              "expression": "device_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "device_pairing_truck_id_truck_id_fk": {
-          "name": "device_pairing_truck_id_truck_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "device_pairing_device_id_device_id_fk": {
-          "name": "device_pairing_device_id_device_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "device",
-          "columnsFrom": [
-            "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "device_pairing_created_by_principal_id_fk": {
-          "name": "device_pairing_created_by_principal_id_fk",
-          "tableFrom": "device_pairing",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "device_pairing_done": {
-          "name": "device_pairing_done",
-          "value": "(\"device_pairing\".\"code_hash\" is null) = (\"device_pairing\".\"used_at\" is not null or \"device_pairing\".\"cancelled_at\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.truck_tablet": {
-      "name": "truck_tablet",
-      "schema": "",
-      "columns": {
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "settings": {
-          "name": "settings",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "truck_tablet_truck_id_truck_id_fk": {
-          "name": "truck_tablet_truck_id_truck_id_fk",
-          "tableFrom": "truck_tablet",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "truck_tablet_settings_object": {
-          "name": "truck_tablet_settings_object",
-          "value": "jsonb_typeof(\"truck_tablet\".\"settings\") = 'object'"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.blob": {
@@ -8916,6 +8698,12 @@
         },
         "notes": {
           "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "driver_instructions": {
+          "name": "driver_instructions",
           "type": "text",
           "primaryKey": false,
           "notNull": false

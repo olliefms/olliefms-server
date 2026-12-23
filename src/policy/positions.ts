@@ -1,6 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, reachOf } from "../core/auth/reach.js";
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { PositionSource, position } from "../db/schema/index.js";
+import type { PositionSource, position, TripStatus } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { fields, internal, present } from "./present.js";
 import { type Deny, deny } from "./types.js";
@@ -10,8 +11,10 @@ import { type Deny, deny } from "./types.js";
 // driver of every point. positions:write:self reports the caller's own: a truck
 // device its truck, a driver their own driver profile (and, from the seat
 // history, the truck they sat in); a :self caller never names a truck or
-// driver. Reading needs positions:read, which reaches every truck and driver:
-// there is no :self read.
+// driver. Reading needs positions:read, which reaches every truck and driver.
+// positions:read:self reads one thing: where the truck of the caller's own trip
+// is now, while that trip is under way (docs/design/driver-live-position.md).
+// History is never read under it.
 
 type PositionRow = typeof position.$inferSelect;
 
@@ -46,6 +49,26 @@ export function positionWriteAs(
 }
 
 export const canReadPositions = (p: SignedIn) => hasScope(p.scopes, SCOPE.positionsRead);
+
+// The trips whose truck a :self reader is shown.
+export const UNDER_WAY: readonly TripStatus[] = ["dispatched", "in_transit"];
+
+// Whether the caller is shown where this trip's truck is now; without
+// positions:read, only what latestOnTrip (src/positions/store.ts) finds. A truck device
+// needs no scope to read for its own truck's trip: it is what sends those
+// positions (positions:write:self), so one enrolled earlier is shown them too.
+export function canReadTruckOnTrip(
+  p: SignedIn,
+  trip: { status: TripStatus; driverId: string | null; coDriverId: string | null; truckId: string | null },
+): boolean {
+  if (canReadPositions(p)) return true;
+  if (!UNDER_WAY.includes(trip.status)) return false;
+  if (p.kind === "device") return hasScope(p.scopes, SCOPE.positionsWriteSelf) && p.truckId === trip.truckId;
+  return inReach(reachOf(p, SCOPE.positionsRead), {
+    driverProfileIds: [trip.driverId, trip.coDriverId],
+    truckId: trip.truckId,
+  });
+}
 
 export type PositionView = {
   id: string;
@@ -86,7 +109,8 @@ type PositionLike = Omit<PositionRow, "id" | "reportedBy" | "recordedAt" | "rece
 
 const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOString();
 
-export const presentPosition = (p: SignedIn, row: PositionLike) =>
+// ofOwnTrip: found by latestOnOwnTrips, which keeps to the caller's own trips.
+export const presentPosition = (p: SignedIn, row: PositionLike, ofOwnTrip = false) =>
   present(
     internal<PositionView>({
       id: String(row.id),
@@ -102,5 +126,5 @@ export const presentPosition = (p: SignedIn, row: PositionLike) =>
       odometerMiles: row.odometerMiles === null ? null : Number(row.odometerMiles),
       source: row.source,
     }),
-    canReadPositions(p) ? SHOWN : NOTHING,
+    canReadPositions(p) || (ofOwnTrip && hasScope(p.scopes, SCOPE.positionsReadSelf)) ? SHOWN : NOTHING,
   );

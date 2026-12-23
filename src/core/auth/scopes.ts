@@ -53,6 +53,7 @@ export const SCOPE = {
   assetsWriteSelf: "assets:write:self",
   assetsDelete: "assets:delete",
   positionsRead: "positions:read",
+  positionsReadSelf: "positions:read:self",
   positionsWrite: "positions:write",
   positionsWriteSelf: "positions:write:self",
   facilitiesRead: "facilities:read",
@@ -269,7 +270,7 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.stopsRead]: { description: "Read trip stops, with facility details", reach: "all" },
-  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips", reach: "own" },
+  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips, with facility details", reach: "own" },
   [SCOPE.stopsWrite]: {
     description: "Edit, add and remove stops on any trip, including planned and actual times and ETA",
     reach: "all",
@@ -311,6 +312,10 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.positionsRead]: { description: "Read vehicle and driver positions", reach: "all" },
+  [SCOPE.positionsReadSelf]: {
+    description: "Read where the truck of an own trip is now, while the trip is dispatched or in transit",
+    reach: "own",
+  },
   [SCOPE.positionsWrite]: {
     description: "Ingest positions from a telematics integration",
     reach: "all",

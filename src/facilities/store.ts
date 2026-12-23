@@ -37,6 +37,7 @@ export type FacilityInput = {
   hours?: FacilityHours | null | undefined;
   appointmentRequired?: boolean | null | undefined;
   notes?: string | null | undefined;
+  driverInstructions?: string | null | undefined;
   tags?: string[] | undefined;
   contacts?: FacilityContact[] | undefined;
 };
@@ -167,6 +168,7 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
       hours: input.hours ?? null,
       appointmentRequired: input.appointmentRequired ?? null,
       notes: input.notes ?? null,
+      driverInstructions: input.driverInstructions ?? null,
       tags: input.tags ?? [],
       contacts: input.contacts ?? [],
       createdBy: actor.principalId,
@@ -291,6 +293,8 @@ export async function updateFacility(
   if (patch.appointmentRequired !== undefined && patch.appointmentRequired !== before.appointmentRequired)
     next.appointmentRequired = patch.appointmentRequired;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
+  if (patch.driverInstructions !== undefined && patch.driverInstructions !== before.driverInstructions)
+    next.driverInstructions = patch.driverInstructions;
   if (patch.tags !== undefined && !sameJson(patch.tags, before.tags)) next.tags = patch.tags;
   if (patch.contacts !== undefined && !sameJson(patch.contacts, before.contacts))
     next.contacts = patch.contacts;

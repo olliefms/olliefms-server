@@ -379,7 +379,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/check-calls/{id}": any(SCOPE.checkCallsRead, SCOPE.checkCallsReadSelf),
   "POST /v1/positions": any(SCOPE.positionsWrite, SCOPE.positionsWriteSelf),
   "GET /v1/positions": any(SCOPE.positionsRead),
-  "GET /v1/positions/latest": any(SCOPE.positionsRead),
+  "GET /v1/positions/latest": any(SCOPE.positionsRead, SCOPE.positionsReadSelf),
   "POST /v1/documents": any(SCOPE.blobsWrite, SCOPE.blobsWriteSelf),
   "GET /v1/documents": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),
   "GET /v1/documents/{id}": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),

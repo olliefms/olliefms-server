@@ -62,6 +62,7 @@ For whoever sets up and administers an olliefms server. The rules are in
 | Send own positions (`positions:write:self`) | with a driver profile | with a driver profile | no | yes | yes | no |
 | Send positions for any truck or driver (`positions:write`) | no | no | no | no | no | when given the scope |
 | Read positions and the fleet map (`positions:read`) | yes | yes | yes | no | no | when given the scope |
+| See where their own trip's truck is now (`positions:read:self`) | every truck | every truck | every truck | while the trip is dispatched or in transit | the same, on the trip's map, with no scope of its own | no |
 | Record a check call (`check-calls:write`, `:self`) | any trip | any trip | any trip | own trips | own truck's trips | when given the scope |
 | Read check calls (`check-calls:read`, `:self`) | all | all | all | own trips | own truck's trips | when given the scope |
 | Turn the geofence back on for a stop (`stops:write`) | yes | yes | yes | no | no | when given the scope |
@@ -128,6 +129,40 @@ its key, so several instances share one daily prune.
 Geofence jobs run in the runner's `default` lane, one at a time, apart from
 facility geocoding (its own lane), so a bulk facility import no longer holds
 up stop times.
+
+## A driver's own live position
+
+A driver sees where the truck is on their own trip: its latest point
+(`GET /v1/positions/latest`), how far along the road it is and the miles left to
+the next stop (`truck` in `GET /v1/trips/{id}/route`; the miles need a routing
+service, [routing.md](routing.md)). A co-driver on the trip sees the same.
+
+- Only while the trip is dispatched or in transit, and only positions from since
+  it was dispatched with this truck and these drivers. When either changes, the
+  truck shows again with its next position. Before, after, and between trips a
+  driver sees none.
+- Never the phone of a driver who is not on the trip, even one still seated in
+  the truck.
+- Never history (`GET /v1/positions` still needs `positions:read`), other
+  trucks, or the planned miles of the trip.
+
+This came with the scope `positions:read:self` and migration 0086, which adds
+`crew_since` to `trip` and a trigger that keeps it. It rewrites no row. On trips
+already under way, drivers see positions from the upgrade on. There is no
+setting.
+
+- **Built-in identity provider:** the driver, owner and fleet manager roles have
+  it. People get it at their next sign-in or token refresh. A client registered
+  with a list of scopes (`idp client add --scope`) needs it added to its list, and an app
+  that asks for scopes by name has to ask for it.
+- **External identity provider:** add `olliefms:positions:read:self` (with your
+  `OIDC_SCOPE_PREFIX`) to the API's scopes and grant it to the role your drivers
+  have, and to owners and fleet managers
+  ([identity-providers.md](../identity-providers.md)). Until then drivers' maps
+  show the road without the truck, and `GET /v1/positions/latest` answers 403.
+- **Truck devices** need no new enrollment. A device already sends its truck's
+  positions, so on its truck's trip it is shown them back with the scopes it has.
+  It reads them on the trip's route, not at `/v1/positions/latest`.
 
 ## Upgrading to migration 0041
 

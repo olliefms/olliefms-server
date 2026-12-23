@@ -11,6 +11,7 @@ export type Role = (typeof ROLES)[number];
 // needs the enroller to hold everything the device will.
 const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.systemAdmin,
+  SCOPE.companyExport,
   SCOPE.usersRead,
   SCOPE.usersWrite,
   SCOPE.meRead,
@@ -98,7 +99,9 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.scaleTicketsWriteSelf,
 ];
 
-const FLEET_MANAGER_SCOPES: readonly Scope[] = OWNER_SCOPES.filter((s) => s !== SCOPE.systemAdmin);
+const FLEET_MANAGER_SCOPES: readonly Scope[] = OWNER_SCOPES.filter(
+  (s) => s !== SCOPE.systemAdmin && s !== SCOPE.companyExport,
+);
 
 const DISPATCHER_SCOPES: readonly Scope[] = [
   SCOPE.meRead,

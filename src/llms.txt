@@ -288,9 +288,26 @@ how many trucks arrived at or left a trip's stop then; at most 400 days) need `i
 (201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
 set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no
 `Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
-`instance:write`. A tenant: `{id, slug, name, status: active|suspended, baseUrl, createdAt}`. Only a service account
+`instance:write`. PUT /v1/instance/tenants/{slug}/closure `{reason:
+canceled|paused|unpaid, from?, recordsKeptUntil?}` closes a company now or from a time to come, and DELETE reopens it
+(`instance:write`; repeatable). A tenant: `{id, slug, name, status: active|closed|suspended, closing: {from, reason,
+recordsKeptUntil}|null, baseUrl, createdAt}`. Only a service account
 of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
 them.
+
+## A closed company, and taking its records out
+
+A company that cancelled, paused or did not pay is closed: every request but the ones here answers 403
+`company-closed`. Nothing was deleted, so keep what is queued to send and try again after it reopens; don't drop it
+and don't retry in a loop. Still served: signing in, GET /v1/me, the export, and reading, disabling, signing out and
+resetting accounts and apps. GET /v1/me `company` is `{status: active|closed, closing, accountUrl}`: `closing` (`{from,
+reason, recordsKeptUntil}`, `from` perhaps still to come) only with `company:export` or `system:admin`, `accountUrl` (where
+to switch the account back on) only with `system:admin`. A suspended company answers 403 `tenant-suspended` to everything.
+
+The export needs `company:export` (the owner role; never a device) and works in an open company too. GET /v1/export
+`{records: {url, filename}, files: [{url, filename, files, bytes}], totals, downloads}`; GET each `url` with the same
+credential for a ZIP. GET /v1/export/records is every record as CSV and JSON lines with a README and a manifest; the
+files come in parts of about 250 MB. 429 `export-busy` (Retry-After) while another runs. Each download is audited.
 
 ## Broker tracking
 

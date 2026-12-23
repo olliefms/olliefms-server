@@ -1,7 +1,9 @@
-import { asc, eq, gt } from "drizzle-orm";
+import { asc, eq, gt, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
+import type { ClosedReason } from "../db/schema/tenant.js";
 import { runInTenant } from "./context.js";
+import { isActiveSql } from "./state.js";
 
 // Every write to the tenant table (docs/operations/tenancy.md). The table has no
 // row-level security: it is the instance's list of whom it serves.
@@ -28,7 +30,12 @@ export async function pageTenants(
 }
 
 export async function activeTenants(db: Pick<Db, "select">): Promise<TenantRow[]> {
-  return (await listTenants(db)).filter((t) => t.status === "active");
+  // The database's clock, as the job claim reads it.
+  return db
+    .select()
+    .from(tenant)
+    .where(isActiveSql(sql`${tenant}`))
+    .orderBy(asc(tenant.createdAt), asc(tenant.id));
 }
 
 export async function findTenant(db: Pick<Db, "select">, id: string): Promise<TenantRow | undefined> {
@@ -64,6 +71,27 @@ export async function setTenantStatus(
   status: TenantRow["status"],
 ): Promise<TenantRow | undefined> {
   const [row] = await tx.update(tenant).set({ status }).where(eq(tenant.id, id)).returning();
+  return row;
+}
+
+export type Closure = {
+  from: Date;
+  reason: ClosedReason;
+  recordsKeptUntil: Date | null;
+};
+
+// Null opens the tenant again.
+export async function setTenantClosure(tx: Tx, id: string, closure: Closure | null): Promise<TenantRow> {
+  const [row] = await tx
+    .update(tenant)
+    .set({
+      closedFrom: closure?.from ?? null,
+      closedReason: closure?.reason ?? null,
+      recordsKeptUntil: closure?.recordsKeptUntil ?? null,
+    })
+    .where(eq(tenant.id, id))
+    .returning();
+  if (!row) throw new Error("tenant update returned no row");
   return row;
 }
 

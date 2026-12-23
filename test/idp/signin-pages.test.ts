@@ -547,7 +547,11 @@ describe("CSRF and Origin", () => {
       ["Origin null", () => attempt({ origin: "null" })],
       ["another Origin", () => attempt({ origin: "https://evil.example" })],
       ["no token", () => attempt({}, "")],
-      ["another cookie's token", () => attempt({}, `${field(s.text, "csrf").slice(0, -2)}AA`)],
+      // Never the token itself, whatever that ends in.
+      [
+        "another cookie's token",
+        () => attempt({}, `${s.csrf.startsWith("A") ? "B" : "A"}${s.csrf.slice(1)}`),
+      ],
       [
         "no CSRF cookie",
         () => {

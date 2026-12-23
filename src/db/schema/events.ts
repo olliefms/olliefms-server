@@ -1,4 +1,5 @@
 import { bigserial, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { TENANT_COLUMN } from "./tenant.js";
 
 export const events = pgTable(
   "events",
@@ -24,6 +25,8 @@ export const events = pgTable(
     payload: jsonb("payload").notNull().default({}),
   },
   (t) => [
+    // One company's export, on a server with many (src/export/records.ts).
+    index("events_tenant_idx").on(TENANT_COLUMN, t.id),
     index("events_entity_idx").on(t.entityKind, t.entityId, t.id),
     // A stream or list filtered by entityId alone (no entityKind) reads its
     // page and a no-cursor stream's start id from this.

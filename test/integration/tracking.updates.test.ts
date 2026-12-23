@@ -13,6 +13,7 @@ import { deliverTrackingWebhook, trackingWebhookHandler } from "../../src/tracki
 import type { WebhookResponse, WebhookSender } from "../../src/webhooks/send.js";
 import { verify } from "../../src/webhooks/sign.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { unzipped } from "../helpers/archive.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -492,5 +493,21 @@ describe("tracking positions", () => {
     // Not again until 120 minutes have passed.
     await tick(11);
     expect(await mail()).toHaveLength(1);
+  });
+});
+
+// After everything above: real links, webhooks, deliveries and emails.
+describe("the company's export", () => {
+  it("holds what was sent, and nothing that opens a page or signs a webhook", async () => {
+    const [sent] = await t.db.select().from(trackingWebhookDelivery).limit(1);
+    const [link] = await t.db.select().from(trackingLink).limit(1);
+    expect(JSON.stringify(sent?.body)).toContain("/track/olltr_");
+    const text = await unzipped(await send(owner, "GET", "/v1/export/records"));
+    expect(text).toContain(String(sent?.id));
+    expect(text).toContain(String(link?.id));
+    expect(text).toContain("https://93.184.215.14");
+    expect(text).not.toContain("/hooks/");
+    expect(text).not.toContain("/track/");
+    expect(text).not.toMatch(/olltr_|whsec_|olldv_|ollds_/);
   });
 });

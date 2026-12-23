@@ -94,10 +94,11 @@ const OIDC_DESCRIPTIONS: Record<string, string> = {
 
 // A list longer than this is folded on the consent page, save for these.
 const SCOPES_IN_VIEW = 12;
-// Lasting access, administration, credentials, and money.
+// Lasting access, administration, everything at once, credentials, and money.
 const ALWAYS_IN_VIEW: ReadonlySet<string> = new Set([
   "offline_access",
   SCOPE.systemAdmin,
+  SCOPE.companyExport,
   SCOPE.usersWrite,
   SCOPE.devicesWrite,
   SCOPE.webhooksWrite,

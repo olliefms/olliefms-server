@@ -3,6 +3,10 @@ import { check, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid }
 import { uuidv7 } from "../../ids.js";
 import type { Db } from "../client.js";
 
+// Why a company is closed: it left, it stopped for a while, or it has not paid.
+export const CLOSED_REASONS = ["canceled", "paused", "unpaid"] as const;
+export type ClosedReason = (typeof CLOSED_REASONS)[number];
+
 // A fleet this server serves (ADR 0002 section 5, docs/operations/tenancy.md).
 // A self-hosted install has exactly one, `default` (DEFAULT_TENANT_ID in
 // src/tenancy/context.ts), made by migration 0046. Every other table carries
@@ -29,6 +33,13 @@ export const tenant = pgTable(
     // The tenant's own public URL, where a multi-tenant provider serves it.
     // Null: PUBLIC_BASE_URL.
     baseUrl: text("base_url"),
+    // From when only signing in and exporting work (src/tenancy/closed.ts): a
+    // time to come is a company whose paid time is running out. Null: no end.
+    closedFrom: timestamp("closed_from", { withTimezone: true }),
+    closedReason: text("closed_reason", { enum: CLOSED_REASONS }),
+    // What the company is told of how long its records are kept. The server
+    // deletes nothing when it comes.
+    recordsKeptUntil: timestamp("records_kept_until", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -37,6 +48,14 @@ export const tenant = pgTable(
   },
   (t) => [
     uniqueIndex("tenant_slug_unique").on(t.slug),
+    check("tenant_closed_reason", sql`${t.closedReason} in ('canceled', 'paused', 'unpaid')`),
+    check(
+      "tenant_closed_together",
+      sql`(${t.closedFrom} is null) = (${t.closedReason} is null)
+        and (${t.closedFrom} is not null or ${t.recordsKeptUntil} is null)`,
+    ),
+    check("tenant_records_kept_after_closing", sql`${t.recordsKeptUntil} > ${t.closedFrom}`),
+    check("tenant_default_open", sql`${t.closedFrom} is null or ${t.slug} <> 'default'`),
     check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),
     check("tenant_status", sql`${t.status} in ('active', 'suspended')`),
   ],

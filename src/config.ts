@@ -149,6 +149,33 @@ function corsOrigins(value: string | undefined): string[] {
   return [...new Set(origins)];
 }
 
+// ACCOUNT_URL: where a company manages its account with whoever hosts this
+// server (its plan, its payments), and switches a closed one back on. {tenant}
+// is the company's slug: the first part of the host name, or after the host.
+function accountUrl(value: string | undefined): string | null {
+  if (!isSet(value)) return null;
+  const invalid = () =>
+    fail(
+      "ACCOUNT_URL",
+      "must be an https URL with no credentials; {tenant}, the company's slug, may be the first part of its " +
+        "host name or come after the host",
+    );
+  const written = (value as string).trim();
+  const sample = written.replaceAll("{tenant}", "tenant-slug");
+  let url: URL;
+  try {
+    url = new URL(sample);
+  } catch {
+    return invalid();
+  }
+  const local = url.protocol === "http:" && url.hostname === "localhost";
+  if ((url.protocol !== "https:" && !local) || url.username || url.password || /[{}]/.test(sample))
+    return invalid();
+  const host = /^[a-z]+:\/\/([^/?#]*)/i.exec(written)?.[1] ?? "";
+  if (host.replace(/^\{tenant\}\.(?=[^.]+\.)/, "").includes("{")) return invalid();
+  return written;
+}
+
 function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
   for (const name of Object.keys(env)) {
     if (name.startsWith("OIDC_") && !(OIDC_SETTINGS as readonly string[]).includes(name)) {
@@ -327,10 +354,11 @@ export function hostWithinRpId(host: string, rpId: string): boolean {
 }
 
 // IDP_DCR and IDP_DCR_SCOPES. A self-registered client is a stranger's: it
-// may never ask a person for system:admin or users:write, nor for a scope no
+// may never ask a person for system:admin, company:export or users:write, nor for a scope no
 // person holds or none may be given.
 const DCR_NEVER = new Set<string>([
   SCOPE.systemAdmin,
+  SCOPE.companyExport,
   SCOPE.usersWrite,
   SCOPE.devicesWrite,
   SCOPE.webhooksWrite,
@@ -1097,6 +1125,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     port: e.PORT,
     // Empty: no CORS headers.
     corsOrigins: corsOrigins(env.CORS_ORIGINS),
+    // Null: this server has no such place.
+    accountUrl: accountUrl(env.ACCOUNT_URL),
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
     scopePrefix: e.OIDC_SCOPE_PREFIX,
     apiResource,

@@ -212,6 +212,8 @@ export function factoringHandlers(
 
   const report: JobHandler = {
     kind: REPORT_JOB,
+    // Asked for again each day the company is open.
+    heldWhenClosed: true,
     lane: "delivery",
     maxAttempts: 5,
     backoff: { baseMs: 5 * 60_000, capMs: 4 * 3_600_000 },

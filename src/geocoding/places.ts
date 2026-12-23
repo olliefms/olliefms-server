@@ -130,3 +130,19 @@ export function placeNear(lat: number, lng: number): string | null {
   }
   return best?.label ?? null;
 }
+
+// The same for points asked about again and again, as by every map that polls:
+// finding a town takes about a millisecond, and a fleet has hundreds of trucks.
+const AGAIN_MAX = 20_000;
+const again = new Map<string, string | null>();
+
+export function placeNearAgain(lat: number, lng: number): string | null {
+  const key = `${lat},${lng}`;
+  let near = again.get(key);
+  if (near === undefined) {
+    near = placeNear(lat, lng);
+    if (again.size >= AGAIN_MAX) again.clear();
+    again.set(key, near);
+  }
+  return near;
+}

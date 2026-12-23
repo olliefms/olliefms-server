@@ -106262,9 +106262,13 @@
                           },
                           "position": {
                             "$ref": "#/components/schemas/Position"
+                          },
+                          "near": {
+                            "type": ["string", "null"],
+                            "description": "The town the truck is in or nearest to, such as \"Jackson, TN\"; null with none within 50 miles"
                           }
                         },
-                        "required": ["truck", "position"]
+                        "required": ["truck", "position", "near"]
                       }
                     }
                   },

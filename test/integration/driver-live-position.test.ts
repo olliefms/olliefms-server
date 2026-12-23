@@ -133,7 +133,10 @@ it("shows the truck to both drivers and its tablet while under way, and to no on
   }
   for (const h of drivers()) {
     const { items } = await latest(h);
-    expect(items).toMatchObject([{ truck: { id: truck.id, unitNumber: "LP-1" }, position: { lat: 32.5 } }]);
+    expect(items).toMatchObject([
+      { truck: { id: truck.id, unitNumber: "LP-1" }, position: { lat: 32.5 }, near: "Red Oak, TX" },
+    ]);
+    expect(items).toEqual((await latest(owner, `?truckId=${truck.id}`)).items);
   }
   const [dan] = drivers() as [H];
   expect((await latest(dan, `?truckId=${truck.id}`)).items).toHaveLength(1);

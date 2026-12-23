@@ -1,5 +1,6 @@
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
+import { OPEN_ROAD_KMH, paceOf } from "./pace.js";
 import {
   askService,
   milesOf,
@@ -19,7 +20,11 @@ const NO_ROUTE = new Set([154, 170, 171, 442]);
 
 type Answer = {
   error_code?: unknown;
-  trip?: { units?: unknown; summary?: { length?: unknown }; legs?: Array<{ shape?: unknown }> };
+  trip?: {
+    units?: unknown;
+    summary?: { length?: unknown };
+    legs?: Array<{ shape?: unknown; maneuvers?: Array<{ length?: unknown; time?: unknown }> }>;
+  };
 } | null;
 
 export function valhallaRouter(opts: RouterOptions): TruckRouter {
@@ -40,11 +45,12 @@ export function valhallaRouter(opts: RouterOptions): TruckRouter {
               weight: TRUCK.weight,
               axle_load: TRUCK.axleLoad,
               axle_count: TRUCK.axles,
+              top_speed: OPEN_ROAD_KMH,
               hazmat,
             },
           },
           units: "miles",
-          directions_type: "none",
+          directions_type: "maneuvers",
         },
       });
       const answer = body as Answer;
@@ -53,9 +59,13 @@ export function valhallaRouter(opts: RouterOptions): TruckRouter {
         throw refused(res, "Valhalla", answer?.error_code);
       }
       if (answer?.trip?.units !== "miles") throw unreadable();
+      const leg = answer.trip.legs?.[0];
       return {
         miles: milesOf(answer.trip.summary?.length),
-        line: lineOf(answer.trip.legs?.[0]?.shape, 6),
+        line: lineOf(leg?.shape, 6),
+        pace: paceOf(
+          (leg?.maneuvers ?? []).map((m) => ({ miles: Number(m.length), seconds: Number(m.time) })),
+        ),
       };
     },
   };

@@ -19,6 +19,7 @@ import {
   suggestionOf,
 } from "./legs.js";
 import { decodeLine, encodeLine } from "./line.js";
+import type { Pace } from "./pace.js";
 import type { RoadRoute, RouteProvider } from "./router.js";
 
 // The legs of trips and loads and the distances kept for them. What their
@@ -193,13 +194,14 @@ export type Wanted = { from: Point; to: Point; hazmat: boolean };
 type Kept = {
   miles: number | null;
   line: string | null;
+  pace: Pace | null;
   provider: RouteProvider | null;
   stale: boolean;
 };
 
 // The answers kept for these legs, by keyOf; with their lines, which are long,
 // only when asked. asking: the service that would be asked now, whose own
-// answers alone are not stale. The built-in map is no better than any service, so
+// answers alone are not stale, once asked for their time too. The built-in map is no better than any service, so
 // it leaves their answers until they grow old.
 async function keptFor(
   db: Pick<Tx, "execute">,
@@ -219,12 +221,13 @@ async function keptFor(
   );
   const result = await db.execute(sql`
     select w.key, r.miles::float8 as miles, r.provider,
-      ${opts.lines ? sql`r.line` : sql`null`} as line,
+      ${opts.lines ? sql`r.line` : sql`null`} as line, ${opts.lines ? sql`r.pace` : sql`null`} as pace,
       (${
         opts.asking === "highways"
           ? sql`r.provider is null`
           : sql`r.provider is distinct from ${opts.asking ?? null}::text`
-      }) or r.answered_at < now() - make_interval(days =>
+      }) or (r.pace is null and r.miles is not null and r.provider = ${opts.asking ?? null}::text)
+        or r.answered_at < now() - make_interval(days =>
         case when r.miles is null then ${NO_ROUTE_DAYS}::int else ${FRESH_DAYS}::int end) as stale
     from jsonb_to_recordset(${list}::jsonb) as w(key text, a float8, b float8, c float8, d float8, h boolean)
     join ${routeLeg} r on r.from_lat = w.a and r.from_lng = w.b and r.to_lat = w.c and r.to_lng = w.d
@@ -252,6 +255,7 @@ function routed(l: Leg, kept: Map<string, Kept>): RoutedLeg {
     miles: answer.miles,
     why: answer.miles === null ? "no_route" : null,
     line: answer.line === null ? null : decodeLine(answer.line),
+    pace: answer.pace,
     provider: answer.provider,
   };
 }
@@ -469,6 +473,7 @@ export async function keepLeg(
   const answer = {
     miles: route ? route.miles.toFixed(2) : null,
     line: route ? encodeLine(route.line) : null,
+    pace: route ? route.pace : null,
     provider,
     answeredAt: new Date(),
   };

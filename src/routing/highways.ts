@@ -5,6 +5,7 @@ import { brotliDecompress } from "node:zlib";
 import { jurisdictionAt, US_STATES } from "../ifta/jurisdictions.js";
 import type { Point } from "./legs.js";
 import { thinLine } from "./line.js";
+import { paceOf, type Step } from "./pace.js";
 import { type RoadRoute, RouterUnavailable, type TruckRouter } from "./router.js";
 
 // The router the server has of its own: the main roads of the United States
@@ -20,6 +21,10 @@ export const HIGHWAY = 1;
 export const ROAD = 2;
 export const RAMP = 3;
 const COST = [1, 1.25, 1.5, 1.3];
+// About what a truck averages on each, in miles an hour, and on the streets this
+// map leaves out. A little low, as it knows no town or light on the way.
+const MPH = [58, 48, 40, 30];
+const STREETS_MPH = 20;
 
 // Coordinates are kept in units of 0.00001 degree, about a metre.
 export const UNITS = 100_000;
@@ -412,34 +417,44 @@ export async function driveOver(m: Highways, from: Point, to: Point): Promise<Ro
   // Back from the end to the start.
   const t = ends[best.end] as WayOn;
   let miles = 0;
+  // From the end back, as the parts.
+  const steps: Step[] = [];
+  const drive = (length: number, mph: number) => {
+    miles += length;
+    steps.push({ miles: length, seconds: (length / mph) * 3_600 });
+  };
+  const along = (e: number, share: number) =>
+    drive(share * (m.miles[e] as number), MPH[m.cls[e] as number] as number);
+  drive(t.miles * STREETS, STREETS_MPH);
   const parts: Array<Array<[number, number]>> = [];
   let s: WayOn;
   if (best.node < 0) {
     s = starts[best.start] as WayOn;
-    miles = Math.abs(s.share - t.share) * (m.miles[s.e] as number);
+    along(s.e, Math.abs(s.share - t.share));
     parts.push(part(m, s.e, s.share, t.share));
   } else {
     let n = best.node;
     const side = m.a[t.e] === n && (m.b[t.e] !== n || t.share <= 0.5) ? 0 : 1;
-    miles += Math.abs(side - t.share) * (m.miles[t.e] as number);
+    along(t.e, Math.abs(side - t.share));
     parts.push(part(m, t.e, side, t.share));
     while ((by[n] as number) >= 0) {
       const e = by[n] as number;
       const back = m.a[e] === n;
-      miles += m.miles[e] as number;
+      along(e, 1);
       const pts = pointsOf(m, e);
       parts.push(back ? pts.reverse() : pts);
       n = back ? (m.b[e] as number) : (m.a[e] as number);
     }
     s = starts[-1 - (by[n] as number)] as WayOn;
     const at = m.a[s.e] === n ? 0 : 1;
-    miles += Math.abs(at - s.share) * (m.miles[s.e] as number);
+    along(s.e, Math.abs(at - s.share));
     parts.push(part(m, s.e, s.share, at));
   }
-  miles += (s.miles + t.miles) * STREETS;
+  drive(s.miles * STREETS, STREETS_MPH);
   const nextDoor = straight * STREETS;
   if (straight <= NEXT_DOOR_MILES && miles > nextDoor && miles <= NEXT_DOOR_ROAD_MILES) {
-    return { miles: nextDoor, line: [from, to] };
+    const seconds = (nextDoor / STREETS_MPH) * 3_600;
+    return { miles: nextDoor, line: [from, to], pace: paceOf([{ miles: nextDoor, seconds }]) };
   }
   const line: Point[] = [from];
   for (const pts of parts.reverse()) {
@@ -450,7 +465,7 @@ export async function driveOver(m: Highways, from: Point, to: Point): Promise<Ro
     }
   }
   line.push(to);
-  return { miles, line: thinLine(line) };
+  return { miles, line: thinLine(line), pace: paceOf(steps.reverse()) };
 }
 
 const MAP = new URL("./highways.bin", import.meta.url);

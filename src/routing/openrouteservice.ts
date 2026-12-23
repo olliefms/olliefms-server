@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
+import { OPEN_ROAD_KMH, type Pace, paceOf } from "./pace.js";
 import {
   askService,
+  METERS_PER_MILE,
   milesOf,
   OFF_ROAD_METERS,
   type RouterOptions,
@@ -22,7 +24,11 @@ const NO_ROUTE = new Set([2004, 2009, 2010]);
 
 type Answer = {
   error?: { code?: unknown } | string | null;
-  routes?: Array<{ summary?: { distance?: unknown }; geometry?: unknown }>;
+  routes?: Array<{
+    summary?: { distance?: unknown };
+    geometry?: unknown;
+    segments?: Array<{ steps?: Array<{ distance?: unknown; duration?: unknown }> }>;
+  }>;
 } | null;
 
 // How long to ask the hosted service nothing after it refuses for its limits: an
@@ -41,6 +47,25 @@ function limitedFor(res: Response, retryAfterMs: number | undefined): number | u
   // when the day's count starts afresh, in Unix seconds, and not always there.
   const reset = Number(res.headers.get("x-ratelimit-reset") ?? Number.NaN) * 1000 - Date.now();
   return reset > 0 ? Math.min(reset, HOLD_MOST_MS) : HOLD_DAY_MS;
+}
+
+// It takes trucks to drive at 80 km/h at most, as in Europe, on motorways and
+// trunk roads, and at 60 on the main roads below them. What it says of a road
+// faster than those is stretched to what a truck does here.
+const ITS_TOP_KMH = 80;
+const ITS_MAIN_ROAD_KMH = 60;
+const STRETCH = (OPEN_ROAD_KMH - ITS_MAIN_ROAD_KMH) / (ITS_TOP_KMH - ITS_MAIN_ROAD_KMH);
+
+function paceHere(steps: Array<{ distance?: unknown; duration?: unknown }>): Pace {
+  return paceOf(
+    steps.map((s) => {
+      // Nothing is left out of its answer, as a distance of nothing is.
+      const [miles, seconds] = [Number(s.distance ?? 0), Number(s.duration ?? 0)];
+      const kmh = seconds > 0 ? (miles * METERS_PER_MILE * 3.6) / seconds : 0;
+      const here = Math.min(OPEN_ROAD_KMH, ITS_MAIN_ROAD_KMH + (kmh - ITS_MAIN_ROAD_KMH) * STRETCH);
+      return { miles, seconds: here > kmh ? (seconds * kmh) / here : seconds };
+    }),
+  );
 }
 
 // everyMs: the least time between two questions, for the hosted service, which
@@ -72,7 +97,7 @@ export function openRouteServiceRouter(
           coordinates: [place(from), place(to)],
           radiuses: [OFF_ROAD_METERS, OFF_ROAD_METERS],
           units: "mi",
-          instructions: false,
+          instructions: true,
           options: {
             vehicle_type: "hgv",
             profile_params: {
@@ -104,7 +129,11 @@ export function openRouteServiceRouter(
       const route = answer?.routes?.[0];
       if (!route?.summary) throw unreadable();
       // A distance of nothing is left out of its answer.
-      return { miles: milesOf(route.summary.distance ?? 0), line: lineOf(route.geometry, 5) };
+      return {
+        miles: milesOf(route.summary.distance ?? 0),
+        line: lineOf(route.geometry, 5),
+        pace: paceHere(route.segments?.flatMap((s) => s.steps ?? []) ?? []),
+      };
     },
   };
 }

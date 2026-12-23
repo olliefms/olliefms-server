@@ -16,6 +16,7 @@ import {
 import { decodeLine, encodeLine, MAX_LINE_POINTS, splitLine, thinLine } from "../../src/routing/line.js";
 import { openRouteServiceRouter } from "../../src/routing/openrouteservice.js";
 import { osrmRouter } from "../../src/routing/osrm.js";
+import { type Pace, paceOf, secondsLeft } from "../../src/routing/pace.js";
 import { currentLeg, routeView } from "../../src/routing/route.js";
 import { type RouteProvider, RouterUnavailable } from "../../src/routing/router.js";
 import { valhallaRouter } from "../../src/routing/valhalla.js";
@@ -177,9 +178,25 @@ describe("the Valhalla client", () => {
 
   it("asks for a truck's route in miles, and sends only the two places and hazmat", async () => {
     const { router, seen } = answering(200, {
-      trip: { units: "miles", summary: { length: 452.3, time: 1 }, legs: [{ shape: encodeLine([A, B], 6) }] },
+      trip: {
+        units: "miles",
+        summary: { length: 452.3, time: 1 },
+        legs: [
+          {
+            shape: encodeLine([A, B], 6),
+            maneuvers: [
+              { length: 452, time: 26_000 },
+              { length: 0.3, time: 60 },
+              { length: 0, time: 0 },
+            ],
+          },
+        ],
+      },
     });
-    expect(await router.route(A, B, true)).toEqual({ miles: 452.3, line: [A, B] });
+    const road = await router.route(A, B, true);
+    expect(road).toMatchObject({ miles: 452.3, line: [A, B] });
+    expect(road?.pace[0]).toEqual([0, 0]);
+    expect(road?.pace.at(-1)).toEqual([452.3, 26_060]);
     expect(seen).toEqual([
       {
         url: "http://router:8002/route",
@@ -190,9 +207,11 @@ describe("the Valhalla client", () => {
             { lat: B.lat, lon: B.lng, search_cutoff: 5000 },
           ],
           costing: "truck",
-          costing_options: { truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28 }) },
+          costing_options: {
+            truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28, top_speed: 97 }),
+          },
           units: "miles",
-          directions_type: "none",
+          directions_type: "maneuvers",
         },
       },
     ]);
@@ -231,14 +250,29 @@ describe("the OSRM client", () => {
   it("asks for the whole line, and gives metres as miles", async () => {
     const { opts, seen } = service(200, {
       code: "Ok",
-      routes: [{ distance: 16093.44, geometry: encodeLine([A, B], 6) }],
+      routes: [
+        {
+          distance: 16093.44,
+          geometry: encodeLine([A, B], 6),
+          legs: [
+            {
+              steps: [
+                { distance: 16093.44, duration: 900 },
+                { distance: 0, duration: 0 },
+              ],
+            },
+          ],
+        },
+      ],
     });
-    expect(await osrmRouter(opts).route(A, B, true)).toEqual({ miles: 10, line: [A, B] });
+    const road = await osrmRouter(opts).route(A, B, true);
+    expect(road).toMatchObject({ miles: 10, line: [A, B] });
+    expect(road?.pace.at(-1)).toEqual([10, 900]);
     expect(seen).toEqual([
       {
         url:
           "http://router:8002/route/v1/driving/-96.8,32.78;-90.05,35.15?overview=full&geometries=polyline6" +
-          "&steps=false&radiuses=5000;5000",
+          "&steps=true&radiuses=5000;5000",
         body: null,
         authorization: null,
       },
@@ -267,7 +301,8 @@ describe("the openrouteservice client", () => {
 
   it("asks for a truck's route with its key, and sends only the two places and hazmat", async () => {
     const s = service(200, { routes: [{ summary: { distance: 452.3 }, geometry: encodeLine([A, B]) }] });
-    expect(await router(s).route(A, B, true)).toEqual({ miles: 452.3, line: [A, B] });
+    // With no steps in the answer, no time.
+    expect(await router(s).route(A, B, true)).toEqual({ miles: 452.3, line: [A, B], pace: [] });
     expect(s.seen).toEqual([
       {
         url: "http://router:8002/v2/directions/driving-hgv/json",
@@ -279,7 +314,7 @@ describe("the openrouteservice client", () => {
           ],
           radiuses: [5000, 5000],
           units: "mi",
-          instructions: false,
+          instructions: true,
           options: {
             vehicle_type: "hgv",
             profile_params: {
@@ -296,6 +331,25 @@ describe("the openrouteservice client", () => {
         },
       },
     ]);
+  });
+
+  it("raises its European truck speeds to what trucks do here", async () => {
+    // Ten miles each at a speed in km/h.
+    const at = (kmh: number) => ({ distance: 10, duration: (10 * 1609.344 * 3.6) / kmh });
+    const timeOf = async (kmh: number) => {
+      const s = service(200, {
+        routes: [
+          {
+            summary: { distance: 10 },
+            geometry: encodeLine([A, B]),
+            segments: [{ steps: [at(kmh), { duration: 0 }] }],
+          },
+        ],
+      });
+      const road = await router(s).route(A, B, false);
+      return Math.round((10 * 1609.344 * 3.6) / (road?.pace.at(-1)?.[1] as number));
+    };
+    expect(await Promise.all([30, 60, 70, 80, 90, 110].map(timeOf))).toEqual([30, 60, 79, 97, 97, 110]);
   });
 
   it("takes only its word for no route, and a used up allowance for busy", async () => {
@@ -444,6 +498,49 @@ describe("a route's line", () => {
   });
 });
 
+describe("how long a road takes", () => {
+  it("knows the slow miles at the end from the rest", () => {
+    const pace = paceOf([
+      { miles: 300, seconds: 18_000 },
+      { miles: 5, seconds: 900 },
+    ]);
+    expect(pace.at(-1)).toEqual([305, 18_900]);
+    expect(pace.length).toBeLessThan(35);
+    expect(secondsLeft(pace, 305, 305)).toBe(18_900);
+    expect(secondsLeft(pace, 2, 305)).toBeCloseTo(360, -1);
+    expect(secondsLeft(pace, 105, 305)).toBeCloseTo(6_900, -2);
+    expect(secondsLeft(pace, 0, 305)).toBe(0);
+    // Farther off than the road is long.
+    expect(secondsLeft(pace, 610, 305)).toBe(37_800);
+  });
+
+  it("never grows shorter with more miles left", () => {
+    const pace = paceOf(
+      Array.from({ length: 900 }, (_, i) => ({ miles: i % 3, seconds: (i % 7) * 40 + 60 })),
+    );
+    for (const [i, [miles, seconds]] of pace.entries()) {
+      if (i === 0) continue;
+      expect(miles).toBeGreaterThan(pace[i - 1]?.[0] as number);
+      expect(seconds).toBeGreaterThanOrEqual(pace[i - 1]?.[1] as number);
+    }
+  });
+
+  it("takes no time that can't be right for one", () => {
+    for (const steps of [
+      [],
+      [{ miles: 100, seconds: 0 }],
+      [{ miles: 100, seconds: 3_600 }],
+      [{ miles: 10, seconds: Number.NaN }],
+      [{ miles: 10, seconds: -5 }],
+    ]) {
+      expect(paceOf(steps)).toEqual([]);
+    }
+    expect(secondsLeft([], 5, 10)).toBeNull();
+    expect(secondsLeft(null, 5, 10)).toBeNull();
+    expect(secondsLeft(paceOf([{ miles: 0, seconds: 0 }]), 1, 0)).toBeNull();
+  });
+});
+
 describe("a route on a map", () => {
   const at = (lat: number) => ({ lat, lng: -96.8 });
   const T = (h: number) => new Date(Date.UTC(2026, 11, 1, h));
@@ -504,7 +601,25 @@ describe("a route on a map", () => {
       onRoute: true,
       milesFromRoute: 0,
       milesToNextStop: 75,
+      minutesToNextStop: null,
     });
+  });
+
+  it("says how long is left, driving, where the service did", () => {
+    const pace: Pace = [
+      [0, 0],
+      [10, 1200],
+      [100, 6600],
+    ];
+    const timed = (lat: number, lng = -96.8) =>
+      view({
+        legs: [legs[0], leg("b", 32, 33, { pace }), legs[2]] as RoutedLeg[],
+        fix: { lat, lng, recordedAt: T(3) },
+      }).truck;
+    expect(timed(32.25)).toMatchObject({ milesToNextStop: 75, minutesToNextStop: 85 });
+    expect(timed(32.95)).toMatchObject({ milesToNextStop: 5, minutesToNextStop: 10 });
+    expect(timed(33)).toMatchObject({ milesToNextStop: 0, minutesToNextStop: 0 });
+    expect(timed(32.25, -95)).toMatchObject({ milesToNextStop: null, minutesToNextStop: null });
   });
 
   it("does not guess from a position before the leg, or far from the road", () => {

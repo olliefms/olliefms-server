@@ -2000,6 +2000,7 @@ A leg between two places, as `legsToAsk` sees it:
 | no row | the service is down or busy | no row (`miles.route` retried with backoff, or the one leg held back on that instance) |
 | row older than 180 days, or 7 with null miles | `miles.route` | asked again; the old answer is used until then |
 | row whose `provider` is not the service the server asks now (null: from before migration 0082) | `miles.route` | the same |
+| row of the service asked now, with miles and a null `pace` (from before migration 0096) | `miles.route` | the same; a service that gives no time leaves an empty `pace`, which is not asked for again |
 
 Each of `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles`, with its `_source` (migration 0089), on an open record (`stillAsked`, `loadStillAsked`):
 
@@ -2021,10 +2022,10 @@ Invariants:
 - **CM-2.** A total, and so a calculated number, is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
 - **CM-4.** The routing service (the built-in highway map, Valhalla, OSRM or openrouteservice, one at a time) is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates, the truck's fixed size and the hazmat flag are sent. The built-in map is used only when no service is named, sends nothing, and never stands in for one.
-- **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).
+- **CM-5.** Its drive time is kept with a leg by the miles left (`pace`, `src/routing/pace.ts`) and shown only as `truck.minutesToNextStop`, always beside `milesToNextStop` and to the same callers. It is driving alone: no breaks, rests, stops or traffic. Nothing writes it to a stop's `eta`, and hours plans go by the fleet's average speed.
 - **CM-6.** A route's line is by `road` only when a routing service answered for that leg; any other line is `straight` and says why in `issue` (with no service, `status` is `off`). A hazardous leg is `routed` only when the service that answered routes hazardous freight (`ROUTES_HAZMAT`).
 - **CM-7.** A leg is `done` when its stop or a later one has an arrival, and `current` from the departure of the stop before it (a trip's first: from dispatch; a load's only when one trip makes both ends). It is split at the truck's last position only for a caller shown it (`canReadTruckOnTrip`: `positions:read`, or on a trip dispatched or in transit its own driver with `positions:read:self`, or its truck's device), from a position not older than the leg and within 5 miles of the line.
-- **CM-8.** A trip's first leg starts at its `origin` (TR19), shown to whoever reads the trip's stops, whoever drove the trip before. The legs' miles on a trip's route need `trips:read`; `truck.milesToNextStop` goes with `truck`.
+- **CM-8.** A trip's first leg starts at its `origin` (TR19), shown to whoever reads the trip's stops, whoever drove the trip before. The legs' miles on a trip's route need `trips:read`; `truck.milesToNextStop` and `truck.minutesToNextStop` go with `truck`.
 
 ## 53. Facility tip
 

@@ -118,6 +118,7 @@ describe("driving over it", () => {
     expect(await driveOver(near, a, b)).toEqual({
       miles: expect.closeTo(1.3 * length([a, b]), 2),
       line: [a, b],
+      pace: expect.any(Array),
     });
     const far = await mapOf([[ROAD, at(0, 0), at(0, 1), at(0.1, 1), at(0.1, 0)]]);
     expect((await driveOver(far, a, b))?.miles).toBeGreaterThan(13);
@@ -141,6 +142,11 @@ describe("the map that ships", () => {
     const way = await router.route(a, b, false);
     expect(Math.abs((way?.miles ?? 0) / miles - 1)).toBeLessThan(0.02);
     expect(way?.line.length).toBeLessThanOrEqual(MAX_LINE_POINTS);
+    // Averages a truck could keep, whichever roads it takes.
+    const [paceMiles, seconds] = way?.pace.at(-1) ?? [0, 1];
+    expect(paceMiles).toBeCloseTo(way?.miles ?? 0, 0);
+    expect(paceMiles / (seconds / 3_600)).toBeGreaterThan(40);
+    expect(paceMiles / (seconds / 3_600)).toBeLessThanOrEqual(58.1);
     // The line is as long as it says.
     expect(Math.abs(length(way?.line ?? []) / (way?.miles ?? 1) - 1)).toBeLessThan(0.03);
   });

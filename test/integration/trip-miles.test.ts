@@ -14,6 +14,7 @@ import {
   routeTickHandler,
 } from "../../src/routing/job.js";
 import type { Point } from "../../src/routing/legs.js";
+import { paceOf } from "../../src/routing/pace.js";
 import { RouterUnavailable, type TruckRouter } from "../../src/routing/router.js";
 import { runInTenant } from "../../src/tenancy/context.js";
 import { forgetTunables, instanceTunables, setInstanceTunables } from "../../src/tenancy/settings.js";
@@ -64,7 +65,11 @@ const router: TruckRouter = {
     // Every road bends a little east.
     return miles === null
       ? null
-      : { miles, line: [from, { lat: (from.lat + to.lat) / 2, lng: from.lng + 0.1 }, to] };
+      : {
+          miles,
+          line: [from, { lat: (from.lat + to.lat) / 2, lng: from.lng + 0.1 }, to],
+          pace: paceOf([{ miles, seconds: miles * 60 }]),
+        };
   },
 };
 const quiet = { log() {}, warn() {}, error() {} };
@@ -887,7 +892,7 @@ type RouteRec = {
   provider: string | null;
   status: string;
   attribution: string | null;
-  truck: { onRoute: boolean; milesToNextStop: number | null } | null;
+  truck: { onRoute: boolean; milesToNextStop: number | null; minutesToNextStop: number | null } | null;
   legs: Array<{
     fromStopId: string | null;
     stopId: string;
@@ -978,6 +983,25 @@ describe("a route to draw", () => {
     expect(await routeIfNeeded(t.db, "highways")).toBe(true);
   });
 
+  it("asks once for the time of a road answered before times were kept", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newTrip(await loadOf(a, b));
+    await route();
+    await t.db.update(routeLeg).set({ pace: null });
+    // The road stays meanwhile, and another service's is left alone.
+    expect((await routeOf(`/v1/trips/${made.id}`)).legs[1]?.kind).toBe("road");
+    expect(await routeIfNeeded(t.db, "highways")).toBe(false);
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
+    await route();
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
+    // One the service gave no time for is not asked for again.
+    await t.db.update(routeLeg).set({ pace: [] });
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
+    // Nor is one with no route.
+    await t.db.update(routeLeg).set({ pace: null, miles: null, line: null });
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(false);
+  });
+
   it("asks again for an answer of another service, or from before lines were kept", async () => {
     const [a, b] = [await place(32), await place(33)];
     const made = await newTrip(await loadOf(a, b));
@@ -1037,7 +1061,7 @@ describe("a route to draw", () => {
       ["done", "road"],
       ["current", "road"],
     ]);
-    expect(office.truck).toMatchObject({ onRoute: true, milesToNextStop: 150 });
+    expect(office.truck).toMatchObject({ onRoute: true, milesToNextStop: 150, minutesToNextStop: 150 });
     expect(office.legs[1]?.driven?.coordinates.at(-1)).toEqual([-96.7, 32.5]);
     expect((await routeOf(`/v1/loads/${loadId}`)).truck).toEqual(office.truck);
     // The hours plan has the same miles left, whatever miles were entered.

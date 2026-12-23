@@ -18,7 +18,8 @@ import { centreOf } from "../facilities/polygon.js";
 import { fleetZone } from "../fleet/common.js";
 import { facilityUnavailable, hoursPlan, Problem, tripState } from "../http/problems.js";
 import { haversineMiles } from "../ifta/distance.js";
-import { endsOnTrip, latestTruckPositions } from "../positions/store.js";
+import { type Fence, fenceOf, insideFence } from "../positions/geofence.js";
+import { endsOnTrip, latestOnTrip, latestTruckPositions } from "../positions/store.js";
 import type { RoutedLeg } from "../routing/legs.js";
 import { alongLeg } from "../routing/route.js";
 import { METERS_PER_MILE } from "../routing/router.js";
@@ -231,11 +232,16 @@ function rested(cycle: Tunables["hosCycle"], days: readonly number[], now: numbe
   return c;
 }
 
-type Place = { id: string; name: string; site: Site; at: Point | undefined };
+type Place = { id: string; name: string; site: Site; at: Point | undefined; fence: Fence | null };
 
 // The facilities named, as a plan needs them. A site drawn but not geocoded is
 // taken to be at its drawing's centre.
-async function placesOf(db: Pick<Tx, "select">, ids: string[], zone: string): Promise<Map<string, Place>> {
+async function placesOf(
+  db: Pick<Tx, "select">,
+  ids: string[],
+  zone: string,
+  fenceRadius: number,
+): Promise<Map<string, Place>> {
   const rows = ids.length
     ? await db
         .select({
@@ -244,6 +250,7 @@ async function placesOf(db: Pick<Tx, "select">, ids: string[], zone: string): Pr
           lat: facility.lat,
           lng: facility.lng,
           polygon: facility.geofencePolygon,
+          radius: facility.geofenceRadiusMeters,
           hours: facility.hours,
           appointmentRequired: facility.appointmentRequired,
           timezone: facility.timezone,
@@ -264,6 +271,7 @@ async function placesOf(db: Pick<Tx, "select">, ids: string[], zone: string): Pr
             : r.polygon
               ? centreOf(r.polygon)
               : undefined,
+        fence: fenceOf(r, fenceRadius),
       },
     ]),
   );
@@ -444,6 +452,7 @@ type Ctx = {
   mph: number;
   service: number;
   coords: Coords;
+  places: Map<string, Place>;
   usual: Map<string, number>;
   // Each trip's legs with the miles a truck route takes, where known.
   routes: Map<string, RoutedLeg[]>;
@@ -524,27 +533,37 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
 
 // The trip's stops still to be made, with the miles left to each.
 // `stopped`: since when its drivers have been at rest. `moving`: its positions
-// show it on the way to its first stop.
+// show it on the way to its first stop. `last`: the latest of its own.
 function stopsLeft(
   row: TripRecord,
   truck: Truck | null,
   from: Point | undefined,
   stopped: number | null,
   moving: boolean,
+  last: (Point & { recordedAt: Date }) | undefined,
   ctx: Ctx,
 ) {
   const { stops, straight, miles, estimated } = legMiles(row, from, ctx);
   const next = stops.findIndex((s) => s.actualDeparture === null);
-  if (next < 0) return { left: [], refs: [], spoken: [], rolling: false, unknown: false };
+  if (next < 0) return { left: [], refs: [], spoken: [], rolling: false, there: false, unknown: false };
   const current = stops[next] as (typeof stops)[number];
   const left = stops[next - 1]?.actualDeparture?.getTime() ?? null;
   const toNext = ctx.coords.get(current.place.id);
+  const since = row.dispatchedAt && Math.max(left ?? row.dispatchedAt.getTime(), ctx.now - MOVING_FRESH);
+  // Inside the stop's fence: there, though its arrival is not written until it
+  // has stayed a while (src/positions/geofence.ts), or not at all.
+  const fence = ctx.places.get(current.place.id)?.fence;
+  const inside =
+    !!fence && !!last && since !== null && last.recordedAt.getTime() >= since && insideFence(last, fence);
+  const there = current.actualArrival !== null || inside;
   let rolling = false;
   let first = miles[next] ?? null;
   let measured = false;
-  if (current.actualArrival) first = 0;
-  else if (row.dispatchedAt !== null) {
-    const since = Math.max(left ?? row.dispatchedAt.getTime(), ctx.now - MOVING_FRESH);
+  if (there) {
+    first = 0;
+    // It drove here, so it needs no inspection to go on.
+    rolling = left !== null || moving;
+  } else if (since !== null) {
     const seen = truck && truck.at >= since ? truck : null;
     const line = seen ? between(seen, toNext) : null;
     // By the road, the miles the trip's map shows (milesToNextStop).
@@ -578,7 +597,7 @@ function stopsLeft(
   const legs = [first, ...miles.slice(next + 1)];
   // Of the legs still to drive: one behind the truck, or measured from where it
   // is, is no guess.
-  const reached = measured || current.actualArrival !== null;
+  const reached = measured || there;
   if (estimated.some((guess, i) => guess && (reached ? i > next : i >= next))) {
     ctx.warn({
       code: "miles_estimated",
@@ -653,7 +672,7 @@ function stopsLeft(
       hours: out[i]?.hours,
     }),
   );
-  return { left: out, refs: remaining, spoken, rolling, unknown };
+  return { left: out, refs: remaining, spoken, rolling, there, unknown };
 }
 
 const crewIds = (row: Pick<TripRecord, "driverId" | "coDriverId">) =>
@@ -816,6 +835,7 @@ export async function planTrip(
       ]),
     ],
     zone,
+    tunables.geofenceRadiusMeters,
   );
   if (loose.some((s) => s.facilityId !== null && !places.has(s.facilityId))) {
     throw facilityUnavailable("No facility has one of these facilityId values");
@@ -917,12 +937,14 @@ export async function planTrip(
     const stopped = stoppedSince(who);
     let truck: Truck | null = null;
     let moving = false;
+    let last: Awaited<ReturnType<typeof latestOnTrip>>;
     if (i === 0 && row.truckId !== null) {
       const [p] = await latestTruckPositions(db, [row.truckId]);
       if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
       if (truck && now - truck.at <= START_FRESH) from = truck;
       const saidAt = Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now));
       if (truck && row.dispatchedAt) {
+        last = await latestOnTrip(db, row);
         // Drivers entered as at rest: only what it did after that counts.
         moving = await setOff(db, row, Math.max(row.dispatchedAt.getTime(), stopped === null ? 0 : saidAt));
       }
@@ -945,7 +967,9 @@ export async function planTrip(
           ? previous.stops.filter((s) => s.skippedAt === null).at(-1)
           : undefined;
       if (last) {
-        from = (await placesOf(db, [last.place.id], zone)).get(last.place.id)?.at;
+        from = (await placesOf(db, [last.place.id], zone, tunables.geofenceRadiusMeters)).get(
+          last.place.id,
+        )?.at;
       }
     }
     const ctx: Ctx = {
@@ -954,13 +978,14 @@ export async function planTrip(
       mph,
       service,
       coords,
+      places,
       usual,
       routes,
       warn: (w) => warn(own ? w : { ...w, about: row }),
     };
     let part: ReturnType<typeof stopsLeft> | null = null;
     try {
-      part = stopsLeft(row, truck, from, stopped, moving, ctx);
+      part = stopsLeft(row, truck, from, stopped, moving, last?.position, ctx);
     } catch (err) {
       // An earlier trip that can't be planned leaves its hours out, and says so.
       if (own || !(err instanceof Problem)) throw err;
@@ -970,7 +995,8 @@ export async function planTrip(
         about: row,
       });
     }
-    if (i === 0) started = !!part?.rolling || row.stops.some((s) => s.actualArrival !== null);
+    if (i === 0)
+      started = !!part?.rolling || !!part?.there || row.stops.some((s) => s.actualArrival !== null);
     // Straight on from the trip before with the same drivers, or already
     // moving: no pre-trip. Drivers at rest inspect the truck first, unless its
     // positions show it has set off since.
@@ -994,8 +1020,8 @@ export async function planTrip(
       }
       after.push({ trip: row, finishAt: at });
     }
-    const last = row.stops.filter((s) => s.skippedAt === null).at(-1);
-    from = last ? coords.get(last.place.id) : undefined;
+    const end = row.stops.filter((s) => s.skippedAt === null).at(-1);
+    from = end ? coords.get(end.place.id) : undefined;
   }
   if (target && !refs.length) throw hoursPlan("The trip has no stop left to plan");
   if (options.startAt && (started || after.length)) {

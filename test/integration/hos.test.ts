@@ -609,6 +609,59 @@ describe("planning a trip", () => {
     expect((await minutesAway()).first).toBe("pre_trip");
   });
 
+  it("takes a truck inside its next stop's fence as there, before the arrival is confirmed", async () => {
+    const who = await freshDriver();
+    const { trip, truck } = await tripFor([who.id], { pickup: ago(1), delivery: ahead(30) });
+    await dispatched(trip);
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(ago(0.5)), crewSince: new Date(ago(0.5)) })
+      .where(eq(tripTable.id, trip.id));
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    const at = (hours: number, miles: number) =>
+      ok(
+        send(headers, "POST", "/v1/positions", {
+          positions: [{ recordedAt: ago(hours), lat: DALLAS.lat - miles / 69.1, lng: DALLAS.lng }],
+        }),
+      );
+    const plan = async () => {
+      const p = await planOf(dispatcher, trip.id);
+      const away = Math.abs(Math.round((Date.parse(p.stops[0]?.arriveAt ?? "") - Date.now()) / 60_000));
+      return { away, miles: p.stops[0]?.miles, leaves: p.leaveBy !== null, first: p.events[0]?.type };
+    };
+    // Dispatched under a mile away, just outside the fence: no sign yet that it set off.
+    await at(0.4, 0.6);
+    expect(await plan()).toMatchObject({ first: "pre_trip", away: 16 });
+    await at(0.01, 0.1);
+    expect(await plan()).toEqual({ first: "service", away: 0, miles: 0, leaves: false });
+  });
+
+  it("plans no inspection between stops for a truck that drove to the one it is at", async () => {
+    const who = await freshDriver();
+    const { trip, truck } = await tripFor([who.id], { pickup: ago(5), delivery: ahead(30) });
+    await dispatched(trip);
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(ago(3)), crewSince: new Date(ago(3)) })
+      .where(eq(tripTable.id, trip.id));
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    await firstStop(trip, ago(0.2));
+    const types = async () => (await planOf(dispatcher, trip.id)).events.slice(0, 2).map((e) => e.type);
+    expect(await types()).toEqual(["service", "pre_trip"]);
+    const near = (hours: number, miles: number) => ({
+      recordedAt: ago(hours),
+      lat: DALLAS.lat - miles / 69.1,
+      lng: DALLAS.lng,
+    });
+    await ok(send(headers, "POST", "/v1/positions", { positions: [near(1, 30), near(0.1, 0)] }));
+    expect(await types()).toEqual(["service", "drive"]);
+    // At rest since: inspected again.
+    await hoursFor(who, { asOf: ago(0.05), restingSince: ago(0.1) });
+    expect(await types()).toEqual(["service", "pre_trip"]);
+  });
+
   it("takes one position at speed as under way", async () => {
     const who = await freshDriver();
     const { trip, truck } = await tripFor([who.id], { pickup: ahead(4), delivery: ahead(30) });

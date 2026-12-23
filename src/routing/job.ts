@@ -5,6 +5,7 @@ import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
+import { fillMiles } from "./fill.js";
 import { believable } from "./legs.js";
 import { type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
 import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
@@ -13,7 +14,7 @@ import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js
 // leaves a leg unanswered queues miles.route for its tenant at once; the
 // miles.tick job looks every minute for the rest: a facility geocoded or
 // moved, a trip's load changed, answers grown old or from another service, records from before routing
-// was turned on.
+// was turned on. Both then fill in the miles nobody entered (fill.ts).
 
 export const ROUTE_JOB = "miles.route";
 export const ROUTE_TICK_JOB = "miles.tick";
@@ -21,6 +22,8 @@ const TICK_MS = 60_000;
 // One run asks for this long at most, inside its lease of five minutes, and
 // then queues the next.
 const RUN_MS = 120_000;
+// How long filling in miles may take at a time; the next tick goes on.
+const FILL_MS = 60_000;
 // Failures in a row that say the service is down rather than one leg is bad.
 const DOWN_AFTER = 3;
 const ATTEMPTS = 8;
@@ -72,8 +75,11 @@ export function routeHandler(
         .sort((a, b) => Number(b.leg.forTrip) - Number(a.leg.forTrip) || a.at - b.at)
         .map((x) => x.leg);
       let inARow = 0;
+      let answered = false;
+      const fill = () => (answered ? fillMiles(db, Date.now() + FILL_MS) : undefined);
       for (const leg of legs) {
         if (now() >= until) {
+          await fill();
           await queueRouting(db);
           return;
         }
@@ -87,6 +93,7 @@ export function routeHandler(
             router.provider,
           );
           held.delete(keyOf(leg));
+          answered = true;
           inARow = 0;
         } catch (err) {
           if (!(err instanceof RouterUnavailable)) throw err;
@@ -97,11 +104,13 @@ export function routeHandler(
           });
           inARow += 1;
           if (inARow >= DOWN_AFTER || err.retryAfterMs !== undefined) {
+            await fill();
             throw new RetryableJobError(`routing service: ${err.message}`, err.retryAfterMs);
           }
           console.warn(`miles.route: the routing service failed a leg: ${err.message}`);
         }
       }
+      await fill();
     },
   };
 }
@@ -131,6 +140,7 @@ export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => v
         await forEachTenant(db, async () => {
           try {
             if (await routeIfNeeded(db, provider)) queued = true;
+            await fillMiles(db, Date.now() + FILL_MS);
           } catch (err) {
             console.warn("miles.tick: a tenant's pass failed", err instanceof Error ? err.message : err);
           }

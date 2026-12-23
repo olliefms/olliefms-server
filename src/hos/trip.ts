@@ -448,8 +448,11 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
   const stops = row.stops.filter((s) => s.skippedAt === null);
   const at = (i: number) => ctx.coords.get(stops[i]?.place.id ?? "");
   const straight = stops.map((_, i) => (i === 0 ? between(from, at(0)) : between(at(i - 1), at(i))));
-  const loaded = row.loadedMiles === null ? null : Number(row.loadedMiles);
-  const deadhead = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
+  // Calculated miles are the routed ones summed: the legs say more.
+  const entered = (miles: string | null, source: string | null) =>
+    miles === null || source === "calculated" ? null : Number(miles);
+  const loaded = entered(row.loadedMiles, row.loadedMilesSource);
+  const deadhead = entered(row.deadheadMiles, row.deadheadMilesSource);
   const routes = ctx.routes.get(row.id) ?? [];
   const road = stops.map((_, i) => routes[i]?.miles ?? null);
   const begins = routes[0]?.from ?? undefined;

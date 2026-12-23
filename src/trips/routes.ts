@@ -1,4 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
@@ -10,11 +11,13 @@ import {
   ACTUAL_SOURCES,
   APPOINTMENT_KINDS,
   CANCEL_REASONS,
+  MILES_SOURCES,
   PAY_METHODS,
   PAY_RATE_FIELDS,
   SERVICE_TYPES,
   TRIP_STATUSES,
   TRIP_STOP_KINDS,
+  trip,
 } from "../db/schema/index.js";
 import { ExpenseSummary, expensesOf } from "../expenses/summary.js";
 import { FACILITY_ISSUES, FACILITY_ISSUES_ARE } from "../facilities/hours.js";
@@ -53,11 +56,20 @@ import { canReadTripRoute, presentTripRoute } from "../policy/route.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
 import { latestOnTrip } from "../positions/store.js";
+import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
-import { LEG_ISSUES, type RoutedLeg, type Suggestion, suggestionOf } from "../routing/legs.js";
+import {
+  type Fills,
+  LEG_ISSUES,
+  MILES_REVIEWS,
+  type ReviewedSuggestion,
+  type RoutedLeg,
+  reviewOf,
+  suggestionOf,
+} from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
-import { routesOf, stillAsked } from "../routing/store.js";
+import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
 import { originsOf } from "./origin.js";
 import {
   cancelTrip,
@@ -66,11 +78,13 @@ import {
   createTrip,
   deleteTrip,
   dispatchTrip,
+  fillTripMiles,
   findTrip,
   listTrips,
   reinstateTrip,
   reopenTrip,
   type TripRecord,
+  type TripRow,
   undispatchTrip,
   updateTrip,
   updateTripStop,
@@ -311,6 +325,16 @@ const SuggestedMiles = z
     legs: z
       .array(z.object({ stopId: z.string(), miles: z.number().nullable(), loaded: z.boolean() }))
       .openapi({ description: "The drive to each stop not skipped, in order" }),
+    review: z
+      .enum(MILES_REVIEWS)
+      .nullable()
+      .openapi({
+        description:
+          "Why a person should look at an open trip's miles. incomplete: a number is missing and the route can't " +
+          "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the " +
+          "route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before " +
+          "miles were filled in). Null when there is nothing to do",
+      }),
   })
   .openapi("TripSuggestedMiles");
 
@@ -350,17 +374,33 @@ const Trip = z
           "stop is from there. Null when it follows none, or one that was cancelled or has no stop. Shown with " +
           "the stops.",
       }),
-    loadedMiles: z.number().nullable().openapi({
-      description: "As entered; nothing recomputes it. Pay and reports count these miles only",
-    }),
-    deadheadMiles: z.number().nullable().openapi({ description: "As entered, like loadedMiles" }),
+    loadedMiles: z
+      .number()
+      .nullable()
+      .openapi({
+        description:
+          "What pay and reports count. Entered by a person, or filled in from the truck route " +
+          "(loadedMilesSource) and kept in step with the stops until the trip is completed. A cancelled trip " +
+          "keeps only entered miles",
+      }),
+    deadheadMiles: z.number().nullable().openapi({ description: "Like loadedMiles" }),
+    loadedMilesSource: z
+      .enum(MILES_SOURCES)
+      .nullable()
+      .openapi({
+        description:
+          "entered: a person's number, never changed by the server. calculated: the truck route's. Null with no " +
+          "miles. PATCH loadedMiles with null to go back to the calculated number",
+      }),
+    deadheadMilesSource: z.enum(MILES_SOURCES).nullable().openapi({ description: "Like loadedMilesSource" }),
     suggestedMiles: SuggestedMiles.nullable()
       .optional()
       .openapi({
         description:
-          "Road miles from the server's routing service or its built-in map, worked out from the stops each time the trip is " +
-          "read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers " +
-          "shown. Null with fewer than two stops, when the server has routing off, and on a trip closed before " +
+          "Road miles from the server's routing service or its built-in map, worked out from the stops each time the " +
+          "trip is read. A routing service's fill in loadedMiles and deadheadMiles where nobody entered them, and " +
+          "the built-in map's only if the company says so (MILES_FILL). Null with fewer than two stops, when the " +
+          "server has routing off, and on a trip closed before " +
           "they were known. With trips:read only.",
       }),
     notes: z.string().nullable().openapi({ description: "For the driver" }),
@@ -974,7 +1014,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         if (!row) throw noSuchTrip();
         // Dispatch alone may add warnings (compliance dates before the last appointment).
         const warnings = (row as TripRecord & { warnings?: string[] }).warnings;
-        const shown = presentTrip(current, row, await afterWrite(tx, current, row));
+        const shown = await afterWrite(tx, current, row);
         return { status: 200, body: { ...shown, ...(warnings ? { warnings } : {}) } };
       },
       authority.config,
@@ -985,23 +1025,46 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   };
   // The miles suggested for these trips, by id, for a caller shown them. A
   // trip no longer asked about has them only if they were known.
-  const suggestedFrom = (p: SignedIn, row: TripRecord, legs: RoutedLeg[] = []): Suggestion | null => {
+  const suggestedFrom = (
+    p: SignedIn,
+    row: TripRecord,
+    legs: RoutedLeg[] = [],
+    fills: Fills = "none",
+  ): ReviewedSuggestion | null => {
     const s = hasScope(p.scopes, SCOPE.tripsRead) ? suggestionOf(legs) : null;
-    return s?.status === "pending" && !stillAsked(row) ? null : s;
+    if (!s || (s.status === "pending" && !stillAsked(row))) return null;
+    const over = row.completedAt !== null || row.cancelledAt !== null;
+    // Long delivered: nothing is filled in any more.
+    const review = over
+      ? null
+      : reviewOf(s.status, Object.values(tripFieldsOf(row, legs)), stillAsked(row) ? fills : "none");
+    return { ...s, review };
   };
-  const suggestions = async (p: SignedIn, rows: TripRecord[]): Promise<Map<string, Suggestion | null>> => {
+  const suggestions = async (
+    p: SignedIn,
+    rows: TripRecord[],
+  ): Promise<Map<string, ReviewedSuggestion | null>> => {
     if (!deps.config.routing || !hasScope(p.scopes, SCOPE.tripsRead)) return new Map();
-    const routes = await routesOf(deps.db, rows);
-    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
+    const [routes, fills] = [await routesOf(deps.db, rows), await fillsMiles(deps.db, true)];
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id), fills)]));
   };
-  // After a write to a trip: its answer's suggestion, and a leg nobody has
-  // asked about yet is asked for as soon as this commits.
-  const afterWrite = async (tx: Tx, p: SignedIn, row: TripRecord) => {
+  // Calculated miles kept in step with the trip as it stands in this write.
+  // Without a routing service, only a number filled in before is looked at.
+  const fillNow = async (tx: Tx, row: TripRow): Promise<TripRecord | undefined> => {
+    const calculated = [row.loadedMilesSource, row.deadheadMilesSource].includes("calculated");
+    if (!deps.config.routing && !calculated) return undefined;
+    return fillTripMiles(tx, row.id, await fillsMiles(tx, deps.config.routing !== null));
+  };
+  // After a write to a trip: its answer, with its miles filled in. A leg
+  // nobody has asked about yet is asked for as soon as this commits.
+  const afterWrite = async (tx: Tx, p: SignedIn, written: TripRecord) => {
+    const row = (await fillNow(tx, written)) ?? written;
     const origin = (await originsOf(tx, [row])).get(row.id);
-    if (!deps.config.routing) return { origin };
+    if (!deps.config.routing) return presentTrip(p, row, { origin });
     const legs = (await routesOf(tx, [row])).get(row.id);
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return { origin, suggested: suggestedFrom(p, row, legs) };
+    const suggested = suggestedFrom(p, row, legs, await fillsMiles(tx, true));
+    return presentTrip(p, row, { origin, suggested });
   };
   // Where the truck is, as far as the caller is shown it. The office sees its
   // last position; the trip's own drivers and device, one of theirs.
@@ -1111,7 +1174,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         if (input.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
         if (input.payRates) assertStillHolds(current, SCOPE.payWrite, prefix(c));
         const row = await createTrip(tx, current, input);
-        return { status: 201, body: presentTrip(current, row, await afterWrite(tx, current, row)) };
+        return { status: 201, body: await afterWrite(tx, current, row) };
       },
       authority.config,
       authority.current,
@@ -1203,7 +1266,12 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   });
   simple(undispatchRoute, "DELETE", "/dispatch", (tx, current, id) => undispatchTrip(tx, current, id));
   simple(reinstateRoute, "DELETE", "/cancellation", (tx, current, id) => reinstateTrip(tx, current, id));
-  simple(completeRoute, "PUT", "/completion", (tx, current, id) => completeTrip(tx, current, id));
+  // What a completed trip has is what is paid, so it is brought in step first.
+  simple(completeRoute, "PUT", "/completion", async (tx, current, id) => {
+    const [row] = await tx.select().from(trip).where(eq(trip.id, id));
+    if (row?.status === "delivered") await fillNow(tx, row);
+    return completeTrip(tx, current, id);
+  });
   simple(reopenRoute, "DELETE", "/completion", (tx, current, id) => reopenTrip(tx, current, id));
 
   app.openapi(cancelRoute, async (c) => {

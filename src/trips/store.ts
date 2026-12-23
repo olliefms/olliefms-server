@@ -82,7 +82,9 @@ import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
 import { addressOf, type FacilityAddress } from "../policy/facilities.js";
-import { assertNotSettled, assertSharesNotSettled } from "../settlements/lock.js";
+import { type Fills, refill } from "../routing/legs.js";
+import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
+import { assertNotSettled, assertSharesNotSettled, sharesSettledOn } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
 import { inWindow, tripMatches } from "./search.js";
@@ -313,6 +315,8 @@ async function nextTripNumber(tx: Tx, now: Date): Promise<string> {
 }
 
 const milesColumn = (miles: number | null) => (miles === null ? null : miles.toFixed(1));
+// Miles a person sends are theirs; none sent leaves the number to be filled in.
+const enteredSource = (miles: number | null | undefined) => (miles == null ? null : ("entered" as const));
 const sameMiles = (a: string | null, b: string | null) =>
   (a === null ? null : Number(a)) === (b === null ? null : Number(b));
 
@@ -1429,6 +1433,8 @@ export async function createTrip(
         previousTripId: input.previousTripId ?? null,
         loadedMiles: milesColumn(input.loadedMiles ?? null),
         deadheadMiles: milesColumn(input.deadheadMiles ?? null),
+        loadedMilesSource: enteredSource(input.loadedMiles),
+        deadheadMilesSource: enteredSource(input.deadheadMiles),
         notes: input.notes ?? null,
         internalNotes: input.internalNotes ?? null,
         ...rates.set,
@@ -1472,6 +1478,7 @@ export async function updateTrip(
     const value = patch[key];
     if (value !== undefined && !sameMiles(milesColumn(value), before[key])) {
       next[key] = milesColumn(value);
+      next[`${key}Source`] = enteredSource(value);
       changed.push(key);
     }
   }
@@ -1673,6 +1680,36 @@ async function writeDriverRates(
   return changed;
 }
 
+// Brings the miles nobody entered on an open trip in step with its truck route
+// as it is now (src/routing/legs.ts, refill). Undefined when nothing changes:
+// a trip closed or long delivered keeps what it has.
+export async function fillTripMiles(tx: Tx, id: string, fills: Fills): Promise<TripRecord | undefined> {
+  const before = await lockTrip(tx, id);
+  if (!before || !stillAsked(before)) return undefined;
+  const fields = tripFieldsOf(before, (await routesOf(tx, [before])).get(id) ?? []);
+  const next: Partial<TripRow> = {};
+  const changed: string[] = [];
+  let was: TripRecord | undefined;
+  for (const key of ["loadedMiles", "deadheadMiles"] as const) {
+    const to = refill(fields[key], fills);
+    if (!to) continue;
+    was ??= await lockedTrip(tx, id);
+    // A relay's loaded miles that an approved statement shared a load by stay.
+    if (key === "loadedMiles" && (await sharesSettledOn(tx, sharing(was)))) continue;
+    next[key] = milesColumn(to.miles);
+    next[`${key}Source`] = to.miles === null ? null : "calculated";
+    changed.push(key);
+  }
+  if (!was || !changed.length) return undefined;
+  await tx.update(trip).set(next).where(eq(trip.id, id));
+  return tripUpdated(tx, { kind: "system" }, was, changed, { source: "route" });
+}
+
+// The other trips that share a load with this one.
+const sharing = (row: TripRecord) => [
+  ...new Set(row.loads.flatMap((l) => l.carriers.map((c) => c.tripId)).filter((other) => other !== row.id)),
+];
+
 export type TripPayFields = {
   loadedMiles?: number | null | undefined;
   deadheadMiles?: number | null | undefined;
@@ -1776,14 +1813,14 @@ export async function correctTripPay(
   }
   // A cancelled trip takes no share of its loads by miles.
   if (moving.includes("loadedMiles") && before.cancelledAt === null) {
-    const sharing = was.loads.flatMap((l) => l.carriers.map((x) => x.tripId)).filter((other) => other !== id);
-    await assertSharesNotSettled(tx, [...new Set(sharing)], "This trip's loaded miles can't change");
+    await assertSharesNotSettled(tx, sharing(was), "This trip's loaded miles can't change");
   }
   const next: Partial<TripRow> = {};
   const changed: string[] = [];
   for (const key of ["loadedMiles", "deadheadMiles"] as const) {
     if (!moving.includes(key)) continue;
     next[key] = milesColumn(fix[key] ?? null);
+    next[`${key}Source`] = enteredSource(fix[key]);
     changed.push(key);
   }
   const rates = payRateChanges(before, fix.payRates);
@@ -2157,9 +2194,18 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
       throw badInput("releasedAt: the truck is not waiting at a stop");
     }
   }
+  // Nobody drove the route calculated for it: only miles a person enters are paid.
+  const uncounted: Partial<TripRow> = {};
+  for (const key of ["loadedMiles", "deadheadMiles"] as const) {
+    if (!fresh || before[`${key}Source`] !== "calculated") continue;
+    uncounted[key] = null;
+    uncounted[`${key}Source`] = null;
+    changed.push(key);
+  }
   await tx
     .update(trip)
     .set({
+      ...uncounted,
       cancelReason: c.reason,
       cancelNote: note,
       ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),

@@ -19,6 +19,7 @@ import { trailer, truck } from "./asset.js";
 import { driver } from "./driver.js";
 import { facility } from "./facility.js";
 import { CANCEL_REASONS, loadStop } from "./load.js";
+import { MILES_SOURCES, milesSourceChecks } from "./miles.js";
 import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN, tenantId } from "./tenant.js";
@@ -86,9 +87,15 @@ export const trip = pgTable(
     // The trip this one follows in the truck's run: where its deadhead
     // starts, and the trip whose delivery dispatches this one.
     previousTripId: uuid("previous_trip_id").references((): AnyPgColumn => trip.id),
-    // As entered; nothing recomputes them.
+    // What pay and reports count. Entered by a person, or filled in from the
+    // truck route and kept in step with the stops until the trip is closed
+    // (fillTripMiles, docs/design/computed-miles.md).
     loadedMiles: numeric("loaded_miles", { precision: 8, scale: 1 }),
     deadheadMiles: numeric("deadhead_miles", { precision: 8, scale: 1 }),
+    // Whose number each is (milesSourceOf). entered with no miles: left empty
+    // for a person, on a trip delivered before migration 0089.
+    loadedMilesSource: text("loaded_miles_source", { enum: MILES_SOURCES }),
+    deadheadMilesSource: text("deadhead_miles_source", { enum: MILES_SOURCES }),
     // For the driver.
     notes: text("notes"),
     // For the office only.
@@ -144,6 +151,8 @@ export const trip = pgTable(
       "trip_not_own_previous",
       sql`${table.previousTripId} is null or ${table.previousTripId} <> ${table.id}`,
     ),
+    ...milesSourceChecks("trip_loaded_miles", table.loadedMiles, table.loadedMilesSource),
+    ...milesSourceChecks("trip_deadhead_miles", table.deadheadMiles, table.deadheadMilesSource),
     check("trip_loaded_miles_range", sql`${table.loadedMiles} >= 0`),
     check("trip_deadhead_miles_range", sql`${table.deadheadMiles} >= 0`),
     check("trip_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),

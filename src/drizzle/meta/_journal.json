@@ -624,6 +624,13 @@
       "when": 1797991786416,
       "tag": "0088_truck_tablets",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797993888538,
+      "tag": "0089_calculated_miles",
+      "breakpoints": true
     }
   ]
 }

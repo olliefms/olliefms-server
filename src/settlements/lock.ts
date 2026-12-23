@@ -20,19 +20,24 @@ export async function settlementOf(
   return row;
 }
 
+// The approved statement that paid a percentage for one of these trips.
+export const sharesSettledOn = async (tx: Pick<Tx, "select">, tripIds: string[]) =>
+  tripIds.length
+    ? settlementOf(
+        tx,
+        and(
+          inArray(settlementLine.tripId, tripIds),
+          eq(settlementLine.kind, "trip_pay"),
+          sql`${settlementLine.detail}->>'method' = 'percent'`,
+        ),
+      )
+    : undefined;
+
 // Refuses new loaded miles for a trip when an approved statement paid a
 // percentage of a load it shares with another trip (a relay): the share paid
 // there was worked out from these miles.
 export async function assertSharesNotSettled(tx: Pick<Tx, "select">, otherTripIds: string[], what: string) {
-  if (!otherTripIds.length) return;
-  const on = await settlementOf(
-    tx,
-    and(
-      inArray(settlementLine.tripId, otherTripIds),
-      eq(settlementLine.kind, "trip_pay"),
-      sql`${settlementLine.detail}->>'method' = 'percent'`,
-    ),
-  );
+  const on = await sharesSettledOn(tx, otherTripIds);
   if (on) {
     throw new Problem(
       409,

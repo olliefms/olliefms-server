@@ -93,8 +93,10 @@ set its times.
   A load stop rides on one trip at a time (409 `load-stop-on-trip`), and a
   cancelled or invoiced load's stops cannot be added (409 `load-cancelled`,
   `load-invoiced`).
-- **Miles**: `loadedMiles` and `deadheadMiles` are what people enter. `suggestedMiles`
-  shows what the road takes (on by default in the US), to accept or not: [computed-miles.md](computed-miles.md).
+- **Miles**: with a routing service set up, `loadedMiles` and `deadheadMiles` are
+  filled in from the truck route and follow the stops until the trip is completed.
+  Miles a person enters win and are never changed. The
+  built-in map of US main roads only suggests miles: [computed-miles.md](computed-miles.md).
 - **Route**: `GET /v1/trips/{id}/route` is the line to draw on a map, by road,
   or straight where the road is not known: [routing.md](routing.md).
 - **Labels**: a stop's `label` is shown to the driver in place of the

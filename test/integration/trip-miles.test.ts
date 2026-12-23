@@ -1,12 +1,14 @@
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { job, routeLeg, trip as tripTable } from "../../src/db/schema/index.js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { events, job, routeLeg, trip as tripTable } from "../../src/db/schema/index.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { fillMiles } from "../../src/routing/fill.js";
 import { highwayRouter } from "../../src/routing/highways.js";
 import { ROUTE_JOB, routeHandler, routeIfNeeded, routeTickHandler } from "../../src/routing/job.js";
 import type { Point } from "../../src/routing/legs.js";
 import { RouterUnavailable, type TruckRouter } from "../../src/routing/router.js";
 import { runInTenant } from "../../src/tenancy/context.js";
+import { forgetTunables, instanceTunables, setInstanceTunables } from "../../src/tenancy/settings.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -22,8 +24,11 @@ type Suggested = {
   status: string;
   issues: string[];
   legs: Array<{ stopId: string; miles: number | null; loaded: boolean }>;
+  review: string | null;
 };
 type TripRec = Rec & {
+  loadedMilesSource: string | null;
+  deadheadMilesSource: string | null;
   loadedMiles: number | null;
   deadheadMiles: number | null;
   suggestedMiles?: Suggested | null;
@@ -138,9 +143,15 @@ const read = (id: string, h: H = owner) => ok<TripRec>(send("GET", `/v1/trips/${
 const route = async () => {
   while (await runner.runOnce("routing")) {}
 };
+// What the tick does for this tenant.
+const fill = () => fillMiles(t.db, Date.now() + 60_000);
+const setFill = (milesFill: "auto" | "all" | "suggest") => {
+  setInstanceTunables({ ...instanceTunables(), milesFill });
+  forgetTunables();
+};
 
 describe("suggested trip miles", () => {
-  it("are worked out in the background, split by whether freight is aboard, and never entered", async () => {
+  it("are worked out in the background, split by whether freight is aboard, and filled in", async () => {
     const [yard, a, b, c] = [await place(32), await place(32.1), await place(33.1), await place(33.3)];
     const before = await newTrip([
       { kind: "terminal", facilityId: a },
@@ -162,14 +173,25 @@ describe("suggested trip miles", () => {
         { stopId: got.stops[1]?.id, miles: 300, loaded: true },
         { stopId: got.stops[2]?.id, miles: 60, loaded: false },
       ],
+      review: null,
     });
-    expect(got).toMatchObject({ loadedMiles: null, deadheadMiles: null });
+    expect(got).toMatchObject({
+      loadedMiles: 300,
+      loadedMilesSource: "calculated",
+      deadheadMiles: 90,
+      deadheadMilesSource: "calculated",
+    });
     const list = await ok<{ items: TripRec[] }>(send("GET", "/v1/trips?limit=100"));
     expect(list.items.find((i) => i.id === made.id)?.suggestedMiles).toEqual(got.suggestedMiles);
 
     // Entered miles stand, whatever the route says.
     const kept = await ok<TripRec>(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 312.5 }));
-    expect(kept).toMatchObject({ loadedMiles: 312.5, suggestedMiles: { loaded: 300 } });
+    expect(kept).toMatchObject({
+      loadedMiles: 312.5,
+      loadedMilesSource: "entered",
+      deadheadMilesSource: "calculated",
+      suggestedMiles: { loaded: 300 },
+    });
   });
 
   it("ask once for a road many trips drive, and nothing for a stop at the same place", async () => {
@@ -295,7 +317,7 @@ describe("suggested trip miles", () => {
     expect((await read(made.id)).suggestedMiles).toBeNull();
   });
 
-  it("are the office's to see, and pay nothing until they are entered", async () => {
+  it("are paid by the mile, and the route behind them is the office's to see", async () => {
     const [a, b] = [await place(32), await place(33)];
     const people = await ok<{ items: Array<Rec & { username: string }> }>(
       send("GET", "/v1/principals?limit=100"),
@@ -309,10 +331,10 @@ describe("suggested trip miles", () => {
     await route();
     const office = await read(made.id);
     expect(office.suggestedMiles?.loaded).toBe(300);
-    expect(office.pay?.[0]?.loaded).toEqual({ miles: null, amount: null });
-    expect(await read(made.id, driverUser)).not.toHaveProperty("suggestedMiles");
-    const accepted = await ok<TripRec>(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 300 }));
-    expect(accepted.pay?.[0]?.loaded).toEqual({ miles: 300, amount: 150 });
+    expect(office.pay?.[0]?.loaded).toEqual({ miles: 300, amount: 150 });
+    const own = await read(made.id, driverUser);
+    expect(own).not.toHaveProperty("suggestedMiles");
+    expect(own).toMatchObject({ loadedMiles: 300, loadedMilesSource: "calculated" });
   });
 
   it("keep each tenant's distances apart", async () => {
@@ -362,10 +384,201 @@ describe("suggested trip miles", () => {
   });
 });
 
+describe("miles filled in", () => {
+  afterEach(() => setFill("auto"));
+  const ends = async () => [await place(32), await place(33), await place(34)] as [string, string, string];
+  // A trip already driven: every stop left.
+  const drive = async (id: string, payRates: object = { loadedRatePerMile: 0.5 }) => {
+    const truck = await ok(send("POST", "/v1/trucks", { unitNumber: `M${++n}` }), 201);
+    const driver = await ok(send("POST", "/v1/drivers", { name: `Driver ${n}`, payRates }), 201);
+    await ok(send("PATCH", `/v1/trips/${id}`, { truckId: truck.id, driverId: driver.id }));
+    await ok(send("PUT", `/v1/trips/${id}/dispatch`));
+    let at = Date.now() - 10 * HOUR;
+    for (const s of (await read(id)).stops) {
+      await ok(
+        send("PATCH", `/v1/trips/${id}/stops/${s.id}`, {
+          actualArrival: new Date(at).toISOString(),
+          actualDeparture: new Date(at + HOUR / 2).toISOString(),
+        }),
+      );
+      at += HOUR;
+    }
+    return driver.id;
+  };
+
+  it("follow the stops, never touch a person's number, and come back when it is cleared", async () => {
+    const [a, b, c] = await ends();
+    const made = await newTrip(await loadOf(a, b), { deadheadMiles: 12 });
+    await route();
+    expect(await read(made.id)).toMatchObject({ loadedMiles: 300, deadheadMiles: 12 });
+    // A form saved as it was leaves a calculated number calculated.
+    const saved = await ok<TripRec>(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 300, notes: "x" }));
+    expect(saved.loadedMilesSource).toBe("calculated");
+    const longer = await ok<TripRec>(
+      send("PATCH", `/v1/trips/${made.id}`, {
+        stops: [...saved.stops.map((s) => ({ id: s.id })), ...(await loadOf(b, c))],
+      }),
+    );
+    expect(longer).toMatchObject({ loadedMiles: null, loadedMilesSource: null, deadheadMiles: 12 });
+    await route();
+    expect(await read(made.id)).toMatchObject({ loadedMiles: 600, deadheadMilesSource: "entered" });
+    await ok(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 500 }));
+    await fill();
+    expect(await read(made.id)).toMatchObject({
+      loadedMiles: 500,
+      loadedMilesSource: "entered",
+      suggestedMiles: { loaded: 600, review: "differs" },
+    });
+    expect(await ok(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: null }))).toMatchObject({
+      loadedMiles: 600,
+      loadedMilesSource: "calculated",
+    });
+    const said = await t.db.select().from(events).where(eq(events.entityId, made.id));
+    const byRoute = said.filter((e) => (e.payload as { source?: string }).source === "route");
+    expect(byRoute.length).toBeGreaterThan(2);
+    expect(byRoute.every((e) => e.actorKind === "system")).toBe(true);
+  });
+
+  it("notice what another record changed: the trip before, a facility moved", async () => {
+    const [a, b, c] = await ends();
+    const before = await newTrip([
+      { kind: "terminal", facilityId: b },
+      { kind: "terminal", facilityId: c },
+    ]);
+    const made = await newTrip(await loadOf(a, b), { previousTripId: before.id });
+    await route();
+    expect(await read(made.id)).toMatchObject({ loadedMiles: 300, deadheadMiles: 600 });
+    await ok(send("PUT", `/v1/trips/${before.id}/cancellation`, { reason: "weather" }));
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 33.5, lng: -96.8 }));
+    await fill();
+    expect(await read(made.id)).toMatchObject({ loadedMiles: null, deadheadMiles: null });
+    await routeIfNeeded(t.db, "valhalla");
+    await route();
+    expect(await read(made.id)).toMatchObject({
+      loadedMiles: 450,
+      deadheadMiles: null,
+      suggestedMiles: { review: "incomplete", issues: ["no_previous_trip"] },
+    });
+  });
+
+  it("stay as they were once a trip is completed, brought in step first", async () => {
+    const [a, b, c] = await ends();
+    const made = await newTrip(await loadOf(a, b));
+    await route();
+    await drive(made.id);
+    // The road to the new place is known already, but nothing has filled it in.
+    await newTrip(await loadOf(a, c));
+    await route();
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 34, lng: -96.8 }));
+    const done = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/completion`));
+    expect(done).toMatchObject({ status: "completed", loadedMiles: 600, loadedMilesSource: "calculated" });
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 33, lng: -96.8 }));
+    await fill();
+    expect(await read(made.id)).toMatchObject({
+      loadedMiles: 600,
+      suggestedMiles: { loaded: 300, review: null },
+    });
+    // Reopened, they follow the route again.
+    expect(await ok(send("DELETE", `/v1/trips/${made.id}/completion`))).toMatchObject({ loadedMiles: 300 });
+    await ok(send("PUT", `/v1/trips/${made.id}/completion`));
+    const fixed = await ok<TripRec>(
+      send("PATCH", `/v1/trips/${made.id}/pay`, { loadedMiles: 310, was: { loadedMiles: 300 } }),
+    );
+    expect(fixed).toMatchObject({ loadedMiles: 310, loadedMilesSource: "entered" });
+  });
+
+  it("are dropped when the trip is cancelled, and come back when it is reinstated", async () => {
+    const [a, b] = await ends();
+    const made = await newTrip(await loadOf(a, b), { deadheadMiles: 20 });
+    await route();
+    const off = await ok<TripRec>(send("PUT", `/v1/trips/${made.id}/cancellation`, { reason: "weather" }));
+    expect(off).toMatchObject({ loadedMiles: null, loadedMilesSource: null, deadheadMiles: 20 });
+    await fill();
+    expect((await read(made.id)).loadedMiles).toBeNull();
+    const on = await ok<TripRec>(send("DELETE", `/v1/trips/${made.id}/cancellation`));
+    expect(on).toMatchObject({ loadedMiles: 300, loadedMilesSource: "calculated", deadheadMiles: 20 });
+  });
+
+  it("keep the loaded miles an approved statement shared a load by", async () => {
+    const [a, b, c] = await ends();
+    const [pickup, delivery] = await loadOf(a, c, {
+      rateItems: [{ type: "linehaul", amount: 1000 }],
+    });
+    const first = await newTrip([pickup as object, { kind: "relay", facilityId: b }], { deadheadMiles: 0 });
+    const second = await newTrip([{ kind: "relay", facilityId: b }, delivery as object], {
+      deadheadMiles: 0,
+    });
+    await route();
+    expect([(await read(first.id)).loadedMiles, (await read(second.id)).loadedMiles]).toEqual([300, 300]);
+    const driverId = await drive(first.id, { payMethod: "percent", revenuePercent: 50 });
+    await ok(send("PUT", `/v1/trips/${first.id}/completion`));
+    const statement = await ok(
+      send("POST", "/v1/settlements", {
+        driverId,
+        periodStart: new Date(Date.now() - 3 * 24 * HOUR).toISOString().slice(0, 10),
+        periodEnd: new Date(Date.now() + 24 * HOUR).toISOString().slice(0, 10),
+      }),
+      201,
+    );
+    expect(statement.netPay).toBe(250);
+    await ok(send("PATCH", `/v1/facilities/${c}`, { lat: 35, lng: -96.8 }));
+    await ok(send("POST", `/v1/settlements/${statement.id}/approve`));
+    await routeIfNeeded(t.db, "valhalla");
+    await route();
+    expect(await read(second.id)).toMatchObject({ loadedMiles: 300, suggestedMiles: { loaded: 600 } });
+    await ok(send("POST", `/v1/settlements/${statement.id}/reopen`));
+    await fill();
+    expect((await read(second.id)).loadedMiles).toBe(600);
+  });
+
+  it("wait for a person where the company says so, or the built-in map gave them", async () => {
+    const [a, b] = await ends();
+    setFill("suggest");
+    const made = await newTrip(await loadOf(a, b), { deadheadMiles: 0 });
+    await route();
+    const seen = async () => {
+      await fill();
+      const { loadedMiles, suggestedMiles } = await read(made.id);
+      return [loadedMiles, suggestedMiles?.loaded, suggestedMiles?.review];
+    };
+    expect(await seen()).toEqual([null, 300, "empty"]);
+    await t.db.update(routeLeg).set({ provider: "highways" });
+    setFill("auto");
+    expect(await seen()).toEqual([null, 300, "empty"]);
+    setFill("all");
+    expect(await seen()).toEqual([300, 300, null]);
+    // A number filled in before stays while it fits, and goes when it doesn't.
+    setFill("suggest");
+    expect(await seen()).toEqual([300, 300, null]);
+    await t.db.update(routeLeg).set({ miles: "310" });
+    expect(await seen()).toEqual([null, 310, "empty"]);
+  });
+
+  it("leave a trip marked for a person alone until one enters a number", async () => {
+    const [a, b] = await ends();
+    const made = await newTrip(await loadOf(a, b), { deadheadMiles: 0 });
+    // As migration 0089 leaves a trip delivered before it.
+    await t.db.update(tripTable).set({ loadedMilesSource: "entered" }).where(eq(tripTable.id, made.id));
+    await route();
+    const old = await read(made.id);
+    expect(old).toMatchObject({
+      loadedMiles: null,
+      loadedMilesSource: null,
+      suggestedMiles: { review: "empty" },
+    });
+    expect(await ok(send("PATCH", `/v1/trips/${made.id}`, { loadedMiles: 300 }))).toMatchObject({
+      loadedMiles: 300,
+      loadedMilesSource: "entered",
+    });
+  });
+});
+
 type LoadRec = Rec & {
   miles: number | null;
+  milesSource: string | null;
   stops: Rec[];
   suggestedMiles?: {
+    review: string | null;
     miles: number | null;
     status: string;
     issues: string[];
@@ -383,7 +596,7 @@ describe("suggested load miles", () => {
     ok<LoadRec>(send("POST", "/v1/loads", { customerId, stops, ...extra }), 201);
   const readLoad = (id: string, h: H = owner) => ok<LoadRec>(send("GET", `/v1/loads/${id}`, undefined, h));
 
-  it("are worked out over the planned stops with no trip, and never entered", async () => {
+  it("are worked out over the planned stops with no trip, and filled in", async () => {
     const [a, b, c] = [await place(32), await place(33), await place(33.5)];
     const made = await newLoad([
       stopAt("pickup", a, 2),
@@ -401,19 +614,38 @@ describe("suggested load miles", () => {
         { stopId: got.stops[1]?.id, miles: 300 },
         { stopId: got.stops[2]?.id, miles: 150 },
       ],
+      review: null,
     });
-    expect(got.miles).toBeNull();
+    expect(got).toMatchObject({ miles: 450, milesSource: "calculated" });
     const list = await ok<{ items: LoadRec[] }>(send("GET", "/v1/loads?limit=100&order=newest"));
     expect(list.items.find((i) => i.id === made.id)?.suggestedMiles).toEqual(got.suggestedMiles);
 
     // Entered miles stand, and the suggestion follows the stops.
-    await ok(send("PATCH", `/v1/loads/${made.id}`, { miles: 450 }));
+    await ok(send("PATCH", `/v1/loads/${made.id}`, { miles: 455 }));
     const moved = await ok<LoadRec>(
       send("PATCH", `/v1/loads/${made.id}/stops/${got.stops[2]?.id}`, { facilityId: await place(34) }),
     );
-    expect(moved).toMatchObject({ miles: 450, suggestedMiles: { miles: null, status: "pending" } });
+    expect(moved).toMatchObject({ miles: 455, suggestedMiles: { miles: null, status: "pending" } });
     await route();
-    expect(await readLoad(made.id)).toMatchObject({ miles: 450, suggestedMiles: { miles: 600 } });
+    expect(await readLoad(made.id)).toMatchObject({
+      miles: 455,
+      milesSource: "entered",
+      suggestedMiles: { miles: 600, review: "differs" },
+    });
+    // Cleared, they are the route's again, and follow it.
+    const back = await ok<LoadRec>(send("PATCH", `/v1/loads/${made.id}`, { miles: null }));
+    expect(back).toMatchObject({ miles: 600, milesSource: "calculated", suggestedMiles: { review: null } });
+    const moving = await ok<LoadRec>(
+      send("PATCH", `/v1/loads/${made.id}/stops/${got.stops[2]?.id}`, { facilityId: await place(35) }),
+    );
+    expect(moving).toMatchObject({ miles: null, milesSource: null });
+    await route();
+    expect(await readLoad(made.id)).toMatchObject({ miles: 900, milesSource: "calculated" });
+    // Closed, they stay as they are.
+    await ok(send("PUT", `/v1/loads/${made.id}/cancellation`, { reason: "customer_cancelled" }));
+    await ok(send("PATCH", `/v1/facilities/${a}`, { lat: 31, lng: -96.8 }));
+    await fill();
+    expect(await readLoad(made.id)).toMatchObject({ miles: 900, suggestedMiles: null });
   });
 
   it("are a trip's too, asked for once", async () => {

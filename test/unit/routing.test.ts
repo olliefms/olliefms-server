@@ -5,8 +5,11 @@ import {
   legsOf,
   loadLegsOf,
   loadSuggestionOf,
+  type MilesField,
   type PathStop,
   type RoutedLeg,
+  refill,
+  reviewOf,
   roundPoint,
   suggestionOf,
 } from "../../src/routing/legs.js";
@@ -603,5 +606,51 @@ describe("the routing service's settings", () => {
       provider: "valhalla",
       apiKey: null,
     });
+  });
+});
+
+describe("filling miles in", () => {
+  const field = (over: Partial<MilesField>): MilesField => ({
+    miles: null,
+    source: null,
+    known: 100,
+    rough: false,
+    ...over,
+  });
+  const entered = field({ miles: "80.0", source: "entered" });
+  const calculated = field({ miles: "80.0", source: "calculated" });
+
+  it("gives an empty number the route's, and keeps a calculated one in step", () => {
+    expect(refill(field({}), "auto")).toEqual({ miles: 100 });
+    expect(refill(calculated, "auto")).toEqual({ miles: 100 });
+    expect(refill(field({ ...calculated, known: null }), "auto")).toEqual({ miles: null });
+    expect(refill(field({ ...calculated, known: 80 }), "auto")).toBeUndefined();
+  });
+
+  it("never touches a person's number, said to be theirs or from before it was said", () => {
+    for (const fills of ["auto", "all", "none"] as const) {
+      expect(refill(entered, fills)).toBeUndefined();
+      expect(refill(field({ miles: "80.0" }), fills)).toBeUndefined();
+      expect(refill(field({ source: "entered" }), fills)).toBeUndefined();
+    }
+  });
+
+  it("takes the built-in map's only when told to, and drops a number that no longer fits", () => {
+    expect(refill(field({ rough: true }), "auto")).toBeUndefined();
+    expect(refill(field({ rough: true }), "all")).toEqual({ miles: 100 });
+    expect(refill(field({ ...calculated, rough: true }), "auto")).toEqual({ miles: null });
+    expect(refill(calculated, "none")).toEqual({ miles: null });
+    expect(refill(field({}), "none")).toBeUndefined();
+  });
+
+  it("asks a person only when there is something to decide", () => {
+    expect(reviewOf("ready", [calculated, field({})], "auto")).toBeNull();
+    expect(reviewOf("ready", [entered], "auto")).toBe("differs");
+    expect(reviewOf("ready", [field({ ...entered, rough: true })], "auto")).toBeNull();
+    expect(reviewOf("ready", [field({ ...entered, miles: "95.0" })], "auto")).toBeNull();
+    expect(reviewOf("ready", [field({})], "none")).toBe("empty");
+    expect(reviewOf("pending", [field({ known: null })], "auto")).toBeNull();
+    expect(reviewOf("incomplete", [entered, field({ known: null })], "auto")).toBe("incomplete");
+    expect(reviewOf("incomplete", [field({ ...entered, known: null })], "auto")).toBeNull();
   });
 });

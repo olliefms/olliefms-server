@@ -35,6 +35,9 @@ export type Severity =
 export type Issue = { severity: Severity; code: string; what: string; record: string; v2Id: string | null };
 
 export type PersonRef = { kind: "fleet_user" | typeof DRIVER_KIND | "importer"; id: string };
+// A file as v3 keeps it. A text file becomes a PDF, so its checksum changes.
+export type V2File = { sha256: string; mediaType: string; size: number; fromText: boolean };
+
 export type PlanOptions = {
   // The tenant: a rehearsal in one tenant shares no id with another.
   namespace: string;
@@ -47,8 +50,8 @@ export type PlanOptions = {
   customerMap: ReadonlyMap<string, string>;
   // The v3 principal for a v2 person, and for the import itself.
   principalOf(person: PersonRef): string;
-  // Set from the files: the type of each file found, by checksum.
-  files: ReadonlyMap<string, { mediaType: string; size: number } | "missing" | "unsupported">;
+  // What became of each file, by its checksum in v2.
+  files: ReadonlyMap<string, V2File | "missing" | "unsupported">;
 };
 
 export type Money = { label: string; v2: number; v3: number };
@@ -70,7 +73,7 @@ export type Plan = {
   origin: Map<string, { table: V2Table; id: string }>;
   previousTrips: Array<{ id: string; previousTripId: string }>;
   toGeocode: string[];
-  blobs: Set<string>;
+  blobs: Map<string, V2File>;
   issues: Issue[];
   // Completed or released trips and reviewed expenses v2 never marked paid.
   unsettled: Unpaid[];
@@ -234,7 +237,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
   const issues: Issue[] = [];
   const previousTrips: Plan["previousTrips"] = [];
   const toGeocode: string[] = [];
-  const blobs = new Set<string>();
+  const blobs = new Map<string, V2File>();
   const unsettled: Unpaid[] = [];
   const unbilled: Plan["unbilled"] = [];
   const v2Pay: V2Pay[] = [];
@@ -2065,7 +2068,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         from: c.on < today ? c.on : today,
         to: c.on < today ? c.on : today,
       })),
-      "Made by the import from OllieFMS v2. Lists what was paid before v3 without a settlement reference in v2, at 0.00, so v3 does not pay it again.",
+      "Made by the import from OllieFMS v2. Lists what the company says was settled outside OllieFMS, at 0.00, so v3 does not pay it again. v2 does not hold when or how it was paid: the date on this statement is only the last day it lists.",
     );
   }
 
@@ -2084,7 +2087,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         file === "missing" ? "file_missing" : "file_type",
         file === "missing"
           ? "its file is not in v2's folder, or is not what v2 stored; it was not imported"
-          : `v3 keeps PDF, JPEG, PNG, HEIC, WebP and TIFF files only; it was not imported (${sha})`,
+          : `v3 keeps PDF, JPEG, PNG, HEIC, WebP and TIFF files, and plain text as a PDF; it was not imported (${sha})`,
         name,
         v2Id,
       );
@@ -2141,7 +2144,15 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         v2Id,
       );
     }
-    blobs.add(sha);
+    blobs.set(file.sha256, file);
+    if (file.fromText)
+      note(
+        "changed",
+        "text_file",
+        "was a text file; it is now a PDF, with the original attached inside it",
+        name,
+        v2Id,
+      );
     put(
       "document",
       {
@@ -2165,8 +2176,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       id: idFor("document_page", v2Id, createdAt),
       documentId: id,
       position: 1,
-      sha256: sha,
-      filename: name,
+      sha256: file.sha256,
+      filename: file.fromText ? `${name}.pdf` : name,
       createdAt,
     });
     const once = new Set<string>();

@@ -82,7 +82,7 @@ A trial run does the whole import and then undoes it. The report says:
 | Trips v3 works out differently | Trips still to be paid whose pay v3 calculates to another amount, and why. v3 pays no loaded miles or extra stops for a cancelled trip, starts detention at the appointment when the truck came early, and pays it at pickups, deliveries, relays and empty moves only, with one free time for the whole trip. Check them before approving a statement. |
 | Never marked as billed in v2 | Delivered and TONU loads, and open administrative ones. v3 will ask for these loads to be invoiced. If they were billed, mark them in v2 and export again. |
 | Look at these | Records that need a person: an address that could not be read, a missing file, two customers that may be one. Where v2 kept no invoice date, the day of delivery is used; where it kept no day of payment, the invoice's day. |
-| Imported, but not as v2 had them | For example a number used twice, now with a suffix. |
+| Imported, but not as v2 had them | For example a number used twice, now with a suffix, or a text file (`.txt`, `.md`), now a PDF with the original attached inside it. Files v3 does not keep, such as Word files and web pages, are under "Look at these": save the ones you need as PDF, upload them to v2 and export again. |
 | No place in v3 | What is kept only with the original record. |
 | People without a v3 account | A ready command for each. |
 

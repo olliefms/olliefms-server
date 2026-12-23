@@ -72,26 +72,31 @@ As found on 2026-12-22. Check them for your own plan at
 <https://account.heigit.org/info/plans> and
 <https://account.heigit.org/info/tos>, which we could not read in full.
 
-- **Requests.** 2,000 routes in 24 hours and 40 in any 60 seconds, unless your plan
-  says otherwise ([its FAQ](https://giscience.github.io/openrouteservice/frequently-asked-questions)).
+- **Requests.** 2,000 routes in 24 hours and 40 in any 60 seconds by default, by
+  [an earlier edition of its FAQ](https://giscience.github.io/openrouteservice/v9.10.0/frequently-asked-questions).
+  Your account page shows yours.
 - **Commercial use** is allowed on the free Standard plan, as
   [HeiGIT answered on its forum](https://ask.openrouteservice.org/t/free-plan-in-an-app-with-a-paid-tier-license-cc-by-sa-4-0-personal-data-and-attribution-questions/8079)
   in October 2026.
-- **Results** are licensed CC BY-SA 4.0, by the same answer. Keep the credit in
-  `attribution` wherever you show a route, and look at the licence before you
-  publish routes or give them to others.
-- **Keeping routes.** The server keeps each answer for up to 180 days. Asked
+- **Results** are licensed CC BY-SA 4.0, by the same answer, which
+  leaves what that asks of you to you. Keep the credit in `attribution` wherever
+  you show a route, and look at the licence before you publish routes or give them
+  to others.
+- **Keeping routes.** The server keeps answers until you delete them (`delete from
+  route_leg where provider = 'openrouteservice'`, "In `psql`" below), and asks
+  again after 180 days for work still open. Asked
   whether route lines may be stored for good, HeiGIT
   [pointed to its contact page](https://ask.openrouteservice.org/t/persistent-storage-and-commercial-reuse-of-directions-api-route-geometry/8057).
   If that matters to you, ask them.
 
 One request is one leg: the drive between two stops. A lane is asked for once
 and kept, so day to day a fleet needs only the lanes it has not driven lately. The
-first day after turning it on asks for every open trip and load, trips first.
+first day after turning it on asks for every open trip and load, each company's
+trips before its loads.
 
 The server waits 1.6 seconds between requests. When the allowance is used up it
-asks nothing more, for any company, until openrouteservice says it is whole again,
-looking once an hour at least. Meanwhile known routes stay, new ones are straight
+asks nothing more, for any company, and looks again every 15 minutes to an hour.
+Meanwhile known routes stay, new ones are straight
 lines with `issue` `waiting`, and trips and loads work as ever. Each instance waits
 by itself, so with several, let only one run jobs (`JOBS=off` on the rest).
 
@@ -110,14 +115,15 @@ OSRM's has no truck routes either.
 
 Make an account and a key at <https://account.heigit.org>, then set
 `ORS_API_KEY` and restart. A key from olliefms v2 (the same setting) works as it is.
-Nothing else is needed: the log names the service at startup, and open trips have
-their roads within minutes. Its limits and terms are above.
+Nothing else is needed: the log names the service at startup, and a small fleet's
+open trips have their roads within minutes. Its limits and terms are above.
 
 If routes stay straight, look at the job's `last_error` ("In `psql`" below).
 `HTTP 403` is a key it does not take, or the day's allowance used up; the account
-page shows what is left. After changing the key, restart, and
-`update job set run_after = now() where kind = 'miles.route' and status = 'queued'`
-asks at once instead of within the hour.
+page shows what is left. After changing the key, restart, and ask at once with the
+`update job` line there instead of waiting up to an hour. An `ORS_URL` left at the
+old `api.openrouteservice.org` has a smaller allowance than the account page
+shows: take it out.
 
 To run your own, follow
 [its guide](https://giscience.github.io/openrouteservice/run-instance/), enable
@@ -165,7 +171,7 @@ days; to have them all again at once, see "In psql" below.
 A fleet that stays in a few states needs only their map, which a small machine can
 build.
 
-1. Look for a ready-made region at <https://download.geofabrik.de/north-america.html>:
+1. Look for a ready-made region at <https://download.geofabrik.de/north-america/us.html>:
    `us-midwest`, `us-northeast`, `us-pacific`, `us-south` or `us-west`. If one
    covers you, set `tile_urls` to it (such as
    `https://download.geofabrik.de/north-america/us-south-latest.osm.pbf`) and skip
@@ -181,7 +187,7 @@ build.
    for state in texas oklahoma arkansas louisiana; do
      curl -fLO "https://download.geofabrik.de/north-america/us/$state-latest.osm.pbf"
    done
-   osmium merge ./*-latest.osm.pbf -o states.osm.pbf && rm ./*-latest.osm.pbf
+   osmium merge --overwrite ./*-latest.osm.pbf -o states.osm.pbf && rm ./*-latest.osm.pbf
    ```
 
 3. Start Valhalla on that folder, with no `tile_urls`. It builds from the one
@@ -192,9 +198,10 @@ build.
          - ./valhalla:/custom_files
    ```
 
-To add a state later, make `states.osm.pbf` again and restart once with
-`force_rebuild=True`. Then ask again for legs that had no route (`delete from route_leg where miles is null`, "In
-`psql`" below), or wait: they are asked for again after 7 days.
+To add a state later, download all the states again, so that they are of one date,
+merge them the same way, and restart once with `force_rebuild=True`. Legs that had no
+route are asked for again after 7 days, or at once after `delete from route_leg
+where miles is null` ("In `psql`" below).
 
 ### On a Mac, with Apple's `container`
 
@@ -318,6 +325,8 @@ In `psql`:
 select set_config('app.tenant_scope', 'all', false);
 -- Whether the service answers: the last error of the job.
 select status, attempts, run_after, last_error from job where kind = 'miles.route';
+-- Ask now instead of when the wait is over.
+update job set run_after = now() where kind = 'miles.route' and status = 'queued';
 -- Who answered what is kept.
 select provider, count(*), count(line) as with_line from route_leg group by 1;
 -- Ask for everything again, after building a new map.

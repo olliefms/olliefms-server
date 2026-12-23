@@ -56,7 +56,8 @@ With OSRM the miles of hazardous freight are those of any other: it can't route
 hazmat apart.
 
 Miles come from OpenStreetMap data (ODbL), so credit
-"© OpenStreetMap contributors" where you publish them.
+"© OpenStreetMap contributors" where you publish them, and openrouteservice too
+when it gave them ([its terms](routing.md#openrouteservices-limits-and-terms)).
 
 ## Several instances, and when the service is down
 

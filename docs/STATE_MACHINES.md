@@ -1974,7 +1974,7 @@ Invariants:
 
 ## 52. Truck routes and suggested miles
 
-`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR12: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
+`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR14: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
 
 A leg between two places, as `legsToAsk` sees it:
 

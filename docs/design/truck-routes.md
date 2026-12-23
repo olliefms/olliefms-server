@@ -60,8 +60,8 @@ It is a paid navigation product on Samsara's own hardware and maps.
   policy is that of OSRM's, "reasonable, non-commercial use-cases", and its
   maintainers say it is not for a production service. A fleet is commercial.
 - **TR14. A used up allowance is waited out once.** openrouteservice's refusal
-  holds the questions of every company on the server until it says the allowance is
-  whole, and an hour at most, so a raised plan is noticed. Nothing counts requests
+  holds the questions of every company on the server for 15 minutes, or until it
+  says the allowance is whole and an hour at most, so a raised plan is noticed. Nothing counts requests
   here: only the service knows the plan.
 
 *Where we do better*: the route says what it does not know. Each leg says whether

@@ -25,22 +25,22 @@ type Answer = {
   routes?: Array<{ summary?: { distance?: unknown }; geometry?: unknown }>;
 } | null;
 
-// How long to ask nothing after a refusal for its limits: until the service
-// says they are whole again, and an hour at most, as an allowance raised or a
-// clock set wrong would otherwise cost a day. Undefined when it was refused for
-// something else.
+// How long to ask the hosted service nothing after it refuses for its limits: an
+// hour at most, as an allowance raised or a clock set wrong would otherwise
+// cost a day.
 const HOLD_MOST_MS = 3_600_000;
 const HOLD_DAY_MS = 15 * 60_000;
 const HOLD_MINUTE_MS = 60_000;
 
-function limitedFor(res: Response, hosted: boolean): number | undefined {
+// Undefined when it was refused for something else.
+function limitedFor(res: Response, retryAfterMs: number | undefined): number | undefined {
   if (res.status !== 403 && res.status !== 429) return undefined;
-  // The time it starts counting afresh, in Unix seconds.
+  if (retryAfterMs) return Math.min(retryAfterMs, HOLD_MOST_MS);
+  if (res.status === 429) return HOLD_MINUTE_MS;
+  // 403 is a day's allowance used up, or a key it does not take. The header is
+  // when the day's count starts afresh, in Unix seconds, and not always there.
   const reset = Number(res.headers.get("x-ratelimit-reset") ?? Number.NaN) * 1000 - Date.now();
-  if (reset > 0) return Math.min(reset, HOLD_MOST_MS);
-  // 403 is a day's allowance used up, or a key it does not take.
-  if (hosted) return res.status === 403 ? HOLD_DAY_MS : HOLD_MINUTE_MS;
-  return undefined;
+  return reset > 0 ? Math.min(reset, HOLD_MOST_MS) : HOLD_DAY_MS;
 }
 
 // everyMs: the least time between two questions, for the hosted service, which
@@ -94,7 +94,8 @@ export function openRouteServiceRouter(
         const code = typeof error === "object" ? error?.code : undefined;
         if ((res.status === 400 || res.status === 404) && NO_ROUTE.has(Number(code))) return null;
         const failure = refused(res, "openrouteservice", code);
-        const hold = failure.retryAfterMs ?? limitedFor(res, (opts.everyMs ?? 0) > 0);
+        // One's own has no allowance to wait for.
+        const hold = opts.everyMs ? limitedFor(res, failure.retryAfterMs) : undefined;
         if (hold === undefined) throw failure;
         heldUntil = Date.now() + hold;
         heldFor = failure.message;

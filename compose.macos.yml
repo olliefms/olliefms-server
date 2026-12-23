@@ -1,0 +1,23 @@
+# Postgres and the API in Apple's `container` on a Mac, started with opossum:
+#   opossum -f compose.macos.yml up
+# How to run it, and why it differs from docker-compose.yml:
+# docs/operations/macos-containers.md
+services:
+  server:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
+    # Loopback only: put a proxy on the Mac in front to serve other machines.
+    ports: ["127.0.0.1:${OLLIEFMS_PORT:-3000}:3000"]
+    volumes: ["documents:/var/lib/olliefms/documents"]
+    depends_on:
+      postgres: { condition: service_healthy }
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
+# No pinned subnet: a network with one can fail to start again after the
+# container service restarts, and then holds up every other network.
+volumes: { pgdata: {}, documents: {} }

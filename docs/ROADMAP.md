@@ -139,6 +139,8 @@ they landed with R22 rather than waiting for a release.
   notification delivery on top of the same streams, so they are fixed there.
   #26's container-image items are done too
   ([design/container-image.md](design/container-image.md)).
+- **Running on a Mac without Docker.** Done:
+  [design/macos-containers.md](design/macos-containers.md).
 - **Broker tracking (R26).** Jim (2026-12-12) wants both pushed updates and a
   link a broker or agent can open for live tracking. Slotted right after
   expenses because everything it needs has merged (customers and loads R21,

@@ -49,6 +49,7 @@ that swap the backend behind a route, never the route.
 | Resubmitting expenses | Decisions RS1 to RS8 (2026-12-22, `docs/design/expense-resubmission.md`). A rejected expense goes back for review as it stands once its receipt is added, with a note; the reviewer sees the answer beside why it was rejected | #126 |
 | Notifications in the app | Decisions NB1 to NB6 (2026-12-22, `docs/design/notifications-in-the-app.md`). The list newest first, every notification carrying the words its push has, all marked read up to one id, push ended by every sign-out everywhere, and a push dropped when it was read or turned off meanwhile. Migration 0081 | #130 |
 | Truck routes on the map | Decisions TR1 to TR14 (2026-12-22, `docs/design/truck-routes.md`), asked for by the owner. Every trip and load has a route to draw: the road a truck takes, driven apart from ahead, straight and saying so where the road is not known. openrouteservice (recommended for most, with a free key), Valhalla or OSRM, with a truck profile for OSRM. No drive times. Migration 0082 | #136, #139 |
+| What drivers see of a stop | Decisions DS1 to DS12 (2026-12-23, `docs/design/driver-stop-details.md`). Each stop of a driver's or truck device's own trip has its street address, coordinates, reference, appointment kind and service type, the facility's instructions for drivers and the contacts marked for them; a chained trip says where it starts. No new scope. Migration 0085 | this PR |
 
 ## Next
 

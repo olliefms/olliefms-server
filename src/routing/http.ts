@@ -49,7 +49,7 @@ const Leg = z
       .openapi({
         description:
           "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck " +
-          "comes from is not known, or not the caller's to see. no_coordinates: a facility has none. no_route: no " +
+          "comes from is not known. no_coordinates: a facility has none. no_route: no " +
           "truck route joins the two. not_known: the trip or load was closed before the road was known",
       }),
     driven: Line.nullable().openapi({ description: "The part behind the truck: all of a leg that is done" }),

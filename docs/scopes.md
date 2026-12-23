@@ -54,7 +54,7 @@ give it, to a service account (docs/operations/operator-access.md).
 | `trips:write` | `olliefms:trips:write` | all | O F D | in use | Create and edit trips and run lifecycle actions |
 | `trips:delete` | `olliefms:trips:delete` | all | O F | in use | Hard-delete a trip that has no history |
 | `stops:read` | `olliefms:stops:read` | all | O F D B | in use | Read trip stops, with facility details |
-| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips |
+| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips, with facility details |
 | `stops:write` | `olliefms:stops:write` | all | O F D | in use | Edit, add and remove stops on any trip, including planned and actual times and ETA |
 | `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops |
 | `check-calls:read` | `olliefms:check-calls:read` | all | O F D | in use | Read check calls |

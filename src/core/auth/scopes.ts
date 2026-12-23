@@ -268,7 +268,7 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.stopsRead]: { description: "Read trip stops, with facility details", reach: "all" },
-  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips", reach: "own" },
+  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips, with facility details", reach: "own" },
   [SCOPE.stopsWrite]: {
     description: "Edit, add and remove stops on any trip, including planned and actual times and ETA",
     reach: "all",

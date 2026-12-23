@@ -112,8 +112,9 @@ changing: owners, fleet managers and dispatchers can work with customers and
 loads, see and set revenue lines, cancel and invoice; only owners and fleet
 managers can delete a load. Since R22 (migration 0037), drivers and truck
 devices hold `loads:read:self` and see the loads on their own trips, with only
-the load number and the instructions for the driver; nothing else of the load
-(customer, commodity, revenue, notes) reaches them. A service
+the load number and the instructions for the driver, and on their trip's stops
+the pickup or delivery number; nothing else of the load
+(customer, commodity, weight, revenue, notes) reaches them. A service
 account or external identity provider that should work with loads needs
 `loads:read` and `loads:write`, plus `rates:read` and `rates:write` for revenue,
 `customers:read` and `customers:write` for customers, and `loads:cancel` and

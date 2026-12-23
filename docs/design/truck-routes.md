@@ -45,8 +45,9 @@ It is a paid navigation product on Samsara's own hardware and maps.
   as off route. Splitting needs `positions:read`, because it is a position.
 - **TR8. For loads too**, over their planned stops, before any trip carries them and
   after. The truck is that of the trip making both ends of the current leg.
-- **TR9. Drivers see their own trip's road**, but no miles (CM12), nor where
-  another driver's trip before theirs ended.
+- **TR9. Drivers see their own trip's road**, but no miles (CM12). Where
+  another driver's trip before theirs ended was hidden at first, and is shown
+  since 2026-12-23 (DS12 in driver-stop-details.md).
 - **TR10. Kept with the miles.** One question gives both, in the background, in
   the same cache by place. The page never waits on a routing service, and an
   outage leaves known routes as they were. Lines are thinned to 2,000 points.

@@ -283,7 +283,8 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
 
 A trip's route goes to whoever reads its stops (`stops:read`, or
 `stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
-is not shown the miles, nor where another driver's trip before theirs ended.
+is not shown the miles. The first leg starts where the trip before ended, even
+when another driver drove that one.
 
 ## Changing service, several instances, outages
 
@@ -313,7 +314,7 @@ service and host that coordinates are sent to.
 | `issue` | Meaning | What to do |
 | --- | --- | --- |
 | `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
-| `no_previous_trip` | Where the truck comes from is not known, or not the caller's to see | Name the trip this one follows (`previousTripId`) |
+| `no_previous_trip` | Where the truck comes from is not known | Name the trip this one follows (`previousTripId`) |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
 | `no_route` | No truck route joins the two: a place more than 5 km from a road, outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |

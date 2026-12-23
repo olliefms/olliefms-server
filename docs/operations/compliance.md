@@ -114,7 +114,8 @@ seat a driver in another truck and their book follows.
 A driver-held record marked `carryInCab` (a TWIC card, a driver's own
 permit) now also reminds the driver through `compliance.expiring`. Its `path`
 is the office's record page; a driver app opens `selfPath`
-(`/me/permit-book`) instead.
+(`/me/permit-book`) instead. A reminder about their licence or medical card
+has `selfPath` `/me/driver`. Push messages carry `selfPath` too.
 
 ## Reminders and dispatch
 

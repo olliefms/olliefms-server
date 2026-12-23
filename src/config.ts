@@ -668,6 +668,19 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
 
 export const DEFAULT_ORS_URL = "https://api.heigit.org/openrouteservice";
 
+// Whether empty miles are filled in from the truck route: auto only from a
+// routing service, all from the built-in map of main roads too, suggest never.
+// A tunable a tenant may override.
+export const MILES_FILL_MODES = ["auto", "all", "suggest"] as const;
+export type MilesFillMode = (typeof MILES_FILL_MODES)[number];
+
+function milesConfig(env: NodeJS.ProcessEnv) {
+  const fill = isSet(env.MILES_FILL) ? (env.MILES_FILL as string) : "auto";
+  if (!(MILES_FILL_MODES as readonly string[]).includes(fill))
+    fail("MILES_FILL", "must be auto, all or suggest");
+  return { fill: fill as MilesFillMode };
+}
+
 export type RoutingConfig =
   | { provider: Exclude<RouteProvider, "highways">; url: string; apiKey: string | null }
   | { provider: "highways" };
@@ -1090,6 +1103,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 5),
     geocoding: geocodingConfig(env),
     routing: routingConfig(env),
+    miles: milesConfig(env),
     positions: positionsConfig(env),
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),

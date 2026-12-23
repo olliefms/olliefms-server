@@ -2,12 +2,13 @@ import type { SignedIn } from "../core/auth/principal.js";
 import type { RecordOwners } from "../core/auth/reach.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { type MilesSource, milesSourceOf } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { type FacilityIssue, facilityIssues } from "../facilities/hours.js";
 import { LOAD_KIND, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
-import type { LoadSuggestion } from "../routing/legs.js";
+import type { ReviewedLoadSuggestion } from "../routing/legs.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 
@@ -60,7 +61,8 @@ export type LoadView = {
   pieceCount: number | null;
   equipmentType: string | null;
   miles: number | null;
-  suggestedMiles: LoadSuggestion | null;
+  milesSource: MilesSource | null;
+  suggestedMiles: ReviewedLoadSuggestion | null;
   cargoValue: number | null;
   hazmat: boolean;
   specialInstructions: string | null;
@@ -90,6 +92,7 @@ const BASE = fields<LoadView>()(
   "pieceCount",
   "equipmentType",
   "miles",
+  "milesSource",
   "suggestedMiles",
   "cargoValue",
   "hazmat",
@@ -126,7 +129,7 @@ export const canReadLoad = (p: SignedIn, owners: readonly RecordOwners[]) => {
   return reach.kind === "all" || owners.some((o) => inReach(reach, o));
 };
 
-function viewOf(row: LoadRecord, suggested: LoadSuggestion | null = null): LoadView {
+function viewOf(row: LoadRecord, suggested: ReviewedLoadSuggestion | null = null): LoadView {
   const lineView = (r: LoadRecord["bookedRateItems"][number]) => ({
     id: r.id,
     type: r.type,
@@ -148,6 +151,7 @@ function viewOf(row: LoadRecord, suggested: LoadSuggestion | null = null): LoadV
     pieceCount: row.pieceCount,
     equipmentType: row.equipmentType,
     miles: row.miles === null ? null : Number(row.miles),
+    milesSource: milesSourceOf(row.miles, row.milesSource),
     suggestedMiles: suggested,
     cargoValue: row.cargoValue === null ? null : Number(row.cargoValue),
     hazmat: row.hazmat,
@@ -206,7 +210,7 @@ function viewOf(row: LoadRecord, suggested: LoadSuggestion | null = null): LoadV
 }
 
 // suggested: the miles worked out by the routing service (src/routing/).
-export const presentLoad = (p: SignedIn, row: LoadRecord, suggested: LoadSuggestion | null = null) =>
+export const presentLoad = (p: SignedIn, row: LoadRecord, suggested: ReviewedLoadSuggestion | null = null) =>
   present(internal(viewOf(row, suggested)), loadFieldMask(p));
 
 // A load's events go to whoever may read every load. Their payloads carry

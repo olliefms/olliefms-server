@@ -3,6 +3,8 @@ import { inReach, type RecordOwners, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import {
   type FacilityHours,
+  type MilesSource,
+  milesSourceOf,
   PAY_RATE_FIELDS,
   type PayMethod,
   type PayRateField,
@@ -15,7 +17,7 @@ import type { FacilityIssue } from "../facilities/hours.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
-import type { Suggestion } from "../routing/legs.js";
+import type { ReviewedSuggestion } from "../routing/legs.js";
 import type { TripOrigin } from "../trips/origin.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
@@ -152,7 +154,9 @@ export type TripView = {
   origin: TripOriginView | null;
   loadedMiles: number | null;
   deadheadMiles: number | null;
-  suggestedMiles: Suggestion | null;
+  loadedMilesSource: MilesSource | null;
+  deadheadMilesSource: MilesSource | null;
+  suggestedMiles: ReviewedSuggestion | null;
   notes: string | null;
   internalNotes: string | null;
   payRates: PayRates;
@@ -181,6 +185,8 @@ const BASE = fields<TripView>()(
   "previousTripId",
   "loadedMiles",
   "deadheadMiles",
+  "loadedMilesSource",
+  "deadheadMilesSource",
   "notes",
   "dispatch",
   "startedAt",
@@ -554,7 +560,7 @@ const originView = (p: SignedIn, row: TripRecord, o: TripOrigin): TripOriginView
 function viewOf(
   row: TripRecord,
   office: boolean,
-  suggested: Suggestion | null = null,
+  suggested: ReviewedSuggestion | null = null,
   origin: TripOriginView | null = null,
 ): TripView {
   return {
@@ -568,6 +574,8 @@ function viewOf(
     origin,
     loadedMiles: row.loadedMiles === null ? null : Number(row.loadedMiles),
     deadheadMiles: row.deadheadMiles === null ? null : Number(row.deadheadMiles),
+    loadedMilesSource: milesSourceOf(row.loadedMiles, row.loadedMilesSource),
+    deadheadMilesSource: milesSourceOf(row.deadheadMiles, row.deadheadMilesSource),
     suggestedMiles: suggested,
     notes: row.notes,
     internalNotes: row.internalNotes,
@@ -612,7 +620,7 @@ function viewOf(
 export const presentTrip = (
   p: SignedIn,
   row: TripRecord,
-  opts: { stopsOnly?: boolean; suggested?: Suggestion | null; origin?: TripOrigin | undefined } = {},
+  opts: { stopsOnly?: boolean; suggested?: ReviewedSuggestion | null; origin?: TripOrigin | undefined } = {},
 ) =>
   present(
     internal(

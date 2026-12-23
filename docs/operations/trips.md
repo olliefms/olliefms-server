@@ -93,8 +93,10 @@ set its times.
   A load stop rides on one trip at a time (409 `load-stop-on-trip`), and a
   cancelled or invoiced load's stops cannot be added (409 `load-cancelled`,
   `load-invoiced`).
-- **Miles**: `loadedMiles` and `deadheadMiles` are what people enter. `suggestedMiles`
-  shows what the road takes (on by default in the US), to accept or not: [computed-miles.md](computed-miles.md).
+- **Miles**: with a routing service set up, `loadedMiles` and `deadheadMiles` are
+  filled in from the truck route and follow the stops until the trip is completed.
+  Miles a person enters win and are never changed. The
+  built-in map of US main roads only suggests miles: [computed-miles.md](computed-miles.md).
 - **Route**: `GET /v1/trips/{id}/route` is the line to draw on a map, by road,
   or straight where the road is not known: [routing.md](routing.md).
 - **Labels**: a stop's `label` is shown to the driver in place of the
@@ -164,8 +166,8 @@ a trip's own rate (`payRates` on the trip) to change one after dispatch. Each ra
 driver's, else the driver's terminal's, and the answer says which. While a
 rate it needs is not set, the total is null.
 
-- **Miles**: loaded and deadhead miles, as entered (never recomputed), at
-  their rates. A cancelled trip pays no loaded miles: it moved no freight.
+- **Miles**: loaded and deadhead miles, entered or calculated, at
+  their rates. While one is missing the total is null. A cancelled trip pays no loaded miles: it moved no freight.
 - **Extra stops**: service stops (pickups, deliveries, relays, empty moves,
   not skipped) beyond the first two, at the extra-stop fee. None on a
   cancelled trip.
@@ -178,7 +180,8 @@ rate it needs is not set, the total is null.
   that, the stop pays none. While a late stop's grace is not set, detention
   and the total read null.
 - **TONU**: a trip cancelled as a TONU pays the flat `tonuPay`, plus its
-  deadhead and the detention at the stop it waited at.
+  deadhead and the detention at the stop it waited at. Calculated deadhead is dropped
+  when a trip is cancelled: enter what was driven, 0 for none, with a pay correction.
 
 ### Pay methods
 

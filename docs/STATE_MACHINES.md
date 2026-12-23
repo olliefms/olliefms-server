@@ -1980,9 +1980,9 @@ Invariants:
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 
-## 52. Truck routes and suggested miles
+## 52. Truck routes and calculated miles
 
-`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR19: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
+`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM26: docs/design/computed-miles.md). Worked out at each read; its totals fill in the record's own miles (the second table). `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR19: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
 
 A leg between two places, as `legsToAsk` sees it:
 
@@ -1993,10 +1993,24 @@ A leg between two places, as `legsToAsk` sees it:
 | row older than 180 days, or 7 with null miles | `miles.route` | asked again; the old answer is used until then |
 | row whose `provider` is not the service the server asks now (null: from before migration 0082) | `miles.route` | the same |
 
+Each of `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles`, with its `_source` (migration 0089), on an open record (`stillAsked`, `loadStillAsked`):
+
+| From | Event | To |
+| --- | --- | --- |
+| empty | the route gives a number that may be filled in: a routing service's with `MILES_FILL` `auto` or `all`, the built-in map's with `all` | `calculated` |
+| empty, `calculated` | a person sends another number | `entered` |
+| `calculated` | the route gives another number that may be filled in | `calculated`, the new one |
+| `calculated` | a leg is not known; or the number no longer fits and the new one may not be filled in (`suggest`, routing off, or a leg from the built-in map with `auto`) | empty |
+| `calculated` | the trip is cancelled (loaded miles an approved statement shared a load by stay) | empty |
+| `entered` | a person sends null | empty, so filled in again |
+| empty, marked `entered` by migration 0089 (delivered before it) | a person sends a number | `entered` |
+
+Written by `fillTripMiles` and `fillLoadMiles`: in the transaction of each write to the record, before a trip is completed, and by the `miles.fill` job (lane `routing`), queued after the routing service answered and by `miles.tick` every minute for what no such write sees. A trip completed with a number still empty is followed for that number alone (`stillAsked`), up to 30 days after delivery and unless an approved statement counts it.
+
 Invariants:
 
-- **CM-1.** `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
-- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
+- **CM-1.** Nothing but a caller changes a number a person entered, nor a number a completed trip or a load not open has, nor any of a cancelled trip; and no loaded miles by which an approved statement shared a load (`sharesSettledOn`).
+- **CM-2.** A total, and so a calculated number, is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
 - **CM-4.** The routing service (the built-in highway map, Valhalla, OSRM or openrouteservice, one at a time) is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates, the truck's fixed size and the hazmat flag are sent. The built-in map is used only when no service is named, sends nothing, and never stands in for one.
 - **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).

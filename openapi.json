@@ -1666,7 +1666,8 @@
               "HOS_SPLIT_SLEEPER",
               "ATTENTION_SILENT_MINUTES",
               "ATTENTION_FREE_MINUTES",
-              "ATTENTION_PICKUP_HOURS"
+              "ATTENTION_PICKUP_HOURS",
+              "MILES_FILL"
             ]
           },
           "summary": {
@@ -1779,6 +1780,11 @@
             "type": ["string", "null"],
             "maxLength": 200,
             "description": "hours before pickup that a load with no trip, or a trip with no truck or driver, needs attention. null follows the server's value again"
+          },
+          "MILES_FILL": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "auto fills in the miles nobody entered on trips and loads from a routing service, all from the built-in map too, suggest only shows them. null follows the server's value again"
           }
         },
         "additionalProperties": false
@@ -6243,7 +6249,12 @@
           },
           "miles": {
             "type": ["number", "null"],
-            "description": "As entered; nothing recomputes it"
+            "description": "Entered by a person, or filled in from the truck route (milesSource) and kept in step with the planned stops while the load is open"
+          },
+          "milesSource": {
+            "type": ["string", "null"],
+            "enum": ["entered", "calculated", null],
+            "description": "entered: a person's number, never changed by the server. calculated: the truck route's. Null with no miles. PATCH miles with null to go back to the calculated number"
           },
           "suggestedMiles": {
             "type": ["object", "null"],
@@ -6280,10 +6291,15 @@
                   "required": ["stopId", "miles"]
                 },
                 "description": "The drive to each stop after the first, in order"
+              },
+              "review": {
+                "type": ["string", "null"],
+                "enum": ["incomplete", "differs", "empty", null],
+                "description": "Why a person should look at an open load's miles. incomplete: there are none and the route can't give them (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route gives them, but they are not filled in (it is the built-in map's, or MILES_FILL is suggest). Null when there is nothing to do"
               }
             },
-            "required": ["miles", "status", "issues", "legs"],
-            "description": "Road miles from the server's routing service or its built-in map, worked out from the planned stops each time the load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles with the number shown. Null with fewer than two stops, when the server has routing off, and where they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went 30 days past its last appointment and last change."
+            "required": ["miles", "status", "issues", "legs", "review"],
+            "description": "Road miles from the server's routing service or its built-in map, worked out from the planned stops each time the load is read, whether or not a trip carries it. A routing service's fill in miles where nobody entered them, and the built-in map's only if the company says so (MILES_FILL). Null with fewer than two stops, when the server has routing off, and where they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went 30 days past its last appointment and last change."
           },
           "cargoValue": {
             "type": ["number", "null"],
@@ -19509,11 +19525,21 @@
           },
           "loadedMiles": {
             "type": ["number", "null"],
-            "description": "As entered; nothing recomputes it. Pay and reports count these miles only"
+            "description": "What pay and reports count. Entered by a person, or filled in from the truck route (loadedMilesSource) and kept in step with the stops until the trip is completed. A cancelled trip keeps only entered miles"
           },
           "deadheadMiles": {
             "type": ["number", "null"],
-            "description": "As entered, like loadedMiles"
+            "description": "Like loadedMiles"
+          },
+          "loadedMilesSource": {
+            "type": ["string", "null"],
+            "enum": ["entered", "calculated", null],
+            "description": "entered: a person's number, never changed by the server. calculated: the truck route's. Null with no miles. PATCH loadedMiles with null to go back to the calculated number"
+          },
+          "deadheadMilesSource": {
+            "type": ["string", "null"],
+            "enum": ["entered", "calculated", null],
+            "description": "Like loadedMilesSource"
           },
           "suggestedMiles": {
             "type": ["object", "null"],
@@ -19557,10 +19583,15 @@
                   "required": ["stopId", "miles", "loaded"]
                 },
                 "description": "The drive to each stop not skipped, in order"
+              },
+              "review": {
+                "type": ["string", "null"],
+                "enum": ["incomplete", "differs", "empty", null],
+                "description": "Why a person should look at the trip's miles: while it is open; completed, only at a number it still lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before miles were filled in). Null when there is nothing to do"
               }
             },
-            "required": ["loaded", "deadhead", "status", "issues", "legs"],
-            "description": "Road miles from the server's routing service or its built-in map, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, when the server has routing off, and on a trip closed before they were known. With trips:read only."
+            "required": ["loaded", "deadhead", "status", "issues", "legs", "review"],
+            "description": "Road miles from the server's routing service or its built-in map, worked out from the stops each time the trip is read. A routing service's fill in loadedMiles and deadheadMiles where nobody entered them, and the built-in map's only if the company says so (MILES_FILL). Null with fewer than two stops, when the server has routing off, and on a trip closed before they were known. With trips:read only."
           },
           "notes": {
             "type": ["string", "null"],
@@ -19709,6 +19740,8 @@
           "previousTripId",
           "loadedMiles",
           "deadheadMiles",
+          "loadedMilesSource",
+          "deadheadMilesSource",
           "notes",
           "dispatch",
           "startedAt",

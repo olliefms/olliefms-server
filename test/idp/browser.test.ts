@@ -166,6 +166,28 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
     await page.context().close();
   });
 
+  // Allowed before, for all its user holds of what it asks: no page to answer,
+  // so the sign-in form itself ends at the client.
+  it.each(["/cb", "/app"])(
+    "reaches it from the sign-in form in a new window once allowed, at %s",
+    async (path) => {
+      const { clientId } = await register(false);
+      // A dispatcher holds no users:read.
+      const wide = "olliefms:me:read olliefms:users:read";
+      const first = await signIn(clientId, "/cb", "dana", wide);
+      await first.page.click("button[value=accept]");
+      await arrived(first.page);
+      await first.page.context().close();
+
+      const { page, asked, complaints } = await signIn(clientId, path, "dana", wide);
+      await expect
+        .poll(() => asked.at(-1), { timeout: 10_000 })
+        .toMatch(path === "/cb" ? /^http:\/\/127\.0\.0\.1:\d+\/cb\?code=/ : /^someapp:\/\/callback\?code=/);
+      expect(complaints).toEqual([]);
+      await page.context().close();
+    },
+  );
+
   it("reaches it with a refusal when the account may grant nothing asked for", async () => {
     const { clientId } = await register(true);
     const { page, complaints } = await signIn(clientId, "/cb", "dana", "olliefms:users:read");

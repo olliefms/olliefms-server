@@ -598,8 +598,10 @@ describe("consent", () => {
       .set({ scopes: ["openid", "offline_access", "olliefms:trips:read"] })
       .where(eq(oauthConsent.clientId, clientId));
     const { page } = await ask(wide);
+    // A page that moves on, not a redirect: the sign-in form may have led here.
+    expect(page.status).toBe(200);
     const again = page.headers.get("location") ?? "";
-    expect(again.startsWith("/idp/oauth2/authorize?"), again).toBe(true);
+    expect(new URL(again).pathname).toBe("/idp/oauth2/authorize");
     const answer = await t.app.request(again, { headers: { cookie } });
     const code = queryOf(answer.headers.get("location") ?? "").get("code") ?? "";
     const [kept] = await t.db.select().from(oauthConsent).where(eq(oauthConsent.clientId, clientId));

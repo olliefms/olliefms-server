@@ -26,7 +26,7 @@ import {
   undoSignIn,
 } from "./accountLimit.js";
 import { PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
-import { type AuthServer, CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
+import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE } from "./authServer.js";
 import type { Logo } from "./branding.js";
 import { isStranger } from "./clients.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
@@ -120,6 +120,9 @@ async function formOf(c: Context): Promise<URLSearchParams | null> {
   return params;
 }
 
+// The pages a form may redirect to. None of them may answer with a redirect.
+const STAYING_PAGES: ReadonlySet<string> = new Set([LOGIN_PAGE, CONSENT_PAGE, DENIED_PAGE, ERROR_PAGE]);
+
 // A 303 to where the IdP instance said to go, with the cookies it set.
 function seeOther(location: string, setCookies: readonly string[]): Response {
   const headers = new Headers({ location, "cache-control": "no-store" });
@@ -199,10 +202,11 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   const offServer = (location: string) => new URL(location, issuerOrigin()).origin !== issuerOrigin();
 
   // The answer to one of our forms that moves the browser on: a redirect only
-  // to another of these pages, since a client can live on this origin too.
+  // to a page that never answers with one itself, since every redirect that
+  // follows still counts as the form's (leavingPage).
   const moveOn = (location: string, setCookies: readonly string[]) => {
     const url = new URL(location, issuerOrigin());
-    return url.origin === issuerOrigin() && url.pathname.startsWith("/idp/")
+    return url.origin === issuerOrigin() && STAYING_PAGES.has(url.pathname)
       ? seeOther(location, setCookies)
       : leavingPage(branding, url.href, setCookies);
   };
@@ -520,7 +524,9 @@ ${items(rest)}
     });
     if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
     const narrowed = await askingOnlyFor(query, next.client, signedIn.userId, assessed.grant.scopes);
-    if (narrowed) return seeOther(narrowed, []);
+    // Not a redirect: the sign-in form may have led here, and authorize leads on
+    // to the client.
+    if (narrowed) return leavingPage(branding, new URL(narrowed, issuerOrigin()).href, []);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
     const name = next.client.name ?? next.client.clientId;

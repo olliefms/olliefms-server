@@ -35,6 +35,7 @@ export const EMAIL_PURPOSES = [
   "statement",
   "factoring",
   "certificate",
+  "company.deletion",
 ] as const;
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 

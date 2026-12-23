@@ -1871,8 +1871,8 @@
           },
           "status": {
             "type": "string",
-            "enum": ["active", "closed", "suspended"],
-            "description": "active: served in full. closed: its people may only sign in and export its records, since closing.from. suspended: nothing works, whether or not it is closed too"
+            "enum": ["active", "closed", "suspended", "deleting", "deleted"],
+            "description": "active: served in full. closed: its people may only sign in and export its records, since closing.from. suspended: nothing works, whether or not it is closed too. deleting: being deleted, or stopped half way: run the command on the host again. deleted: gone for good; only this entry stays, so that the slug is never used again"
           },
           "closing": {
             "type": ["object", "null"],
@@ -1888,9 +1888,24 @@
               "recordsKeptUntil": {
                 "type": ["string", "null"],
                 "format": "date-time"
+              },
+              "deletion": {
+                "type": ["object", "null"],
+                "properties": {
+                  "after": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": ["requested", "year-over"]
+                  }
+                },
+                "required": ["after", "reason"],
+                "description": "Its records are deleted for good on or after this time, unless the account is switched back on first. requested: the company asked; year-over: the time they were kept is over. null: not planned"
               }
             },
-            "required": ["from", "reason", "recordsKeptUntil"],
+            "required": ["from", "reason", "recordsKeptUntil", "deletion"],
             "description": "When it closes or closed; from is still to come while the company's paid time runs. null: open"
           },
           "baseUrl": {
@@ -2016,7 +2031,24 @@
           "recordsKeptUntil": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "What the company is told of how long its records are kept, after from. The server deletes nothing when it comes"
+            "description": "What the company is told of how long its records are kept, after from. Nothing is deleted by itself when it comes"
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "InstanceTenantDeletion": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": ["requested", "year-over"],
+            "description": "requested: the company asked for it. year-over: the time its records were kept is over"
+          },
+          "after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "From when it may be deleted, at least 8 days ahead, and for year-over not before recordsKeptUntil. Left out: the soonest allowed"
           }
         },
         "required": ["reason"],
@@ -20917,7 +20949,7 @@
           },
           "planVersion": {
             "type": ["integer", "null"],
-            "description": "The number of what the crew is told now (stops, appointments, instructions, equipment, notes): 1 at dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never dispatched"
+            "description": "The number of what the crew is told now (stops, appointments, instructions, equipment, notes): 1 at dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never dispatched, or already under way when the server began to count"
           },
           "confirmations": {
             "type": "array",
@@ -30396,9 +30428,24 @@
                             "recordsKeptUntil": {
                               "type": ["string", "null"],
                               "format": "date-time"
+                            },
+                            "deletion": {
+                              "type": ["object", "null"],
+                              "properties": {
+                                "after": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": ["requested", "year-over"]
+                                }
+                              },
+                              "required": ["after", "reason"],
+                              "description": "Its records are deleted for good on or after this time, unless the account is switched back on first. requested: the company asked; year-over: the time they were kept is over. null: not planned"
                             }
                           },
-                          "required": ["from", "reason", "recordsKeptUntil"],
+                          "required": ["from", "reason", "recordsKeptUntil", "deletion"],
                           "description": "Only to a caller with company:export or system:admin: when the company closes (from still to come) or closed. null: no end is set, or the caller may not know"
                         },
                         "accountUrl": {
@@ -39803,6 +39850,367 @@
           },
           "404": {
             "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:write"]
+      }
+    },
+    "/v1/instance/tenants/{slug}/deletion": {
+      "put": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.scheduleDeletion",
+        "summary": "Say from when a closed tenant may be deleted",
+        "description": "Deletes nothing, then or later: it warns the tenant's owners by email, two weeks and three days before, and deleting is a command on the server's host (olliefms tenant delete) that refuses until this time has come. Opening the tenant again, or closing it on other terms, calls it off. Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceTenantDeletion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The tenant, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceTenant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad time or reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant is not closed (tenant-open), is the default one (default-tenant) or was deleted (tenant-deleted), the time is too early (too-early), or nothing says how long its records are kept (no-kept-until)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:write"]
+      },
+      "delete": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.cancelDeletion",
+        "summary": "Call a deletion off",
+        "description": "The tenant stays closed and its records stay. Calling off nothing changes nothing. Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceTenant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant was deleted (tenant-deleted)",
             "content": {
               "application/problem+json": {
                 "schema": {

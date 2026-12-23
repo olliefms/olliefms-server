@@ -82,11 +82,28 @@ A trial run does the whole import and then undoes it. The report says:
 | Trips v3 works out differently | Trips still to be paid whose pay v3 calculates to another amount, and why. v3 pays no loaded miles or extra stops for a cancelled trip, starts detention at the appointment when the truck came early, and pays it at pickups, deliveries, relays and empty moves only, with one free time for the whole trip. Check them before approving a statement. |
 | Never marked as billed in v2 | Delivered and TONU loads, and open administrative ones. v3 will ask for these loads to be invoiced. If they were billed, mark them in v2 and export again. |
 | Look at these | Records that need a person: an address that could not be read, a missing file, two customers that may be one. Where v2 kept no invoice date, the day of delivery is used; where it kept no day of payment, the invoice's day. |
-| Imported, but not as v2 had them | For example a number used twice, now with a suffix. |
+| Imported, but not as v2 had them | For example a number used twice, now with a suffix, or a text file (`.txt`, `.md`), now a PDF with the original attached inside it. Files v3 does not keep, such as Word files and web pages, are under "Look at these": save the ones you need as PDF, upload them to v2 and export again. |
 | No place in v3 | What is kept only with the original record. |
 | People without a v3 account | A ready command for each. |
 
 Fix what you can in v2, export again, and repeat.
+
+### Decide first
+
+Most of a move's work is these four choices. The trial run's report has what
+each needs:
+
+1. **Driver pay already settled.** v2 often holds years of trips never marked
+   as paid. If pay is up to date, give `--pay-from` the day of the move. The
+   older trips, and approved expenses a driver paid, then count as settled,
+   with a note that v2 does not hold when or how.
+2. **Loads billed outside v2.** v3 asks for every load under "Never marked as
+   billed" to be invoiced. Mark the ones that were billed in v2 first.
+3. **Customers to join.** v2 kept a name on each load, so one customer can
+   have several spellings. List them in a `--customer-map`.
+4. **Files that will not come across.** Word files, web pages, zips and the
+   like are named under "Look at these". Look for the only copy of a receipt,
+   rate confirmation or proof of delivery, save it as a PDF and upload it to v2.
 
 ### Options
 

@@ -687,6 +687,13 @@
       "when": 1798063730812,
       "tag": "0097_closed_companies",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798064182892,
+      "tag": "0098_delete_company",
+      "breakpoints": true
     }
   ]
 }

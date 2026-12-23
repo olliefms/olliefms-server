@@ -124,9 +124,10 @@ at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect wit
 data) carrying where it starts, so even a stream that ends before its first event can be resumed without loss;
 an EventSource does this for you. `since=0` replays from the start. A replay that reads 5,000 rows the caller cannot
 see ends with an id-only frame at the last row read; reconnect with it (an EventSource does) and the replay goes on
-from there. A stream also ends when the client falls 100 frames behind; reconnect the same way. One caller may hold
-`STREAMS_PER_PRINCIPAL` streams (default 20) on an instance; one more ends the caller's oldest, so close a stream
-that is no longer read.
+from there. One that reads 500 rows, some of them seen, ends too: with the last event, or with such a frame after it
+when the rows after that event are not for the caller. A stream also ends when the client falls 100 frames behind;
+reconnect the same way. One caller may hold `STREAMS_PER_PRINCIPAL` streams (default 20) on an instance; one more ends
+the caller's oldest, so close a stream that is no longer read.
 
 ## Truck devices
 
@@ -291,8 +292,10 @@ set the account up; again with the same username until they have; then 409 `owne
 `Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
 `instance:write`. PUT /v1/instance/tenants/{slug}/closure `{reason:
 canceled|paused|unpaid, from?, recordsKeptUntil?}` closes a company now or from a time to come, and DELETE reopens it
-(`instance:write`; repeatable). A tenant: `{id, slug, name, status: active|closed|suspended, closing: {from, reason,
-recordsKeptUntil}|null, baseUrl, createdAt}`. Only a service account
+(`instance:write`; repeatable). PUT /v1/instance/tenants/{slug}/deletion `{reason: requested|year-over, after?}` says from
+when a closed company may be deleted and warns its owners, and DELETE calls it off (`instance:write`); it deletes nothing,
+which only a command on the server's host does. A tenant: `{id, slug, name, status: active|closed|suspended|deleting|deleted,
+closing: {from, reason, recordsKeptUntil, deletion: {after, reason}|null}|null, baseUrl, createdAt}`. Only a service account
 of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
 them.
 
@@ -302,7 +305,8 @@ A company that cancelled, paused or did not pay is closed: every request but the
 `company-closed`. Nothing was deleted, so keep what is queued to send and try again after it reopens; don't drop it
 and don't retry in a loop. Still served: signing in, GET /v1/brand, GET /v1/me, the export, and reading, disabling, signing out and
 resetting accounts and apps. GET /v1/me `company` is `{status: active|closed, closing, accountUrl}`: `closing` (`{from,
-reason, recordsKeptUntil}`, `from` perhaps still to come) only with `company:export` or `system:admin`, `accountUrl` (where
+reason, recordsKeptUntil, deletion}`, `from` perhaps still to come, `deletion` `{after, reason}` when its records are to be
+deleted for good from that time unless it is switched back on) only with `company:export` or `system:admin`, `accountUrl` (where
 to switch the account back on) only with `system:admin`. A suspended company answers 403 `tenant-suspended` to everything.
 
 The export needs `company:export` (the owner role; never a device) and works in an open company too. GET /v1/export
@@ -659,7 +663,7 @@ at at `releasedAt` (default now). A TONU never cancels the load. DELETE /v1/trip
 DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched that no trip follows (409
 `trip-in-use`). A write that would leave an invoiced load undelivered is 409 `load-invoiced`.
 
-When a dispatched trip changes, its drivers confirm it. `planVersion` numbers what the crew was told (null: never dispatched); with
+When a dispatched trip changes, its drivers confirm it. `planVersion` numbers what the crew was told (null: never dispatched, or already under way when the server began to count); with
 `trips:read` and `stops:read` `confirmations` `[{driver {id, name}, onTrip, waiting: {what changed|taken_back|cancelled|tonu|reassigned, since,
 changes: [{what, stopId, stopName, stopType, was, now}]}|null, confirmed: {version, at, via app|tablet|office}|null}]` says who knows; `was` and `now` are `{text, start, end, timezone, appointmentKind}` or null, `timezone` the stop's, for an appointment or a stop added or removed. A driver, or a truck
 device for its trip's drivers: GET /v1/me/trip-changes (`trips:read:self`) lists what waits, `{items: [{tripId, tripNumber, driver, version, what,

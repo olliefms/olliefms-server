@@ -26,9 +26,11 @@
 	}
 }
 
-# bind chooses the interfaces. The site address only matches the Host header.
+# Plain http, for this machine only unless PROXY_HTTP_BIND says otherwise:
+# passwords and tokens would cross the network in the clear. bind chooses the
+# interfaces; the site address only matches the Host header.
 :3000 {
-	bind {$PROXY_HTTP_BIND:0.0.0.0 ::}
+	bind {$PROXY_HTTP_BIND:127.0.0.1}
 	import api
 }
 

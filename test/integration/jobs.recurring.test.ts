@@ -12,6 +12,7 @@ import { queueComplianceScan, queueNotificationsPrune } from "../../src/notifica
 import { queuePrune } from "../../src/positions/prune.js";
 import { queueRouteTick } from "../../src/routing/job.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant } from "../../src/tenancy/context.js";
+import { queueDeletionNotices } from "../../src/tenancy/deletionNotices.js";
 import { createTenant } from "../../src/tenancy/store.js";
 import { queueTrackingTick } from "../../src/tracking/updates.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
@@ -51,6 +52,7 @@ const RECURRING = {
   "miles.tick": queueRouteTick,
   "notifications.prune": queueNotificationsPrune,
   "positions.prune": queuePrune,
+  "tenancy.deletion-notices": queueDeletionNotices,
   "tracking.tick": queueTrackingTick,
 };
 

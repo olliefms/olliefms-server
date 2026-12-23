@@ -1,5 +1,5 @@
 import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
-import { builtinPrincipalOf, type OwnerGuard, type Scope } from "../core/auth/public.js";
+import { builtinPrincipalOf, isRealEmail, type OwnerGuard, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
@@ -92,6 +92,16 @@ export async function activeOwnerExists(tx: Tx): Promise<boolean> {
     .where(and(accountActive, arrayContains(userTable.roles, [OWNER_ROLE])))
     .limit(1);
   return rows.length > 0;
+}
+
+// Whom the server writes to about the company itself (BuiltinAccounts.ownerAddresses).
+export async function ownerAddresses(store: Pick<Tx, "select">): Promise<string[]> {
+  const rows = await store
+    .select({ email: userTable.email })
+    .from(userTable)
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
+    .where(and(accountActive, arrayContains(userTable.roles, [OWNER_ROLE])));
+  return [...new Set(rows.map((r) => r.email.toLowerCase()).filter(isRealEmail))].sort();
 }
 
 // How the core's principal status change asks about owners. The caller holds the

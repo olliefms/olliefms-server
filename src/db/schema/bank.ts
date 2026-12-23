@@ -207,6 +207,8 @@ export const bankMatch = pgTable(
     uniqueIndex("bank_match_line").on(t.bankLineId).where(sql`${t.bankLineId} is not null`),
     index("bank_match_account_idx").on(t.bankAccountId, t.clearedOn),
     index("bank_match_reconciliation_idx").on(t.reconciliationId),
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("bank_match_entry_idx").on(t.entryId),
   ],
 );
 

@@ -120,7 +120,7 @@ export async function claim(
         and ((status = 'queued' and run_after <= now())
           or (status = 'running' and locked_until < now()))
         and (c.tenant_id is null
-          or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active'
+          or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active' and t.deleted_at is null
             and (${isActiveSql(sql`t`)} or not (c.kind = any(${sql.param([...heldWhenClosed])}::text[])))))
         and (c.concurrency_key is null or (
           not exists (select 1 from full_keys f

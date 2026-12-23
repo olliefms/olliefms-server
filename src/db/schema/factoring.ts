@@ -244,6 +244,8 @@ export const factoringScheduleInvoice = pgTable(
     rejectReason: text("reject_reason"),
   },
   (t) => [
+    // Finds what names a row that is deleted (src/tenancy/deletion.ts).
+    index("factoring_schedule_invoice_invoice_idx").on(t.invoiceId),
     primaryKey({ columns: [t.scheduleId, t.invoiceId] }),
     uniqueIndex("factoring_schedule_invoice_live")
       .on(TENANT_COLUMN, t.invoiceId)

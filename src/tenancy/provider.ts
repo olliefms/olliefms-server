@@ -119,9 +119,12 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     if (!tenancy.multiTenant) return runInTenant(resolution.tenant, () => next());
     const row = await tenantNow(db, resolution.tenant);
     if (!row) return nobody(c);
+    const state = stateOf(row);
+    // As if it had never been: its name is nobody's business.
+    if (state === "deleted") return nobody(c);
     // A suspended tenant is refused by the gate below, and a closed company goes on:
     // src/tenancy/closed.ts decides what it may do.
-    if (stateOf(row) === "suspended") suspended.add(c.req.raw);
+    if (state === "suspended") suspended.add(c.req.raw);
     else await prepareOnce(resolution.tenant);
     await runInTenant(resolution.tenant, () => next());
   };

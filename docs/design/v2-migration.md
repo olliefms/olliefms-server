@@ -57,6 +57,15 @@ as a name typed on each load, and pay worked out when asked for.
   the trip and left the load as planned, and v3 bills a load once a trip has
   left its deliveries. So a load's stop moves to where its trip took it. The
   report lists each, and any load v2 called delivered that v3 cannot bill.
+- **MV14. Text files come across as PDFs** (added after a rehearsal on real
+  data, where nine receipts and a rate confirmation were forwarded emails
+  saved as text). v3 keeps documents people can open and send, so the import
+  prints plain text and Markdown to a PDF and attaches the original inside
+  it, so the words are still there where the font lacks a letter. The PDF
+  carries no file name, because v2 kept equal files once and one of their
+  names may be private. Word files and web
+  pages are left out, because printing them faithfully needs an office
+  program or a browser.
 
 ## What becomes what
 
@@ -74,7 +83,7 @@ as a name typed on each load, and pay worked out when asked for.
 | Settlement reference and frozen pay | A paid statement per driver and reference |
 | Maintenance records | Completed work orders |
 | Expenses | Expenses, with who paid, review and receipt |
-| Files | Documents typed from v2's tags, then the file name |
+| Files | Documents typed from v2's tags, then the file name. Plain text and Markdown become PDFs |
 | A record deleted in v2 that others name | An archived placeholder |
 | Fleet users | Not created: a suggested command each |
 
@@ -87,7 +96,7 @@ Kept with the original record or in the export only:
 - a document's link to a facility (the facility's name becomes a tag);
 - stops on administrative loads, and earlier quoted rates;
 - v2's history as v3 events (`v2 show` prints it);
-- files that are not PDF, JPEG, PNG, HEIC, WebP or TIFF. These are not
+- files that are not PDF, JPEG, PNG, HEIC, WebP, TIFF or plain text. These are not
   imported at all, and the report names each;
 - passwords, PINs, passkeys, API keys and connected apps.
 

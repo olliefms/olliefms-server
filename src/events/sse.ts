@@ -24,7 +24,7 @@ const HEARTBEAT_MS = 25_000;
 // setTimeout runs a longer delay at once.
 const MAX_TIMER_MS = 2 ** 31 - 1;
 // One page. A full page ends the stream once a visible id from it has been
-// sent, so the client resumes from that id. The live buffer held while pages
+// sent, and the client resumes after the page's last row. The live buffer held while pages
 // load is capped at the same size. Overflow discards that buffer and ends the
 // stream even when no visible id has been sent, so a later live id cannot
 // move Last-Event-ID past the dropped rows.
@@ -195,7 +195,8 @@ export function serveStream<R extends { id: number }>(
     // back short or empty. If the buffer overflowed, that close then runs
     // and the buffered live rows are not written. After HIDDEN_PAGE_LIMIT
     // full pages with nothing visible, the stream ends with an id-only frame
-    // at the last row read; the other id-only frame is a no-cursor stream's start.
+    // at the last row read; the other id-only frames are a no-cursor stream's start
+    // and the end of a full page whose last rows are hidden.
     // An access token authorises the stream until its exp, and a device
     // bearer until its expiry, with no leeway. The client reconnects with a
     // new one and Last-Event-ID.
@@ -334,7 +335,7 @@ export function serveStream<R extends { id: number }>(
 
     let replayed = false;
     try {
-      let sentVisible = false;
+      let lastVisible: number | undefined;
       let hiddenPages = 0;
       let closeAndResume = false;
       // A stream with no cursor starts at the highest id there is, read after
@@ -384,14 +385,18 @@ export function serveStream<R extends { id: number }>(
             cursor = r.id;
             if (src.visible(r) && delivered.add(r.id)) {
               await writeFrame(stream, r);
-              sentVisible = true;
+              lastVisible = r.id;
             }
           }
           if (stop) break;
           const full = missed.length === REPLAY_LIMIT;
           // Close-and-resume only once the client has a new id. A full page
-          // of hidden rows would otherwise reconnect at the same cursor.
-          if (full && sentVisible) {
+          // of hidden rows would otherwise reconnect at the same cursor. When
+          // the page's last rows are hidden, an id-only frame moves the client
+          // past them, so they are not read again, and a client can tell a
+          // page of a replay from an early end by how far its ids went.
+          if (full && lastVisible !== undefined) {
+            if (lastVisible !== cursor) await stream.write(`id: ${cursor}\n\n`);
             closeAndResume = true;
             break;
           }

@@ -11,6 +11,7 @@ import {
   remoteIssuerVerifier,
   StaticKeys,
   UNKNOWN_KID_REFETCH_MS,
+  usableKey,
   type VerifyResult,
 } from "../../src/core/auth/issuer.js";
 import type { IssuerConfig } from "../../src/core/auth/issuerConfig.js";
@@ -319,6 +320,20 @@ describe("token validity", () => {
     const key = await signingKey(alg, `k-${alg}`);
     idp.publish(key);
     accepted(await verifier().verify(await idp.sign({ key })));
+  });
+
+  it("verifies ML-DSA-65 only when OIDC_ALGORITHMS lists it, and only with a key that names it", async () => {
+    const key = await signingKey("ML-DSA-65", "pq-1");
+    idp.publish(key);
+    const algorithms = ["RS256", "ML-DSA-65"] as IssuerConfig["algorithms"];
+    accepted(await verifier({ algorithms }).verify(await idp.sign({ key })));
+    expect(refused(await verifier().verify(await idp.sign({ key })))).toBe("algorithm not allowed");
+    const { alg: _, ...unnamed } = { ...key.publicJwk, kid: "pq-2" };
+    idp.extraKeys = [unnamed];
+    const token = await idp.sign({ key, header: { kid: "pq-2" } });
+    expect(refused(await verifier({ algorithms }).verify(token))).toBe("unknown signing key");
+    // A key set that shows a private half is not trusted.
+    expect(usableKey({ ...key.publicJwk, priv: "AA" })).toBe(false);
   });
 
   it("refuses a kid whose key type does not fit the algorithm", async () => {

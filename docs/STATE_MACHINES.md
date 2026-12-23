@@ -682,7 +682,7 @@ Explicit: `jwks.expires_at`, with the grace period G = max(`IDP_ACCESS_TOKEN_TTL
 
 Invariants:
 
-- **K1.** A key's `alg` is `RS256` or `ES256` (a table check); the plugin's own default (EdDSA) cannot be stored.
+- **K1.** A key's `alg` is `RS256` or `ES256` (a table check); the plugin's own default (EdDSA) cannot be stored. A new RSA key has 3072 bits (`RSA_KEY_BITS`); a shorter one made before, or an ES256 one, keeps signing and boot warns of it.
 - **K2.** Boot fails while the key the plugin would sign with has another `alg` than `IDP_SIGNING_ALG`, or cannot be decrypted with `AUTH_SECRET` (the private key is encrypted with it). `idp key rotate` makes a key that can; nothing is rotated automatically.
 - **K3.** A token verifies only while its `kid` is published. The JWKS endpoint and the core's verifier read the same rows with the same rule; a running server sees a rotation made elsewhere within a minute, or at once on the first token naming the new `kid` (5 s throttle). The JWKS endpoint serves a key set at most 5 s old, never past a retired key's grace, and re-reads at once after this process issues a token whose `kid` it lacks, so a client handed a token can fetch its key.
 

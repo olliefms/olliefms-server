@@ -145,10 +145,15 @@ export const DISABLED_IDP_PATHS = [
   "/verify-password",
 ];
 
+// How long a new RSA signing key is. NIST expects 3072 bits to last past 2030,
+// and 2048 not to. Keys made before 2026-12-23 are 2048 bits and keep working;
+// `olliefms idp key rotate` replaces one (docs/design/post-quantum.md).
+export const RSA_KEY_BITS = 3072;
+
 // The signing key's parameters for IDP_SIGNING_ALG.
 // The plugin's ES256 key needs no curve named: P-256 is the only one.
 export const keyPairConfig = (alg: IdpConfig["signingAlg"]) =>
-  alg === "ES256" ? ({ alg: "ES256" } as const) : ({ alg: "RS256", modulusLength: 2048 } as const);
+  alg === "ES256" ? ({ alg: "ES256" } as const) : ({ alg: "RS256", modulusLength: RSA_KEY_BITS } as const);
 
 const deny = () => false;
 

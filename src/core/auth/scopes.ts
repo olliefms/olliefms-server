@@ -268,14 +268,21 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description: "Hard-delete a trip that has no history",
     reach: "all",
   },
-  [SCOPE.stopsRead]: { description: "Read trip stops, with facility details", reach: "all" },
-  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips, with facility details", reach: "own" },
+  [SCOPE.stopsRead]: {
+    description: "Read trip stops, with facility details and drivers' tips",
+    reach: "all",
+  },
+  [SCOPE.stopsReadSelf]: {
+    description: "Read the stops of own trips, with facility details and drivers' tips",
+    reach: "own",
+  },
   [SCOPE.stopsWrite]: {
     description: "Edit, add and remove stops on any trip, including planned and actual times and ETA",
     reach: "all",
   },
   [SCOPE.stopsWriteSelf]: {
-    description: "Write only actual arrival, actual departure and ETA on own trips' stops",
+    description:
+      "Write only actual arrival, actual departure and ETA on own trips' stops, and leave tips about them",
     reach: "own",
   },
   [SCOPE.checkCallsRead]: { description: "Read check calls", reach: "all" },
@@ -326,9 +333,10 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   },
 
   // Facilities and terminals
-  [SCOPE.facilitiesRead]: { description: "Read facility records", reach: "all" },
+  [SCOPE.facilitiesRead]: { description: "Read facility records and drivers' tips about them", reach: "all" },
   [SCOPE.facilitiesWrite]: {
-    description: "Create and update facilities, including geocode and manual coordinates",
+    description:
+      "Create and update facilities, including geocode and manual coordinates, and correct, check and hide tips",
     reach: "all",
   },
   [SCOPE.facilitiesDelete]: {

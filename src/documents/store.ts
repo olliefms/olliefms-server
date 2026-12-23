@@ -32,6 +32,7 @@ import {
   documentPage,
   driver,
   expense,
+  facilityTip,
   LINK_KINDS,
   type LinkKind,
   load,
@@ -163,6 +164,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   defect: "defectId",
   complianceRecord: "complianceRecordId",
   scaleTicket: "scaleTicketId",
+  facilityTip: "facilityTipId",
 };
 
 const badLink = (detail: string) =>
@@ -205,6 +207,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     defect: [maintenanceDefect, maintenanceDefect.id],
     complianceRecord: [complianceRecord, complianceRecord.id],
     scaleTicket: [scaleTicket, scaleTicket.id],
+    facilityTip: [facilityTip, facilityTip.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);
@@ -616,6 +619,18 @@ export function ownDocuments(
     .from(documentLink)
     .innerJoin(scaleTicket, eq(scaleTicket.id, documentLink.scaleTicketId))
     .where(ownTickets(db, who));
+  // The photos of tips about the places the caller's trips go to.
+  const places = db
+    .select({ id: sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})` })
+    .from(trip)
+    .innerJoin(tripStop, eq(tripStop.tripId, trip.id))
+    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+    .where(crew);
+  const viaTip = db
+    .select({ id: documentLink.documentId })
+    .from(documentLink)
+    .innerJoin(facilityTip, eq(facilityTip.id, documentLink.facilityTipId))
+    .where(and(isNull(facilityTip.hiddenAt), inArray(facilityTip.facilityId, places)));
   // A device also sees what is linked to its own truck (its registration,
   // permits).
   const viaOwnTruck =
@@ -634,6 +649,7 @@ export function ownDocuments(
     inArray(document.id, viaLoad),
     inArray(document.id, viaAudience),
     inArray(document.id, viaTicket),
+    and(eq(document.type, "photo"), inArray(document.id, viaTip)),
     viaExpense,
     viaOwnTruck,
   ) as SQL;

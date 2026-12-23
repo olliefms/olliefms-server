@@ -266,6 +266,8 @@ export const defectState = (detail: string) => new Problem(409, "defect-state", 
 // A compliance record that is archived, or already renewed, takes no renewal (PI5).
 export const complianceState = (detail: string) => new Problem(409, "compliance-state", "Conflict", detail);
 // A scale ticket that is voided, weighed again already, or entered before (SC6, SC9, SC10).
+// A tip on a trip not dispatched, a stop skipped, or a visit too long ago.
+export const tipState = (detail: string) => new Problem(409, "tip-state", "Conflict", detail);
 export const scaleTicketState = (detail: string) =>
   new Problem(409, "scale-ticket-state", "Conflict", detail);
 export const scaleTicketExists = (detail: string) =>

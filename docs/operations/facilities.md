@@ -91,6 +91,9 @@ skipped or the trip cancelled, because another truck may be carrying the load.
 Migration 0085 adds the empty column `driver_instructions` to `facility`. It is
 immediate and changes no row.
 
+What drivers tell each other about a place, such as the right gate or whether
+they may park overnight, has its own guide: [stop-tips.md](stop-tips.md).
+
 ## What they do
 
 Nothing here refuses a load, a trip or a dispatch: people arrange exceptions by

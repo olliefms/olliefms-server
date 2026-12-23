@@ -409,7 +409,7 @@ export function buildApp(given: AppDeps) {
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
   mountCors(app, deps.config, builtin?.corsPaths ?? []);
-  app.use("*", suspendedGate(deps.db));
+  app.use("*", suspendedGate);
   // A closed company's people may sign in and export its records, nothing else.
   app.use("*", closedCompanyGate(deps.db));
   // Before the body limits and the resolver: a retired path reads nothing.

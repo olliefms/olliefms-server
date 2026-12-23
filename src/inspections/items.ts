@@ -55,8 +55,9 @@ export const STANDARD_ITEMS: Readonly<Record<MaintenanceUnitKind, readonly Inspe
 };
 
 // The words a signature stands under, kept with the report as they were
-// signed (49 CFR 396.11(a)(2)(ii), 396.13). Change them freely: a report
-// already signed keeps its own.
+// signed (49 CFR 396.11(a)(2)(ii), 396.13). A report already signed keeps its
+// own. An app without signal may still show the old words after a change, so
+// the first change must also let a report say which words it was signed under.
 export const REPORT_STATEMENTS: Record<(typeof INSPECTION_KINDS)[number], string> = {
   pre_trip:
     "I inspected the vehicles on this report before driving them. Every defect I found or was told of that could " +
@@ -67,5 +68,5 @@ export const REPORT_STATEMENTS: Record<(typeof INSPECTION_KINDS)[number], string
     "that could affect safety or cause a breakdown is listed, and any co-driver agrees.",
 };
 export const REVIEW_STATEMENT =
-  "I reviewed this report. For each defect listed I saw whether the carrier certified it as repaired or as needing " +
-  "no repair, and I will not drive a vehicle I am not satisfied is safe.";
+  "I reviewed this report, and I acknowledge the carrier's certification for each defect it shows as repaired or as " +
+  "needing no repair. I will not drive a vehicle I am not satisfied is safe.";

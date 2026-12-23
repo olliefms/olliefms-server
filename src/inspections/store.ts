@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -27,10 +27,12 @@ import { dayEnd, dayStart } from "../fleet/days.js";
 import { Problem } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import {
+  acknowledged,
   attachToDefect,
   type DefectRecord,
   type DefectWriter,
   findDefects,
+  holdForDefect,
   markUnsafe,
   type OwnEquipment,
   recordDefect,
@@ -128,32 +130,58 @@ const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Recor
 
 // ---- who and what, at the time ----
 
-// The trucks a caller was in at any moment since: a device's own, or those a
+// When something the app recorded late still counts: a trailer hooked, or a
+// seat taken, without signal reaches the server after the inspection did.
+const RECORDED_LATE_MS = 2 * DAY_MS;
+type Window = { from: Date; to: Date };
+const reportWindow = (at: Date): Window => ({
+  from: new Date(at.getTime() - DAY_MS),
+  to: new Date(at.getTime() + RECORDED_LATE_MS),
+});
+const reviewWindow = (at: Date): Window => ({ from: at, to: new Date(at.getTime() + RECORDED_LATE_MS) });
+
+const seatedIn = (w: Window) =>
+  and(lte(truckSeat.seatedAt, w.to), or(isNull(truckSeat.unseatedAt), gte(truckSeat.unseatedAt, w.from)));
+
+// The trucks a caller was in during the window: a device's own, or those a
 // driver was seated in.
-async function trucksSince(db: Pick<Tx, "select">, p: SignedIn, since: Date): Promise<string[]> {
+async function trucksIn(db: Pick<Tx, "select">, p: SignedIn, w: Window): Promise<string[]> {
   if (p.kind === "device") return [p.truckId];
   if (!p.driverProfileId) return [];
   const rows = await db
     .select({ id: truckSeat.truckId })
     .from(truckSeat)
-    .where(
-      and(
-        eq(truckSeat.driverId, p.driverProfileId),
-        or(isNull(truckSeat.unseatedAt), gte(truckSeat.unseatedAt, since)),
-      ),
-    );
+    .where(and(eq(truckSeat.driverId, p.driverProfileId), seatedIn(w)));
   return rows.map((r) => r.id);
 }
 
-async function trailersSince(db: Pick<Tx, "select">, truckIds: string[], since: Date): Promise<string[]> {
+// The trailers behind those trucks during the window, for a driver while they
+// were in the truck: what the next driver hooks is not theirs.
+async function trailersIn(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  truckIds: string[],
+  w: Window,
+): Promise<string[]> {
   if (!truckIds.length) return [];
+  const together =
+    p.kind === "device"
+      ? undefined
+      : sql`exists (select 1 from ${truckSeat}
+          where ${truckSeat}.truck_id = ${trailerHitch}.truck_id
+            and ${truckSeat}.driver_id = ${p.driverProfileId ?? null}
+            and ${seatedIn(w)}
+            and (${truckSeat}.unseated_at is null or ${truckSeat}.unseated_at >= ${trailerHitch}.hooked_at)
+            and (${trailerHitch}.dropped_at is null or ${trailerHitch}.dropped_at >= ${truckSeat}.seated_at))`;
   const rows = await db
     .select({ id: trailerHitch.trailerId })
     .from(trailerHitch)
     .where(
       and(
         inArray(trailerHitch.truckId, truckIds),
-        or(isNull(trailerHitch.droppedAt), gte(trailerHitch.droppedAt, since)),
+        lte(trailerHitch.hookedAt, w.to),
+        or(isNull(trailerHitch.droppedAt), gte(trailerHitch.droppedAt, w.from)),
+        together,
       ),
     );
   return rows.map((r) => r.id);
@@ -165,7 +193,7 @@ async function signerOf(
   db: Pick<Tx, "select">,
   p: SignedIn,
   driverId: string | undefined,
-  since: Date,
+  window: Window,
 ): Promise<{ driverId: string; signedBy: string; viaTablet: boolean }> {
   if (p.kind !== "device") {
     if (!p.driverProfileId) {
@@ -185,13 +213,7 @@ async function signerOf(
   const [seat] = await db
     .select({ id: truckSeat.id })
     .from(truckSeat)
-    .where(
-      and(
-        eq(truckSeat.driverId, driverId),
-        eq(truckSeat.truckId, p.truckId),
-        or(isNull(truckSeat.unseatedAt), gte(truckSeat.unseatedAt, since)),
-      ),
-    )
+    .where(and(eq(truckSeat.driverId, driverId), eq(truckSeat.truckId, p.truckId), seatedIn(window)))
     .limit(1);
   if (!seat) throw unavailable("driverId", "Not a driver of this truck");
   return { driverId, signedBy: p.principalId, viaTablet: true };
@@ -269,6 +291,24 @@ function checkSheet(
   };
 }
 
+// The defect as it stands now: one that came back after its repair goes on
+// under a record of its own, so an app that still names the first means that.
+async function latestRepeat(tx: Tx, named: typeof maintenanceDefect.$inferSelect) {
+  let last = named;
+  while (last.resolvedAt) {
+    const [next] = await tx
+      .select()
+      .from(maintenanceDefect)
+      .where(eq(maintenanceDefect.repeatOfId, last.id))
+      .orderBy(desc(maintenanceDefect.id))
+      .limit(1)
+      .for("update");
+    if (!next) break;
+    last = next;
+  }
+  return last;
+}
+
 const findSubmission = async (tx: Tx, actor: SignedIn, submissionId: string) => {
   const [row] = await tx
     .select({ id: inspectionReport.id })
@@ -302,22 +342,20 @@ export async function submitReport(
   if (raced) return { report: raced, created: false };
 
   const inspectedAt = checkedTime("inspectedAt", input.inspectedAt, now);
-  if (input.startedAt && input.startedAt > input.inspectedAt) {
-    throw badInput("startedAt", "is after inspectedAt");
-  }
-  const startedAt = input.startedAt && input.startedAt > inspectedAt ? inspectedAt : input.startedAt;
-  // What the driver had from a day before signing until now: a trailer dropped
-  // before the end-of-day report counts, and so does one hooked while the app
-  // had no signal and so recorded after the inspection of it.
-  const since = new Date(inspectedAt.getTime() - DAY_MS);
-  const signer = await signerOf(tx, actor, input.driverId, since);
-  if (!(await trucksSince(tx, actor, since)).includes(input.truckId)) {
+  // A clock set right in between: when it began is not known, and the report stands.
+  const startedAt = input.startedAt && input.startedAt <= inspectedAt ? input.startedAt : null;
+  // What the driver had around signing: a trailer dropped before the
+  // end-of-day report counts, and so does one hooked while the app had no
+  // signal and so recorded after the inspection of it.
+  const window = reportWindow(inspectedAt);
+  const signer = await signerOf(tx, actor, input.driverId, window);
+  if (!(await trucksIn(tx, actor, window)).includes(input.truckId)) {
     throw unavailable("truckId", "Not a truck you were in");
   }
   const trailers = input.trailers ?? [];
   if (!input.truck && !trailers.length)
     throw badInput("truck", "a report covers the truck, a trailer or both");
-  const hooked = await trailersSince(tx, [input.truckId], since);
+  const hooked = await trailersIn(tx, actor, [input.truckId], window);
   const list = await itemsNow(tx);
   const sheets: CheckedSheet[] = [];
   if (input.truck) {
@@ -342,7 +380,7 @@ export async function submitReport(
       submissionId: input.submissionId,
       kind: input.kind,
       truckId: input.truckId,
-      startedAt: startedAt ?? null,
+      startedAt,
       inspectedAt,
       odometer: input.odometer ?? null,
       notes: input.notes ?? null,
@@ -400,14 +438,15 @@ export async function submitReport(
         defectId = made.id;
         news.push({ unit: label, description: d.description, unsafe });
       } else {
-        const [old] = await tx
+        const [named] = await tx
           .select()
           .from(maintenanceDefect)
           .where(eq(maintenanceDefect.id, d.defectId))
           .for("update");
-        if (!old || (old.truckId ?? old.trailerId) !== s.unit.id) {
+        if (!named || (named.truckId ?? named.trailerId) !== s.unit.id) {
           throw unavailable(`${s.path}.defects.${at}.defectId`, `No defect ${d.defectId} on this unit`);
         }
+        const old = await latestRepeat(tx, named);
         seenAgain = true;
         if (old.resolvedAt && old.resolvedAt <= inspectedAt) {
           // Certified as dealt with before this inspection, and still there.
@@ -424,24 +463,35 @@ export async function submitReport(
         } else {
           defectId = old.id;
           unsafe ||= old.unsafe;
-          await attachToDefect(tx, w, old.id, d.documentIds ?? []);
+          await attachToDefect(tx, w, old.id, d.documentIds ?? [], true);
           // Dealt with since the driver signed: nothing is left to act on.
-          if (unsafe && !old.unsafe && !old.resolvedAt) {
-            await markUnsafe(tx, actor, old, report.id, now);
-            news.push({ unit: label, description: old.description, unsafe });
+          // Unsafe by this driver's word, the unit goes out, also one put back
+          // in service with the defect open.
+          if (d.unsafe === true && !old.resolvedAt) {
+            const held = old.unsafe
+              ? await holdForDefect(tx, actor, old, now)
+              : await markUnsafe(tx, actor, old, report.id, now);
+            if (held || !old.unsafe) news.push({ unit: label, description: old.description, unsafe });
           }
         }
       }
-      await tx.insert(inspectionDefect).values({
-        unitId: row.id,
-        defectId,
-        position: at,
-        itemKey: item?.key ?? null,
-        itemLabel: item?.label ?? null,
-        unsafe,
-        seenAgain,
-        note: ("note" in d && d.note) || null,
-      });
+      await tx
+        .insert(inspectionDefect)
+        .values({
+          unitId: row.id,
+          defectId,
+          position: at,
+          itemKey: item?.key ?? null,
+          itemLabel: item?.label ?? null,
+          unsafe,
+          seenAgain,
+          note: ("note" in d && d.note) || null,
+        })
+        // A defect and the one that repeats it, both named: listed once.
+        .onConflictDoUpdate({
+          target: [inspectionDefect.unitId, inspectionDefect.defectId],
+          set: { unsafe: sql`${inspectionDefect.unsafe} or excluded.unsafe` },
+        });
     }
   }
 
@@ -507,17 +557,21 @@ export async function reviewReport(
 ): Promise<ReportRecord | undefined> {
   // Repairs wait, so what is certified holds still while it is written down.
   await lockFleet(tx);
-  const reviewedAt = checkedTime("reviewedAt", input.reviewedAt ?? now, now);
-  const readAt = input.readAt && input.readAt < reviewedAt ? input.readAt : reviewedAt;
+  const given = checkedTime("reviewedAt", input.reviewedAt ?? now, now);
   const report = await findReport(tx, id);
   if (!report) return undefined;
-  const trucks = await trucksSince(tx, actor, reviewedAt);
-  const trailers = await trailersSince(tx, trucks, reviewedAt);
+  // Two phones' clocks differ a little.
+  const near = given.getTime() >= report.inspectedAt.getTime() - CLOCK_SKEW_MS;
+  const reviewedAt = given < report.inspectedAt && near ? report.inspectedAt : given;
+  const readAt = input.readAt && input.readAt < reviewedAt ? input.readAt : reviewedAt;
+  const window = reviewWindow(reviewedAt);
+  const trucks = await trucksIn(tx, actor, window);
+  const trailers = await trailersIn(tx, actor, trucks, window);
   const theirs = report.units.filter((u) =>
     u.truckId ? trucks.includes(u.truckId) : trailers.includes(u.trailerId as string),
   );
   if (!theirs.length) return undefined;
-  const signer = await signerOf(tx, actor, input.driverId, reviewedAt);
+  const signer = await signerOf(tx, actor, input.driverId, window);
   if (reviewedAt < report.inspectedAt) throw badInput("reviewedAt", "is before the report was signed");
   const signed: string[] = [];
   let certified = true;
@@ -542,7 +596,7 @@ export async function reviewReport(
     // Seen, so not asked about again one by one.
     const open = unit.defects.filter((d) => d.defect.status !== "resolved");
     if (open.length) {
-      await tx
+      const seen = await tx
         .insert(maintenanceDefectAck)
         .values(
           open.map((d) => ({
@@ -558,7 +612,9 @@ export async function reviewReport(
             maintenanceDefectAck.defectId,
             maintenanceDefectAck.principalId,
           ],
-        });
+        })
+        .returning({ defectId: maintenanceDefectAck.defectId });
+      for (const s of seen) acknowledged(tx, actor, s.defectId, [signer.driverId]);
     }
   }
   if (!signed.length) return report;

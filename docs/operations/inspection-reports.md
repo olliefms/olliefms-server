@@ -57,7 +57,7 @@ managers, dispatchers and safety):
 
 | Field | Default | What it does |
 |---|---|---|
-| `truck`, `trailer` | none | Up to 30 items of your own each, after the standard ones. A list replaces the one before: send an item's `key` to keep it. `category` is what a defect on it is filed under (`other` when left out) |
+| `truck`, `trailer` | none | Up to 30 items of your own each, after the standard ones. A list replaces the one before: send an item's `key` to keep it; with other words it is a new item with a new key. `category` is what a defect on it is filed under (`other` when left out) |
 | `askPreTrip` | on | Apps ask for a pre-trip report every day |
 | `askPostTrip` | on | Apps ask for a post-trip report every day |
 
@@ -94,8 +94,11 @@ a report can be archived, not deleted.
 - **A report arrived long after it was signed.** `inspectedAt` is when the driver
   signed, `receivedAt` when it got here. The phone had no signal in between.
 - **A driver's report was refused** with `link-unavailable`: they were not seated
-  in that truck, or the trailer was not hooked to it, at any time from a day
-  before they signed. Check the truck's roster and hitch history.
+  in that truck, or the trailer was not hooked to it while they were, at any time
+  from a day before they signed to two days after. Check the truck's roster and
+  hitch history. The refusal names the trailer: the app can send the report
+  without it, and the driver tells the office about that trailer. A trailer
+  that is out of service can't be hooked, so it can't be on a report either.
 - **The same person is asked to sign again.** A repair on that report was
   certified, or reopened and certified again, after they signed
   (`awaitsReview`).

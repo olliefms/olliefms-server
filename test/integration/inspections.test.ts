@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { principal, trailerHitch, truckSeat } from "../../src/db/schema/index.js";
+import { job, principal, trailerHitch, truckSeat } from "../../src/db/schema/index.js";
 import { STANDARD_ITEMS } from "../../src/inspections/items.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
@@ -262,6 +262,10 @@ describe("without signal", () => {
     const me = await rig();
     const next = await newTrailer();
     await hook(me.headers, [next.id]);
+    await t.db
+      .update(truckSeat)
+      .set({ seatedAt: new Date(Date.now() - 70 * HOUR) })
+      .where(eq(truckSeat.driverId, me.driver.id));
     await t.db
       .update(trailerHitch)
       .set({ hookedAt: new Date(Date.now() - 9 * HOUR), droppedAt: new Date(Date.now() - 6 * HOUR) })
@@ -545,6 +549,184 @@ describe("repairs and the next driver", () => {
     );
     await ok(send(owner, "POST", `/v1/maintenance/${job.id}/complete`, {}));
     expect(await isOut("trucks", me.truck.id)).toBe(false);
+  });
+});
+
+describe("what must not get past", () => {
+  const known = (defectId: string, unsafe = true) => ({
+    truck: { items: answers("truck"), defects: [{ defectId, unsafe }] },
+  });
+  const unsafeOn = async (me: { headers: H; truck: Rec }, description = "Bald"): Promise<string> =>
+    (
+      await file(
+        me.headers,
+        report(me.truck.id, {
+          truck: {
+            items: answers("truck", ["tires"]),
+            defects: [{ itemKey: "tires", description, unsafe: true }],
+          },
+        }),
+      )
+    ).units[0].defects[0].defectId;
+
+  it("keeps a former driver off what the next one hooked, and off days before their seat", async () => {
+    const first = await rig();
+    await refused(
+      send(
+        first.headers,
+        "POST",
+        "/v1/me/inspections",
+        report(first.truck.id, { inspectedAt: new Date(Date.now() - 20 * 24 * HOUR).toISOString() }),
+      ),
+      422,
+      "link-unavailable",
+    );
+    const next = await newDriver();
+    await seat(first.truck.id, [next.driver.id]);
+    const theirs = await newTrailer();
+    await hook(next.headers, [theirs.id]);
+    const body = report(first.truck.id, { trailers: [{ trailerId: theirs.id, items: answers("trailer") }] });
+    await refused(send(first.headers, "POST", "/v1/me/inspections", body), 422, "link-unavailable");
+    // On the trailer alone: the truck the first driver did have.
+    const saved = await file(next.headers, {
+      ...body,
+      truck: undefined,
+      trailers: [
+        {
+          trailerId: theirs.id,
+          items: answers("trailer", ["tires"]),
+          defects: [{ itemKey: "tires", description: "Worn" }],
+        },
+      ],
+    });
+    await refused(
+      send(first.headers, "POST", `/v1/me/inspections/${saved.id}/review`, { signedName: "Pat" }),
+      404,
+      "not-found",
+    );
+  });
+
+  it("takes a unit out again when a driver finds it unsafe after the office put it back", async () => {
+    const me = await rig();
+    const d = await unsafeOn(me);
+    await ok(send(owner, "PATCH", `/v1/trucks/${me.truck.id}`, { outOfService: false }));
+    // Still there, and the driver does not say it can't be driven.
+    await file(me.headers, report(me.truck.id, known(d, false)));
+    expect(await isOut("trucks", me.truck.id)).toBe(false);
+    const said = await file(me.headers, report(me.truck.id, known(d)));
+    expect(await isOut("trucks", me.truck.id)).toBe(true);
+    // The office is told of it, as a job queued with the report.
+    const told = await t.db.select().from(job).where(eq(job.kind, "notifications.fanout"));
+    expect(told.map((x) => (x.payload as Any).entity.id)).toContain(said.id);
+  });
+
+  it("holds a unit for an old unsafe defect when a later one is dealt with", async () => {
+    const me = await rig();
+    const old = await unsafeOn(me, "Old one");
+    await ok(send(owner, "PATCH", `/v1/trucks/${me.truck.id}`, { outOfService: false }));
+    const later = await unsafeOn(me, "Later one");
+    await ok(send(owner, "POST", `/v1/maintenance/defects/${later}/close`, { note: "Fine" }));
+    expect(await ok(send(owner, "GET", `/v1/trucks/${me.truck.id}`))).toMatchObject({
+      outOfService: true,
+      outOfServiceReason: "Defect: Old one",
+    });
+    await ok(send(owner, "POST", `/v1/maintenance/defects/${old}/close`, { note: "Fine" }));
+    expect(await isOut("trucks", me.truck.id)).toBe(false);
+  });
+
+  it("restores an archived truck out of service when a late report found it unsafe", async () => {
+    const me = await rig();
+    await hook(me.headers, []);
+    await seat(me.truck.id, []);
+    await ok(send(owner, "PATCH", `/v1/trucks/${me.truck.id}`, { archived: true }));
+    await unsafeOn(me);
+    await ok(send(owner, "PATCH", `/v1/trucks/${me.truck.id}`, { archived: false }));
+    expect(await isOut("trucks", me.truck.id)).toBe(true);
+  });
+
+  it("opens one repeat however often the repaired defect is named", async () => {
+    const me = await rig();
+    const d = await unsafeOn(me);
+    await ok(send(owner, "POST", `/v1/maintenance/defects/${d}/close`, { note: "Fine" }));
+    const listed = async (defects: unknown[]) =>
+      (await file(me.headers, report(me.truck.id, { truck: { items: answers("truck"), defects } }))).units[0]
+        .defects;
+    const [back] = await listed([{ defectId: d }]);
+    const [same] = await listed([{ defectId: d }]);
+    expect(same.defectId).toBe(back.defectId);
+    const both = await listed([{ defectId: d }, { defectId: back.defectId, unsafe: true }]);
+    expect(both).toHaveLength(1);
+    expect(both[0]).toMatchObject({ defectId: back.defectId, unsafe: true });
+    expect((await form(me.headers)).units[0].openDefects).toHaveLength(1);
+  });
+
+  it("saves a signed report whose photo is gone or whose clock was set right", async () => {
+    const me = await rig();
+    const saved = await file(
+      me.headers,
+      report(me.truck.id, {
+        startedAt: new Date(Date.now() + HOUR).toISOString(),
+        truck: {
+          items: answers("truck", ["horn"]),
+          defects: [{ itemKey: "horn", description: "Dead", documentIds: [randomUUID()] }],
+        },
+      }),
+    );
+    expect(saved.startedAt).toBeNull();
+    const defect = await ok(
+      send(owner, "GET", `/v1/maintenance/defects/${saved.units[0].defects[0].defectId}`),
+    );
+    expect(defect.documentIds).toEqual([]);
+    // A phone a minute behind signs a review.
+    const reviewed = await ok(
+      send(me.headers, "POST", `/v1/me/inspections/${saved.id}/review`, {
+        signedName: "Pat",
+        reviewedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    );
+    expect(reviewed.units[0].reviews).toHaveLength(1);
+  });
+
+  it("keeps the words answered, and an item retired after many others", async () => {
+    const me = await rig();
+    const patch = (truck: unknown[]) =>
+      ok(send(owner, "PATCH", "/v1/maintenance/inspections/checklist", { truck }));
+    for (let i = 0; i < 7; i += 1) {
+      await patch(Array.from({ length: 30 }, (_, k) => ({ label: `Item ${i}-${k}` })));
+    }
+    const { key } = (await patch([{ label: "Chains on board" }])).truck[0];
+    const [renamed] = (await patch([{ key, label: "Extinguisher charged" }])).truck;
+    expect(renamed.key).not.toBe(key);
+    const saved = await file(
+      me.headers,
+      report(me.truck.id, { truck: { items: [...answers("truck"), { key, result: "ok" }] } }),
+    );
+    expect(saved.units[0].items.find((i: Any) => i.key === key)).toMatchObject({
+      label: "Chains on board",
+      result: "ok",
+    });
+    await patch([]);
+  });
+
+  it("takes a photo of a known defect from the driver who signed for it", async () => {
+    const me = await rig();
+    const d = await ok(
+      send(owner, "POST", "/v1/me/defects", {
+        truckId: me.truck.id,
+        category: "tires",
+        description: "Cut sidewall",
+      }),
+      201,
+    );
+    const upload = () => {
+      const body = new FormData();
+      body.set("metadata", JSON.stringify({ type: "photo", links: [{ kind: "defect", id: d.id }] }));
+      body.append("page", new Blob([JPEG]), "cut.jpg");
+      return t.app.request("/v1/documents", { method: "POST", headers: me.headers, body });
+    };
+    expect((await upload()).status).toBe(403);
+    await file(me.headers, report(me.truck.id, known(d.id, false)));
+    await ok(upload(), 201);
   });
 });
 

@@ -221,9 +221,8 @@ export async function holdOutOfService(
 }
 
 // Puts the unit back in service if this record (or defect) took it out and
-// nobody has changed the flag since. While another unsafe defect, reported
-// when the unit was out already, is not dealt with, the unit stays out and
-// that defect holds it from then on.
+// nobody has changed the flag since. While another unsafe defect on it is not
+// dealt with, the unit stays out and that defect holds it from then on.
 export async function releaseOutOfService(
   tx: Tx,
   actor: SignedIn,
@@ -244,7 +243,6 @@ export async function releaseOutOfService(
           : eq(maintenanceDefect.trailerId, unit.id),
         eq(maintenanceDefect.unsafe, true),
         ne(maintenanceDefect.status, "resolved"),
-        isNull(maintenanceDefect.outOfServiceSetAt),
         ne(maintenanceDefect.id, row.id),
       ),
     )

@@ -21,7 +21,7 @@ export const CHECKLIST_KIND = "inspection_checklist" as const;
 const SETTING = "inspection_checklist";
 const CHECKLIST_LOCK = 0x696e7370;
 export const MAX_OWN_ITEMS = 30;
-// Retired ones are dropped, oldest first, past this many.
+// Retired ones are dropped, oldest first, past this many: over six times a full list.
 const MAX_RETIRED = 200;
 
 export type OwnItem = { key: string; label: string; category: MaintenanceCategory };
@@ -97,12 +97,14 @@ function nextItems(kind: MaintenanceUnitKind, was: Stored["truck"], given: Check
         ],
       });
     }
-    const key = i.key ?? `own_${randomBytes(6).toString("hex")}`;
+    // Other words are another item: an answer signed under the old ones keeps them.
+    const key = (old?.label === i.label && old.key) || `own_${randomBytes(6).toString("hex")}`;
     used.add(key);
     return { key, label: i.label, category: i.category ?? old?.category ?? "other" };
   });
+  // The newest first: a phone without signal may still answer them.
   const retired = was.filter((w) => !used.has(w.key)).map((w) => ({ ...w, retired: true as const }));
-  return [...active, ...retired.slice(-MAX_RETIRED)];
+  return [...active, ...retired.slice(0, MAX_RETIRED)];
 }
 
 // Changes what is named. A list given replaces the company's items for that

@@ -44,8 +44,8 @@ March 23, 2026). This is a summary, not legal advice.
   ([guidance, question 16](https://www.fmcsa.dot.gov/safety/driver-vehicle-inspection-reports-7)),
   but a list is what stops one being forgotten.
 - **IR4. A company adds items of its own and can take none of the 11 away.** An
-  item it removes is retired, not lost: a report signed without signal before
-  that is still taken, and an old report keeps its words.
+  item it removes or words differently is retired, not lost: a report signed
+  without signal before that is still taken, with the words it was signed under.
 - **IR5. A report with nothing wrong is welcome and never demanded by the
   server.** Apps ask for a pre-trip and a post-trip report every day unless the
   company switches either off, because a habit catches what a rule for defects
@@ -58,27 +58,36 @@ March 23, 2026). This is a summary, not legal advice.
   switches on (`inspections`, off by default).
 - **IR7. It works without signal.** The app keeps the whole form, and gives each
   report an id of its own: sent again a day or a week later, it is saved once.
-  The truck and trailers are judged by the day before signing up to now, since
-  a trailer may be dropped before the report is written, or hooked without
-  signal and recorded later. Older than 30 days is refused as a wrong clock.
+  The truck and trailers are those the driver had, while they were in the truck,
+  from a day before signing to two days after, since a trailer may be dropped
+  before the report is written, or hooked without signal and recorded later. A
+  trailer the next driver hooked is never theirs. Older than 30 days is refused
+  as a wrong clock. What can be left out without changing what was signed (a
+  photo gone since, a start time after the signature) is left out rather than
+  losing the report. A trailer never recorded behind the truck is refused by
+  name, and the app offers to send the rest without it.
 - **IR8. A late report never undoes a repair.** A known defect repaired after the
   driver signed stays repaired. A new unsafe one still takes the unit out of
   service when it arrives, because nobody has looked at it.
 - **IR9. The same defect is not reported twice.** The form lists what is open and
   the driver says it is still there. Said of one certified as repaired before
   the inspection, it opens a new defect that names the old one, so a repair that
-  did not hold is seen as that.
+  did not hold is seen as that. Said twice, it is still one: an app that names
+  the old defect again means the one that came back.
 - **IR10. A unit stays out of service until its last unsafe defect is dealt
   with.** Before, closing the first of two put the truck back in service with
   the other still open. That was a fault in single defects too, and is fixed.
+  The office can still put a unit back by hand; a driver who then reports the
+  defect as unsafe takes it out again, and the office is told.
 - **IR11. Completing the work order, or closing the defect with a reason, is the
   certification.** The person's sign-in, the time and the shop are on the
   report. A second signature step would be one more thing to forget, and a
   truck would wait on it. Apps say so beside the button.
 - **IR12. The next driver signs for what they have.** The review is kept for each
   truck and trailer with how every defect stood when it was signed. Signing
-  before all are certified is recorded as that, and asked for again after. The
-  report asks for a signature again if a repair is reopened.
+  before all are certified is recorded as that, and asked for again after. One
+  signature after the certification is enough, also from the driver who wrote
+  the report, who drives it next most days. The report asks for a signature again if a repair is reopened.
 - **IR13. Every report prints as a PDF** with the certification and the review,
   for a roadside check or an audit, from the driver's phone too.
 - **IR14. The next driver reads the last report, its signature and its photos.**

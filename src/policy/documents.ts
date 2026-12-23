@@ -1,4 +1,4 @@
-import { eq, type SQL } from "drizzle-orm";
+import { and, eq, or, type SQL } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
@@ -8,6 +8,9 @@ import {
   DRIVER_UPLOAD_TYPES,
   expense,
   facilityTip,
+  inspectionDefect,
+  inspectionReport,
+  inspectionUnit,
   MONEY_DOCUMENT_TYPES,
   maintenanceDefect,
   scaleTicket,
@@ -35,7 +38,7 @@ import { fields, internal, present } from "./present.js";
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a
 //   driver's paper types to its own trips and expenses (and photos to defects it
-//   reported or scale tickets it entered), and changes its own upload for a
+//   reported or signed for on an inspection report, or scale tickets it entered), and changes its own upload for a
 //   day after.
 // - blobs:delete archives any document; an uploader archives its own for a
 //   day after (src/documents/store.ts refuses one that backs a live invoice).
@@ -86,6 +89,27 @@ export async function canReadDocument(
   return isOwnDocument(db, row.id, filter);
 }
 
+// Whether an inspection report the caller signed lists the defect.
+async function signedFor(db: Pick<Tx, "select">, p: SignedIn, defectId: string): Promise<boolean> {
+  const driverId = p.kind === "device" ? null : p.driverProfileId;
+  const [row] = await db
+    .select({ id: inspectionReport.id })
+    .from(inspectionDefect)
+    .innerJoin(inspectionUnit, eq(inspectionUnit.id, inspectionDefect.unitId))
+    .innerJoin(inspectionReport, eq(inspectionReport.id, inspectionUnit.reportId))
+    .where(
+      and(
+        eq(inspectionDefect.defectId, defectId),
+        or(
+          eq(inspectionReport.signedBy, p.principalId),
+          driverId ? eq(inspectionReport.driverId, driverId) : undefined,
+        ),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 // Every link reaches a trip of the caller's own, and there is at least one.
 // before: the links the document has already.
 async function linksAreOwn(
@@ -106,13 +130,15 @@ async function linksAreOwn(
       if (!row || !inReach(reach, { driverProfileIds: [row.driverId], truckId: null })) return false;
       continue;
     }
-    // A photo of a defect the caller reported (MA6).
+    // A photo of a defect the caller reported (MA6), or that is on an
+    // inspection report they signed, on the truck's tablet too.
     if (link.kind === "defect") {
       const [row] = await db
         .select({ reportedBy: maintenanceDefect.reportedBy })
         .from(maintenanceDefect)
         .where(eq(maintenanceDefect.id, link.id));
-      if (!row || row.reportedBy !== p.principalId) return false;
+      if (!row) return false;
+      if (row.reportedBy !== p.principalId && !(await signedFor(db, p, link.id))) return false;
       continue;
     }
     // The photo of a scale ticket the caller entered (SC13), added while it may correct it.

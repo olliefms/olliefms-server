@@ -13219,7 +13219,7 @@
                             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                           },
                           "maxItems": 20,
-                          "description": "Photos uploaded first. Or send the report now and link each photo to its defect later, as documents do"
+                          "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
                         }
                       },
                       "required": ["itemKey", "description"],
@@ -13252,7 +13252,7 @@
                             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                           },
                           "maxItems": 20,
-                          "description": "Photos uploaded first. Or send the report now and link each photo to its defect later, as documents do"
+                          "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
                         }
                       },
                       "required": ["defectId"],
@@ -13321,7 +13321,7 @@
                               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                             },
                             "maxItems": 20,
-                            "description": "Photos uploaded first. Or send the report now and link each photo to its defect later, as documents do"
+                            "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
                           }
                         },
                         "required": ["itemKey", "description"],
@@ -13354,7 +13354,7 @@
                               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                             },
                             "maxItems": 20,
-                            "description": "Photos uploaded first. Or send the report now and link each photo to its defect later, as documents do"
+                            "description": "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out"
                           }
                         },
                         "required": ["defectId"],
@@ -13513,7 +13513,7 @@
                 "key": {
                   "type": "string",
                   "maxLength": 60,
-                  "description": "Of an item you have; left out, it is new"
+                  "description": "Of an item you have, to keep it; left out, it is new. With other words it is another item and gets a new key"
                 },
                 "label": {
                   "type": "string",
@@ -13552,7 +13552,7 @@
                 "key": {
                   "type": "string",
                   "maxLength": 60,
-                  "description": "Of an item you have; left out, it is new"
+                  "description": "Of an item you have, to keep it; left out, it is new. With other words it is another item and gets a new key"
                 },
                 "label": {
                   "type": "string",

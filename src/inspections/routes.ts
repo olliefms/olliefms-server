@@ -198,7 +198,7 @@ const Form = z
 
 const documentIds = z.array(idField).max(20).optional().openapi({
   description:
-    "Photos uploaded first. Or send the report now and link each photo to its defect later, as documents do",
+    "Photos already uploaded, to a trip of yours for example. Otherwise send the report first, then upload each photo linked to its defect (POST /v1/documents). One that is gone is left out",
 });
 const NewDefect = z
   .object({
@@ -325,11 +325,10 @@ const ownItems = z
   .array(
     z
       .object({
-        key: z
-          .string()
-          .max(60)
-          .optional()
-          .openapi({ description: "Of an item you have; left out, it is new" }),
+        key: z.string().max(60).optional().openapi({
+          description:
+            "Of an item you have, to keep it; left out, it is new. With other words it is another item and gets a new key",
+        }),
         label: singleLine(120),
         category: z.enum(MAINTENANCE_CATEGORIES).optional(),
       })

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { session as sessionTable, user as userTable, verification } from "../../src/db/schema/auth.js";
@@ -576,6 +576,50 @@ describe("consent", () => {
     // Remembered: the same request no longer asks.
     const again = await authorize({ clientId: thirdParty, scope: "openid olliefms:trips:read", cookie });
     expect(queryOf(again.location).get("code")).not.toBeNull();
+  });
+
+  it("is not asked for again by a client that asks for more than its user holds", async () => {
+    const { clientId } = await client({ authMethod: "none" });
+    const cookie = idpCookie(await issueSession(dispatcherId));
+    // A dispatcher holds no users:read.
+    const wide = "openid olliefms:trips:read olliefms:users:read";
+    const { verifier, challenge } = pkce();
+    const ask = async (scope: string, extra: Record<string, string> = {}, as = cookie) => {
+      const { location } = await authorize({ clientId, scope, cookie: as, challenge, extra });
+      expect(location.startsWith("/idp/consent?"), location).toBe(true);
+      return { location, page: await t.app.request(location, { headers: { cookie: as } }) };
+    };
+    const first = await ask(wide);
+    expect(await first.page.text()).toContain("Allow access?");
+    await consentVia(first.location, cookie, "accept");
+    // The page it came from shows the question still, for whoever goes back.
+    const back = await t.app.request(first.location, { headers: { cookie } });
+    expect(await back.text()).toContain("Allow access?");
+
+    // The consent's time is kept in whole seconds.
+    await t.db.execute(sql`update oauth_consent set updated_at = updated_at - interval '1 second'`);
+    const { page } = await ask(wide);
+    const code = queryOf(page.headers.get("location") ?? "").get("code") ?? "";
+    const { body } = await tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+    });
+    expect(body.scope).toBe("openid olliefms:trips:read");
+
+    // Anything not yet allowed is asked about, and so is everything when the
+    // client wants the question, or for another user.
+    const other = idpCookie(await issueSession(driverId));
+    for (const again of [
+      await ask(`${wide} olliefms:loads:read`),
+      await ask(wide, { prompt: "consent" }),
+      await ask("openid olliefms:trips:read:self olliefms:users:read", {}, other),
+    ]) {
+      expect(again.page.headers.get("location")).toBeNull();
+      expect(await again.page.text()).toContain("Allow access?");
+    }
   });
 });
 

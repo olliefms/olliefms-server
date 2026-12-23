@@ -1318,10 +1318,11 @@ from the issuer's origin). A client not marked first party then gets a consent
 page listing what it asked for and the user holds, with each scope's
 description; a first-party client skips it. Allow stores exactly what the page
 listed that the user still holds at that moment, never more: a scope the client
-asked for that the user does not hold is not consented to. A client that asks
-for more than a user holds is therefore asked about again at every
-authorization, and `prompt=none` answers it `consent_required`; register such a
-client with `--scope` limited to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
+asked for that the user does not hold is not consented to. The page is not shown
+again while everything it would list has been allowed; more scopes, such as
+after a promotion, are asked about. `prompt=none` answers `consent_required` to a
+client that asks for more than its user holds: register it with `--scope` limited
+to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
 for passkeys, a strict Content-Security-Policy (no inline script or style,
 forms to this server only; the page that answers one then moves the browser on
 to the client, wherever its address leads),

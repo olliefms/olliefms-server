@@ -402,7 +402,7 @@ truck with drivers seated or trailers hooked, or a hooked trailer, cannot be arc
 
 A facility is a place loads are picked up or delivered. GET /v1/facilities (cursor pages, oldest first; `q` finds
 text in the name, address line 1 or city, ignoring case; `state`; `tag`; `archived` as for terminals) and GET /v1/facilities/{id} need
-`facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, tags?, contacts?,
+`facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, driverInstructions?, tags?, contacts?,
 geofenceRadiusMeters?, geofencePolygon?, hours?, appointmentRequired?}` and PATCH
 /v1/facilities/{id} need `facilities:write`. `address` is `{line1, line2?, city, state, postalCode?, country?}`:
 state is a state or province code, country an ISO 3166-1 alpha-2 code (US when left out), and a PATCH replaces the
@@ -421,7 +421,9 @@ instance default) is the circle used for automatic stop arrival and departure; `
 `hours` `{weekly: [{days: [mon..sun], opens HH:MM, closes HH:MM (to 24:00; at or before opens: the next day), for?
 pickup|delivery}], exceptions?: [{date, windows (empty: closed), note?}]}` are local to the facility and replaced
 whole; null: not known. `appointmentRequired` true|false|null (not known). They warn and never refuse. Tags are stored
-lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with at least one set. DELETE
+lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?, forDrivers?}` with at least one of the first five set.
+`driverInstructions` (gate, dock, check-in; to 2,000 characters) and the name, role and phone of a contact with `forDrivers`
+true (needs a phone) show on every trip stop here, to drivers too; `notes` and other contacts are the office's. DELETE
 /v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to (a
 terminal or a load's stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
 cannot be archived either (409 `facility-in-use`).
@@ -525,7 +527,8 @@ road|straight|null, provider, progress done|current|ahead, miles, hazmat none|ro
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
 `provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
-current leg need `positions:read`, `miles` `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
+device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
@@ -555,8 +558,13 @@ Stops answer `type`, `name` (label, else the load stop's label, else the facilit
 and the ETA past the window's end), `etaOpensAt` (the facility is closed at the ETA: when it opens), `facilityHours`,
 `appointmentRequired`, `facilityIssues` (`closed`: booked outside its hours; `appointment_required`: none booked; load
 stops have it too, and dispatch `warnings` repeat it), and `load`
-`{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `unscheduled` for a load stop still
-to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
+`{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `reference` (the pickup or delivery
+number; without `loads:read` null on a skipped stop or cancelled trip), `appointmentKind`, `serviceType`; `facility`
+`{id, name, city, state, address {line1, line2, city, state, postalCode, country}, lat, lng, driverInstructions,
+contacts [{name, role, phone}]}`; `unscheduled` for a load stop still
+to be scheduled. A trip answers `origin` `{tripId, tripNumber, facility {name, city, state}, timezone,
+departedAt}`, where it starts: the last stop not skipped of its `previousTripId` (null: none, or cancelled; `tripId` and
+`tripNumber` null when the caller may not read that trip); and `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
 `stop-unscheduled`).
 
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
@@ -612,6 +620,8 @@ a truck device or driver over POSITION_HOURLY_LIMIT points in an hour gets 429 `
 send it after `Retry-After`. Older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
 /v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
+With `positions:read:self` (drivers) the second answers only the truck of the caller's own trip dispatched or in transit,
+from since it was dispatched with this truck and these drivers, else an empty list.
 
 A truck on a dispatched or moving trip whose points stay inside its current stop's facility geofence (the facility's
 `geofencePolygon`, else `geofenceRadiusMeters`, else GEOFENCE_RADIUS_METERS) for GEOFENCE_DWELL_SECONDS records the stop's arrival at the

@@ -43,7 +43,7 @@ import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
-import { showsTruckOnRoute } from "../policy/route.js";
+import { canReadPositions } from "../policy/positions.js";
 import { showsListedStops, tripReach } from "../policy/trips.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
@@ -886,7 +886,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const tripId = row.stops[place]?.trip?.tripId;
     const current = tripId !== undefined && row.stops[place - 1]?.trip?.tripId === tripId ? next : null;
     const truckId =
-      current && tripId && showsTruckOnRoute(p)
+      current && tripId && canReadPositions(p)
         ? ((await ownersOfTripId(deps.db, tripId))?.truckId ?? null)
         : null;
     return c.json(

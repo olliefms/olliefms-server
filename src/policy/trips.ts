@@ -16,8 +16,10 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { Suggestion } from "../routing/legs.js";
+import type { TripOrigin } from "../trips/origin.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
+import type { FacilityAddress } from "./facilities.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 import type { FieldSet } from "./types.js";
@@ -29,8 +31,12 @@ import type { FieldSet } from "./types.js";
 // yet, need trips:read itself, and the pay rates and the
 // pay worked out from them need pay:read. The stops show with stops:read, or
 // stops:read:self on the caller's own trip. A load's stop on a trip shows the
-// load's number and special instructions; its reference and notes need
-// loads:read (ADR 0001 section 10.2).
+// load's number and special instructions, and its reference while the trip
+// carries it; the load stop's own record, its notes included, needs loads:read
+// (ADR 0001 section 10.2). With the stops comes what it takes to serve them: of
+// each facility its address, coordinates, instructions for drivers and the
+// contacts marked for them, never its notes or other contacts, which need
+// facilities:read (docs/design/driver-stop-details.md).
 
 export type TripStopView = {
   id: string;
@@ -39,8 +45,21 @@ export type TripStopView = {
   // What the driver sees the stop called: its label, else the load stop's, else the facility's name.
   name: string;
   label: string | null;
-  facility: { id: string; name: string; city: string; state: string };
+  facility: {
+    id: string;
+    name: string;
+    city: string;
+    state: string;
+    address: FacilityAddress;
+    lat: number | null;
+    lng: number | null;
+    driverInstructions: string | null;
+    contacts: Array<{ name: string | null; role: string | null; phone: string }>;
+  };
   timezone: string;
+  appointmentKind: string | null;
+  serviceType: string | null;
+  reference: string | null;
   appointmentStart: string | null;
   appointmentEnd: string | null;
   unscheduled: boolean;
@@ -109,6 +128,17 @@ const PERCENT_GROUP: Record<RateItemType, "revenue" | "fuelSurcharge" | "accesso
   lumper: null,
 };
 
+// Where a chained trip starts. The trip before is given here, to open or to
+// name, only to a caller who may read it (previousTripId alone opens nothing);
+// where it left the truck is shown to whoever drives on from there.
+export type TripOriginView = {
+  tripId: string | null;
+  tripNumber: string | null;
+  facility: { name: string; city: string; state: string };
+  timezone: string;
+  departedAt: string | null;
+};
+
 export type TripView = {
   id: string;
   tripNumber: string;
@@ -117,6 +147,7 @@ export type TripView = {
   drivers: Array<{ id: string; name: string }>;
   trailers: Array<{ id: string; unitNumber: string }>;
   previousTripId: string | null;
+  origin: TripOriginView | null;
   loadedMiles: number | null;
   deadheadMiles: number | null;
   suggestedMiles: Suggestion | null;
@@ -187,7 +218,7 @@ export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): 
       { scope: SCOPE.ratesRead, fields: REVENUE },
     ]),
   );
-  if (stopsShown) mask.add("stops");
+  if (stopsShown) mask.add("stops").add("origin");
   return mask;
 }
 
@@ -430,7 +461,10 @@ function hourlyPay(
   return { hours, hoursFrom, amount: applies ? money(hours, r.hourlyRate.value) : 0 };
 }
 
-function stopView(s: TripStopRecord, office: boolean): TripStopView {
+// carried: the trip still has the load's stop to serve, or served it. The
+// reference releases the freight, so without loads:read it goes with the stop
+// when that is skipped or the trip cancelled, and another may carry it.
+function stopView(s: TripStopRecord, office: boolean, carried: boolean): TripStopView {
   const at = (d: Date | null) => (d ? formatInZone(d, s.zone) : null);
   // Late: minutes after the window's end (or the set time) the truck arrived.
   const due = s.plannedEnd ?? s.plannedStart;
@@ -446,8 +480,20 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
     type: s.type,
     name: s.label ?? s.loadStop?.label ?? s.place.name,
     label: s.label,
-    facility: s.place,
+    facility: {
+      ...s.place,
+      address: s.directions.address,
+      lat: s.directions.at?.lat ?? null,
+      lng: s.directions.at?.lng ?? null,
+      driverInstructions: s.directions.driverInstructions,
+      contacts: s.directions.contacts.flatMap((c) =>
+        c.forDrivers && c.phone ? [{ name: c.name ?? null, role: c.role ?? null, phone: c.phone }] : [],
+      ),
+    },
     timezone: s.zone,
+    appointmentKind: s.appointmentKind,
+    serviceType: s.serviceType,
+    reference: office || carried ? (s.loadStop?.reference ?? null) : null,
     appointmentStart: at(s.plannedStart),
     unscheduled: s.unscheduled,
     appointmentEnd: at(s.plannedEnd),
@@ -486,7 +532,23 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
   };
 }
 
-function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null = null): TripView {
+const originView = (p: SignedIn, o: TripOrigin): TripOriginView => {
+  const known = canReadTrip(p, o.owners);
+  return {
+    tripId: known ? o.tripId : null,
+    tripNumber: known ? o.tripNumber : null,
+    facility: o.place,
+    timezone: o.zone,
+    departedAt: o.departedAt ? formatInZone(o.departedAt, o.zone) : null,
+  };
+};
+
+function viewOf(
+  row: TripRecord,
+  office: boolean,
+  suggested: Suggestion | null = null,
+  origin: TripOriginView | null = null,
+): TripView {
   return {
     id: row.id,
     tripNumber: row.tripNumber,
@@ -495,6 +557,7 @@ function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null =
     drivers: row.drivers.map((d) => ({ id: d.id, name: d.name })),
     trailers: row.trailers,
     previousTripId: row.previousTripId,
+    origin,
     loadedMiles: row.loadedMiles === null ? null : Number(row.loadedMiles),
     deadheadMiles: row.deadheadMiles === null ? null : Number(row.deadheadMiles),
     suggestedMiles: suggested,
@@ -507,7 +570,7 @@ function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null =
     })),
     pay: row.drivers.map((d) => payOf(row, d)),
     loadRevenue: loadRevenueOf(row),
-    stops: row.stops.map((s) => stopView(s, office)),
+    stops: row.stops.map((s) => stopView(s, office, row.cancelledAt === null && s.skippedAt === null)),
     unscheduledStops: row.stops.filter((s) => s.unscheduled && s.skippedAt === null).length,
     dispatch:
       row.dispatchedAt && row.dispatchedBy
@@ -536,21 +599,30 @@ function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null =
 
 // stopsOnly: just the stops, for GET /v1/trips/{id}/stops.
 // suggested: the miles worked out by the routing service (src/routing/).
+// origin: where the trip before ended (originsOf, src/trips/origin.ts); every
+// answer that is a whole trip gives it.
 export const presentTrip = (
   p: SignedIn,
   row: TripRecord,
-  opts: { stopsOnly?: boolean; suggested?: Suggestion | null } = {},
+  opts: { stopsOnly?: boolean; suggested?: Suggestion | null; origin?: TripOrigin | undefined } = {},
 ) =>
   present(
-    internal(viewOf(row, hasScope(p.scopes, SCOPE.loadsRead), opts.suggested)),
+    internal(
+      viewOf(
+        row,
+        hasScope(p.scopes, SCOPE.loadsRead),
+        opts.suggested,
+        opts.origin && originView(p, opts.origin),
+      ),
+    ),
     tripFieldMask(p, row, opts.stopsOnly),
   );
 
 // A trip's events go to whoever reaches the trip: they name its drivers and
 // truck after the write (payload.owners). Old and new values
 // (src/events/changes.ts) are masked like the trip for that reader, judged on
-// those owners. Stops are viewed without their load stop's reference and
-// notes, which need loads:read and show on the load's own events.
+// those owners. Stops are viewed without what is their facility's or load
+// stop's, which shows on those records' own events.
 registerEventVisibility(TRIP_KIND, (p, e) => {
   if (p.kind === "anonymous") return false;
   const reach = tripReach(p);
@@ -564,10 +636,19 @@ const ownersInPayload = (payload: Record<string, unknown>) => {
   return { driverId, coDriverId, truckId: owners?.truckId ?? null } as TripRecord;
 };
 registerChangeView<TripRecord>(TRIP_KIND, {
-  // A facility's hours are not the trip's to change, and can be long.
+  // What is the facility's or the load stop's is not the trip's to change: it
+  // shows in their own events, and a facility's hours can be long.
   view: (row) => {
     const view = viewOf(row, false);
-    return { ...view, stops: view.stops.map(({ facilityHours: _, ...s }) => s) };
+    return {
+      ...view,
+      stops: view.stops.map(
+        ({ facilityHours: _, reference: _r, serviceType: _s, appointmentKind: _k, facility: f, ...s }) => ({
+          ...s,
+          facility: { id: f.id, name: f.name, city: f.city, state: f.state },
+        }),
+      ),
+    };
   },
   mask: (p, payload) => tripFieldMask(p as SignedIn, ownersInPayload(payload)),
   names: {

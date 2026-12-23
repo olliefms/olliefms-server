@@ -8,9 +8,11 @@ import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
   ACTUAL_SOURCES,
+  APPOINTMENT_KINDS,
   CANCEL_REASONS,
   PAY_METHODS,
   PAY_RATE_FIELDS,
+  SERVICE_TYPES,
   TRIP_STATUSES,
   TRIP_STOP_KINDS,
 } from "../db/schema/index.js";
@@ -46,14 +48,17 @@ import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { readsAllHours } from "../policy/hos.js";
-import { canReadTripRoute, firstLegFor, presentTripRoute, showsTruckOnRoute } from "../policy/route.js";
+import { canReadPositions, canReadTruckOnTrip } from "../policy/positions.js";
+import { canReadTripRoute, presentTripRoute } from "../policy/route.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
+import { latestOnTrip } from "../positions/store.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import { LEG_ISSUES, type RoutedLeg, type Suggestion, suggestionOf } from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
-import { ownersOfTripId, routesOf, stillAsked } from "../routing/store.js";
+import { routesOf, stillAsked } from "../routing/store.js";
+import { originsOf } from "./origin.js";
 import {
   cancelTrip,
   completeTrip,
@@ -81,6 +86,33 @@ const at = z
   .nullable()
   .openapi({ description: "Local time in the stop's time zone, with its offset" });
 
+const StopFacility = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    state: z.string(),
+    address: z.object({
+      line1: z.string(),
+      line2: z.string().nullable(),
+      city: z.string(),
+      state: z.string(),
+      postalCode: z.string().nullable(),
+      country: z.string().openapi({ description: "ISO 3166-1 alpha-2" }),
+    }),
+    lat: z.number().nullable().openapi({
+      description: "The facility's coordinates, else the centre of its drawn geofence; null: not known yet",
+    }),
+    lng: z.number().nullable(),
+    driverInstructions: z.string().nullable().openapi({
+      description: "The facility's instructions for drivers: gate, dock, check-in",
+    }),
+    contacts: z
+      .array(z.object({ name: z.string().nullable(), role: z.string().nullable(), phone: z.string() }))
+      .openapi({ description: "The facility's contacts marked forDrivers" }),
+  })
+  .openapi("TripStopFacility");
+
 const TripStop = z
   .object({
     id: z.string().openapi({ description: "Stable through every edit of the stop" }),
@@ -92,8 +124,27 @@ const TripStop = z
       .string()
       .openapi({ description: "The label, else the load stop's label, else the facility's name" }),
     label: z.string().nullable(),
-    facility: z.object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() }),
+    facility: StopFacility,
     timezone: z.string(),
+    appointmentKind: z
+      .enum(APPOINTMENT_KINDS)
+      .nullable()
+      .openapi({
+        description:
+          "For a load's stop. appointment: a booked time or window. fcfs: first come, first served in the window. " +
+          "to_schedule: not booked yet",
+      }),
+    serviceType: z.enum(SERVICE_TYPES).nullable().openapi({
+      description: "For a load's stop, how the freight is handled; null: not known",
+    }),
+    reference: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "The load stop's pickup or delivery number, to give at the gate. Without loads:read, null on a stop " +
+          "skipped and on a cancelled trip: the freight may be another's by then",
+      }),
     appointmentStart: at.openapi({
       description: "The load stop's appointment, or the trip stop's planned time",
     }),
@@ -279,6 +330,26 @@ const Trip = z
       .string()
       .nullable()
       .openapi({ description: "The trip this one follows in the truck's run" }),
+    origin: z
+      .object({
+        tripId: z.string().nullable().openapi({
+          description: "To open that trip; null when the caller may not (previousTripId still has its id)",
+        }),
+        tripNumber: z.string().nullable().openapi({ description: "As tripId" }),
+        facility: z.object({ name: z.string(), city: z.string(), state: z.string() }),
+        timezone: z.string(),
+        departedAt: at.openapi({
+          description: "When the truck left there, in its time zone; null: not yet, or not recorded",
+        }),
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "Where the trip starts: the last stop, not skipped, of the trip it follows. The deadhead to the first " +
+          "stop is from there. Null when it follows none, or one that was cancelled or has no stop. Shown with " +
+          "the stops.",
+      }),
     loadedMiles: z.number().nullable().openapi({
       description: "As entered; nothing recomputes it. Pay and reports count these miles only",
     }),
@@ -926,10 +997,18 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   // After a write to a trip: its answer's suggestion, and a leg nobody has
   // asked about yet is asked for as soon as this commits.
   const afterWrite = async (tx: Tx, p: SignedIn, row: TripRecord) => {
-    if (!deps.config.routing) return {};
+    const origin = (await originsOf(tx, [row])).get(row.id);
+    if (!deps.config.routing) return { origin };
     const legs = (await routesOf(tx, [row])).get(row.id);
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return { suggested: suggestedFrom(p, row, legs) };
+    return { origin, suggested: suggestedFrom(p, row, legs) };
+  };
+  // Where the truck is, as far as the caller is shown it. The office sees its
+  // last position; the trip's own drivers and device, one of theirs.
+  const fixShown = async (p: SignedIn, row: TripRecord) => {
+    if (canReadPositions(p)) return lastFix(deps.db, row.truckId);
+    if (!canReadTruckOnTrip(p, row)) return null;
+    return (await latestOnTrip(deps.db, row))?.position ?? null;
   };
   const tripPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/trips/${id}${suffix}`;
@@ -960,11 +1039,15 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
-    const suggested = await suggestions(p, items);
+    const [suggested, origins] = await Promise.all([suggestions(p, items), originsOf(deps.db, items)]);
     return c.json(
       {
         items: items.map(
-          (row) => presentTrip(p, row, { suggested: suggested.get(row.id) ?? null }) as TripBody,
+          (row) =>
+            presentTrip(p, row, {
+              suggested: suggested.get(row.id) ?? null,
+              origin: origins.get(row.id),
+            }) as TripBody,
         ),
         nextCursor,
       },
@@ -979,7 +1062,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!row || !canReadTrip(p, row)) throw noSuchTrip();
     const expenses = await expensesOf(deps.db, p, { tripId: row.id });
     const suggested = (await suggestions(p, [row])).get(row.id) ?? null;
-    return c.json({ ...(presentTrip(p, row, { suggested }) as TripBody), ...expenses }, 200);
+    const origin = (await originsOf(deps.db, [row])).get(row.id);
+    return c.json({ ...(presentTrip(p, row, { suggested, origin }) as TripBody), ...expenses }, 200);
   });
 
   app.openapi(stopsRoute, async (c) => {
@@ -997,7 +1081,6 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const row = id ? await findTrip(deps.db, id) : undefined;
     if (!row || !canReadTripRoute(p, ownersOfTrip(row))) throw noSuchTrip();
     const legs = (await routesOf(deps.db, [row], { lines: true })).get(row.id) ?? [];
-    const before = row.previousTripId === null ? null : await ownersOfTripId(deps.db, row.previousTripId);
     const stops = row.stops
       .filter((s) => s.skippedAt === null)
       .map((s) => ({ id: s.id, arrivedAt: s.actualArrival, departedAt: s.actualDeparture }));
@@ -1005,10 +1088,10 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const current = over ? null : currentLeg(legs, stops, row.dispatchedAt);
     const view = routeView({
       provider: deps.config.routing?.provider ?? null,
-      legs: firstLegFor(p, legs, before),
+      legs,
       stops,
       current,
-      fix: current && showsTruckOnRoute(p) ? await lastFix(deps.db, row.truckId) : null,
+      fix: current ? await fixShown(p, row) : null,
       asked: stillAsked(row),
     });
     return c.json(presentTripRoute(p, view), 200);

@@ -30,6 +30,10 @@ import {
 // hand. A facility no longer used is archived; delete is for one created by
 // mistake.
 
+const DRIVER_INSTRUCTIONS =
+  "For whoever drives there: which gate, which dock, where to check in. Shown on every trip's stop here, to its " +
+  "driver and truck device too";
+
 const Contact = z
   .object({
     name: singleLine(200).optional(),
@@ -39,9 +43,24 @@ const Contact = z
     notes: multiLine(2000)
       .optional()
       .transform((s) => s ?? undefined),
+    forDrivers: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          "true: the name, role and phone (never the email or notes) show on the stops of a trip here, to its " +
+          "driver and truck device too. Needs a phone",
+      }),
   })
   .strict()
-  .refine((c) => Object.values(c).some((v) => v !== undefined), "a contact needs at least one field")
+  .refine(
+    ({ forDrivers: _, ...c }) => Object.values(c).some((v) => v !== undefined),
+    "a contact needs at least one field",
+  )
+  .refine((c) => !c.forDrivers || c.phone !== undefined, {
+    message: "a contact for drivers needs a phone",
+    path: ["phone"],
+  })
   .openapi("FacilityContact");
 
 const optionalLine = (max: number) =>
@@ -230,7 +249,8 @@ const Facility = z
           "true: trucks are taken by appointment only. false: without one too, in the order they come. Null: " +
           "not known",
       }),
-    notes: z.string().nullable(),
+    notes: z.string().nullable().openapi({ description: "For the office" }),
+    driverInstructions: z.string().nullable().openapi({ description: DRIVER_INSTRUCTIONS }),
     tags: z.array(z.string()),
     contacts: z.array(
       z.object({
@@ -239,6 +259,7 @@ const Facility = z
         phone: z.string().optional(),
         email: z.string().optional(),
         notes: z.string().optional(),
+        forDrivers: z.boolean().optional(),
       }),
     ),
     archived: z.boolean(),
@@ -278,7 +299,8 @@ const tags = z
   .transform((list) => [...new Set(list.map((t) => t.toLowerCase()))])
   .openapi({ description: "Stored lowercase, each once, in the order given" });
 const contacts = z.array(Contact).max(50);
-const notes = multiLine(10_000).nullable();
+const notes = multiLine(10_000).nullable().openapi({ description: "For the office" });
+const driverInstructions = multiLine(2_000).nullable().openapi({ description: DRIVER_INSTRUCTIONS });
 
 const COORDINATES = "lat and lng are given together or not at all";
 const paired = (b: { lat?: number | null | undefined; lng?: number | null | undefined }) =>
@@ -303,6 +325,7 @@ const CreateBody = z
     hours: Hours.nullable().optional(),
     appointmentRequired: appointmentRequired.optional(),
     notes: notes.optional(),
+    driverInstructions: driverInstructions.optional(),
     tags: tags.optional(),
     contacts: contacts.optional(),
   })
@@ -332,6 +355,7 @@ const PatchBody = z
     hours: Hours.nullable().optional().openapi({ description: "Replaces the hours whole; null clears them" }),
     appointmentRequired: appointmentRequired.optional(),
     notes: notes.optional(),
+    driverInstructions: driverInstructions.optional(),
     tags: tags.optional().openapi({ description: "Replaces the list" }),
     contacts: contacts.optional().openapi({ description: "Replaces the list" }),
     archived: z.boolean().optional().openapi({ description: "true archives it, false restores it" }),

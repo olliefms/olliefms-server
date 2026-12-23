@@ -24,15 +24,18 @@ import {
   type AppointmentKind,
   type CancelReason,
   driver,
+  type FacilityContact,
   facility,
   invoice,
   invoiceLine,
+  type LatLng,
   load,
   loadRateItem,
   loadStop,
   PAY_RATE_FIELDS,
   type PayRateField,
   type RateItemType,
+  type ServiceType,
   type StopType,
   scaleTicket,
   type TripStatus,
@@ -53,6 +56,7 @@ import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Site } from "../facilities/hours.js";
+import { centreOf } from "../facilities/polygon.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -77,6 +81,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
+import { addressOf, type FacilityAddress } from "../policy/facilities.js";
 import { assertNotSettled, assertSharesNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
@@ -105,12 +110,21 @@ export type TripStopRecord = TripStopRow & {
   // pickup or delivery for a load's stop, else the trip stop's own kind.
   type: StopType | TripStopKind;
   place: { id: string; name: string; city: string; state: string };
+  // What a driver needs to find the place and get in.
+  directions: {
+    address: FacilityAddress;
+    // Null: not known.
+    at: LatLng | null;
+    driverInstructions: string | null;
+    contacts: FacilityContact[];
+  };
   // The stop's time zone and planned times: the load stop's for a load's stop.
   zone: string;
   // What bears on when a truck is served there (src/facilities/hours.ts).
   site: Site;
   // The load stop's; null for a stop of the trip's own.
   appointmentKind: AppointmentKind | null;
+  serviceType: ServiceType | null;
   plannedStart: Date | null;
   plannedEnd: Date | null;
   // A load's stop whose appointment is not booked yet.
@@ -317,6 +331,7 @@ const stopColumns = {
   loadStopStart: loadStop.appointmentStart,
   loadStopKind: loadStop.appointmentKind,
   loadStopEnd: loadStop.appointmentEnd,
+  loadStopService: loadStop.serviceType,
   loadStopReference: loadStop.reference,
   loadStopLabel: loadStop.label,
   loadStopNotes: loadStop.notes,
@@ -329,10 +344,26 @@ const stopColumns = {
   facilityName: facility.name,
   facilityCity: facility.city,
   facilityState: facility.state,
+  addressLine1: facility.addressLine1,
+  addressLine2: facility.addressLine2,
+  postalCode: facility.postalCode,
+  country: facility.country,
+  lat: facility.lat,
+  lng: facility.lng,
+  geofencePolygon: facility.geofencePolygon,
+  driverInstructions: facility.driverInstructions,
+  contacts: facility.contacts,
   facilityHours: facility.hours,
   facilityZone: facility.timezone,
   appointmentRequired: facility.appointmentRequired,
 };
+
+// A site drawn but not geocoded is taken to be at its drawing's centre, as
+// routing does.
+const pointOf = (site: Pick<typeof facility.$inferSelect, "lat" | "lng" | "geofencePolygon">) =>
+  site.lat !== null && site.lng !== null
+    ? { lat: site.lat, lng: site.lng }
+    : site.geofencePolygon && centreOf(site.geofencePolygon);
 
 // The stops of these trips, by trip and position.
 export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
@@ -349,6 +380,12 @@ export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promis
     ...r.stop,
     type: (r.loadStopType ?? r.stop.kind) as StopType | TripStopKind,
     place: { id: r.facilityId, name: r.facilityName, city: r.facilityCity, state: r.facilityState },
+    directions: {
+      address: addressOf({ ...r, city: r.facilityCity, state: r.facilityState }),
+      at: pointOf(r),
+      driverInstructions: r.driverInstructions,
+      contacts: r.contacts,
+    },
     zone: (r.stop.timezone ?? r.loadStopZone) as string,
     site: {
       hours: r.facilityHours,
@@ -356,6 +393,7 @@ export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promis
       zone: r.facilityZone ?? ((r.stop.timezone ?? r.loadStopZone) as string),
     },
     appointmentKind: r.loadStopKind,
+    serviceType: r.loadStopService,
     unscheduled: r.loadStopKind === "to_schedule",
     plannedStart: r.stop.loadStopId ? r.loadStopStart : r.stop.appointmentStart,
     plannedEnd: r.stop.loadStopId ? r.loadStopEnd : r.stop.appointmentEnd,

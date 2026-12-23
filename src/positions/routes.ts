@@ -1,5 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { reachOf } from "../core/auth/reach.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { POSITION_SOURCES } from "../db/schema/index.js";
@@ -11,7 +12,7 @@ import { insufficientScope, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadPositions, positionWriteAs, presentPosition } from "../policy/positions.js";
 import { queueGeofenceChecks } from "./geofence.js";
-import { latestTruckPositions, listPositions, recordPositions } from "./store.js";
+import { latestOnOwnTrips, latestTruckPositions, listPositions, recordPositions } from "./store.js";
 
 // Positions over HTTP: send a batch, read a truck's or driver's history, and
 // read every truck's latest point. Nothing here writes an event.
@@ -145,9 +146,13 @@ const latestRoute = classifyRoute(
     path: "/v1/positions/latest",
     tags: ["positions"],
     operationId: "positions.latest",
-    summary: "The latest position of every active truck",
-    description: "For a fleet map. A truck that never reported is left out.",
-    middleware: [requireScope(SCOPE.positionsRead)],
+    summary: "The latest position of every active truck, or of the caller's own",
+    description:
+      "For a fleet map. A truck that never reported is left out. With positions:read:self, only the truck of the " +
+      "caller's own trip (as driver or co-driver) while the trip is dispatched or in transit, and only a position " +
+      "from since it was dispatched with this truck and these drivers, never one of another driver's phone; otherwise " +
+      "the list is empty.",
+    middleware: [requireScope(SCOPE.positionsRead, SCOPE.positionsReadSelf)],
     request: { query: LatestQuery },
     responses: {
       200: {
@@ -162,7 +167,7 @@ const latestRoute = classifyRoute(
       },
     },
   }),
-  scoped(SCOPE.positionsRead),
+  scoped(SCOPE.positionsRead, SCOPE.positionsReadSelf),
 );
 
 const subjectProblem = (detail: string) =>
@@ -255,7 +260,16 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(latestRoute, async (c) => {
     const p = caller(c);
     const { truckId } = c.req.valid("query");
-    if (!canReadPositions(p)) return c.json({ items: [] }, 200);
+    if (!canReadPositions(p)) {
+      const reach = reachOf(p, SCOPE.positionsRead);
+      const driverId = reach.kind === "own" ? reach.driverProfileId : null;
+      const own = driverId ? await latestOnOwnTrips(deps.db, driverId, truckId) : [];
+      const items = own.map((r) => ({
+        truck: r.truck,
+        position: presentPosition(p, r.position, true) as PositionBody,
+      }));
+      return c.json({ items }, 200);
+    }
     const rows = await latestTruckPositions(deps.db, truckId ? [truckId] : undefined);
     return c.json(
       {

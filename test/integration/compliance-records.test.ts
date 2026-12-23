@@ -431,10 +431,10 @@ describe("dispatch, the same paper", () => {
     const planned = await trip(truck.id, driver.id);
     const problem = await refused(dispatch(planned.id), 409, "compliance-expired");
     expect((problem.expired as Rec[]).map((e) => e.item).sort()).toEqual([
-      "IFTA licence",
+      "IFTA license",
       "Reefer breakdown",
     ]);
-    // The company's own IFTA licence, and a package policy with a liability line.
+    // The company's own IFTA license, and a package policy with a liability line.
     await ok(record(safety, { kind: "filing", type: "ifta_license", expiresOn: days(300) }), 201);
     await ok(
       record(safety, {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config.js";
 import {
   believable,
@@ -315,6 +315,66 @@ describe("the openrouteservice client", () => {
         RouterUnavailable,
       );
     }
+  });
+
+  describe("when an allowance is used up", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+    afterEach(() => void vi.useRealTimers());
+
+    // Asks twice, and again when the wait is over: how long the wait was, in
+    // seconds, and how many of the first two questions were sent.
+    const refusing = async (status: number, headers: Record<string, string> = {}, everyMs = 1) => {
+      let asked = 0;
+      const r = openRouteServiceRouter({
+        baseUrl: "https://ors.example",
+        userAgent: "test",
+        apiKey: "k3y",
+        everyMs,
+        fetch: async () => {
+          asked += 1;
+          return new Response(JSON.stringify({ error: "Quota exceeded" }), { status, headers });
+        },
+      });
+      const first = await r.route(A, B, false).catch((e) => e);
+      const second = await r.route(B, A, false).catch((e) => e);
+      expect(first).toBeInstanceOf(RouterUnavailable);
+      expect(second).toBeInstanceOf(RouterUnavailable);
+      expect(second.message).toContain(`HTTP ${status}`);
+      const sent = asked;
+      const wait = first.retryAfterMs ?? 0;
+      vi.setSystemTime(Date.now() + wait + 1);
+      await r.route(A, B, false).catch(() => {});
+      expect(asked).toBe(sent + 1);
+      return { seconds: Math.round(wait / 1000), sent };
+    };
+    const inSeconds = (s: number) => String(Math.floor(Date.now() / 1000) + s);
+
+    it("asks nothing more until the wait is over, and an hour at most", async () => {
+      const day = await refusing(403, { "x-ratelimit-reset": inSeconds(1800) });
+      expect(day.sent).toBe(1);
+      expect(day.seconds).toBeGreaterThan(1797);
+      expect(day.seconds).toBeLessThanOrEqual(1800);
+      expect(await refusing(403, { "x-ratelimit-reset": inSeconds(80_000) })).toEqual({
+        seconds: 3600,
+        sent: 1,
+      });
+      expect(await refusing(403)).toEqual({ seconds: 900, sent: 1 });
+      expect(await refusing(403, { "retry-after": "0" })).toEqual({ seconds: 900, sent: 1 });
+      expect(await refusing(429, { "retry-after": "86400" })).toEqual({ seconds: 3600, sent: 1 });
+    });
+
+    it("waits a minute for the minute's, whenever the day's starts afresh", async () => {
+      expect(await refusing(429, { "x-ratelimit-reset": inSeconds(70_000) })).toEqual({
+        seconds: 60,
+        sent: 1,
+      });
+    });
+
+    it("holds nothing for a broken answer, or for one's own service", async () => {
+      expect((await refusing(502)).sent).toBe(2);
+      expect((await refusing(403, { "x-ratelimit-reset": inSeconds(1800) }, 0)).sent).toBe(2);
+      expect((await refusing(503, { "retry-after": "30" }, 0)).sent).toBe(2);
+    });
   });
 
   it("waits between questions", async () => {

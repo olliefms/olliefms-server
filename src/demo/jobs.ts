@@ -2,7 +2,7 @@ import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { demoTruck, principal } from "../db/schema/index.js";
 import { enqueue } from "../jobs/queue.js";
-import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
+import type { JobHandler } from "../jobs/runner.js";
 import { currentDemoCode, isDemoCompany, revokeDemoCode } from "./codes.js";
 import { clearDemoTruck, freshTrip, tripIsStale } from "./data.js";
 
@@ -87,13 +87,7 @@ export function demoHandlers(db: Db, wake?: () => void): JobHandler[] {
       maxAttempts: 5,
       backoff,
       async run() {
-        let made: number | undefined;
-        try {
-          made = await refreshDemo(db);
-        } catch (err) {
-          // A lost connection must not end the chain.
-          throw new RetryableJobError(`the demo could not be looked after: ${err}`);
-        }
+        const made = await refreshDemo(db);
         if (made === undefined) return;
         await queueDemoRefresh(db, new Date(Date.now() + EVERY_MS));
         if (made) wake?.();

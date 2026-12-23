@@ -180,7 +180,7 @@ describe("v2 import", () => {
       ["dock map.pdf", "other"],
       ["memo about driver.pdf", "invoice_backup"],
       ["ratecon-1001.pdf", "rate_confirmation"],
-      ["truck photo.png", "other"],
+      ["truck photo.png", "invoice_backup"],
     ]);
     expect(kept).toHaveLength(5);
     expect(out.issues.filter((i: Rec) => i.code === "file_type").map((i: Rec) => i.record)).toEqual([

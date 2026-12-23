@@ -1017,7 +1017,7 @@ Hours of service planning (decisions HS1-HS13, SP1-SP12): a planning aid, never 
 property-carrier rules. POST /v1/hos/hours (`hos:write`, or `hos:write:self` for oneself, or for a driver seated in the
 device's truck; Idempotency-Key) `{driverId? (needed unless the caller is one driver), asOf? (now), status
 off_duty|sleeper|driving|on_duty, driveMinutes 0-660, windowMinutes 0-840, cycleMinutes 0-4200 (at most the tenant's
-cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight), split? (for a
+cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight; left out, kept from the entry before while still good, [] = none), split? (left out, kept likewise, null = none; for a
 driver splitting their rest, the last rest of 2 h or more before the one under way) {endedAt, minutes 120-2880, sleeper? (7 h
 in a row in the berth), drivenMinutes? (since), countedInWindow? (true: windowMinutes still runs through it)}, notes?}`: entries
 are a log, never changed. GET /v1/hos/hours?driverId= (newest first) and GET /v1/hos/available (`hos:read`; `:self` sees

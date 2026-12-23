@@ -64,6 +64,22 @@ out, the window is taken as already leaving the rest out, the safe reading. A
 window of 0 gets nothing back either way until the second part is taken: a log
 does not show how long ago it ran out.
 
+**What an entry leaves out.** A tablet or a quick entry often has the four
+clocks and nothing more. The driver's entry before it then still counts for
+the rest, and the new entry is kept with it filled in:
+
+- `recapMinutes`: those not yet come back, by the midnights since in the home
+  terminal's zone. Not when the driver may have had 34 hours off in between
+  (they have not said they were on duty in the last 34), nor when more would
+  come back than the hours used.
+- `split`: while no other rest of 2 hours can have been taken since, going by
+  the time between the two entries and the driving time used. The driving since
+  it is added to `drivenMinutes`.
+
+Send `recapMinutes: []` or `split: null` to say there is none, as when an entry
+before was wrong. Hours given to a plan without being kept take nothing from
+earlier ones.
+
 **In a check call.** `POST /v1/trips/{id}/check-calls` takes the same fields as
 `hours` (without `asOf`: the call's `recordedAt` counts). They are kept with all
 the other hours and used by plans from then on; the call shows them to whoever

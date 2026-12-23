@@ -60,14 +60,16 @@ export const hoursFields = {
       description:
         "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together " +
         "at most the cycle minutes used so far. " +
-        "Left out, a plan counts on none coming back",
+        "Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour " +
+        "restart may have come between; [] says none. Left out of hours given to a plan, none come back",
     }),
   split: Split.nullable()
     .optional()
     .openapi({
       description:
         "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The " +
-        "rest under way is told by status and restingSince",
+        "rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is " +
+        "kept while no other rest of 2 hours can have been taken since; null says there is none",
     }),
 };
 export const Hours = z
@@ -106,5 +108,5 @@ export const toInput = (h: z.infer<typeof Given>): HoursInput => ({
   ...h,
   asOf: h.asOf ? new Date(h.asOf) : undefined,
   restingSince: h.restingSince ? new Date(h.restingSince) : null,
-  split: h.split ? { ...h.split, endedAt: new Date(h.split.endedAt) } : null,
+  split: h.split ? { ...h.split, endedAt: new Date(h.split.endedAt) } : h.split,
 });

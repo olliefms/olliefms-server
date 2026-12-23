@@ -225,7 +225,10 @@ describe("a split entered with the hours", () => {
     expect(await availableOf(dispatcher, who.id)).toMatchObject({
       now: { driveMinutes: 540, windowMinutes: 660 },
     });
-    await ok(enter(dispatcher, { ...used, driverId: who.id, asOf: ago(8) }), 201);
+    // Left out, the one before is kept; null says there is none.
+    const again = await ok(enter(dispatcher, { ...used, driverId: who.id, asOf: ago(7.9) }), 201);
+    expect(again.split).toMatchObject({ endedAt: (entry.split as Rec).endedAt, drivenMinutes: 120 });
+    await ok(enter(dispatcher, { ...used, driverId: who.id, asOf: ago(7.9), split: null }), 201);
     expect((await availableOf(dispatcher, who.id))?.now).toMatchObject({
       driveMinutes: 180,
       windowMinutes: 0,
@@ -404,6 +407,14 @@ describe("hours told in a check call", () => {
       driverId: who.id,
       hours: { driverId: who.id, source: "device" },
     });
+    // The recap the office entered outlives the tablet's four clocks.
+    const recapMinutes = [600, 540];
+    const at = { driverId: who.id, ...told, cycleMinutes: 2000 };
+    await ok(enter(dispatcher, { ...at, recapMinutes }), 201);
+    const kept = await ok(enter(headers, at), 201);
+    expect(kept).toMatchObject({ source: "device" });
+    expect((kept.recapMinutes as number[]).at(-1)).toBe(540);
+    expect((await ok(enter(headers, { ...at, recapMinutes: [] }), 201)).recapMinutes).toEqual([]);
   });
 
   it("records nothing when the hours are refused, and nothing twice on a retry", async () => {

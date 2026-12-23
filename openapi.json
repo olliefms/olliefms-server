@@ -6828,17 +6828,26 @@
             "description": "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck comes from is not known. no_coordinates: a facility has none. no_route: no truck route joins the two. not_known: the trip or load was closed before the road was known"
           },
           "driven": {
-            "$ref": "#/components/schemas/RouteLine"
-          },
-          "ahead": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/RouteLine"
               },
               {
-                "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
+                "type": "null"
               }
-            ]
+            ],
+            "description": "The part behind the truck: all of a leg that is done"
+          },
+          "ahead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteLine"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
           }
         },
         "required": [
@@ -6856,7 +6865,7 @@
         ]
       },
       "RouteLine": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "type": {
             "type": "string",
@@ -6876,7 +6885,7 @@
           }
         },
         "required": ["type", "coordinates"],
-        "description": "The part behind the truck: all of a leg that is done"
+        "description": "A GeoJSON LineString"
       },
       "LoadCreate": {
         "type": "object",
@@ -14600,7 +14609,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between; [] says none. Left out of hours given to a plan, none come back"
           },
           "split": {
             "type": ["object", "null"],
@@ -14633,7 +14642,7 @@
             },
             "required": ["endedAt", "minutes"],
             "additionalProperties": false,
-            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while no other rest of 2 hours can have been taken since; null says there is none"
           },
           "notes": {
             "type": ["string", "null"],
@@ -14659,15 +14668,15 @@
             "required": ["id", "name"]
           },
           "entered": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/HosHours"
               },
               {
-                "type": ["object", "null"],
-                "description": "The hours that count: the latest asOf entered"
+                "type": "null"
               }
-            ]
+            ],
+            "description": "The hours that count: the latest asOf entered"
           },
           "now": {
             "$ref": "#/components/schemas/HosHoursLeft"
@@ -15131,7 +15140,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between; [] says none. Left out of hours given to a plan, none come back"
           },
           "split": {
             "type": ["object", "null"],
@@ -15164,7 +15173,7 @@
             },
             "required": ["endedAt", "minutes"],
             "additionalProperties": false,
-            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while no other rest of 2 hours can have been taken since; null says there is none"
           }
         },
         "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
@@ -21688,7 +21697,7 @@
                   "maximum": 1440
                 },
                 "maxItems": 8,
-                "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+                "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between; [] says none. Left out of hours given to a plan, none come back"
               },
               "split": {
                 "type": ["object", "null"],
@@ -21721,7 +21730,7 @@
                 },
                 "required": ["endedAt", "minutes"],
                 "additionalProperties": false,
-                "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+                "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while no other rest of 2 hours can have been taken since; null says there is none"
               }
             },
             "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],

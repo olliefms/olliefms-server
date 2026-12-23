@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -9,6 +9,7 @@ import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { driverUnavailable, Problem } from "../http/problems.js";
 import { tenantTunables } from "../tenancy/settings.js";
+import { CARRY_LOOKS_BACK, carried } from "./carry.js";
 import {
   ACTIVITY_SLACK,
   type Activity,
@@ -180,17 +181,26 @@ export async function recordHours(
   const { hosCycle } = await tenantTunables(tx);
   const asOf = checkHours(input, CYCLES[hosCycle].limit, now, at);
   const [who] = await tx
-    .select({ archivedAt: driver.archivedAt, name: driver.name })
+    .select({ archivedAt: driver.archivedAt, name: driver.name, zone: terminal.timezone })
     .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(eq(driver.id, driverId))
-    .for("share");
+    .for("share", { of: driver });
   if (!who) throw driverUnavailable("No driver has this id");
   if (who.archivedAt) throw driverUnavailable(`Driver ${who.name} is archived`);
+  // What this entry leaves out and an earlier one said (src/hos/carry.ts).
+  const before = await tx
+    .select()
+    .from(driverHours)
+    .where(and(eq(driverHours.driverId, driverId), lte(driverHours.asOf, asOf)))
+    .orderBy(desc(driverHours.asOf), desc(driverHours.id))
+    .limit(CARRY_LOOKS_BACK);
+  const kept = carried(before, input, asOf, who.zone ?? (await fleetZone(tx)), CYCLES[hosCycle].limit);
   const [row] = await tx
     .insert(driverHours)
     .values({
       driverId,
-      ...hoursColumns(input, asOf),
+      ...hoursColumns({ ...input, ...kept }, asOf),
       source:
         actor.kind === "device" ? "device" : actor.driverProfileId === driverId ? DRIVER_KIND : "office",
       notes: input.notes ?? null,

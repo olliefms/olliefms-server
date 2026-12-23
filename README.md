@@ -388,13 +388,22 @@ device holds a 256-bit secret.
 | `GET /v1/devices/{id}` | `devices:read` | One device. |
 | `POST /v1/devices/{id}/rotate-secret` | `devices:write` | A new secret, shown once. The old one stops unlocking and every bearer stops working. 409 `device-revoked` for a revoked device. |
 | `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
+| `POST /v1/devices/pairing-codes` | `devices:write` | A one-time code that pairs a tablet within 15 minutes: `{truckId, name}` for a new device, `{deviceId}` for a new secret on one that exists. `GET` (`devices:read`) and `DELETE` `/v1/devices/pairing-codes/{id}` watch and cancel it. |
+| `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
+| `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
+| `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
 | `POST /v1/devices/{id}/unlock` | public | `{secret}` gives `{token, expiresAt}`, an `olldv_` bearer for `DEVICE_CREDENTIAL_MINUTES` (default 60). |
 
 Only owners and fleet managers hold `devices:write`; dispatchers can read.
-Enrolling also needs every scope the device will hold, the truck-device bundle
-(`me:read` and the operational `:self` scopes in `docs/scopes.md`, column
-`T`), and the device gets exactly that bundle. A device can never enrol, rotate
-or revoke a device, whatever it holds. Enrol and rotate refuse an
+Enrolling or pairing also needs every scope a truck device may hold, the
+truck-device bundle (`me:read` and the operational `:self` scopes in
+`docs/scopes.md`, column `T`). The device holds the part of that bundle that
+the company's settings, or its truck's own, switch on, from its next request
+after a change; tablets are never paired again for an upgrade. Settings,
+pairing and upgrade notes:
+[docs/operations/truck-tablets.md](docs/operations/truck-tablets.md). A device
+can never enrol, pair, rotate or revoke a device, or change these settings,
+whatever it holds. Enrol, rotate and pairing-code creation refuse an
 `Idempotency-Key` (400) and answer with `Cache-Control: no-store`: a secret is
 never stored, logged, audited or replayed, and only its SHA-256 is kept.
 
@@ -419,10 +428,9 @@ bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
 it, or disable its principal (`POST /v1/principals/{id}/disable` or
 `olliefms principal disable`), which deletes its bearers until it is enabled
 and unlocks again. `GET /v1/me` on a device shows its truck and the drivers
-seated in it now (`roster`, set with `PUT /v1/trucks/{id}/roster`; see
-Drivers, trucks and trailers). Enrolment does not yet check `truckId`
-against the trucks table: enrol with the id of a truck you created. Enrol, rotate and revoke write `admin_audit`
-rows and no events.
+seated in it now by name (`roster`, set with `PUT /v1/trucks/{id}/roster`; see
+Drivers, trucks and trailers). Enrol, pair, rotate, revoke and
+settings changes write `admin_audit` rows and no events.
 
 Upgrading removes the previous per-user device sessions: their table, the
 sessions they unlocked, the passkeys they registered and their PIN limiter
@@ -1148,8 +1156,7 @@ not; safety can still plan stops with `POST /v1/hos/plan`. Settings:
 `HOS_CYCLE` (`70_8`), `HOS_AVERAGE_SPEED_MPH` (50), `HOS_SERVICE_MINUTES`
 (120), `HOS_PRE_TRIP_MINUTES` (15) and `HOS_SPLIT_SLEEPER` (`suggest`, or
 `off`); a tenant may set its own. Migration 0066 adds one table, and 0074 a few
-empty columns. Truck devices enrolled before this version must be
-enrolled again to enter hours, and an external identity provider needs the
+empty columns. An external identity provider needs the
 `hos:*` scopes added. The admin guide:
 [docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).
 
@@ -1190,9 +1197,10 @@ distances or a permit's own weights**.
 | Read tickets (`scale-tickets:read`, `scale-tickets:read:self`) | yes | yes | yes | no | yes | own |
 | Enter, correct, void (`scale-tickets:write`, `scale-tickets:write:self`) | yes | yes | yes | no | yes | own, changed within a day |
 
-Migration 0067 adds three tables; there are no settings. Truck devices enrolled
-before this version must be enrolled again to enter tickets, and an external
-identity provider needs the `scale-tickets:*` scopes added. The admin guide:
+Migration 0067 adds three tables; there are no settings. Truck tablets
+enter tickets once `scaleTickets` is switched on for them
+([docs/operations/truck-tablets.md](docs/operations/truck-tablets.md)), and an
+external identity provider needs the `scale-tickets:*` scopes added. The admin guide:
 [docs/operations/scale-tickets.md](docs/operations/scale-tickets.md).
 
 ## Accounting
@@ -2030,14 +2038,14 @@ So are notifications and their delivery (`notifications.fanout`, `push.deliver`,
 
 ### Per-network limits
 
-The API limits its own token, authorize, sign-in, passkey, link, unlock and
-registration routes per client network (the IPv4 /24 or IPv6 /56), in memory,
+The API limits its own token, authorize, sign-in, passkey, link, unlock,
+pairing and registration routes per client network (the IPv4 /24 or IPv6 /56), in memory,
 before it reads a request's body (`docs/design/rate-limiter.md` has the table).
 A refused request gets 429 with `Retry-After` and changes nothing: the token
 endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
 "Too many requests came from your network" page (never a redirect), the page
-scripts' calls `{"error":"rate_limited"}`, and device unlock problem+json
-`too-many-requests`. Token, revoke and unlock refuse, before any work and without charging, a
+scripts' calls `{"error":"rate_limited"}`, and device unlock and pairing problem+json
+`too-many-requests`. Token, revoke, unlock and pairing refuse, before any work and without charging, a
 browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the
 authorize pages refuse another site's images, fetches and frames and any
 prefetch or prerender (`Sec-Purpose`), so a hostile page cannot spend its

@@ -1,12 +1,12 @@
 import { eq } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { DEFAULT_TABLET_SETTINGS } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import { principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
 import { roleScopes } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, seedTruck, unlock } from "../helpers/devices.js";
+import { DEFAULT_DEVICE_SCOPES, enrol, seedTruck, unlock } from "../helpers/devices.js";
 import { createUser, onWire } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -212,13 +212,14 @@ describe("/v1/me details", () => {
       id: device.id,
       displayName: "tablet",
       kind: "device",
-      scopes: onWire(TRUCK_DEVICE_SCOPES),
+      scopes: onWire(DEFAULT_DEVICE_SCOPES),
       scopePrefix: "olliefms:",
       driverProfileId: null,
       expiresAt,
       issuer: null,
-      truck: { id: truckId },
+      truck: { id: truckId, unitNumber: `T-${truckId}` },
       roster: [],
+      tablet: DEFAULT_TABLET_SETTINGS,
       preferences: NO_PREFERENCES,
     });
     // A person's answer has neither field.

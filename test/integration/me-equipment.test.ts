@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { principal } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -73,6 +73,7 @@ async function crew(seat = true) {
 
 beforeAll(async () => {
   t = await testApp();
+  await switchTabletsOn(t.db);
   await createUser(t, { username: "me-owner", password: PASSWORD, roles: ["owner"] });
   await createUser(t, { username: "me-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
   owner = (await accessTokenFor(t, "me-owner")).headers;

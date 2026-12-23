@@ -61,6 +61,13 @@ const DETAIL_FIELDS = {
   "principal disable": ["principalId", "previousStatus", "revoked"],
   "principal enable": ["principalId", "previousStatus", "revoked"],
   "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
+  // The API's: a pairing code made, cancelled or redeemed. Never the code.
+  "device pairing-code create": ["pairingId", "truckId", "deviceId", "expiresAt", "credentialKind"],
+  "device pairing-code cancel": ["pairingId", "truckId", "deviceId", "changed", "credentialKind"],
+  "device pair": ["pairingId", "truckId", "deviceId", "again", "credentialsDeleted"],
+  // truckId is absent for the company's default. changes: each setting named and
+  // its new value, null for going back.
+  "tablet settings set": ["truckId", "changes", "credentialKind"],
   "document purge": ["archivedBefore", "documents", "kept", "files"],
   "ifta rates import": ["rows", "added", "replaced", "quarters"],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],

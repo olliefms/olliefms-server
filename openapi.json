@@ -334,7 +334,11 @@
             "items": {
               "type": "string"
             },
-            "description": "The scopes stored at enrolment, with the prefix"
+            "description": "What the device may do now, with the prefix: it follows the company's and the truck's tablet settings"
+          },
+          "ownSettings": {
+            "type": "boolean",
+            "description": "Its truck sets some tablet settings itself; false: it follows the company's (/v1/trucks/{id}/tablet-settings)"
           },
           "enrolledBy": {
             "type": "string",
@@ -363,12 +367,339 @@
           "name",
           "status",
           "scopes",
+          "ownSettings",
           "enrolledBy",
           "createdAt",
           "secretRotatedAt",
           "lastUnlockAt",
           "revokedAt"
         ]
+      },
+      "DevicePairing": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "truckId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The device's name"
+          },
+          "deviceId": {
+            "type": ["string", "null"],
+            "description": "The device the code is for, or the one it made once used; null while a new one waits"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["waiting", "used", "cancelled", "expired"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "usedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "truckId",
+          "name",
+          "deviceId",
+          "status",
+          "createdBy",
+          "createdAt",
+          "expiresAt",
+          "usedAt"
+        ]
+      },
+      "DevicePairingCreate": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "truckId": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "description": "What to call the new device"
+              }
+            },
+            "required": ["truckId", "name"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            },
+            "required": ["deviceId"],
+            "additionalProperties": false
+          }
+        ],
+        "description": "A new device for a truck, or the device that gets a new secret"
+      },
+      "CompanyTabletSettings": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/TabletSettings"
+          },
+          "own": {
+            "$ref": "#/components/schemas/OwnTabletSettings"
+          },
+          "defaults": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TabletSettings"
+              },
+              {
+                "description": "What a setting nobody chose is"
+              }
+            ]
+          },
+          "trucks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "truckId": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                },
+                "own": {
+                  "$ref": "#/components/schemas/OwnTabletSettings"
+                }
+              },
+              "required": ["truckId", "unitNumber", "own"]
+            },
+            "description": "Trucks with values of their own, which a change here does not reach"
+          }
+        },
+        "required": ["settings", "own", "defaults", "trucks"]
+      },
+      "TabletSettings": {
+        "type": "object",
+        "properties": {
+          "trip": {
+            "type": "boolean",
+            "description": "The truck's trips and loads, and marking arrivals and departures"
+          },
+          "checkCalls": {
+            "type": "boolean",
+            "description": "Check calls, with a new ETA"
+          },
+          "trailers": {
+            "type": "boolean",
+            "description": "Hooking and dropping trailers"
+          },
+          "hours": {
+            "type": "boolean",
+            "description": "Hours of service, for planning"
+          },
+          "permitBook": {
+            "type": "boolean",
+            "description": "The permits and insurance to show at an inspection"
+          },
+          "defects": {
+            "type": "boolean",
+            "description": "Reporting defects on the truck or a trailer, and what maintenance is due"
+          },
+          "scaleTickets": {
+            "type": "boolean",
+            "description": "Entering scale tickets"
+          },
+          "photos": {
+            "type": "boolean",
+            "description": "Adding and reading documents: PODs, receipts, damage"
+          },
+          "locationSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 60,
+            "description": "Seconds between location points while the truck moves"
+          },
+          "locationOffCharger": {
+            "type": "string",
+            "enum": ["normal", "less", "paused"],
+            "description": "Location while the tablet is off its charger: normal, less (every locationOffChargerSeconds) or paused until it is back on"
+          },
+          "locationOffChargerSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 540,
+            "description": "Seconds between points while the truck moves and the tablet is off its charger, where that is less"
+          }
+        },
+        "required": [
+          "trip",
+          "checkCalls",
+          "trailers",
+          "hours",
+          "permitBook",
+          "defects",
+          "scaleTickets",
+          "photos",
+          "locationSeconds",
+          "locationOffCharger",
+          "locationOffChargerSeconds"
+        ],
+        "description": "What a truck with no settings of its own uses"
+      },
+      "OwnTabletSettings": {
+        "type": "object",
+        "properties": {
+          "trip": {
+            "type": "boolean",
+            "description": "The truck's trips and loads, and marking arrivals and departures"
+          },
+          "checkCalls": {
+            "type": "boolean",
+            "description": "Check calls, with a new ETA"
+          },
+          "trailers": {
+            "type": "boolean",
+            "description": "Hooking and dropping trailers"
+          },
+          "hours": {
+            "type": "boolean",
+            "description": "Hours of service, for planning"
+          },
+          "permitBook": {
+            "type": "boolean",
+            "description": "The permits and insurance to show at an inspection"
+          },
+          "defects": {
+            "type": "boolean",
+            "description": "Reporting defects on the truck or a trailer, and what maintenance is due"
+          },
+          "scaleTickets": {
+            "type": "boolean",
+            "description": "Entering scale tickets"
+          },
+          "photos": {
+            "type": "boolean",
+            "description": "Adding and reading documents: PODs, receipts, damage"
+          },
+          "locationSeconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 60,
+            "description": "Seconds between location points while the truck moves"
+          },
+          "locationOffCharger": {
+            "type": "string",
+            "enum": ["normal", "less", "paused"],
+            "description": "Location while the tablet is off its charger: normal, less (every locationOffChargerSeconds) or paused until it is back on"
+          },
+          "locationOffChargerSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 540,
+            "description": "Seconds between points while the truck moves and the tablet is off its charger, where that is less"
+          }
+        },
+        "description": "Only the settings chosen here"
+      },
+      "TabletSettingsPatch": {
+        "type": "object",
+        "properties": {
+          "trip": {
+            "type": ["boolean", "null"],
+            "description": "The truck's trips and loads, and marking arrivals and departures. null goes back to the default above it"
+          },
+          "checkCalls": {
+            "type": ["boolean", "null"],
+            "description": "Check calls, with a new ETA. null goes back to the default above it"
+          },
+          "trailers": {
+            "type": ["boolean", "null"],
+            "description": "Hooking and dropping trailers. null goes back to the default above it"
+          },
+          "hours": {
+            "type": ["boolean", "null"],
+            "description": "Hours of service, for planning. null goes back to the default above it"
+          },
+          "permitBook": {
+            "type": ["boolean", "null"],
+            "description": "The permits and insurance to show at an inspection. null goes back to the default above it"
+          },
+          "defects": {
+            "type": ["boolean", "null"],
+            "description": "Reporting defects on the truck or a trailer, and what maintenance is due. null goes back to the default above it"
+          },
+          "scaleTickets": {
+            "type": ["boolean", "null"],
+            "description": "Entering scale tickets. null goes back to the default above it"
+          },
+          "photos": {
+            "type": ["boolean", "null"],
+            "description": "Adding and reading documents: PODs, receipts, damage. null goes back to the default above it"
+          },
+          "locationSeconds": {
+            "type": ["integer", "null"],
+            "minimum": 10,
+            "maximum": 60,
+            "description": "Seconds between location points while the truck moves. null goes back to the default above it"
+          },
+          "locationOffCharger": {
+            "type": ["string", "null"],
+            "enum": ["normal", "less", "paused", null],
+            "description": "Location while the tablet is off its charger: normal, less (every locationOffChargerSeconds) or paused until it is back on. null goes back to the default above it"
+          },
+          "locationOffChargerSeconds": {
+            "type": ["integer", "null"],
+            "minimum": 60,
+            "maximum": 540,
+            "description": "Seconds between points while the truck moves and the tablet is off its charger, where that is less. null goes back to the default above it"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TruckTabletSettings": {
+        "type": "object",
+        "properties": {
+          "truckId": {
+            "type": "string"
+          },
+          "settings": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TabletSettings"
+              },
+              {
+                "description": "What this truck's tablets use"
+              }
+            ]
+          },
+          "own": {
+            "$ref": "#/components/schemas/OwnTabletSettings"
+          },
+          "company": {
+            "$ref": "#/components/schemas/TabletSettings"
+          }
+        },
+        "required": ["truckId", "settings", "own", "company"]
       },
       "Preferences": {
         "type": "object",
@@ -25982,7 +26313,7 @@
         "tags": ["devices"],
         "operationId": "devices.enrol",
         "summary": "Enrol a device for a truck",
-        "description": "Creates the device and its principal, for an existing truck that is not archived. The device holds the truck-device scopes, each of which the caller must hold (a plain scope covers its :self form). A device cannot enrol another. An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.",
+        "description": "Creates the device and its principal, for an existing truck that is not archived. What it may do follows the company's and the truck's tablet settings, now and later. The caller must hold every truck-device scope, whatever is switched on (a plain scope covers its :self form). A device cannot enrol another. An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27098,6 +27429,1200 @@
         }
       }
     },
+    "/v1/devices/pairing-codes": {
+      "post": {
+        "tags": ["devices"],
+        "operationId": "devices.createPairingCode",
+        "summary": "Make a one-time code that pairs a tablet",
+        "description": "The code works once, within 15 minutes, and is shown in this response only. Show link as a QR code for the tablet to scan, and code for typing. With truckId and name it makes a new device; with deviceId it gives that device a new secret, and the tablet that held the old one stops working when the code is used. A new code cancels the one waiting for the same truck. The caller must hold every truck-device scope, now and when the code is used. An Idempotency-Key is refused with 400: the response holds a secret.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePairingCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pairing": {
+                      "$ref": "#/components/schemas/DevicePairing"
+                    },
+                    "code": {
+                      "type": "string",
+                      "example": "7KQ4M-X2B9T"
+                    },
+                    "link": {
+                      "type": "string",
+                      "description": "Opens the tablet app with the server and the code"
+                    }
+                  },
+                  "required": ["pairing", "code", "link"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad body, or an Idempotency-Key (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming the first scope missing, or a device (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such device (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such truck, or it is archived (asset-unavailable); the device is revoked (device-revoked) or disabled (device-disabled)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:write"]
+      }
+    },
+    "/v1/devices/pairing-codes/{id}": {
+      "get": {
+        "tags": ["devices"],
+        "operationId": "devices.getPairingCode",
+        "summary": "Whether a pairing code was used",
+        "description": "Never shows the code. Ask every few seconds while showing it; stop once it is not waiting.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pairing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairing"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such pairing code (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:read"]
+      },
+      "delete": {
+        "tags": ["devices"],
+        "operationId": "devices.cancelPairingCode",
+        "summary": "Cancel a pairing code",
+        "description": "A waiting code stops working. One used, cancelled or expired already is left as it is.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pairing as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairing"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A device (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such pairing code (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:write"]
+      }
+    },
+    "/v1/devices/pair": {
+      "post": {
+        "tags": ["devices"],
+        "operationId": "devices.pair",
+        "summary": "Redeem a pairing code for a device secret",
+        "description": "For the tablet. Public: the code is the credential, and any Authorization header is ignored. Case, spaces and hyphens in the code do not matter. Keep the device id and secret and unlock with them (devices.unlock); the secret is shown in this response only. If the response is lost, make another code.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": ["code"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "name"]
+                    },
+                    "truck": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "unitNumber": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "unitNumber"]
+                    },
+                    "secret": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["device", "truck", "secret"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad body (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The code is wrong, used, cancelled or expired (unauthorized)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A page on another site (forbidden), as for devices.unlock",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 64 KiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many codes tried from this client network (too-many-requests). Wait Retry-After seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string",
+                  "description": "Whole seconds until the next try is admitted"
+                },
+                "required": true,
+                "description": "Whole seconds until the next try is admitted"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/settings/truck-tablets": {
+      "get": {
+        "tags": ["devices"],
+        "operationId": "settings.truckTablets.get",
+        "summary": "What the company lets its trucks' tablets do",
+        "responses": {
+          "200": {
+            "description": "The company's settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyTabletSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:read"]
+      },
+      "patch": {
+        "tags": ["devices"],
+        "operationId": "settings.truckTablets.update",
+        "summary": "Change what the company lets its trucks' tablets do",
+        "description": "Changes the settings named. A truck with its own keeps it. Counts from each tablet's next request: one asking for something switched off is answered 403 tablet-feature-off. Setting a feature to anything but false needs every truck-device scope, as pairing a tablet does. Audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TabletSettingsPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The company's settings, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyTabletSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown setting, or a value that is not allowed (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming the first scope missing, or a device (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:write"]
+      }
+    },
+    "/v1/trucks/{id}/tablet-settings": {
+      "get": {
+        "tags": ["devices"],
+        "operationId": "trucks.getTabletSettings",
+        "summary": "What one truck's tablets may do",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The truck's settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckTabletSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such truck (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:read"]
+      },
+      "patch": {
+        "tags": ["devices"],
+        "operationId": "trucks.updateTabletSettings",
+        "summary": "Give one truck's tablets settings of their own",
+        "description": "Changes the settings named; null follows the company again. Counts from each tablet's next request: one asking for something switched off is answered 403 tablet-feature-off. Setting a feature to anything but false needs every truck-device scope, as pairing a tablet does. Audited.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TabletSettingsPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The truck's settings, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckTabletSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown setting, or a value that is not allowed (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming the first scope missing, or a device (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such truck (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:devices:write"]
+      }
+    },
     "/v1/me": {
       "get": {
         "tags": ["auth"],
@@ -27144,9 +28669,12 @@
                       "properties": {
                         "id": {
                           "type": "string"
+                        },
+                        "unitNumber": {
+                          "type": "string"
                         }
                       },
-                      "required": ["id"],
+                      "required": ["id", "unitNumber"],
                       "description": "A device only: the truck it belongs to"
                     },
                     "roster": {
@@ -27161,6 +28689,16 @@
                         "required": ["driverProfileId"]
                       },
                       "description": "A device only: the drivers seated in its truck now, in the order they were seated (together: id order)."
+                    },
+                    "tablet": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/TabletSettings"
+                        },
+                        {
+                          "description": "A device only: the features its company lets it use, and how often it sends its location, on and off its charger. Read it again when a request answers tablet-feature-off."
+                        }
+                      ]
                     },
                     "expiresAt": {
                       "type": ["string", "null"],
@@ -101927,10 +103465,79 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "description": "A truck's tablet whose company switched the permit book off (tablet-feature-off)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
+      }
+    },
+    "/v1/me/permit-book/documents/{id}/pages/{page}": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.permitBookPage",
+        "summary": "One page of a paper in your permit book",
+        "description": "The bytes of a page of a document your permit book lists now, to keep for when there is no signal. The ETag is the page's SHA-256 and never changes; If-None-Match answers 304. Written to the document access log.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "required": true,
+            "name": "page",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page's bytes"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
             "headers": {
               "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "description": "A Bearer challenge",
                 "schema": {
                   "type": "string"
                 }
@@ -101952,15 +103559,81 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A truck's tablet whose company switched the permit book off (tablet-feature-off)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
                       "type": "string"
                     },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a page of a document in your permit book (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The document store did not answer (store-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -102032,15 +103705,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "A truck's tablet whose company switched the permit book off (tablet-feature-off)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -102057,15 +103722,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]

@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope, type SignedIn, scopeMissing } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { STOP_TYPES } from "../db/schema/index.js";
@@ -599,7 +599,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       [SCOPE.stopsRead, SCOPE.stopsReadSelf],
     ] as const) {
       if (!hasScope(p.scopes, plain) && !hasScope(p.scopes, self)) {
-        throw insufficientScope(plain, c.get("scopePrefix"), [self]);
+        throw scopeMissing(p, plain, c.get("scopePrefix"), [self]);
       }
     }
     const now = new Date();

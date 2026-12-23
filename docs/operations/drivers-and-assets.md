@@ -61,8 +61,8 @@ contact and mailing address columns on `driver`; `added_by` and
 `distance_unit` and `language` on `principal` (a person's preferences, set
 with `PATCH /v1/me`). It adds no environment variable. It adds the
 `assets:write:self` scope (drivers hooking trailers, below) to the `driver`
-role and the truck device bundle; a device keeps the scopes it was enrolled
-with, so enrol existing devices again to give them it.
+role and the truck device bundle. Since migration 0088 a tablet has it while
+`trailers` is on for its truck ([truck-tablets.md](truck-tablets.md)).
 
 ## Roles
 
@@ -281,8 +281,8 @@ their own truck, as v2's driver portal allowed. Seats stay the office's.
   (`trailer.moved_by_driver`). Only an archived or out-of-service trailer is
   refused (409 `asset-unavailable`).
 - It needs `assets:write:self`, in the `driver` role and the truck device
-  bundle. A device enrolled before migration 0053 keeps its old scopes: enrol
-  it again.
+  bundle. A tablet has it while `trailers` is on for its truck
+  ([truck-tablets.md](truck-tablets.md)).
 
 ## Truck devices
 
@@ -291,7 +291,8 @@ Actions a device posts in later releases are credited to the drivers seated at
 that moment, from the seat history, so a roster change never rewrites who did
 what.
 
-Enrolment (`POST /v1/devices`) needs the id of a truck that exists and is not
+What a tablet may do and how to pair one: [truck-tablets.md](truck-tablets.md).
+Enrolment (`POST /v1/devices`, or a pairing code) needs the id of a truck that exists and is not
 archived; otherwise it is 409 `asset-unavailable` and nothing is written. A
 truck that is out of service can still get a device. While a truck has a
 device that is not revoked it cannot be archived (409 `asset-in-use`): revoke

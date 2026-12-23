@@ -254,6 +254,8 @@ describe("leaving a tip", () => {
     await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [ann.id] }));
     const device = await enrol(t, owner, { truckId: truck.id, name: "Tablet" });
     const tablet = (await unlock(t.app, device.device.id, device.secret)).headers;
+    // Off unless the company wants photos from tablets.
+    await ok(send(owner, "PATCH", `/v1/trucks/${truck.id}/tablet-settings`, { photos: true }));
     const tip = await ok(send(tablet, "POST", at, { topic: "lumper", answer: "required" }), 201);
     expect(tip).toMatchObject({ mine: true, source: "crew" });
     const photo = (h: H) => {

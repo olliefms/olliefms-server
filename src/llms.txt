@@ -69,8 +69,8 @@ disabling one. Principals are not created or relinked over HTTP.
 
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile, expiry and `preferences` (`timeZone`, `distanceUnit` mi|km, `language`, each null until set, and
-`effectiveTimeZone` with its source user|terminal|company|default); a truck device also gets `truck` and `roster`
-(the drivers seated in its truck now). PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
+`effectiveTimeZone` with its source user|terminal|company|default); a truck device also gets `truck`
+(`{id, unitNumber}`), `roster` (the drivers seated in its truck now, by name) and `tablet`, its settings in use. PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
 and `displayName` with the built-in sign-in only (409 `managed-by-issuer` otherwise). The API itself always answers in
 UTC and miles. POST /v1/me/sign-out-everywhere (built-in sign-in only; absent with an external issuer) ends the
 caller's sessions, refresh tokens and push subscriptions. Use it to decide what to show. It is a convenience for clients and never a check: the server
@@ -133,7 +133,7 @@ close a stream before opening another.
 Listed as `auth.device-credentials`, in both modes. A device belongs to a truck, not to a person. A caller with
 `devices:write` (owner or fleet manager; never a device) enrols one with POST /v1/devices `{truckId, name}`, for a
 truck that exists and is not archived (409 `asset-unavailable` otherwise); the caller must hold every scope of the
-truck-device bundle, and the device gets exactly that bundle. The response
+truck-device bundle. What the device holds of it follows the company's settings, below. The response
 shows the device secret once, and POST /v1/devices/{id}/rotate-secret shows a new one once; neither accepts
 `Idempotency-Key` (400). GET /v1/devices (cursor pages, `truckId` filter) and GET /v1/devices/{id} need
 `devices:read` and never show a secret. POST /v1/devices/{id}/revoke (`devices:write`) is final and idempotent.
@@ -149,6 +149,20 @@ allowed. The token endpoint likewise refuses such an Origin with `invalid_reques
 one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
 device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
 a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.
+
+Pairing by code: POST /v1/devices/pairing-codes (`devices:write` and every truck-device scope; no `Idempotency-Key`)
+`{truckId, name}` for a new device or `{deviceId}` for a new secret on one that exists, answers `{pairing, code, link}`
+once. The code works once within 15 minutes; a new one for the truck cancels it. GET /v1/devices/pairing-codes/{id}
+(`devices:read`) shows `status` waiting|used|cancelled|expired and the `deviceId` it made; DELETE cancels it. The tablet
+posts `{code}` to POST /v1/devices/pair (public, 10 a minute per network), which answers `{device, truck, secret}` once,
+or one 401 `unauthorized` for every bad code.
+
+What tablets may do: GET and PATCH /v1/settings/truck-tablets (the company) and /v1/trucks/{id}/tablet-settings (one
+truck's own, over the company's); `devices:read` to read, `devices:write` to change, and every truck-device scope to switch
+a feature on or back to null (follow the level above). Features trip, checkCalls, trailers, hours, permitBook (on by
+default), defects, scaleTickets, photos (off); `locationSeconds` 10 to 60, `locationOffCharger` normal|less|paused,
+`locationOffChargerSeconds` 60 to 540. The company's answer lists `trucks` with values of their own, which its changes do not reach. A change counts from the tablet's next request, with no new pairing. A tablet
+asking for what is off gets 403 `tablet-feature-off` with `features`, any one of which would allow it.
 
 ## Notifications
 
@@ -694,7 +708,7 @@ whose truck has it hitched now. `expired` is true past `expiresOn`; the document
 GET /v1/documents/{id}/pages/{n}/content streams a page (ETag the SHA-256, immutable; 304 on If-None-Match).
 POST /v1/documents/{id}/pages/{n}/link answers `{url, expiresAt}`: a URL that serves that page with no bearer for
 DOCUMENT_LINK_TTL_SECONDS. Every page served is logged; GET /v1/documents/{id}/accesses (`blobs:read`) answers the
-newest 500 `{page, principalId, via: bearer|link, accessedAt}`. Writes accept Idempotency-Key and write
+newest 500 `{page, principalId, via: bearer|link|permit_book, accessedAt}`. Writes accept Idempotency-Key and write
 `document.created`, `document.updated` (with before and after) and `document.archived`.
 
 ## Invoices
@@ -1080,7 +1094,8 @@ Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck devic
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:
 [{id, type, pages}]}], missing: [{kind, type, label, holder}]}`: live `carryInCab` records not run out for the company,
 the truck, its trailers, the crew and the truck's open trips; no insurance money. GET /v1/me/permit-book/pdf prints it
-(cover page plus documents; each page logged with `via` `permit_book`). A driver-held `carryInCab` record's
+(cover page plus documents; each page logged with `via` `permit_book`), and GET
+/v1/me/permit-book/documents/{id}/pages/{page} is one page of a document it lists, logged the same. A driver-held `carryInCab` record's
 `compliance.expiring` also reaches the driver; a driver app opens its `data.selfPath` (`/me/permit-book`), not `path`.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event

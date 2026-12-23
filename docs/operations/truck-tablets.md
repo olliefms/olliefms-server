@@ -1,0 +1,148 @@
+# Truck tablets
+
+The admin and deployer guide to the tablet in a truck's cab (OllieFMS Cab, or
+any other app that uses the truck device routes): what a company lets it do,
+how often it sends where the truck is, and how to pair one. The decisions are
+CT1 to CT10 in [../design/truck-tablets.md](../design/truck-tablets.md).
+
+A tablet belongs to a truck. The office pairs it; no driver signs in on it. It
+acts for the truck it was paired to, and shows who is seated there.
+
+## Upgrading
+
+Migration 0088 (`0088_truck_tablets`) adds `truck_tablet` and `device_pairing`,
+each with tenant row-level security, and drops the `scopes` column of
+`device`. There are no environment variables.
+
+- **Stop every server running the older version before migrating.** It reads
+  the dropped column, so its tablets would get errors. There is no way back
+  but a backup.
+- **Paired tablets keep working** with the secret they have. None needs
+  pairing again, for this upgrade or a later one: what a tablet may do now
+  follows your settings from its next request.
+- **Trucks keep what their tablets could do.** Reporting defects, scale
+  tickets and documents are off in the built-in default. Where a truck's
+  tablet could do one of them before, it is switched on for that truck as the
+  truck's own setting. Most tablets could handle documents, so expect
+  most trucks to have `photos` on as their own. **Switching it off for the
+  company does not reach those trucks**: `trucks` in
+  `GET /v1/settings/truck-tablets` lists them, and setting a truck's value to
+  null makes it follow the company.
+- **Older tablets gain what the default has on.** One enrolled before trailer
+  hooking or hours of service existed can do them now. Switch a feature off
+  for the company if you don't want it.
+- No scope is new. An app that managed devices with `devices:write` keeps
+  working; `scopes` in a device's record now shows what its settings give it.
+
+## What a tablet may do
+
+`GET` and `PATCH /v1/settings/truck-tablets` hold the company's choices, and
+`GET` and `PATCH /v1/trucks/{id}/tablet-settings` one truck's own. A truck
+uses its own value where it has one, else the company's, else the default.
+Send only what changes; null goes back to following the level above. A change
+counts from the tablet's next request.
+
+| Setting | Default | What it lets the tablet do |
+| --- | --- | --- |
+| `trip` | on | See the truck's loads, trips and stops, and mark arrivals and departures |
+| `checkCalls` | on | Send and see check calls |
+| `trailers` | on | Hook and drop trailers |
+| `hours` | on | Enter and show the seated drivers' hours available, and plan rests |
+| `permitBook` | on | Show the permit book and keep its pages for when there is no signal |
+| `defects` | off | Report and see defects of the truck and its trailers |
+| `scaleTickets` | off | Enter and see scale tickets |
+| `photos` | off | Send and see documents: PODs, receipts, photos, and pictures of a defect or a scale ticket |
+| `locationSeconds` | 15 | Seconds between points while the truck moves, on the charger: 10 to 60 |
+| `locationOffCharger` | `less` | Off the charger: `normal` (the same), `less` (less often) or `paused` (nothing until it is back on) |
+| `locationOffChargerSeconds` | 300 | Seconds between points while moving off the charger in `less`: 60 to 540 |
+
+The last three are off because many companies will have drivers do them on a
+phone. Whatever is off, a tablet always sends its location (unless paused as
+above) and shows its truck and crew. Check calls and hours need to know the
+truck's stop, so with either on the tablet can still read its trips when
+`trip` is off, and cannot mark an arrival.
+
+**Off means off on the server**, not a hidden button. A tablet asking for
+something switched off gets 403 `tablet-feature-off`, whose `features` lists
+the settings any one of which would allow it. A link to a document that the
+tablet asked for earlier stops too. Something it saved while out of signal,
+that the server already has, is still answered as done when it sends it again.
+
+A feature added in a later version starts switched off. You switch it on when
+you want it, and paired tablets have it at once.
+
+### Location and the charger
+
+A parked truck's tablet sends a point about every 5 minutes, or every 30 in
+`less` off the charger. The app also sends one when the truck stops, another
+about 3 minutes later and one when it moves off, whatever the setting, so an
+arrival is still noticed.
+
+- **Less often** saves the battery of a tablet out of its mount. The truck's
+  place on the map can be up to `locationOffChargerSeconds` old. At 9 minutes
+  or less, IFTA miles are still measured between points, not estimated.
+- **Paused** leaves a gap in the truck's positions: no arrivals noticed, no
+  miles by state for that stretch, and after `ATTENTION_SILENT_MINUTES` (240)
+  the trip shows as silent. Use it where a detached tablet goes home with the
+  driver.
+- A trip is not called silent for a parked tablet's slower rate: a truck with
+  a paired tablet in `less` gets at least an hour, even when
+  `ATTENTION_SILENT_MINUTES` is lower.
+
+### Who may change it
+
+Owners and fleet managers (`devices:write`); dispatchers can read
+(`devices:read`). Switching a feature on, or back to following the level
+above, also needs every scope a truck device can hold, the same as pairing:
+nobody gives a tablet what they may not do themselves. Switching off needs
+`devices:write` alone. With an external identity provider, give the role that
+manages tablets the scopes in column `T` of [../scopes.md](../scopes.md).
+Every change writes an audit row, `tablet settings set`.
+
+## Pairing a tablet
+
+1. The office asks for a code: `POST /v1/devices/pairing-codes` with the truck
+   and a name for the tablet. The app shows it as a QR code and as ten
+   characters, such as `7KQ4M-X2B9T`.
+2. On the tablet, scan the QR code, or type your server's address and the
+   code.
+3. The office's screen follows `GET /v1/devices/pairing-codes/{id}` until it
+   says `used`.
+
+The code works once, for 15 minutes. A new code for the same truck cancels the
+one waiting, and `DELETE /v1/devices/pairing-codes/{id}` cancels it by hand.
+The tablet's long secret goes straight from the server to the tablet; nobody
+sees or copies it.
+
+**Replacing or resetting a tablet.** Ask for a code with `deviceId` instead of
+the truck. The tablet that uses it takes over that device, and the old
+tablet stops working at that moment, not before. If the old tablet was lost or
+stolen, do not wait: revoke it now
+(`POST /v1/devices/{id}/revoke`, or `olliefms device revoke`) and pair the new
+one as a new device.
+
+**If pairing fails:**
+
+- The tablet says the code is not valid: it was used, cancelled, replaced,
+  mistyped or is older than 15 minutes. The answer is the same for all of
+  them. Make a new one.
+- The code is refused though it is fresh: whoever made it has lost the right
+  to pair tablets or been disabled since, or the device it was for was revoked
+  or disabled, or the truck was archived. The pairing then shows `cancelled`, and the audit log has a
+  refused `device pair` row.
+- The tablet lost its signal just as it paired: the office sees `used`, but
+  the tablet has no secret. Make a code with the `deviceId` the pairing shows.
+- 429: ten tries a minute from one network. Wait the seconds in
+  `Retry-After`. If your reverse proxy sets `RATE_LIMIT=off`, limit
+  `POST /v1/devices/pair` there, as you do unlock.
+
+`PUBLIC_BASE_URL` is the server address in the QR code, so it must be one the
+tablet can reach. `POST /v1/devices` still enrols a tablet by a secret copied
+by hand, for scripts.
+
+## Audit
+
+`device pairing-code create`, `device pairing-code cancel`, `device pair` and
+`tablet settings set`, beside the older `device enrol`, `device rotate-secret`
+and `device revoke`. A `device pair` row names the person who made the code.
+Codes and secrets are never written to it, or to the log.

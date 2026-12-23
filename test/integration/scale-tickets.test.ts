@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events, principal, scaleTicket } from "../../src/db/schema/index.js";
 import { documentsOfLoad } from "../../src/documents/evidence.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -33,6 +33,7 @@ let n = 0;
 
 beforeAll(async () => {
   t = await testApp();
+  await switchTabletsOn(t.db);
   for (const [username, role] of [
     ["st-owner", "owner"],
     ["st-dispatcher", "dispatcher"],

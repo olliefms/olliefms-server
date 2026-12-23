@@ -74,7 +74,8 @@ live, and how to look into one.
   in its truck at that moment (`onBehalfOf`).
 - The scopes are `blobs:read`, `blobs:write`, `blobs:delete` and their
   `:self` forms (docs/scopes.md). They were already in the role bundles and
-  the truck device bundle, so nothing needs re-enrolling.
+  the truck device bundle. A truck's tablet has them only while `photos` is
+  switched on for it ([truck-tablets.md](truck-tablets.md)).
 
 ## Settings
 

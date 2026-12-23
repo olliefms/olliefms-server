@@ -140,9 +140,8 @@ completed, else from when it was started or entered, whichever is earlier.
   `.reopened`, `.deleted` and `maintenance_program.created`, `.updated` go to
   `maintenance:read` holders; costs in them need `expenses:read`.
 - `maintenance:read:self` and `maintenance:write:self` are in the `driver`
-  role and the truck device bundle. A device enrolled before migration 0053
-  keeps the scopes it was enrolled with: rotate is not enough, enrol it again
-  to give it defects and trailer hooking. With an external identity provider,
+  role and the truck device bundle. A truck's tablet has them only while
+  `defects` is switched on for it ([truck-tablets.md](truck-tablets.md)). With an external identity provider,
   map the new scopes to your driver role ([identity providers](../identity-providers.md)).
 - Events `maintenance_defect.reported`, `.acknowledged`, `.scheduled`,
   `.unscheduled`, `.resolved` and `.reopened` go to `maintenance:read`

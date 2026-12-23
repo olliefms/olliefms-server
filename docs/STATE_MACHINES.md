@@ -117,7 +117,7 @@ Known gap: a revocation does not stop a request already past its checks. A sign-
 
 Explicit: `device.revoked_at`, plus the status of the device's principal (section 12). Code: `src/core/auth/devices.ts`, routes in `src/core/http/devices.ts`, CLI in `src/core/cli/device.ts`. Rows are never deleted.
 
-A device belongs to one truck (`truck_id`, a plain id: since R20 trucks exist, but the column has no foreign key and enrolment does not check it yet), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. `scopes` is the concrete truck-device bundle (`TRUCK_DEVICE_SCOPES`) stored at enrolment, never re-derived and never changed; a check constraint refuses an empty list. `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
+A device belongs to one truck (`truck_id`, a foreign key since migration 0034), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. No scopes are stored: they are worked out on every request from the settings of its truck and company (`src/core/auth/deviceScopes.ts`; until migration 0088 they were fixed at enrolment). `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
 
 | State | Condition |
 | --- | --- |
@@ -128,6 +128,8 @@ A device belongs to one truck (`truck_id`, a plain id: since R20 trucks exist, b
 | From | Event | Guard | To | Side effects |
 | --- | --- | --- | --- | --- |
 | (none) | `POST /v1/devices` | `devices:write`; a session or an access token, never a device; the caller covers every scope of the bundle (a plain scope covers its `:self` form; else 403 `insufficient_scope` naming the first missing); no `Idempotency-Key` (400) | Active | principal and device rows, secret returned once, `admin_audit` row `device enrol` |
+| (none) | `POST /v1/devices/pair` with a code for a new device (section 54) | the code is waiting; its maker may still pair | Active | as enrolment, `enrolled_by` the maker; audit row `device pair` |
+| Active | `POST /v1/devices/pair` with a code for this device (section 54) | the same; not revoked or disabled | same | as rotate; audit row `device pair` |
 | Active, Disabled | `POST /v1/devices/{id}/rotate-secret` | `devices:write`, not a device, no `Idempotency-Key` | same | new secret returned once; `secret_rotated_at`; every credential deleted (section 4); audit row |
 | Revoked | rotate | | same | 409 `device-revoked`, refused audit row |
 | Active, Disabled | `POST /v1/devices/{id}/revoke` or CLI `device revoke` | `devices:write`, not a device (API) | Revoked | `revoked_at` set, every credential deleted, principal disabled, all in one transaction; audit row |
@@ -142,8 +144,8 @@ Locks: the principal row, then the device row, both `for no key update`, by revo
 Invariants:
 
 - **D1.** Revoked is terminal. Every transition into it sets `revoked_at` once, deletes every credential and disables the principal in one transaction.
-- **D2.** A device holds exactly its stored scopes. Nothing enrols with other scopes, nothing changes them, and a device can never enrol, rotate or revoke a device whatever it holds (the routes check the caller's kind as well as its scope).
-- **D3.** No device secret or bearer is stored, logged, put in an audit row or recorded for an idempotent replay: enrol and rotate refuse an `Idempotency-Key`, and only hashes are written.
+- **D2.** A device holds `me:read`, `positions:write:self` and the scopes of the features its truck's settings, else its company's, else the default, switch on; never one outside `TRUCK_DEVICE_SCOPES`, whatever is stored. A change counts from its next request and ends a stream that opened with a scope it lost within a heartbeat. A device can never enrol, pair, rotate or revoke a device, or change these settings, whatever it holds (the routes check the caller's kind as well as its scope).
+- **D3.** No device secret, bearer or pairing code is stored, logged, put in an audit row or recorded for an idempotent replay: enrol and rotate refuse an `Idempotency-Key`, and only hashes are written.
 - **D4.** A device is never a person's credential. Disabling or changing the account that enrolled it leaves it alone. Routes about accounts, credentials and principals refuse it whatever it holds.
 
 ## 4. Device credential
@@ -276,7 +278,7 @@ Invariants:
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
 - **I3.** Keys are scoped per principal (`principal:<principal id>`), whatever credential it presents: its sessions, its access tokens and a device's bearers share one row per key, so a retry after a token refresh or a new unlock does not run again, and I5 decides whether another credential of the same principal may see the recorded response. Before the external issuer verifier the scope was per credential kind (`user:<principal id>`, `apikey:<principal id>`). Rows written then no longer match: a retry of such a request within its 24 hours runs again.
 - **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
-- **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted), `driverProfileId` and, for a device, `truckId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId` and `truckId`, no link matching only no link. A row written before `truckId` was recorded counts as no truck. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed. On the account routes that judge their caller's authority now (section 1, U6), the caller's effective scopes are that cut-down set, judged before the key is read: a response recorded before the caller lost a scope is not replayed to it (422), and a caller that no longer holds the route's scope is refused (403) before any replay.
+- **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted), `driverProfileId` and, for a device, `truckId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId` and `truckId`, no link matching only no link. A device is judged by its `truckId` alone: its scopes follow its company's settings, the route's scope is checked first, and a tablet repeating a write that counted must hear so though another feature was switched off since. A row written before `truckId` was recorded counts as no truck. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed. On the account routes that judge their caller's authority now (section 1, U6), the caller's effective scopes are that cut-down set, judged before the key is read: a response recorded before the caller lost a scope is not replayed to it (422), and a caller that no longer holds the route's scope is refused (403) before any replay.
 
 Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows stay until the same key is reused after 24 hours.
 
@@ -436,7 +438,7 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | The server links a principal by verified email (section 12) | `ok`, command `provisioning link`, OS user `(server)`, in the transaction of the link |
 | API disable or enable done, a call that changes nothing included | `ok`, in the transaction of the change |
 | API disable or enable refused after `users:write` was checked: not found, a revoked device's principal, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |
-| API device enrol, rotate or revoke done | `ok`, in the transaction of the change |
+| API device enrol, pairing code made or cancelled, pair, rotate, revoke or tablet settings change done | `ok`, in the transaction of the change |
 | API device call refused after `devices:write` was checked: the caller is a device, an enroller missing a bundle scope, not found, revoked (rotate), or an `Idempotency-Key` mismatch or still in progress (revoke) | `refused`, `detail.refusal` the problem type, in its own transaction |
 | Admin API user change (`/v1/idp/users`) done | `ok`, command as the CLI's (`user add`, `user disable`, `user enable`, `user role set`, `user password set`, `user sessions revoke`, `user password reset-link`) or the API's own (`user scope set`, `user passkey enrol-link`), `os_user` `(api)`, the caller's principal, `credentialKind`, in the transaction of the change |
 | Admin API client change (`/v1/idp/clients`) done | `ok`, the CLI's `idp client …` command, `os_user` `(api)`, the caller's principal, `credentialKind` |
@@ -540,7 +542,7 @@ The principal routes show a built-in account's issuer as null in external mode.
 
 `resolvePrincipal` (`src/core/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 7), idempotency keys (section 6), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token and a device have none.
 
-In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the stored scopes, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches an issuer's verifier. A device passes `requireScope` by its stored scopes, so every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id}` and `roster`, the drivers seated in that truck now (section 24).
+In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the scopes its settings give it, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches an issuer's verifier. A device passes `requireScope` by those scopes: one a switched-off feature would give is 403 `tablet-feature-off`, naming the features, and every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id, unitNumber}`, `tablet` (its settings) and `roster`, the drivers seated in that truck now, by name (section 24).
 
 The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config.ts`).
 
@@ -1098,7 +1100,7 @@ Invariants:
 - **A4.** A trailer's `type` and `ownership` are from fixed lists (CHECKs `trailer_type_known`, `trailer_ownership_known`); so is a truck's `ownership`, `fleet` (the default), `leased` or `owner_operator` (CHECK `truck_ownership_known`, since migration 0039). `owner_name` is free text and is not tied to the ownership.
 - **A7.** `inspection_due_on` and `registration_expires_on` (since migration 0039) are plain dates set with `assets:write` and shown to `assets:read`. Nothing refuses a unit past either yet; dispatch warnings and expiry notifications come with R25.
 - **A5.** Each create, change and delete writes one event (`truck.*`, `trailer.*`) last in its transaction, shown to `assets:read`. A patch that changes nothing writes no row and no event.
-- **A6.** A device's `truck_id` has no foreign key yet (section 3), so the delete check does not see devices until it does.
+- **A6.** A device's `truck_id` is a foreign key since migration 0034 (section 3), so the delete check sees devices.
 
 ## 24. Seat and hitch
 
@@ -2034,3 +2036,31 @@ Invariants:
 - **TI6.** A hazard is never `outdated`. One left, or made or restored by the office, raises `facility_tip.hazard` once for each other trip dispatched or in transit with a stop there neither reached nor skipped.
 - **TI7.** A tip is never deleted, so a facility with one is `facility-in-use`.
 - **TI8.** A photo is linked to a tip by the one who left it or with `blobs:write`, and read by a `:self` caller only while the tip is not hidden and one of the caller's trips goes to the facility. To another driver its `uploadedBy`, `onBehalfOf`, title, notes, tags and file names are empty and its only links are to tips.
+
+## 54. Tablet pairing code
+
+Since migration 0088. Implicit, one `device_pairing` row a code: `code_hash`, `used_at`, `cancelled_at`, `expires_at`. Code: `src/core/auth/pairing.ts`, routes in `src/core/http/devicePairing.ts`. Rows older than 90 days go when their truck gets a new code.
+
+| State | Condition |
+| --- | --- |
+| Waiting | `code_hash` set, `expires_at > now` |
+| Expired | `code_hash` set or `cancelled_at` after `expires_at`, `expires_at <= now`; *terminal* |
+| Used | `used_at` set, `code_hash` null; *terminal* |
+| Cancelled | `cancelled_at` set before `expires_at`, `code_hash` null; *terminal* |
+
+| From | Event | Guard | To | Side effects |
+| --- | --- | --- | --- | --- |
+| (none) | `POST /v1/devices/pairing-codes` | `devices:write` and the whole truck-device bundle, on the caller's authority now; not a device; no `Idempotency-Key`; a truck not archived, or a device neither revoked nor disabled | Waiting, 15 minutes | the truck's waiting code is cancelled; the code shown once; audit row |
+| Waiting | `DELETE /v1/devices/pairing-codes/{id}` | `devices:write`, not a device | Cancelled | audit row |
+| Waiting | `POST /v1/devices/pair` | the maker is active and, with built-in accounts, still entitled to pair; the truck is not archived; for a device that exists, it is neither revoked nor disabled | Used | a new device, or a new secret on that one and every credential deleted (section 3); `device_id` set; audit row |
+| Waiting | the same, that guard failing | | Cancelled | 401 `unauthorized`; refused audit row |
+| any other | the same | | unchanged | 401 `unauthorized`, the same body |
+
+Locks: the maker's authority (section 1, U6), the truck row, then the pairing row. A code is looked up by its hash and checked again under its row's lock.
+
+Invariants:
+
+- **PC1.** At most one tablet gets a secret from a code.
+- **PC2.** At most one code waits per truck (a partial unique index).
+- **PC3.** `code_hash` is null exactly when the code is used or cancelled (a check). The code itself is in the creating response only.
+- **PC4.** A code grants nothing its maker could not grant at the moment it is used.

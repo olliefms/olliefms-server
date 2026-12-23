@@ -8,7 +8,7 @@ import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
 import { lockBlob } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -39,6 +39,7 @@ let n = 0;
 beforeAll(async () => {
   storeDir = await mkdtemp(join(tmpdir(), "olliefms-docs-"));
   t = await testApp({ DOCUMENT_STORE_PATH: storeDir, DOCUMENT_MAX_MB: "1" });
+  await switchTabletsOn(t.db);
   await createUser(t, { username: "doc-owner", password: PASSWORD, roles: ["owner"] });
   await createUser(t, { username: "doc-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
   await createUser(t, { username: "doc-safety", password: PASSWORD, roles: ["safety"] });
@@ -465,6 +466,20 @@ describe("driver resources", () => {
     // Taking the truck's audience away takes it from the driver.
     await ok(send(dispatcher, "PATCH", `/v1/documents/${forTruck.id}`, { audience: [] }));
     expect(await mine(driverUser)).not.toContain(forTruck.id);
+  });
+
+  it("ends a tablet's links when documents are switched off for it", async () => {
+    const { trip, truck, device: headers } = await dispatchedTrip();
+    const doc = await ok(
+      upload(headers, { type: "bol", links: [{ kind: "trip", id: trip.id }] }, [PDF]),
+      201,
+    );
+    const link = await ok(send(headers, "POST", `/v1/documents/${doc.id}/pages/1/link`));
+    const url = new URL(link.url as string);
+    const open = () => t.app.request(`${url.pathname}${url.search}`);
+    expect((await open()).status).toBe(200);
+    await ok(send(owner, "PATCH", `/v1/trucks/${truck.id}/tablet-settings`, { photos: false }));
+    expect((await open()).status).toBe(403);
   });
 
   it("logs who opened which page, through a bearer or a signed link", async () => {

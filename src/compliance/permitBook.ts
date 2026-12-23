@@ -84,7 +84,7 @@ export type BookPage = {
   documentId: string;
   position: number;
   sha256: string;
-  mediaType: string;
+  mediaType: (typeof blob.$inferSelect)["mediaType"];
   size: number;
 };
 export type PermitBook = {

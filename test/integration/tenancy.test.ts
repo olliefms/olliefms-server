@@ -5,6 +5,8 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
+import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import { tenantLockKey } from "../../src/db/locks.js";
 import { INSTANCE_TABLES, unscopedTables } from "../../src/db/migrate.js";
 import { terminal } from "../../src/db/schema/index.js";
@@ -426,6 +428,46 @@ describe("the event bus", () => {
     await new Promise((r) => setTimeout(r, 200));
     unsubscribe();
     expect(got.map((e) => e.entityId)).toEqual(["00000000-0000-7000-8000-00000000000b"]);
+  });
+});
+
+describe("truck tablets", () => {
+  it("keeps each tenant's choices and pairing codes its own", async () => {
+    const SCOPES = [
+      SCOPE.devicesRead,
+      SCOPE.devicesWrite,
+      SCOPE.assetsRead,
+      SCOPE.assetsWrite,
+      ...TRUCK_DEVICE_SCOPES,
+    ];
+    const claims = { scope: SCOPES.map((s) => `olliefms:${s}`).join(" ") };
+    const send = async (host: string, method: string, path: string, body?: unknown) => {
+      const res = await app.request(`http://${host}${path}`, {
+        method,
+        headers: { ...json, authorization: `Bearer ${await local.sign({ claims })}` },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    const made = await send("a.test", "POST", "/v1/trucks", { unitNumber: "TAB-1" });
+    expect(made.status).toBe(201);
+    const truckId = made.body.id as string;
+    expect((await send("a.test", "PATCH", "/v1/settings/truck-tablets", { photos: true })).status).toBe(200);
+    expect((await send("b.test", "GET", "/v1/settings/truck-tablets")).body.own).toEqual({});
+    const own = `/v1/trucks/${truckId}/tablet-settings`;
+    expect((await send("a.test", "PATCH", own, { hours: false })).status).toBe(200);
+    expect((await send("b.test", "GET", own)).status).toBe(404);
+    expect((await send("b.test", "PATCH", own, { hours: true })).status).toBe(404);
+
+    const codes = "/v1/devices/pairing-codes";
+    expect((await send("b.test", "POST", codes, { truckId, name: "x" })).status).toBe(409);
+    const code = await send("a.test", "POST", codes, { truckId, name: "x" });
+    expect(code.status).toBe(201);
+    const pairing = code.body.pairing as { id: string };
+    expect((await send("b.test", "GET", `${codes}/${pairing.id}`)).status).toBe(404);
+    expect((await send("b.test", "DELETE", `${codes}/${pairing.id}`)).status).toBe(404);
+    expect((await send("b.test", "POST", "/v1/devices/pair", { code: code.body.code })).status).toBe(401);
+    expect((await send("a.test", "POST", "/v1/devices/pair", { code: code.body.code })).status).toBe(200);
   });
 });
 

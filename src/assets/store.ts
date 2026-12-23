@@ -789,3 +789,24 @@ export async function rosterAt(db: Pick<Tx, "select">, truckId: string, at: Date
     .orderBy(asc(truckSeat.seatedAt), asc(truckSeat.driverId));
   return rows.map((r) => r.driverId);
 }
+
+// The drivers seated in a truck now, by name, in rosterAt's order: what its
+// tablet shows.
+export async function seatedNow(db: Pick<Tx, "select">, truckId: string) {
+  return db
+    .select({ driverProfileId: driver.id, name: driver.name })
+    .from(truckSeat)
+    .innerJoin(driver, eq(driver.id, truckSeat.driverId))
+    .where(and(eq(truckSeat.truckId, truckId), isNull(truckSeat.unseatedAt)))
+    .orderBy(asc(truckSeat.seatedAt), asc(truckSeat.driverId));
+}
+
+// A truck as its tablet names it. A device's truck always exists.
+export async function truckLabel(db: Pick<Tx, "select">, truckId: string) {
+  const [row] = await db
+    .select({ id: truck.id, unitNumber: truck.unitNumber })
+    .from(truck)
+    .where(eq(truck.id, truckId));
+  if (!row) throw new Error("the truck is missing");
+  return row;
+}

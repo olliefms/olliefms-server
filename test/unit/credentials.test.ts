@@ -14,6 +14,7 @@ describe("the declared route a request reaches", () => {
       ["HEAD", "/v1/users/:id/credentials"],
       ["POST", "/v1/devices/:id/unlock"],
       ["POST", "/v1/devices/11111111-1111-4111-8111-111111111111/unlock"],
+      ["POST", "/v1/devices/pair"],
       ["POST", "/v1/devices"],
       ["HEAD", "/v1/me"],
       ["GET", "/v1/me"],

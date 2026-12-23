@@ -1,18 +1,35 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, eq, gt, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
-import { device, deviceCredential, type PrincipalStatus, principal, truck } from "../../db/schema/index.js";
+import {
+  device,
+  deviceCredential,
+  type PrincipalStatus,
+  principal,
+  tenantSetting,
+  truck,
+  truckTablet,
+} from "../../db/schema/index.js";
 import { assetUnavailable } from "../../http/problems.js";
 import { UUID_RE, uuidv7 } from "../../ids.js";
+import {
+  type OwnTabletSettings,
+  ownTabletSettings,
+  type TabletSettings,
+  tabletScopes,
+  tabletSettings,
+} from "./deviceScopes.js";
 import { setStatus } from "./directory.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
-import { isScope, type Scope } from "./scopes.js";
+import type { Scope } from "./scopes.js";
 
 // Truck-bound device credentials. A device is enrolled for a truck by an
 // administrator and given a secret, shown once. The device exchanges the secret
 // for a short olldv_ bearer (unlock). Only SHA-256 hashes of the secret and of
 // each bearer are stored, and a bearer is looked up on every request, so a
-// revoke, a rotation or a principal disable is seen on the next one.
+// revoke, a rotation or a principal disable is seen on the next one. So is what
+// the company lets its tablets do (src/core/auth/deviceScopes.ts): a device's
+// scopes are worked out from it each time, and stored nowhere.
 //
 // Locks, in the order every writer takes them: the device's principal row,
 // then its device row. Enrolment first holds its truck's row FOR SHARE, so an
@@ -27,8 +44,14 @@ const RANDOM_BYTES = 32;
 const MAX_TOKEN_LENGTH = 256;
 
 export type DeviceRecord = typeof device.$inferSelect;
-// A device with its principal's status, which is what the device's status shows.
-export type DeviceWithStatus = DeviceRecord & { principalStatus: PrincipalStatus };
+// A device with its principal's status, which is what the device's status shows,
+// and what its truck's tablets may do now.
+export type DeviceWithStatus = DeviceRecord & {
+  principalStatus: PrincipalStatus;
+  // The truck's own choices, where it differs from the company's.
+  ownSettings: OwnTabletSettings;
+  scopes: Scope[];
+};
 
 export const newDeviceSecret = () => randomBytes(RANDOM_BYTES).toString("base64url");
 export const newDeviceToken = () =>
@@ -58,15 +81,30 @@ const principalOfDevice = and(
   eq(principal.subject, sql`${device.id}::text`),
 ) as SQL;
 
-const WITH_STATUS = { device, principalStatus: principal.status };
+// The key of the company's own choices in tenant_setting.
+export const COMPANY_TABLET_KEY = "truckTablets";
 
-const flatten = (row: { device: DeviceRecord; principalStatus: PrincipalStatus }): DeviceWithStatus => ({
+// The company's and the truck's choices, read with the device they are for.
+const CHOICES = {
+  company: sql<unknown>`(select ${tenantSetting.value} from ${tenantSetting}
+    where ${tenantSetting.tenantId} = "device"."tenant_id" and ${tenantSetting.key} = ${COMPANY_TABLET_KEY})`,
+  own: sql<unknown>`(select ${truckTablet.settings} from ${truckTablet}
+    where ${truckTablet.truckId} = ${device.truckId})`,
+};
+
+const WITH_STATUS = { device, principalStatus: principal.status, ...CHOICES };
+
+const flatten = (row: {
+  device: DeviceRecord;
+  principalStatus: PrincipalStatus;
+  company: unknown;
+  own: unknown;
+}): DeviceWithStatus => ({
   ...row.device,
   principalStatus: row.principalStatus,
+  ownSettings: ownTabletSettings(row.own),
+  scopes: tabletScopes(tabletSettings(row.company, row.own)),
 });
-
-// The stored scopes, as catalog names. A name the catalog no longer has grants nothing.
-export const storedScopes = (row: Pick<DeviceRecord, "scopes">): Scope[] => row.scopes.filter(isScope);
 
 export async function findDevice(store: Db | Tx, id: string): Promise<DeviceWithStatus | undefined> {
   if (!UUID_RE.test(id)) return undefined;
@@ -99,14 +137,20 @@ export async function listDevices(
   return rows.map(flatten);
 }
 
+// A device just written, as findDevice shows it, in the same transaction.
+async function written(tx: Tx, id: string): Promise<DeviceWithStatus> {
+  const row = await findDevice(tx, id);
+  if (!row) throw new Error("the device is missing");
+  return row;
+}
+
 // Enrols a device and creates its principal, in the caller's transaction.
-// scopes is the concrete list to store; the caller has checked the enroller
-// covers every one. The truck must exist and not be archived (409
+// The caller has checked the enroller covers TRUCK_DEVICE_SCOPES. The truck must exist and not be archived (409
 // asset-unavailable); one out of service may still get a device. The secret is
 // returned once and never stored.
 export async function enrolDevice(
   tx: Tx,
-  input: { truckId: string; name: string; scopes: readonly Scope[]; enrolledBy: string },
+  input: { truckId: string; name: string; enrolledBy: string },
 ): Promise<{ device: DeviceWithStatus; secret: string }> {
   const [owner] = await tx
     .select({ archivedAt: truck.archivedAt })
@@ -125,19 +169,14 @@ export async function enrolDevice(
     status: "active",
     displayName: input.name,
   });
-  const [row] = await tx
-    .insert(device)
-    .values({
-      id,
-      truckId: input.truckId,
-      name: input.name,
-      secretHash: hashSecret(secret),
-      scopes: [...input.scopes],
-      enrolledBy: input.enrolledBy,
-    })
-    .returning();
-  if (!row) throw new Error("the new device is missing");
-  return { device: { ...row, principalStatus: "active" }, secret };
+  await tx.insert(device).values({
+    id,
+    truckId: input.truckId,
+    name: input.name,
+    secretHash: hashSecret(secret),
+    enrolledBy: input.enrolledBy,
+  });
+  return { device: await written(tx, id), secret };
 }
 
 // The device and its principal, locked in that order (principal first) until
@@ -176,23 +215,13 @@ export type Revoked = { device: DeviceWithStatus; changed: boolean; credentialsD
 export async function revokeDevice(tx: Tx, id: string): Promise<Revoked | undefined> {
   const locked = await lockDevice(tx, id);
   if (!locked) return undefined;
-  let row = locked.device;
-  if (row.revokedAt === null) {
-    const [updated] = await tx
-      .update(device)
-      .set({ revokedAt: new Date() })
-      .where(eq(device.id, row.id))
-      .returning();
-    if (!updated) throw new Error("the device is missing");
-    row = updated;
+  const { id: deviceId, revokedAt } = locked.device;
+  if (revokedAt === null) {
+    await tx.update(device).set({ revokedAt: new Date() }).where(eq(device.id, deviceId));
   }
-  const credentialsDeleted = await deleteDeviceCredentials(tx, row.id);
-  if (locked.principal.status !== "disabled") await setStatus(tx, row.id, "disabled");
-  return {
-    device: { ...row, principalStatus: "disabled" },
-    changed: locked.device.revokedAt === null,
-    credentialsDeleted,
-  };
+  const credentialsDeleted = await deleteDeviceCredentials(tx, deviceId);
+  if (locked.principal.status !== "disabled") await setStatus(tx, deviceId, "disabled");
+  return { device: await written(tx, deviceId), changed: revokedAt === null, credentialsDeleted };
 }
 
 export type Rotated =
@@ -204,19 +233,15 @@ export type Rotated =
 export async function rotateDeviceSecret(tx: Tx, id: string): Promise<Rotated | undefined> {
   const locked = await lockDevice(tx, id);
   if (!locked) return undefined;
-  const principalStatus = locked.principal.status;
-  if (locked.device.revokedAt !== null) {
-    return { kind: "revoked", device: { ...locked.device, principalStatus } };
-  }
+  const deviceId = locked.device.id;
+  if (locked.device.revokedAt !== null) return { kind: "revoked", device: await written(tx, deviceId) };
   const secret = newDeviceSecret();
-  const [row] = await tx
+  await tx
     .update(device)
     .set({ secretHash: hashSecret(secret), secretRotatedAt: new Date() })
-    .where(eq(device.id, locked.device.id))
-    .returning();
-  if (!row) throw new Error("the device is missing");
-  const credentialsDeleted = await deleteDeviceCredentials(tx, row.id);
-  return { kind: "rotated", device: { ...row, principalStatus }, secret, credentialsDeleted };
+    .where(eq(device.id, deviceId));
+  const credentialsDeleted = await deleteDeviceCredentials(tx, deviceId);
+  return { kind: "rotated", device: await written(tx, deviceId), secret, credentialsDeleted };
 }
 
 // Exchanges the secret for a new bearer. Null for an unknown device, a wrong
@@ -265,6 +290,8 @@ export type ResolvedDevice = {
   displayName: string;
   // The principal's, for noteSeen.
   lastSeenAt: Date | null;
+  // What the truck's tablets may do now, and the scopes that gives.
+  tablet: TabletSettings;
   scopes: Scope[];
 };
 
@@ -285,7 +312,7 @@ export async function resolveDeviceToken(db: Db, token: string, now = new Date()
       truckId: device.truckId,
       displayName: principal.displayName,
       lastSeenAt: principal.lastSeenAt,
-      scopes: device.scopes,
+      ...CHOICES,
     })
     .from(deviceCredential)
     .innerJoin(device, eq(device.id, deviceCredential.deviceId))
@@ -293,18 +320,22 @@ export async function resolveDeviceToken(db: Db, token: string, now = new Date()
     .where(and(eq(deviceCredential.tokenHash, tokenHash), live(now)))
     .limit(1);
   if (!row) return undefined;
-  return { ...row, scopes: storedScopes(row) } satisfies ResolvedDevice;
+  const { company, own, ...found } = row;
+  const tablet = tabletSettings(company, own);
+  return { ...found, tablet, scopes: tabletScopes(tablet) } satisfies ResolvedDevice;
 }
 
-// For an open stream's heartbeat: the same credential still resolves.
+// For an open stream's heartbeat: the same credential still resolves, and the
+// device still holds every scope the stream opened with. The company may have
+// switched a feature off since.
 export async function deviceCredentialLive(
   db: Db,
-  credential: { credentialId: string; deviceId: string; expiresAt: Date },
+  credential: { credentialId: string; deviceId: string; expiresAt: Date; scopes: readonly Scope[] },
   now = new Date(),
 ): Promise<boolean> {
   if (now.getTime() >= credential.expiresAt.getTime()) return false;
   const [row] = await db
-    .select({ id: deviceCredential.id })
+    .select(CHOICES)
     .from(deviceCredential)
     .innerJoin(device, eq(device.id, deviceCredential.deviceId))
     .innerJoin(principal, principalOfDevice)
@@ -316,5 +347,7 @@ export async function deviceCredentialLive(
       ),
     )
     .limit(1);
-  return row !== undefined;
+  if (!row) return false;
+  const held = new Set(tabletScopes(tabletSettings(row.company, row.own)));
+  return credential.scopes.every((scope) => held.has(scope));
 }

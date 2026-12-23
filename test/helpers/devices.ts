@@ -1,14 +1,23 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
-import type { Scope } from "../../src/core/auth/scopes.js";
+import { DEFAULT_TABLET_SETTINGS, TABLET_FEATURES, tabletScopes } from "../../src/core/auth/deviceScopes.js";
+import { COMPANY_TABLET_KEY } from "../../src/core/auth/devices.js";
 import type { Db } from "../../src/db/client.js";
+import { setTenantSetting } from "../../src/db/schema/index.js";
 import { uuidv7 } from "../../src/ids.js";
 
 export const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export const DEVICE_SECRET_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 export const DEVICE_TOKEN_SHAPE = /^olldv_[A-Za-z0-9_-]{43}$/;
+
+// What a tablet holds where its company chose nothing.
+export const DEFAULT_DEVICE_SCOPES = tabletScopes(DEFAULT_TABLET_SETTINGS);
+
+// The company lets its tablets do everything, for tests of a feature that is
+// off until it is switched on.
+export const switchTabletsOn = (db: Db) =>
+  setTenantSetting(db, COMPANY_TABLET_KEY, Object.fromEntries(TABLET_FEATURES.map((f) => [f, true])));
 
 type App = { request: (path: string, init?: RequestInit, env?: unknown) => Response | Promise<Response> };
 // What enrolment needs: the app, and its database to hold the truck.
@@ -37,6 +46,7 @@ export type Enrolled = {
     name: string;
     status: string;
     scopes: string[];
+    ownSettings: boolean;
     enrolledBy: string;
     createdAt: string;
     secretRotatedAt: string | null;
@@ -96,26 +106,20 @@ export async function unlock(app: App, id: string, secret: string) {
   return { ...body, headers: { authorization: `Bearer ${body.token}` } };
 }
 
-// A device written straight to the database, for scopes no enrolment stores:
-// a test principal that can open the events stream, or one that claims a
-// management scope. Its secret is known, so it unlocks like any other.
-export async function seedDevice(
-  db: Db,
-  options: { scopes?: readonly Scope[]; truckId?: string; enrolledBy: string; name?: string },
-) {
+// A device written straight to the database. Its secret is known, so it unlocks
+// like any other.
+export async function seedDevice(db: Db, options: { truckId?: string; enrolledBy: string; name?: string }) {
   const id = uuidv7();
   const secret = randomBytes(32).toString("base64url");
   const name = options.name ?? "Seeded tablet";
-  const scopes = [...(options.scopes ?? TRUCK_DEVICE_SCOPES)];
   const truckId = options.truckId ?? (await seedTruck(db, { createdBy: options.enrolledBy }));
   await db.transaction(async (tx) => {
     await tx.execute(sql`
       insert into principal (id, kind, issuer, subject, status, display_name)
       values (${id}, 'device', 'device', ${id}, 'active', ${name})`);
     await tx.execute(sql`
-      insert into device (id, truck_id, name, secret_hash, scopes, enrolled_by)
-      values (${id}, ${truckId}, ${name}, ${sha256Hex(secret)},
-              ${sql.raw(`ARRAY[${scopes.map((s) => `'${s}'`).join(",")}]::text[]`)}, ${options.enrolledBy})`);
+      insert into device (id, truck_id, name, secret_hash, enrolled_by)
+      values (${id}, ${truckId}, ${name}, ${sha256Hex(secret)}, ${options.enrolledBy})`);
   });
   return { id, secret, truckId };
 }

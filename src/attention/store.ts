@@ -1,5 +1,7 @@
 import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { PARKED_LESS_MINUTES } from "../core/auth/deviceScopes.js";
 import { type Reach, reachFilter } from "../core/auth/reach.js";
+import { slowReporting } from "../core/auth/tabletStore.js";
 import type { Db } from "../db/client.js";
 import {
   checkCall,
@@ -231,6 +233,16 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
     return t.status === "in_transit" || (due !== null && due.getTime() <= now.getTime() + threshold);
   });
   const heard = await lastHeard(db, silentOnes);
+  // A parked truck whose tablet reports less often off its charger is not
+  // silent until it has missed two reports.
+  const slowest = 2 * PARKED_LESS_MINUTES * MINUTE;
+  const slow =
+    threshold < slowest
+      ? await slowReporting(
+          db,
+          silentOnes.flatMap((t) => t.truckId ?? []),
+        )
+      : new Set<string | null>();
   // Late, one item a trip: the first stop it misses. The later ones follow from it.
   const lateOf = (t: TripFacts) => {
     for (const s of progress(t.stops).ahead) {
@@ -389,16 +401,17 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
 
     const word = heard.get(t.id);
     const next = ahead[0];
-    if (word && next && now.getTime() - word.quiet.getTime() >= threshold) {
+    const wait = slow.has(t.truckId) ? slowest : threshold;
+    if (word && next && now.getTime() - word.quiet.getTime() >= wait) {
       const { last, quiet } = word;
       const due = dueOf(next)?.getTime();
-      const long = now.getTime() - quiet.getTime() >= 2 * threshold;
+      const long = now.getTime() - quiet.getTime() >= 2 * wait;
       add(
         {
           kind: "trip_silent",
           key: `trip_silent:${t.id}`,
           urgency: long || (due !== undefined && byWhen(due, ctx) === "now") ? "now" : "today",
-          dueAt: new Date(quiet.getTime() + threshold),
+          dueAt: new Date(quiet.getTime() + wait),
           facts: {
             ...stopFacts(next),
             lastReportAt: last.toISOString(),

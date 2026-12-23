@@ -11,6 +11,7 @@ import {
 import type { Role } from "../../src/idp/roles.js";
 import { stopsOf } from "../../src/trips/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { enrol } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -318,6 +319,28 @@ describe("trips", () => {
     expect(silent?.facts.minutesSilent).toBeGreaterThanOrEqual(299);
     await ok(send(as.dispatcher, "POST", `/v1/trips/${trip.id}/check-calls`, { status: "en_route" }), 201);
     expect(await one(as.dispatcher, trip.id, "trip_silent")).toBeUndefined();
+  });
+
+  it("gives a truck whose tablet reports less often while parked an hour before calling it silent", async () => {
+    await ok(send(as.owner, "PATCH", "/v1/settings/fleet", { ATTENTION_SILENT_MINUTES: "30" }));
+    const trip = await crewed(await loadFor({ pickup: ago(9), delivery: ahead(20) }));
+    await dispatch(trip);
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(ago(10)) })
+      .where(eq(tripTable.id, trip.id));
+    await stop(trip, 0, { actualArrival: ago(9) });
+    await stop(trip, 0, { actualDeparture: ago(0.75) });
+    const silent = () => one(as.dispatcher, trip.id, "trip_silent");
+    expect(await silent()).toBeDefined();
+    const [row] = await t.db.select().from(tripTable).where(eq(tripTable.id, trip.id));
+    const truckId = row?.truckId as string;
+    await enrol(t, as.owner, { truckId, name: "Cab tablet" });
+    expect(await silent()).toBeUndefined();
+    const settings = `/v1/trucks/${truckId}/tablet-settings`;
+    await ok(send(as.owner, "PATCH", settings, { locationOffCharger: "normal" }));
+    expect(await silent()).toBeDefined();
+    await ok(send(as.owner, "PATCH", "/v1/settings/fleet", { ATTENTION_SILENT_MINUTES: null }));
   });
 
   it("lets a driver alone sleep their ten hours", async () => {

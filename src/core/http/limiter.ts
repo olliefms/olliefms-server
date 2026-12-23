@@ -33,6 +33,8 @@ export const LIMITS = {
   reset: { tokens: 20, windowMs: MINUTE, burst: 10 },
   // Device unlock, a core route in both modes.
   unlock: { tokens: 60, windowMs: MINUTE, burst: 30 },
+  // Redeeming a one-time pairing code, which a person may type: few tries.
+  pair: { tokens: 10, windowMs: MINUTE, burst: 10 },
   // The public tracking page and its JSON (src/tracking/routes.ts).
   tracking: { tokens: 60, windowMs: MINUTE, burst: 30 },
   // Their unknown, revoked and expired links: checked before, charged after.

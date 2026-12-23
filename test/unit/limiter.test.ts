@@ -22,6 +22,7 @@ const TABLE: [LimitClass, { tokens: number; windowMs: number; burst: number }, n
   ["passkey", { tokens: 20, windowMs: MINUTE, burst: 10 }, 3],
   ["reset", { tokens: 20, windowMs: MINUTE, burst: 10 }, 3],
   ["unlock", { tokens: 60, windowMs: MINUTE, burst: 30 }, 1],
+  ["pair", { tokens: 10, windowMs: MINUTE, burst: 10 }, 6],
   ["tracking", { tokens: 60, windowMs: MINUTE, burst: 30 }, 1],
   ["tracking-failure", { tokens: 30, windowMs: MINUTE, burst: 10 }, 2],
   ["tracking-signup", { tokens: 10, windowMs: HOUR, burst: 5 }, 360],

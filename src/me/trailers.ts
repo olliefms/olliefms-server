@@ -41,6 +41,15 @@ const badInput = (path: string, message: string) =>
     errors: [{ path, message }],
   });
 
+// The trailers a caller may see and hook: any, but in a demo company
+// (src/demo/codes.ts) not one that another visitor added or was given, as
+// strangers don't read each other's words there.
+const notAnotherVisitors = (principalId: string) => sql`(
+  ${trailer.addedBy} = ${principalId}
+  or (${trailer.addedBy} is null and not exists (
+    select 1 from demo_truck d where d.trailer_id = ${trailer.id} and d.device_id <> ${principalId}))
+  or not exists (select 1 from tenant where tenant.id = ollie_current_tenant() and tenant.demo))`;
+
 // The trailer an item names: by id, or by unit number and owner, created
 // when nothing matches. A unit number is unique per owner (issue #88), so the
 // fleet's trailer 1234 and Landstar's trailer 1234 are two trailers. With no
@@ -54,7 +63,14 @@ async function resolveItem(
   added: Array<{ id: string; unitNumber: string; ownerName: string | null }>,
   now: Date,
 ): Promise<string> {
-  if ("trailerId" in item) return item.trailerId;
+  if ("trailerId" in item) {
+    const [hidden] = await tx
+      .select({ id: trailer.id })
+      .from(trailer)
+      .where(and(eq(trailer.id, item.trailerId), sql`not ${notAnotherVisitors(actor.principalId)}`));
+    if (hidden) throw badInput(`trailers.${i}.trailerId`, "No such trailer");
+    return item.trailerId;
+  }
   const unit = item.unitNumber.trim();
   const owner = item.ownerName?.trim() || null;
   const found = await tx
@@ -64,6 +80,7 @@ async function resolveItem(
       and(
         eq(sql`lower(${trailer.unitNumber})`, unit.toLowerCase()),
         isNull(trailer.archivedAt),
+        notAnotherVisitors(actor.principalId),
         owner === null ? undefined : eq(trailerOwnerKeySql, owner.toLowerCase()),
       ),
     )
@@ -211,8 +228,7 @@ export async function hookOwnTrailers(
 // Trailers a driver may hook, by unit number (prefix, case ignored): the
 // fleet's own that are not hooked, and other owners' trailers the fleet has
 // recorded before. Each with where it was last dropped. Archived and
-// out-of-service trailers are left out, and in a demo company the ones other
-// visitors added: strangers don't read each other's words there.
+// out-of-service trailers are left out.
 export async function availableTrailers(
   db: Pick<Tx, "select">,
   principalId: string,
@@ -235,8 +251,7 @@ export async function availableTrailers(
       and(
         isNull(trailer.archivedAt),
         sql`${trailer.outOfServiceAt} is null`,
-        sql`(${trailer.addedBy} is null or ${trailer.addedBy} = ${principalId}
-          or not exists (select 1 from tenant where id = ollie_current_tenant() and demo))`,
+        notAnotherVisitors(principalId),
         prefix
           ? sql`lower(${trailer.unitNumber}) like ${`${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`
           : undefined,

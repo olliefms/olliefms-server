@@ -40,9 +40,11 @@ which somebody in an office has to make. A reviewer has no truck and nobody to a
 - **DM7. The trip is made with the truck**, having left its pickup an hour ago, so it is there
   when the tablet first asks. Every quarter of an hour, a tablet in use whose trip is over or
   late, and was not changed for half an hour, gets another.
-- **DM10. Limits, because strangers hold the code:** 60 tablets an hour for the company, and 30
-  changes a minute from one tablet (300 in other companies). Someone with the code can
-  still push others out by pairing five times; the answer is another code. Two uses
+- **DM10. Limits, because strangers hold the code:** a code pairs 60 tablets
+  an hour and 200 a day, and one tablet makes 30 changes (300 in other companies) and 120
+  reads a minute and stores 1,000 positions an hour. Someone with the code can still push
+  others out by pairing five times, or use the hour's tablets up; the answer is another code,
+  which starts from nothing. Two uses
   that must not disturb each other, such as Google's and a trade show's, get two companies.
 - **DM8. Its records are written by the same code as everyone's**, by an account
   that can't sign in. The places are between San Jose and Sparks, because Android's emulator

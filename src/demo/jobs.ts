@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { demoTruck, principal } from "../db/schema/index.js";
 import { enqueue } from "../jobs/queue.js";
@@ -13,6 +13,8 @@ import { clearDemoTruck, freshTrip, tripIsStale } from "./data.js";
 
 export const DEMO_REFRESH_JOB = "demo.refresh";
 const EVERY_MS = 15 * 60_000;
+// What still can't be put away after this long is left as it is.
+const GIVE_UP_MS = 24 * 3_600_000;
 // Clearing up is spread out, so it never keeps other companies' jobs waiting.
 const CLEAR_AT_MOST = 20;
 // A tablet not seen for this long is not in use.
@@ -26,24 +28,25 @@ export const queueDemoRefresh = (db: Tx | Db, runAfter: Date) =>
 export async function refreshDemo(db: Db, now = new Date()): Promise<number | undefined> {
   if (!(await isDemoCompany(db))) return undefined;
   const working = await db.transaction(async (tx) => {
-    const code = await currentDemoCode(tx);
-    if (code && code.expiresAt <= now) await revokeDemoCode(tx, now);
-    return code !== undefined && code.expiresAt > now;
+    await revokeDemoCode(tx, now, true);
+    return (await currentDemoCode(tx)) !== undefined;
   });
 
+  // In no order, so that some that fail don't keep the rest waiting.
   const gone = await db
-    .select({ truckId: demoTruck.truckId })
+    .select({ truckId: demoTruck.truckId, retiredAt: demoTruck.retiredAt })
     .from(demoTruck)
     .where(isNotNull(demoTruck.retiredAt))
-    .orderBy(asc(demoTruck.retiredAt))
-    .limit(CLEAR_AT_MOST + 1);
-  for (const { truckId } of gone.slice(0, CLEAR_AT_MOST)) {
+    .orderBy(sql`random()`)
+    .limit(CLEAR_AT_MOST);
+  for (const { truckId, retiredAt } of gone) {
     try {
       await db.transaction((tx) => clearDemoTruck(tx, truckId, now));
     } catch (err) {
-      // Only untidy: nobody's tablet shows it. Not tried for ever.
+      // Only untidy: nobody's tablet shows it.
       console.error(`demo truck ${truckId}: could not be put away`, err);
-      await db.delete(demoTruck).where(eq(demoTruck.truckId, truckId));
+      if (retiredAt && now.getTime() - retiredAt.getTime() > GIVE_UP_MS)
+        await db.delete(demoTruck).where(eq(demoTruck.truckId, truckId));
     }
   }
 
@@ -65,7 +68,12 @@ export async function refreshDemo(db: Db, now = new Date()): Promise<number | un
       console.error(`demo truck ${truckId}: its trip could not be made afresh`, err);
     }
   }
-  return working || gone.length > CLEAR_AT_MOST ? made : undefined;
+  const [left] = await db
+    .select({ truckId: demoTruck.truckId })
+    .from(demoTruck)
+    .where(isNotNull(demoTruck.retiredAt))
+    .limit(1);
+  return working || left ? made : undefined;
 }
 
 export function demoHandlers(db: Db, wake?: () => void): JobHandler[] {

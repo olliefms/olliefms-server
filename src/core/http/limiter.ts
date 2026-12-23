@@ -49,6 +49,8 @@ export const LIMITS = {
   write: { tokens: 300, windowMs: MINUTE, burst: 150 },
   // The same in a demo company, whose code strangers hold (src/demo/codes.ts).
   "write-demo": { tokens: 30, windowMs: MINUTE, burst: 60 },
+  // And its reads, which no other company's callers are limited in.
+  "read-demo": { tokens: 120, windowMs: MINUTE, burst: 120 },
   "write-service": { tokens: 1200, windowMs: MINUTE, burst: 600 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;
 

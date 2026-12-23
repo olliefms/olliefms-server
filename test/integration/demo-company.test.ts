@@ -48,17 +48,15 @@ const tenancy: Tenancy = {
   },
 };
 
-beforeAll(async () => {
-  t = await startTestDb();
-  bus = await createEventBus(t.db, t.pool);
+function makeApp(rateLimit: "on" | "off") {
   const config = loadConfig({
     DATABASE_URL: t.url,
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
-    RATE_LIMIT: "off",
+    RATE_LIMIT: rateLimit,
   });
-  app = buildApp({
+  return buildApp({
     db: t.db,
     builtin: createBuiltinAccounts({ db: t.db, config }),
     config,
@@ -68,6 +66,12 @@ beforeAll(async () => {
     notificationBus: bus.notifications,
     tenancy,
   });
+}
+
+beforeAll(async () => {
+  t = await startTestDb();
+  bus = await createEventBus(t.db, t.pool);
+  app = makeApp("off");
   const ok = async (argv: string[]) => {
     const r = await cli(t, [...argv, "--json"]);
     expect(r.stderr).toBe("");
@@ -114,8 +118,6 @@ async function command(argv: string[]) {
   return { ...r, body: JSON.parse(r.stdout || r.stderr) as Json };
 }
 const makeCode = async (...more: string[]) => {
-  // The tests pair more tablets than an hour allows.
-  await inDemo(() => t.db.update(device).set({ createdAt: sql`now() - interval '2 hours'` }));
   const r = await command(["--tenant", "demo", "demo", "code", "create", ...more]);
   expect(r.code).toBe(0);
   return r.body as { code: string; link: string; server: string; expiresAt: string };
@@ -260,8 +262,9 @@ describe("a demo code", () => {
       }
     });
     expect((await pair(code)).status).toBe(429);
-    // Nobody lost their truck to it.
+    // Nobody lost their truck to it, and a new code starts from nothing.
     expect((await unlock(p)).status).toBe(200);
+    expect((await pair((await makeCode()).code)).status).toBe(200);
   });
 
   it("gives two tablets at once two trucks", async () => {
@@ -335,12 +338,24 @@ describe("a visitor", () => {
     const drop = await call("PUT", "/v1/me/equipment/trailers", { trailers: [] }, bToken);
     expect(drop.status).toBe(200);
     await did("PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: taken?.trailerId }] });
+    await did("PUT", "/v1/me/equipment/trailers", { trailers: [] });
+    // Nobody else can have it, by its number or its id.
+    const [strange] = await inDemo(() => t.db.select().from(trailer).where(eq(trailer.unitNumber, "X1")));
+    for (const [item, says] of [
+      [{ unitNumber: "X1" }, "is recorded"],
+      [{ trailerId: strange?.id }, "No such trailer"],
+    ] as const) {
+      const r = await call("PUT", "/v1/me/equipment/trailers", { trailers: [item] }, bToken);
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.body)).toContain(says);
+      expect(JSON.stringify(r.body)).not.toContain(words);
+    }
     // Its truck can't be used any more.
     await inDemo(() =>
       t.db.update(truck).set({ outOfServiceAt: new Date() }).where(eq(truck.id, a.truck.id)),
     );
 
-    const later: Paired[] = [];
+    const later: Array<Awaited<ReturnType<typeof pair>>> = [];
     for (let i = 0; i < DEMO_TRUCKS; i++) later.push(await pair(code));
     expect(later.map((p) => p.status)).toEqual(later.map(() => 200));
     const seenBy = async (token: string) => {
@@ -369,6 +384,52 @@ describe("a visitor", () => {
     for (const p of later.slice(0, 2)) expect(await seenBy((await unlock(p)).token)).not.toContain(words);
     // The first one's tablet has given way, and so has the second's.
     expect((await call("GET", "/v1/me", undefined, bToken)).status).toBe(401);
+  });
+
+  it("may write and read only so much", async () => {
+    const { code } = await makeCode();
+    const { token } = await unlock(await pair(code));
+    const start = Date.now() - HOUR;
+    const batch = (from: number) => ({
+      positions: Array.from({ length: 1000 }, (_, i) => ({
+        lat: 38,
+        lng: -121,
+        recordedAt: new Date(start + (from + i) * 20_000 - 2 * 24 * HOUR).toISOString(),
+      })),
+    });
+    expect((await call("POST", "/v1/positions", batch(0), token)).status).toBeLessThan(300);
+    expect((await call("POST", "/v1/positions", batch(1000), token)).status).toBe(429);
+    const was = app;
+    app = makeApp("on");
+    try {
+      const got = [];
+      for (let i = 0; i < 125; i++) got.push((await call("GET", "/v1/me", undefined, token)).status);
+      expect(got[0]).toBe(200);
+      expect(got.at(-1)).toBe(429);
+    } finally {
+      app = was;
+    }
+  });
+
+  it("is put away on another try when the first fails", async () => {
+    const { code } = await makeCode();
+    const p = await pair(code);
+    // A tablet the office paired to the truck keeps it from being archived.
+    const id = uuidv7();
+    await inDemo(async () => {
+      const [who] = await t.db.select().from(principal).where(eq(principal.id, p.device.id));
+      const [made] = await t.db.select().from(device).where(eq(device.id, p.device.id));
+      if (!who || !made) throw new Error("no device");
+      await t.db.insert(principal).values({ ...who, id, subject: id });
+      await t.db.insert(device).values({ ...made, id, secretHash: id });
+    });
+    await command(["--tenant", "demo", "demo", "code", "revoke"]);
+    const rows = () => inDemo(() => t.db.select().from(demoTruck).where(eq(demoTruck.truckId, p.truck.id)));
+    expect(await inDemo(() => refreshDemo(t.db))).toBe(0);
+    expect(await rows()).toHaveLength(1);
+    await inDemo(() => t.db.update(device).set({ revokedAt: new Date() }).where(eq(device.id, id)));
+    expect(await inDemo(() => refreshDemo(t.db))).toBeUndefined();
+    expect(await rows()).toEqual([]);
   });
 
   it("leaves nothing in the office's lists once their tablet has given way", async () => {

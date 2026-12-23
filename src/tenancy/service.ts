@@ -36,6 +36,14 @@ export async function servedInFull(db: Pick<Db, "select">): Promise<boolean> {
   return row !== undefined && stateOf(row) === "active";
 }
 
+// Whether the tenant the code runs as is a demo (src/demo/codes.ts). The default
+// tenant never is.
+export async function isDemoNow(db: Pick<Db, "select">): Promise<boolean> {
+  const id = currentTenantId();
+  if (id === undefined || id === DEFAULT_TENANT_ID) return false;
+  return (await tenantNow(db, id))?.demo === true;
+}
+
 // The company as GET /v1/me shows it. Why and until when is for those who may
 // take its records away or administer it, not for every driver.
 export async function companyShown(

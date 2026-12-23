@@ -29750,7 +29750,7 @@
             }
           },
           "429": {
-            "description": "Too many codes tried from this client network (too-many-requests). Wait Retry-After seconds.",
+            "description": "Too many codes tried from this client network, or too many tablets paired by a demo company's code (too-many-requests). Wait Retry-After seconds.",
             "headers": {
               "Retry-After": {
                 "schema": {

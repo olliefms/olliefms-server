@@ -177,7 +177,8 @@ const pairRoute = classifyRoute(
       413: payloadTooLargeResponse("64 KiB"),
       429: {
         ...problemResponse(
-          "Too many codes tried from this client network (too-many-requests). Wait Retry-After seconds.",
+          "Too many codes tried from this client network, or too many tablets paired by a demo company's code " +
+            "(too-many-requests). Wait Retry-After seconds.",
         ),
         headers: z.object({
           "Retry-After": z.string().openapi({ description: "Whole seconds until the next try is admitted" }),

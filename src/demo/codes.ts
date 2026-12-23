@@ -30,6 +30,9 @@ import { queueDemoRefresh } from "./jobs.js";
 export const DEMO_TRUCKS = 5;
 // Uses make records, so a holder of the code can't have them made without end.
 export const DEMO_USES_PER_HOUR = 60;
+export const DEMO_USES_PER_DAY = 200;
+// Positions one of its tablets may store in an hour: driving sends far fewer.
+export const DEMO_POSITIONS_PER_HOUR = 1000;
 export const DEMO_CODE_DAYS = 365;
 const CODE_LOCK = 0x6f6c6c64656d;
 
@@ -66,10 +69,11 @@ async function retire(tx: Tx, slot: { truckId: string; deviceId: string }, now: 
   return revoked?.changed === true;
 }
 
-// The code stops working, and so does every tablet it paired.
-export async function revokeDemoCode(tx: Tx, now = new Date()) {
+// The code stops working, and so does every tablet it paired. With onlyExpired,
+// a code that still has time left is left alone.
+export async function revokeDemoCode(tx: Tx, now = new Date(), onlyExpired = false) {
   const [row] = await liveCode(tx).for("update");
-  if (!row) return undefined;
+  if (!row || (onlyExpired && row.expiresAt > now)) return undefined;
   await tx.update(demoCode).set({ revokedAt: now }).where(eq(demoCode.id, row.id));
   await lockFleet(tx);
   let tabletsRevoked = 0;
@@ -119,13 +123,20 @@ export async function redeemDemoCode(
     .where(and(eq(demoCode.codeHash, hashSecret(code)), isNull(demoCode.revokedAt)))
     .for("update");
   if (!row || row.expiresAt <= now) return undefined;
-  await limitRecent(tx, {
-    key: `demo_pair:${requireTenantId()}`,
-    what: "tablets paired to the demo",
-    max: DEMO_USES_PER_HOUR,
-    seconds: 3600,
-    made: sql`select ${device.createdAt} as at from ${device}`,
-  });
+  // By this code: a new one works at once when somebody used the old one up.
+  for (const [max, seconds] of [
+    [DEMO_USES_PER_HOUR, 3600],
+    [DEMO_USES_PER_DAY, 86_400],
+  ] as const) {
+    await limitRecent(tx, {
+      key: `demo_pair:${requireTenantId()}`,
+      what: "tablets paired to the demo",
+      max,
+      seconds,
+      made: sql`select ${device.createdAt} as at from ${device}
+        where ${device.createdAt} >= ${row.createdAt.toISOString()}::timestamptz`,
+    });
+  }
   await lockFleet(tx);
   const live = await demoTrucks(tx);
   for (const slot of live.slice(0, Math.max(0, live.length - DEMO_TRUCKS + 1))) await retire(tx, slot, now);

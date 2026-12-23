@@ -69,8 +69,10 @@ stopped are archived within a quarter of an hour or so; its past trips stay in t
 Anyone with the code can push the others out by pairing five times, so make a separate demo company for
 Google's reviewers if you hand out codes elsewhere too.
 
-At most 60 tablets are paired in an hour (then 429 `too-many-requests`), and one tablet may
-make 30 changes a minute. These limits can't be set. All that is entered is kept, so look now and
+A code pairs at most 60 tablets in an hour and 200 in a day (then 429 `too-many-requests`, for
+everyone who tries it), and one tablet may make 30 changes and 120 reads a minute and store about
+1,000 positions an hour. These limits can't be set. If someone uses them up, make a new code: it
+starts from nothing. All that is entered is kept, so look now and
 then at how much there is, and make a new code if someone is filling it.
 
 What tablets may do in the demo is set as for any company

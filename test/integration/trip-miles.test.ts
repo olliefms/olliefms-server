@@ -360,6 +360,51 @@ describe("suggested trip miles", () => {
     expect(await t.db.select().from(routeLeg)).toHaveLength(1);
   });
 
+  it("are not called estimated by a plan for a leg measured or behind the truck", async () => {
+    const [yard, a, b, c] = [await place(32), await place(32.5), await place(33.5), await place(33.7)];
+    const before = await newTrip([
+      { kind: "terminal", facilityId: b },
+      { kind: "terminal", facilityId: yard },
+    ]);
+    const truck = await ok(send("POST", "/v1/trucks", { unitNumber: `E${++n}` }), 201);
+    const driver = await ok(send("POST", "/v1/drivers", { name: `Est ${n}` }), 201);
+    const made = await newTrip([...(await loadOf(a, b)), { kind: "terminal", facilityId: c }], {
+      previousTripId: before.id,
+      truckId: truck.id,
+      driverId: driver.id,
+    });
+    await route();
+    await ok(send("PUT", `/v1/trips/${made.id}/dispatch`));
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(Date.now() - 4 * HOUR) })
+      .where(eq(tripTable.id, made.id));
+    const seen = (minutes: number, lat: number) =>
+      t.db.execute(sql`
+        insert into position (truck_id, recorded_at, lat, lng, source, reported_by)
+        select ${truck.id}::uuid, now() - make_interval(mins => ${minutes}), ${lat}, -96.7, 'device', id
+        from principal limit 1`);
+    type Plan = { miles: number; stops: Array<{ miles: number }>; warnings: Array<{ code: string }> };
+    const plan = async () => {
+      const p = await ok<Plan>(send("GET", `/v1/trips/${made.id}/hours-plan`));
+      return { stops: p.stops.length, guessed: p.warnings.some((w) => w.code === "miles_estimated") };
+    };
+    // On its way to the first stop, far from where the trip starts.
+    await seen(30, 32.25);
+    expect(await plan()).toEqual({ stops: 3, guessed: false });
+    // At the first stop, and past it.
+    const first = `/v1/trips/${made.id}/stops/${made.stops[0]?.id}`;
+    const at = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+    await ok(send("PATCH", first, { actualArrival: at(0.4) }));
+    expect(await plan()).toEqual({ stops: 3, guessed: false });
+    await ok(send("PATCH", first, { actualDeparture: at(0.3) }));
+    await seen(6, 33);
+    expect(await plan()).toEqual({ stops: 2, guessed: false });
+    // A leg still ahead whose road is not known is a guess.
+    await ok(send("PATCH", `/v1/facilities/${c}`, { lat: 33.8, lng: -96.8 }));
+    expect(await plan()).toEqual({ stops: 2, guessed: true });
+  });
+
   it("make an hours of service plan drive the road's miles", async () => {
     const [yard, a, b, c] = [await place(32), await place(32.1), await place(33.1), await place(33.3)];
     answer = (from, to) => Math.abs(from.lat - to.lat) * 200;

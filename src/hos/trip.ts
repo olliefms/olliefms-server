@@ -462,7 +462,7 @@ const NEAR_START = 2;
 // stops, evenly when a facility has no coordinates. With every leg between the
 // stops routed (src/routing/), they are shared over those with freight aboard,
 // and the empty ones take their routed miles. Miles not entered are the routed ones, else
-// estimated from the straight line.
+// estimated from the straight line; estimated says which.
 function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
   const stops = row.stops.filter((s) => s.skippedAt === null);
   const at = (i: number) => ctx.coords.get(stops[i]?.place.id ?? "");
@@ -498,23 +498,25 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
       miles: road.map((m, i) =>
         freight[i] ? (loaded * (m as number)) / freightMiles : i === 0 ? first : (m as number),
       ),
-      estimated: !freight[0] && deadhead === null && road[0] === null && line !== null,
+      estimated: road.map(
+        (m, i) => i === 0 && !freight[0] && deadhead === null && m === null && line !== null,
+      ),
     };
   }
   const legs = straight.slice(1);
   const sum = legs.every((d) => d !== null) ? legs.reduce((a: number, d) => a + (d as number), 0) : 0;
-  let estimated = false;
+  const estimated = straight.map(() => false);
   const miles: Array<number | null> = straight.map((d, i) => {
     if (i === 0) {
       if (deadhead !== null) return deadhead;
       if (road[0] != null) return road[0];
-      if (d !== null) estimated = true;
+      estimated[0] = d !== null;
       return d === null ? null : d * ROAD_FACTOR;
     }
     if (loaded !== null) return sum > 0 ? (loaded * (d as number)) / sum : loaded / legs.length;
     const known = road[i] ?? null;
     if (known !== null) return known;
-    if (d !== null) estimated = true;
+    estimated[i] = d !== null;
     return d === null ? null : d * ROAD_FACTOR;
   });
   return { stops, straight, miles, estimated };
@@ -574,7 +576,10 @@ function stopsLeft(
   }
   const remaining = stops.slice(next);
   const legs = [first, ...miles.slice(next + 1)];
-  if (estimated && !(measured && remaining.length === 1)) {
+  // Of the legs still to drive: one behind the truck, or measured from where it
+  // is, is no guess.
+  const reached = measured || current.actualArrival !== null;
+  if (estimated.some((guess, i) => guess && (reached ? i > next : i >= next))) {
     ctx.warn({
       code: "miles_estimated",
       message: `${row.tripNumber}: miles not entered or routed are estimated from the distance between places`,

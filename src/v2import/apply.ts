@@ -24,6 +24,8 @@ import { IMPORTED, type ImportedTable, KEYLESS, type KeylessTable } from "./tabl
 
 const IMPORT_LOCK = 0x76326d67;
 const CHUNK = 400;
+// v3 keeps miles to a tenth, which moves a trip's pay by a few cents.
+const ROUNDING = 0.1;
 const TABLES = Object.keys(IMPORTED) as ImportedTable[];
 const name = (id: string) => sql.identifier(id);
 
@@ -41,7 +43,7 @@ export type Imported = {
   counts: Record<string, number>;
   people: Person[];
   // Trips v3 pays differently from v2.
-  payDifferences: Array<{ tripNumber: string; v2: number; v3: number | null }>;
+  payDifferences: Array<{ tripNumber: string; v2: number; v3: number | null; why: string }>;
   replaced: number;
 };
 
@@ -455,7 +457,21 @@ async function comparePay(tx: Tx, plan: Plan): Promise<Imported["payDifferences"
       if (!record || !crew) continue;
       const v3 = num(payOf(record, crew).total);
       if (v3 === null || Math.round(v3 * 100) !== Math.round(p.total * 100)) {
-        found.push({ tripNumber: p.tripNumber, v2: p.total, v3 });
+        const missing = [
+          record.loadedMiles === null && "loaded miles",
+          record.deadheadMiles === null && "deadhead miles",
+        ].filter(Boolean);
+        const why =
+          v3 === null
+            ? missing.length
+              ? `v2 has no ${missing.join(" or ")}, which it paid as 0`
+              : "a rate is missing"
+            : Math.abs(v3 - p.total) <= ROUNDING
+              ? "rounding"
+              : record.cancelledAt
+                ? "cancelled: v3 pays no loaded miles for it"
+                : "detention: v3 counts a truck that came early from its appointment";
+        found.push({ tripNumber: p.tripNumber, v2: p.total, v3, why });
       }
     }
   }

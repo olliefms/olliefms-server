@@ -374,6 +374,25 @@ describe("what a company's own v2 data can hold", () => {
     });
   });
 
+  it("dates an old invoice by its delivery, not by the day its load was last touched", async () => {
+    const { out, inside } = await importInto("undated", (x) => {
+      Object.assign(v2Load(x, "1002"), {
+        status: "settled",
+        invoice_date: null,
+        updated_at: "2027-08-04T00:00:00Z",
+      });
+      x.events = (x.events as Rec[]).filter((e) => e.entity_id !== v2Load(x, "1002").id);
+      Object.assign(v2Load(x, "1003"), { status: "delivered" });
+    });
+    expect(out.unbilled.map((l: Rec) => l.label)).toEqual(["load 1003"]);
+    await inside(async () => {
+      const [i] = await t.db.select().from(s.invoice).where(eq(s.invoice.invoiceNumber, "INV-78"));
+      expect(i?.invoicedOn.slice(0, 7)).toBe("2026-09");
+      const days = (await t.db.select().from(s.payment)).map((p) => p.receivedOn);
+      expect(days).toContain(i?.invoicedOn);
+    });
+  });
+
   it("names a delivered load v3 cannot bill", async () => {
     const { codes } = await importInto("no-trip", (x) => {
       Object.assign(v2Load(x, "1008"), { status: "delivered" });

@@ -145,6 +145,7 @@ const importCommand: Command = {
           totals: result.plan.totals,
           issues: result.plan.issues,
           unsettled: result.plan.unsettled,
+          unbilled: result.plan.unbilled,
           payDifferences: result.payDifferences,
           people: result.people,
           replaced: result.replaced,

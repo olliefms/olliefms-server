@@ -64,6 +64,8 @@ export type Plan = {
   issues: Issue[];
   // Completed or released trips and reviewed expenses v2 never marked paid.
   unsettled: Unpaid[];
+  // Delivered in v2 and not billed: v3 will say they are ready to invoice.
+  unbilled: Array<{ label: string; customer: string; amount: number }>;
   // What v2 works out as the pay of each trip v3 will still pay.
   v2Pay: V2Pay[];
   totals: Money[];
@@ -223,6 +225,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
   const toGeocode: string[] = [];
   const blobs = new Set<string>();
   const unsettled: Unpaid[] = [];
+  const unbilled: Plan["unbilled"] = [];
   const v2Pay: V2Pay[] = [];
   const me = o.principalOf({ kind: "importer", id: "importer" });
 
@@ -1070,6 +1073,8 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       );
     }
     if (status !== "invoiced" && status !== "settled") {
+      if (status === "delivered")
+        unbilled.push({ label: record, customer: customer.name, amount: total / 100 });
       if (str(l.invoice_number))
         loadRow.notes = joined(loadRow.notes, `v2 invoice number: ${str(l.invoice_number)}`);
       continue;
@@ -1093,12 +1098,24 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         v2Id,
       );
     const invoiced = last(v2Id, "load.invoiced");
-    const on = day(l.invoice_date) ?? (invoiced ? dayIn(invoiced.at, fleetZone) : null);
-    if (!on)
+    // Not the day the load was last changed: that is often the day a whole
+    // backlog was marked, a year after the work.
+    const left = [
+      v2Stops,
+      ...itsTrips.map((t) => (["cancelled", "tonu"].includes(t.status as string) ? [] : jsonList(t.stops))),
+    ]
+      .flat()
+      .map((s) => day(str(s.actual_depart)?.slice(0, 10)) ?? day(str(s.actual_arrive)?.slice(0, 10)))
+      .filter((d): d is string => !!d)
+      .sort()
+      .at(-1);
+    const known = day(l.invoice_date) ?? (invoiced ? dayIn(invoiced.at, fleetZone) : null);
+    const on = known ?? left ?? null;
+    if (!known)
       note(
         "check",
         "invoice_date",
-        "v2 kept no invoice date; the day the load was last changed is used",
+        `v2 kept no invoice date; the day the load was ${left ? "delivered" : "last changed"} is used`,
         record,
         v2Id,
       );
@@ -1141,7 +1158,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       note(
         "changed",
         "duplicate_number",
-        `is now ${number}: v2 used one invoice number for several customers`,
+        `is now ${number}: v2 had this number under several customer names (${bill.customer.name} here); if they are one customer, join them with --customer-map`,
         `invoice ${bill.number}`,
         null,
       );
@@ -1169,7 +1186,10 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
     const settledAt = (v2Load: Raw) => last(v2Load.id as string, "load.settled")?.at ?? null;
     const whenPaid = bill.loads
       .filter((l) => l.paid)
-      .map((l) => ({ at: settledAt(l.load.raw) ?? l.at, known: settledAt(l.load.raw) !== null }));
+      .map((l) => ({
+        at: settledAt(l.load.raw) ?? new Date(`${invoicedOn}T12:00:00Z`),
+        known: settledAt(l.load.raw) !== null,
+      }));
     const paidAt = whenPaid.length ? new Date(Math.max(...whenPaid.map((p) => p.at.getTime()))) : null;
     const paidDay = (d: Date) => [dayIn(d, fleetZone), invoicedOn].sort().at(-1) as string;
     const done = balance === 0;
@@ -1217,7 +1237,7 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
         note(
           "check",
           "paid_date",
-          "v2 kept no day it was paid; the day the load was last changed is used",
+          "v2 kept no day it was paid; the invoice's own day is used",
           `invoice ${number}`,
           at.id as string,
         );
@@ -1689,7 +1709,12 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
       });
       continue;
     }
-    unsettled.push({ label: record, driver: driver.name, on: endedOn, amount: total / 100 });
+    unsettled.push({
+      label: isCancelled ? `${record} (${status})` : record,
+      driver: driver.name,
+      on: endedOn,
+      amount: total / 100,
+    });
     if (stillOwed(endedOn))
       v2Pay.push({ tripId: id, tripNumber: number, driverId: driver.id, total: total / 100 });
     else
@@ -2129,5 +2154,5 @@ export function buildPlan(v2: V2Export, o: PlanOptions): Plan {
           .reduce((s, e) => s + cents(Number(e.approvedAmount ?? 0)), 0) / 100,
     },
   ];
-  return { rows, origin, previousTrips, toGeocode, blobs, issues, unsettled, v2Pay, totals };
+  return { rows, origin, previousTrips, toGeocode, blobs, issues, unsettled, unbilled, v2Pay, totals };
 }

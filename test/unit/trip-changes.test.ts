@@ -54,8 +54,21 @@ describe("what changed", () => {
         what: "appointment",
         stopId: "a",
         stopName: "Stop a",
-        was: { text: null, start: "2026-01-07T08:00:00-06:00", end: null, appointmentKind: "appointment" },
-        now: { text: null, start: "2026-01-07T10:30:00-06:00", end: null, appointmentKind: "appointment" },
+        stopType: "pickup",
+        was: {
+          text: null,
+          start: "2026-01-07T08:00:00-06:00",
+          end: null,
+          timezone: "America/Chicago",
+          appointmentKind: "appointment",
+        },
+        now: {
+          text: null,
+          start: "2026-01-07T10:30:00-06:00",
+          end: null,
+          timezone: "America/Chicago",
+          appointmentKind: "appointment",
+        },
       },
     ]);
   });
@@ -71,6 +84,21 @@ describe("what changed", () => {
       was: { text: "Stop a\nStop b\nStop c" },
       now: { text: "Stop b\nStop a\nStop c" },
     });
+  });
+
+  it("names the zone on each side, and the type of a removed stop", () => {
+    const moved = plan({ stops: [stop("a", { zone: "America/Phoenix" }), stop("b")] });
+    expect(changesBetween(plan(), moved, none)).toMatchObject([
+      {
+        what: "appointment",
+        was: { start: "2026-01-07T08:00:00-06:00", timezone: "America/Chicago" },
+        now: { start: "2026-01-07T07:00:00-07:00", timezone: "America/Phoenix" },
+      },
+      { what: "stop_removed", stopType: "pickup", was: { timezone: "America/Chicago" }, now: null },
+    ]);
+    expect(changesBetween(plan(), plan({ notes: "x" }), none)).toMatchObject([
+      { stopType: null, now: { timezone: null } },
+    ]);
   });
 
   it("is silent about a stop left already", () => {

@@ -177,7 +177,7 @@ a service, never a truck device. The server raises these types, each naming the 
 `stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES, or at all when the facility is closed by then:
 `opensAt`), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`version`, `change`: undispatched,
-cancelled, tonu, reassigned, stops or details, with `changes` `[{what, stopId, stopName, was, now}]`, at most ten of `changeCount`; `was` and
+cancelled, tonu, reassigned, stops or details, with `changes` `[{what, stopId, stopName, stopType, was, now}]`, at most ten of `changeCount`; `was` and
 `now` null for notes, instructions and reference numbers; to the trip's drivers, not one who made the change); `compliance.expiring` (`daysLeft`; to
 `compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
 (`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
@@ -635,7 +635,7 @@ DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched t
 
 When a dispatched trip changes, its drivers confirm it. `planVersion` numbers what the crew was told (null: never dispatched); with
 `trips:read` and `stops:read` `confirmations` `[{driver {id, name}, onTrip, waiting: {what changed|taken_back|cancelled|tonu|reassigned, since,
-changes: [{what, stopId, stopName, was, now}]}|null, confirmed: {version, at, via app|tablet|office}|null}]` says who knows. A driver, or a truck
+changes: [{what, stopId, stopName, stopType, was, now}]}|null, confirmed: {version, at, via app|tablet|office}|null}]` says who knows; `was` and `now` are `{text, start, end, timezone, appointmentKind}` or null, `timezone` the stop's, for an appointment or a stop added or removed. A driver, or a truck
 device for its trip's drivers: GET /v1/me/trip-changes (`trips:read:self`) lists what waits, `{items: [{tripId, tripNumber, driver, version, what,
 since, changes}]}`; PUT /v1/me/trip-changes/{tripId} `{version, driverId?}` (`stops:write:self`) confirms up to that version and answers what
 still waits (`driverId` only from a device whose trip has two drivers; 400 above the newest version, 404 a trip never sent to them). PUT
@@ -1165,7 +1165,7 @@ defects stays out of service until the last is resolved.
 Inspection reports (DVIR, 49 CFR 396.11 and 396.13), signed by a driver: GET /v1/me/inspections/form
 (`maintenance:read:self`) gives `units` (own truck, then trailers, each with `openDefects`), `items` to answer per kind,
 `toReview`, `ask` and the `statements` signed. POST /v1/me/inspections (`maintenance:write:self`) `{submissionId (a UUID
-made once per report; sent again it is saved once, 200), kind pre_trip|post_trip, truckId, inspectedAt, startedAt?,
+made once per report; sent again it is saved once, 200; an MCP agent leaves it out, its server makes it), kind pre_trip|post_trip, truckId, inspectedAt, startedAt?,
 odometer?, notes?, signedName, driverId? (tablets only, required there), truck?: {items: [{key, result
 ok|defect|not_applicable}], defects?}, trailers?: [{trailerId, items, defects?}]}`; a defect is new `{itemKey,
 description, unsafe?, documentIds?}` or known `{defectId, itemKey?, note?, unsafe?}`. Every `required` item is answered and

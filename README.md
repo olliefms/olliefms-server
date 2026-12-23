@@ -1945,6 +1945,10 @@ origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
 cookie. CORS grants no access of its own; every request is still authorized.
 
+One answer goes to any origin whatever is listed: on a server with several
+tenants, the empty 404 to `GET /v1/brand` where no tenant has the address
+([tenancy](docs/operations/tenancy.md#how-a-request-finds-its-tenant)).
+
 `/v1` never reads a cookie, in either mode, so a page on another site or a
 sibling subdomain cannot act with a signed-in browser's cookie there. The
 authorization server's pages at `/idp` use their own cookies, with `Origin` and

@@ -549,7 +549,8 @@ const Trip = z
       .openapi({
         description:
           "The number of what the crew is told now (stops, appointments, instructions, equipment, notes): 1 at " +
-          "dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never dispatched",
+          "dispatch, one more each time it differs. What a driver confirms (me.confirmTrip). Null: never " +
+          "dispatched, or already under way when the server began to count",
       }),
     confirmations: z.array(Confirmation).optional().openapi({
       description: "Which drivers know of the trip's changes. With trips:read and stops:read only",

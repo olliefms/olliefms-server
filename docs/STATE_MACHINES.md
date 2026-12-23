@@ -336,7 +336,7 @@ Invariants:
 
 In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`) and one per `GET /v1/notifications/stream` (`src/notifications/routes.ts`). Since B1 both run the same lifecycle, `serveStream` (`src/events/sse.ts`); they differ only in the rows read after a cursor, which of them the caller may see, and the frame. Everything in this section holds for both. The notifications stream needs `notifications:read` instead of `events:read`, sees only the caller's own rows (live and replayed, section 17), and writes `event: notification` frames.
 
-Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
+Flags: `buffering`, `stop`, `bufferOverflow`, `lastVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
 
 | State | Meaning |
 | --- | --- |
@@ -357,7 +357,7 @@ On an access token (either mode, section 13) the stream ends at the token's `exp
 | (none) | request (not HEAD) | Subscribed → Replaying (from the cursor, or from the source's highest id with an id-only start frame when none is given) |
 | (none) | request with an access token at or past `exp` | (none): 401 `invalid_token` |
 | Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
-| Replaying | full page that sent a visible id | Ended (client resumes from that id) |
+| Replaying | full page that sent a visible id | Ended (client resumes after the page's last row, given in an id-only frame when the caller cannot see that row) |
 | Replaying | full page of hidden rows | Replaying (next page) |
 | Draining | buffer written | Live |
 | any | client abort | Ended |

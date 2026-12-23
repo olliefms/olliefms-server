@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { max, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events } from "../../src/db/schema/index.js";
+import { registerEventVisibility } from "../../src/events/policy.js";
 import { HIDDEN_PAGE_LIMIT, REPLAY_LIMIT } from "../../src/events/sse.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -140,5 +141,29 @@ describe("event stream limits", () => {
     expect(text).not.toContain("event:");
     const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
     expect(ids).toEqual([start + HIDDEN_PAGE_LIMIT * REPLAY_LIMIT]);
+  });
+
+  it("ends a page the caller sees some of past its last row, seen or not", async () => {
+    registerEventVisibility("halfseen", () => true);
+    const [before] = await t.db.select({ top: max(events.id) }).from(events);
+    const start = before?.top ?? 0;
+    // Two pages: of the first only the third row is seen, of the second only the last.
+    await t.db.execute(sql`
+      insert into events (type, entity_kind, entity_id, actor_kind)
+      select 'some.thing', case when g in (3, ${2 * REPLAY_LIMIT}) then 'halfseen' else 'secretkind' end, 's' || g, 'system'
+      from generate_series(1, ${2 * REPLAY_LIMIT}) g order by g`);
+    const replay = async (after: number) => {
+      const res = await t.app.request("/v1/events/stream", {
+        headers: { ...ownerH, "last-event-id": String(after) },
+      });
+      const { text, ended } = await readToEnd(res);
+      expect(ended).toBe(true);
+      return {
+        ids: [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]) - start),
+        seen: text.match(/^event:/gm)?.length,
+      };
+    };
+    expect(await replay(start)).toEqual({ ids: [3, REPLAY_LIMIT], seen: 1 });
+    expect(await replay(start + REPLAY_LIMIT)).toEqual({ ids: [2 * REPLAY_LIMIT], seen: 1 });
   });
 });

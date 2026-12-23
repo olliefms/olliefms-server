@@ -355,7 +355,8 @@ const PlanValue = z
     start: at,
     end: at,
     timezone: z.string().nullable().openapi({
-      description: "The stop's IANA time zone on this side of the change; null for a value without times",
+      description:
+        "The stop's IANA time zone on this side of an appointment, or of a stop added or removed, even with no time booked; null for the rest",
     }),
     appointmentKind: z.enum(APPOINTMENT_KINDS).nullable(),
   })

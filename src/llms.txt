@@ -634,7 +634,7 @@ DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched t
 
 When a dispatched trip changes, its drivers confirm it. `planVersion` numbers what the crew was told (null: never dispatched); with
 `trips:read` and `stops:read` `confirmations` `[{driver {id, name}, onTrip, waiting: {what changed|taken_back|cancelled|tonu|reassigned, since,
-changes: [{what, stopId, stopName, stopType, was, now}]}|null, confirmed: {version, at, via app|tablet|office}|null}]` says who knows; `was` and `now` are `{text, start, end, timezone, appointmentKind}` or null, `timezone` the stop's, with times only. A driver, or a truck
+changes: [{what, stopId, stopName, stopType, was, now}]}|null, confirmed: {version, at, via app|tablet|office}|null}]` says who knows; `was` and `now` are `{text, start, end, timezone, appointmentKind}` or null, `timezone` the stop's, for an appointment or a stop added or removed. A driver, or a truck
 device for its trip's drivers: GET /v1/me/trip-changes (`trips:read:self`) lists what waits, `{items: [{tripId, tripNumber, driver, version, what,
 since, changes}]}`; PUT /v1/me/trip-changes/{tripId} `{version, driverId?}` (`stops:write:self`) confirms up to that version and answers what
 still waits (`driverId` only from a device whose trip has two drivers; 400 above the newest version, 404 a trip never sent to them). PUT

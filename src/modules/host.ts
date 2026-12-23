@@ -382,6 +382,7 @@ export function createModuleHost(opts: {
 
   const eventsHandler: JobHandler = {
     kind: EVENTS_JOB,
+    heldWhenClosed: true,
     lane: "delivery",
     maxAttempts: 25,
     backoff: { baseMs: 5_000, capMs: 3_600_000 },
@@ -409,6 +410,7 @@ export function createModuleHost(opts: {
         (j): JobHandler => ({
           kind: `${m.def.name}.${j.kind}`,
           lane: j.lane,
+          heldWhenClosed: true,
           maxAttempts: j.maxAttempts ?? DEFAULT_ATTEMPTS,
           backoff: j.backoff ?? DEFAULT_BACKOFF,
           async run(payload) {

@@ -15,6 +15,7 @@ import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
+import { CLOSED_REASONS } from "../db/schema/tenant.js";
 import { problemResponse, singleLine } from "../http/fields.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -22,7 +23,15 @@ import { forbidden, notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { trucksThatRan } from "../trips/activity.js";
-import { addTenant, changeTenantStatus, invitableTenant, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
+import {
+  addTenant,
+  changeTenantStatus,
+  closeTenant,
+  invitableTenant,
+  parseBaseUrl,
+  reopenTenant,
+  TENANT_NAME_MAX,
+} from "./ops.js";
 import {
   clearTunable,
   describeTunables,
@@ -33,6 +42,7 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
+import { closingOf, closureAudit, stateOf } from "./state.js";
 import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 import { noteTenant } from "./urls.js";
 import { inTenantOf } from "./within.js";
@@ -81,12 +91,52 @@ const FleetSettingsPatch = z
   .strict()
   .openapi("FleetSettingsPatch");
 
+const Closing = z.object({
+  from: z.string().datetime(),
+  reason: z.enum(CLOSED_REASONS),
+  recordsKeptUntil: z.string().datetime().nullable(),
+});
+
+const ClosureInput = z
+  .object({
+    from: z
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .openapi({
+        description:
+          "When it closes, such as the end of the time it has paid for; until then everything works. Left out: " +
+          "now, or when it closed if it is closed already",
+      }),
+    reason: z.enum(CLOSED_REASONS),
+    recordsKeptUntil: z
+      .string()
+      .datetime({ offset: true })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "What the company is told of how long its records are kept, after from. The server deletes nothing " +
+          "when it comes",
+      }),
+  })
+  .strict()
+  .openapi("InstanceTenantClosure");
+
 const Tenant = z
   .object({
     id: z.string().uuid(),
     slug: z.string(),
     name: z.string(),
-    status: z.enum(["active", "suspended"]),
+    status: z.enum(["active", "closed", "suspended"]).openapi({
+      description:
+        "active: served in full. closed: its people may only sign in and export its records, since closing.from. " +
+        "suspended: nothing works, whether or not it is closed too",
+    }),
+    closing: Closing.nullable().openapi({
+      description:
+        "When it closes or closed; from is still to come while the company's paid time runs. null: open",
+    }),
     baseUrl: z.string().nullable().openapi({ description: "null: the server's PUBLIC_BASE_URL" }),
     createdAt: z.string().datetime(),
   })
@@ -304,7 +354,7 @@ const inviteOwnerRoute = classifyRoute(
       404: problemResponse("No such tenant"),
       409: problemResponse(
         "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended " +
-          "(tenant-suspended) or has no base URL (no-base-url), the username or address is another user's " +
+          "(tenant-suspended), closed (tenant-closed) or has no base URL (no-base-url), the username or address is another user's " +
           "(username-taken, email-taken), the address is a reserved one (reserved-email), the " +
           "invited account was disabled (account-inactive), or the server trusts an outside identity " +
           "provider (external-accounts)",
@@ -339,6 +389,39 @@ const suspension = (method: "put" | "delete") =>
     scoped(SCOPE.instanceWrite),
   );
 
+const closure = <M extends "put" | "delete">(method: M) =>
+  createRoute({
+    method,
+    path: "/v1/instance/tenants/{slug}/closure",
+    tags: ["instance"],
+    operationId: method === "put" ? "instance.tenants.close" : "instance.tenants.reopen",
+    summary: method === "put" ? "Close a tenant, now or at a time to come" : "Open a closed tenant again",
+    description:
+      method === "put"
+        ? "For a company that left, paused or has not paid. From then its people can only sign in and export " +
+          "its records; every other request is 403 company-closed, within ten seconds. Nothing is deleted. A " +
+          "repeat replaces what was set. To lock everyone out instead, suspend it. Audited."
+        : "Everything works again within ten seconds, and a closing to come is called off. A tenant that is " +
+          "suspended stays suspended. Opening an open tenant changes nothing. Audited.",
+    middleware: [requireScope(SCOPE.instanceWrite)],
+    request: { params: slugParam, ...(method === "put" ? body(ClosureInput) : {}) },
+    responses: {
+      200: json(Tenant, "The tenant, after the change"),
+      404: problemResponse("No such tenant"),
+      ...(method === "put"
+        ? {
+            400: problemResponse("A bad time or reason (validation)"),
+            409: problemResponse(
+              "The default tenant cannot be closed (default-tenant), or the records would be kept until before " +
+                "it closes (kept-until-too-early)",
+            ),
+          }
+        : {}),
+    },
+  });
+const closeRoute = classifyRoute(closure("put"), scoped(SCOPE.instanceWrite));
+const reopenRoute = classifyRoute(closure("delete"), scoped(SCOPE.instanceWrite));
+
 const badInput = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
 
 // A person or a service. A device administers nothing, whatever it holds.
@@ -353,7 +436,8 @@ const present = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: t.status,
+  status: stateOf(t),
+  closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt.toISOString(),
 });
@@ -573,4 +657,39 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       return c.json(present(row), 200);
     });
   }
+
+  app.openapi(closeRoute, async (c) => {
+    const { slug } = c.req.valid("param") as { slug: string };
+    const input = c.req.valid("json" as never) as z.infer<typeof ClosureInput>;
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const date = (value: string | null | undefined) => (value == null ? null : new Date(value));
+    const draft: AuditDraft = { target: slug, detail: { slug } };
+    const row = await adminWrite(c, SCOPE.instanceWrite, [{ command: "tenant close", draft }], async (tx) => {
+      const { before, after } = await closeTenant(tx, slug, {
+        from: date(input.from),
+        reason: input.reason,
+        recordsKeptUntil: date(input.recordsKeptUntil),
+      });
+      Object.assign(draft.detail, closureAudit(before, after));
+      return after;
+    });
+    return c.json(present(row), 200);
+  });
+
+  app.openapi(reopenRoute, async (c) => {
+    const { slug } = c.req.valid("param") as { slug: string };
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const draft: AuditDraft = { target: slug, detail: { slug } };
+    const row = await adminWrite(
+      c,
+      SCOPE.instanceWrite,
+      [{ command: "tenant reopen", draft }],
+      async (tx) => {
+        const { before, after } = await reopenTenant(tx, slug);
+        Object.assign(draft.detail, closureAudit(before, after));
+        return after;
+      },
+    );
+    return c.json(present(row), 200);
+  });
 }

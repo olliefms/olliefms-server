@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
+import { kmhOf, OPEN_ROAD_KMH, paceOf, type Step, stepsOf } from "./pace.js";
 import {
   askService,
   milesOf,
@@ -22,7 +23,11 @@ const NO_ROUTE = new Set([2004, 2009, 2010]);
 
 type Answer = {
   error?: { code?: unknown } | string | null;
-  routes?: Array<{ summary?: { distance?: unknown }; geometry?: unknown }>;
+  routes?: Array<{
+    summary?: { distance?: unknown };
+    geometry?: unknown;
+    segments?: Array<{ steps?: unknown }>;
+  }>;
 } | null;
 
 // How long to ask the hosted service nothing after it refuses for its limits: an
@@ -41,6 +46,26 @@ function limitedFor(res: Response, retryAfterMs: number | undefined): number | u
   // when the day's count starts afresh, in Unix seconds, and not always there.
   const reset = Number(res.headers.get("x-ratelimit-reset") ?? Number.NaN) * 1000 - Date.now();
   return reset > 0 ? Math.min(reset, HOLD_MOST_MS) : HOLD_DAY_MS;
+}
+
+// It takes trucks to drive at 80 km/h at most, as in Europe, on motorways and
+// trunk roads, and at 60 on the main roads below them, whatever is posted. What
+// it says of a road faster than those is stretched to what a truck does here.
+const ITS_TOP_KMH = 80;
+const ITS_MAIN_ROAD_KMH = 60;
+const STRETCH = (OPEN_ROAD_KMH - ITS_MAIN_ROAD_KMH) / (ITS_TOP_KMH - ITS_MAIN_ROAD_KMH);
+// Miles on one main road without a turn are in the country, where one posted at
+// 55 or 65 mph is timed by it like a street in town: taken as 50 mph.
+const COUNTRY_MILES = 5;
+const COUNTRY_FROM_KMH = 55;
+const COUNTRY_KMH = 80;
+
+function here(step: Step): Step {
+  const kmh = kmhOf(step);
+  const stretched = Math.min(OPEN_ROAD_KMH, ITS_MAIN_ROAD_KMH + (kmh - ITS_MAIN_ROAD_KMH) * STRETCH);
+  const country = step.miles >= COUNTRY_MILES && kmh >= COUNTRY_FROM_KMH ? COUNTRY_KMH : 0;
+  const real = Math.max(kmh, stretched, country);
+  return real > kmh ? { ...step, seconds: (step.seconds * kmh) / real } : step;
 }
 
 // everyMs: the least time between two questions, for the hosted service, which
@@ -72,7 +97,7 @@ export function openRouteServiceRouter(
           coordinates: [place(from), place(to)],
           radiuses: [OFF_ROAD_METERS, OFF_ROAD_METERS],
           units: "mi",
-          instructions: false,
+          instructions: true,
           options: {
             vehicle_type: "hgv",
             profile_params: {
@@ -104,7 +129,16 @@ export function openRouteServiceRouter(
       const route = answer?.routes?.[0];
       if (!route?.summary) throw unreadable();
       // A distance of nothing is left out of its answer.
-      return { miles: milesOf(route.summary.distance ?? 0), line: lineOf(route.geometry, 5) };
+      return {
+        miles: milesOf(route.summary.distance ?? 0),
+        line: lineOf(route.geometry, 5),
+        // Two places make one segment. Nothing is left out here too.
+        pace: paceOf(
+          stepsOf(route.segments?.[0]?.steps, (s) =>
+            here({ miles: Number(s.distance ?? 0), seconds: Number(s.duration ?? 0) }),
+          ),
+        ),
+      };
     },
   };
 }

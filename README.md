@@ -213,6 +213,10 @@ tenants) is the operator's: the CLI on the host, or the separate
 [docs/operations/operator-access.md](docs/operations/operator-access.md) lists
 who controls what.
 
+An owner can download everything the company has, records and documents, at any
+time (`company:export`, which only the `owner` role holds):
+[docs/operations/company-export.md](docs/operations/company-export.md).
+
 ### Principals
 
 A principal is who someone is: one row per (issuer, `sub`), named by events
@@ -2008,6 +2012,8 @@ value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address. Apple's `container` has
 its own compose file and guide:
 [docs/operations/macos-containers.md](docs/operations/macos-containers.md).
+The shipped proxy answers plain http on port 3000. For https on a domain of your
+own, for the server and both apps: [docs/operations/https.md](docs/operations/https.md).
 A server that only your Tailscale network should reach can use `tailscale serve`
 as its proxy: [docs/operations/tailscale.md](docs/operations/tailscale.md).
 
@@ -2167,7 +2173,8 @@ The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
 clients directly. The client address the limiters key on is not verified until you run this check
 from a machine other than the server. Loopback is not that check. Run both
 commands from that machine, over IPv4 and over IPv6. Replace SERVER with
-the server's address.
+the server's address. With `PROXY_HTTP_BIND=127.0.0.1`, use the https address instead of
+`http://SERVER:3000`.
 
 ```bash
 curl -4 -s -o /dev/null -w '%{http_code}\n' http://SERVER:3000/v1/system/health
@@ -2208,7 +2215,7 @@ more, but running as an ordinary role is recommended and is required for
 several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
-list|create|suspend|resume` manages tenants.
+list|create|suspend|resume|close|reopen` manages tenants.
 
 Since the split of administration (#78) `system:admin` is documented as what it
 is, one company's administrator, and `instance:read` and `instance:write` are

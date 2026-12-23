@@ -1,5 +1,6 @@
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
+import { paceOf, stepsOf } from "./pace.js";
 import {
   askService,
   METERS_PER_MILE,
@@ -17,7 +18,14 @@ import {
 
 const NO_ROUTE = new Set(["NoRoute", "NoSegment"]);
 
-type Answer = { code?: unknown; routes?: Array<{ distance?: unknown; geometry?: unknown }> } | null;
+type Answer = {
+  code?: unknown;
+  routes?: Array<{
+    distance?: unknown;
+    geometry?: unknown;
+    legs?: Array<{ steps?: unknown }>;
+  }>;
+} | null;
 
 export function osrmRouter(opts: RouterOptions): TruckRouter {
   const place = (p: Point) => `${p.lng},${p.lat}`;
@@ -27,7 +35,7 @@ export function osrmRouter(opts: RouterOptions): TruckRouter {
       const { res, body } = await askService(
         opts,
         // osrm-routed serves one profile and ignores the name in the path.
-        `/route/v1/driving/${place(from)};${place(to)}?overview=full&geometries=polyline6&steps=false` +
+        `/route/v1/driving/${place(from)};${place(to)}?overview=full&geometries=polyline6&steps=true` +
           `&radiuses=${OFF_ROAD_METERS};${OFF_ROAD_METERS}`,
         { method: "GET" },
       );
@@ -37,7 +45,16 @@ export function osrmRouter(opts: RouterOptions): TruckRouter {
         throw refused(res, "OSRM", answer?.code);
       }
       const route = answer.routes?.[0];
-      return { miles: milesOf(route?.distance, METERS_PER_MILE), line: lineOf(route?.geometry, 6) };
+      return {
+        miles: milesOf(route?.distance, METERS_PER_MILE),
+        line: lineOf(route?.geometry, 6),
+        pace: paceOf(
+          stepsOf(route?.legs?.[0]?.steps, (s) => ({
+            miles: Number(s.distance) / METERS_PER_MILE,
+            seconds: Number(s.duration),
+          })),
+        ),
+      };
     },
   };
 }

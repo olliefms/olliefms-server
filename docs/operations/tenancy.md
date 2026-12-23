@@ -77,7 +77,8 @@ select rolname, rolsuper, rolbypassrls from pg_roles where rolname = current_use
 The first middleware of every request picks the tenant. With no tenancy module
 that is always `default`. With one, the module decides from the request (its
 host name, say); an unknown host answers 404 with an empty body, and a
-suspended tenant 403 `tenant-suspended` (problem+json), before authentication.
+suspended tenant 403 `tenant-suspended` (problem+json), before authentication. A
+closed one is served only in part ([closing a company](#closing-a-company)).
 The 404 to `GET /v1/brand` may be read by a page on any origin, so that an app
 on an address of its own can say that no company has this one.
 
@@ -229,9 +230,11 @@ Managing tenants themselves:
 | `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
 | `tenant suspend <slug>` | Its requests answer 403 (on every instance within ten seconds) and its jobs wait. Nothing is deleted. `default` can't be suspended. |
 | `tenant resume <slug>` | Undo `suspend`. |
+| `tenant close <slug> --reason canceled\|paused\|unpaid [--from TIME] [--records-kept-until TIME]` | Its people can only sign in and export its records, now or from a time to come ([below](#closing-a-company)). `default` can't be closed. |
+| `tenant reopen <slug>` | Undo `close`, or call off one to come. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
-The operator can also list, add, suspend and resume tenants, and invite a
+The operator can also list, add, suspend, resume, close and reopen tenants, and invite a
 tenant's first owner, over the API, with
 the `instance:read` and `instance:write` scopes
 ([operator access](operator-access.md)).
@@ -244,6 +247,58 @@ tenants created there sit idle until one is loaded.
 Web Push (VAPID) key pair is the instance's, so rotating it drops every
 tenant's push subscriptions, whichever `--tenant` it runs in, and its
 `admin_audit` row has no tenant.
+
+## Closing a company
+
+For a company that cancelled, paused or did not pay. Its people can still sign in
+and [take its records out](company-export.md), and nothing else works until it is
+reopened. Nothing is deleted.
+
+```bash
+# At the end of the paid time, set the day someone cancels:
+olliefms tenant close acme --reason canceled --from 2027-01-31T00:00:00Z \
+  --records-kept-until 2028-01-31
+olliefms tenant reopen acme        # paid again, or changed their mind
+```
+
+A billing service does the same over the API, with `instance:write`:
+`PUT /v1/instance/tenants/{slug}/closure` with `{"reason": "canceled", "from":
+"2027-01-31T00:00:00Z", "recordsKeptUntil": "2028-01-31T00:00:00Z"}`, and `DELETE` to
+reopen. Both can be repeated. A `PUT` replaces the reason and both times; without
+`from` it closes now, or leaves a closed company closed since when it was.
+
+| | Closed | Suspended |
+| --- | --- | --- |
+| For | A company that cancelled, paused or did not pay | Abuse, or a security problem |
+| Sign-in and the export | Work | 403 `tenant-suspended` |
+| Everything else | 403 `company-closed`, within ten seconds on every instance | 403 `tenant-suspended` |
+| An owner cutting off an account or an app | Works | No |
+| Emails and webhooks already queued | Sent | Wait |
+| Daily work, modules | Stop | Stop |
+| Drivers, tablets | Refused; nothing they have is lost, and pairings last | Refused |
+| Customers' tracking links | Answer as ended | 403 |
+| Deleting old positions, notifications and logs by age | Goes on | Goes on |
+
+A company can be both. A suspension wins, and once it is lifted the company is still
+closed. `tenant list` and the API show `closing` in either case.
+
+`--records-kept-until` is shown to the company's owner, and that is all: **the server
+never deletes a company**, on that day or any other.
+
+`GET /v1/me` tells an app that the company is closed, or when it will be. Set `ACCOUNT_URL` to
+where a company manages its account with you; owners get it there as
+`company.accountUrl`. `{tenant}` in it is the company's slug, as the first part of the
+host name or after the host:
+
+```
+ACCOUNT_URL=https://billing.example.com/?company={tenant}
+```
+
+On upgrade (migration 0097) no company is closed and nothing changes for anyone, except
+that owners gain the `company:export` scope. It builds an index on `position` and one on
+`events`, a few seconds per million rows, during which nothing can be written to them.
+Close no company until every server process runs the new version: an older one serves it
+in full.
 
 ## Settings per tenant
 
@@ -304,7 +359,8 @@ tenant's never touches the other's.
 Each job belongs to the tenant that queued it, or to none (the server's own).
 The runner picks the due job of the tenant with the fewest running, so one
 busy tenant doesn't hold up the rest. A suspended tenant's jobs stay queued
-until it is resumed. Dedupe keys are per tenant.
+until it is resumed. A closed tenant's are finished, except its modules' and the
+daily report to a factor, which wait. Dedupe keys are per tenant.
 
 ```sql
 -- Jobs per tenant and state.

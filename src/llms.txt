@@ -289,9 +289,26 @@ how many trucks arrived at or left a trip's stop then; at most 400 days) need `i
 (201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
 set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no
 `Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
-`instance:write`. A tenant: `{id, slug, name, status: active|suspended, baseUrl, createdAt}`. Only a service account
+`instance:write`. PUT /v1/instance/tenants/{slug}/closure `{reason:
+canceled|paused|unpaid, from?, recordsKeptUntil?}` closes a company now or from a time to come, and DELETE reopens it
+(`instance:write`; repeatable). A tenant: `{id, slug, name, status: active|closed|suspended, closing: {from, reason,
+recordsKeptUntil}|null, baseUrl, createdAt}`. Only a service account
 of the default tenant holds these scopes, and they count only at that tenant's address; a person's app never needs
 them.
+
+## A closed company, and taking its records out
+
+A company that cancelled, paused or did not pay is closed: every request but the ones here answers 403
+`company-closed`. Nothing was deleted, so keep what is queued to send and try again after it reopens; don't drop it
+and don't retry in a loop. Still served: signing in, GET /v1/brand, GET /v1/me, the export, and reading, disabling, signing out and
+resetting accounts and apps. GET /v1/me `company` is `{status: active|closed, closing, accountUrl}`: `closing` (`{from,
+reason, recordsKeptUntil}`, `from` perhaps still to come) only with `company:export` or `system:admin`, `accountUrl` (where
+to switch the account back on) only with `system:admin`. A suspended company answers 403 `tenant-suspended` to everything.
+
+The export needs `company:export` (the owner role; never a device) and works in an open company too. GET /v1/export
+`{records: {url, filename}, files: [{url, filename, files, bytes}], totals, downloads}`; GET each `url` with the same
+credential for a ZIP. GET /v1/export/records is every record as CSV and JSON lines with a README and a manifest; the
+files come in parts of about 250 MB. 429 `export-busy` (Retry-After) while another runs. Each download is audited.
 
 ## Broker tracking
 
@@ -575,13 +592,14 @@ for a caller not shown the stops); `q` finds text in the trip number, truck or t
 shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`,
 and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, status ready|pending|incomplete|off,
-attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
+attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop, minutesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
 road|straight|null, provider, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
 `provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
 current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
-device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+device, `positions:write:self`); a leg's `miles` need `trips:read`. `minutesToNextStop` is what `milesToNextStop` takes to drive, from `recordedAt`:
+no breaks, rests or traffic, so add them for an arrival time; null when the routing service gave no time. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`

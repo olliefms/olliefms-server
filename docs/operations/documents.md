@@ -105,7 +105,8 @@ calls nothing.
 
 **A reverse proxy** in front of the API must let request bodies of
 `DOCUMENT_MAX_MB` plus a little through on `POST /v1/documents`. The Caddy
-proxy in docker-compose.yml has no body limit.
+proxy in docker-compose.yml leaves this route to the server's own limit and
+holds every other one to 1 MiB.
 
 ## Downloads and signed links
 

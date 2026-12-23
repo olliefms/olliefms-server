@@ -131,6 +131,7 @@ describe("a real provider's tokens", () => {
         effectiveTimeZoneSource: "default",
       },
       brand: { name: "Default", mainColor: null, logoUrl: null },
+      company: { status: "active", closing: null, accountUrl: null },
     });
     expect((await ext.request("/v1/events", { headers: bearer(token) })).status).toBe(200);
   });

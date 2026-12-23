@@ -54,8 +54,8 @@ It is a paid navigation product on Samsara's own hardware and maps.
   outage leaves known routes as they were. Lines are thinned to 2,000 points.
 - **TR11. Answers name their service.** Changing it asks for open work again and
   uses the old answers meanwhile. The same rule fills in lines after the upgrade.
-- **TR12. No drive times.** They stay premium (ADR 0002). Miles to the next stop
-  are given, a time is not.
+- **TR12. No drive times**, at first: they were premium. Since 2026-12-23 the time to
+  the next stop is given (TR20).
 
 - **TR13. No public demonstration server.** An opt-in to the Valhalla server
   FOSSGIS runs was wanted for people with no key. It is left out: its fair-use
@@ -87,7 +87,24 @@ It is a paid navigation product on Samsara's own hardware and maps.
 - **TR19. In the US only.** A stop abroad has no route, rather than one along the wrong
   side of the border.
 
-*Where we do better*: the route says what it does not know. Each leg says whether
+- **TR20. The time to the next stop.** The owner asked for an ETA from where the truck
+  is on the driving screen. `minutesToNextStop` is beside `milesToNextStop`, for the
+  same callers. It is driving alone, without breaks or traffic, and says so: the
+  client adds the rests the hours plan gives. Live traffic, predictive alerts and
+  live hours stay premium.
+- **TR21. By the miles left, not a share of the whole.** The last miles are slow, so
+  a tenth of a road is not a tenth of its time. The service's own steps are kept as
+  the seconds left at some 30 distances from the stop.
+- **TR22. Truck speeds as here.** openrouteservice has trucks do 80 km/h (50 mph) at
+  most, as in Europe, which would add an hour and a half to 450 miles. Its times on roads
+  faster than 60 km/h are raised so that its 80 is 97 km/h (60 mph), and its 60 on five miles or
+  more of one main road is taken as 80. Valhalla's are held to 97 km/h here, and not by giving it a top
+  speed, which would also send trucks round the interstates. OSRM's are its profile's. The built-in map knows no
+  speeds, and goes by the kind of road: 58 mph on a freeway, 48 and 40 on
+  highways, 20 on streets. None of this has been compared with a fleet's real drives.
+
+*Where we do better*: the ETA a client makes of it counts the driver's own breaks
+and rests, which a navigator's does not. And the route says what it does not know. Each leg says whether
 its line is a road, why not, and whether hazardous freight was taken into account,
 and it works with a service the fleet runs itself or with none at all, out of the box, on any
 telematics, at no charge.

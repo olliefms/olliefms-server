@@ -705,7 +705,8 @@ describe("owners in built-in mode", () => {
 
   // system:admin without the owner role: only a change made in the database
   // gives it, and it is the way to reach the last owner who is not the caller.
-  const administrator = () => person("root", ["fleet_manager"], { extraScopes: [SCOPE.systemAdmin] });
+  const administrator = () =>
+    person("root", ["fleet_manager"], { extraScopes: [SCOPE.systemAdmin, SCOPE.companyExport] });
 
   it("refuses to disable the last active owner, pointing to the CLI", async () => {
     const ops = await owner("ops");

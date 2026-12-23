@@ -371,6 +371,7 @@ describe("unlocking a device", () => {
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
       brand: { name: expect.any(String), mainColor: null, logoUrl: null },
+      company: { status: "active", closing: null, accountUrl: null },
       preferences: {
         timeZone: null,
         distanceUnit: null,

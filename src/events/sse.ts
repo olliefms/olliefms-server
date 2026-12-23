@@ -10,6 +10,7 @@ import {
 } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { invalidToken, Problem } from "../http/problems.js";
+import { servedInFull } from "../tenancy/service.js";
 import { DeliveredSet } from "./dedup.js";
 
 // The lifecycle every server-sent stream shares: the events stream and the
@@ -266,7 +267,8 @@ export function serveStream<R extends { id: number }>(
     const principalStillLive = async (): Promise<boolean> => {
       if (stop || expired()) return false;
       try {
-        return await streamPrincipalLive(deps, principal);
+        // A company closed or suspended since the stream opened ends it too.
+        return (await servedInFull(deps.db)) && (await streamPrincipalLive(deps, principal));
       } catch (err) {
         // The code only: a query error carries its parameters, a token's subject among them.
         if (!stop && !poolAlreadyEnded(err)) {

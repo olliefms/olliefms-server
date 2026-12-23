@@ -2,8 +2,16 @@ import { type AuditDraft, audited } from "../cli/audit.js";
 import { usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
 import type { Command } from "../cli/runner.js";
+import { CLOSED_REASONS, type ClosedReason } from "../db/schema/tenant.js";
 import { asSystem } from "./context.js";
-import { addTenant, changeTenantStatus, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
+import {
+  addTenant,
+  changeTenantStatus,
+  closeTenant,
+  parseBaseUrl,
+  reopenTenant,
+  TENANT_NAME_MAX,
+} from "./ops.js";
 import {
   clearTunable,
   describeTunables,
@@ -13,6 +21,7 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
+import { closingOf, closureAudit, stateOf } from "./state.js";
 import { listTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 
 // The tenants this instance serves (docs/operations/tenancy.md). Instance-level
@@ -24,7 +33,8 @@ const shown = (t: TenantRow) => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
-  status: t.status,
+  status: stateOf(t),
+  closing: closingOf(t),
   baseUrl: t.baseUrl,
   createdAt: t.createdAt,
 });
@@ -113,10 +123,82 @@ const statusCommand = (to: TenantRow["status"]): Command => ({
           return after;
         }),
       );
-      return { data: shown(row), text: [`tenant ${row.slug} is ${row.status}`] };
+      return { data: shown(row), text: [`tenant ${row.slug} is ${stateOf(row)}`] };
     };
   },
 });
+
+function timeArg(name: string, value: string | undefined): Date | null {
+  if (value === undefined) return null;
+  // A time with its zone, or a day, which starts at midnight UTC.
+  const shape = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
+  const at = new Date(value);
+  if (!shape.test(value) || Number.isNaN(at.getTime()))
+    throw usage(`--${name} must be a day (2027-01-31, from midnight UTC) or a time with its zone`);
+  return at;
+}
+
+const close: Command = {
+  name: "tenant close",
+  synopsis: `<slug> --reason ${CLOSED_REASONS.join("|")} [--from TIME] [--records-kept-until TIME]`,
+  summary:
+    "Close a tenant, now or from a time to come: its people can then only sign in and export its records. " +
+    "Nothing is deleted, whatever --records-kept-until says. To lock everyone out, suspend it instead.",
+  args: [1, 1],
+  options: {
+    reason: { type: "string" },
+    from: { type: "string" },
+    "records-kept-until": { type: "string" },
+  },
+  prepare(input) {
+    const slug = slugArg(input.positionals[0]);
+    const reason = input.string("reason");
+    if (!(CLOSED_REASONS as readonly (string | undefined)[]).includes(reason))
+      throw usage(`--reason must be one of ${CLOSED_REASONS.join(", ")}`);
+    const from = timeArg("from", input.string("from"));
+    const recordsKeptUntil = timeArg("records-kept-until", input.string("records-kept-until"));
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: slug, detail: { slug } };
+      const row = await asSystem(() =>
+        audited(db, "tenant close", draft, async (tx) => {
+          const { before, after } = await closeTenant(tx, slug, {
+            from,
+            reason: reason as ClosedReason,
+            recordsKeptUntil,
+          });
+          Object.assign(draft.detail, closureAudit(before, after));
+          return after;
+        }),
+      );
+      const at = row.closedFrom?.toISOString();
+      return {
+        data: shown(row),
+        text: [`tenant ${row.slug} ${stateOf(row) === "active" ? "closes" : "closed"} at ${at}`],
+      };
+    };
+  },
+};
+
+const reopen: Command = {
+  name: "tenant reopen",
+  synopsis: "<slug>",
+  summary: "Open a closed tenant again, or call off a closing to come. A suspended one stays suspended.",
+  args: [1, 1],
+  prepare(input) {
+    const slug = slugArg(input.positionals[0]);
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: slug, detail: { slug } };
+      const row = await asSystem(() =>
+        audited(db, "tenant reopen", draft, async (tx) => {
+          const { before, after } = await reopenTenant(tx, slug);
+          Object.assign(draft.detail, closureAudit(before, after));
+          return after;
+        }),
+      );
+      return { data: shown(row), text: [`tenant ${row.slug} is ${stateOf(row)}`] };
+    };
+  },
+};
 
 // A tenant's own values for the fleet tunables (src/tenancy/settings.ts).
 // These act inside the tenant --tenant (or OLLIE_TENANT) names, the default
@@ -194,4 +276,6 @@ export const tenantCommands: readonly Command[] = [
   create,
   statusCommand("suspended"),
   statusCommand("active"),
+  close,
+  reopen,
 ];

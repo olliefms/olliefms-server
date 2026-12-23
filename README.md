@@ -213,6 +213,10 @@ tenants) is the operator's: the CLI on the host, or the separate
 [docs/operations/operator-access.md](docs/operations/operator-access.md) lists
 who controls what.
 
+An owner can download everything the company has, records and documents, at any
+time (`company:export`, which only the `owner` role holds):
+[docs/operations/company-export.md](docs/operations/company-export.md).
+
 ### Principals
 
 A principal is who someone is: one row per (issuer, `sub`), named by events
@@ -2198,7 +2202,7 @@ more, but running as an ordinary role is recommended and is required for
 several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
-list|create|suspend|resume` manages tenants.
+list|create|suspend|resume|close|reopen` manages tenants.
 
 Since the split of administration (#78) `system:admin` is documented as what it
 is, one company's administrator, and `instance:read` and `instance:write` are

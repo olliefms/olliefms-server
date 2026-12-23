@@ -24,7 +24,7 @@ import {
   signInRequired,
 } from "./core/auth/principal.js";
 import { Provisioner } from "./core/auth/provisioning.js";
-import { allScopes, hasScope } from "./core/auth/scopes.js";
+import { allScopes, hasScope, SCOPE } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
 import { mountTabletMeRoutes } from "./me/tabletRoutes.js";
@@ -43,6 +43,7 @@ import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountTabletSettings, TabletSettingsView } from "./core/http/tabletSettings.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
+import { CLOSED_REASONS } from "./db/schema/tenant.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import {
   DOCUMENT_UPLOAD_BODY,
@@ -55,6 +56,7 @@ import { brandShown } from "./email/brand.js";
 import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
+import { mountExportRoutes } from "./export/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { mountFacilityTipRoutes } from "./facilityTips/routes.js";
 import { mountFactoringRoutes } from "./factoring/routes.js";
@@ -91,9 +93,11 @@ import { mountReceivablesRoutes } from "./receivables/routes.js";
 import { mountScaleTicketRoutes } from "./scaleTickets/routes.js";
 import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
+import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
+import { companyShown } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
@@ -289,6 +293,35 @@ const Me = z.object({
       }),
     })
     .openapi({ description: "The company, as its apps show it (PATCH /v1/system/brand)" }),
+  company: z
+    .object({
+      status: z.enum(["active", "closed"]).openapi({
+        description:
+          "closed: only signing in, the export (GET /v1/export, with company:export) and taking a person's or a " +
+          "program's access away still work; every other request answers 403 company-closed",
+      }),
+      closing: z
+        .object({
+          from: z.string().datetime(),
+          reason: z.enum(CLOSED_REASONS),
+          recordsKeptUntil: z.string().datetime().nullable(),
+        })
+        .nullable()
+        .openapi({
+          description:
+            "Only to a caller with company:export or system:admin: when the company closes (from still to come) or closed. " +
+            "null: no end is set, or the caller may not know",
+        }),
+      accountUrl: z
+        .string()
+        .nullable()
+        .openapi({
+          description:
+            "Only to a caller with system:admin: where the company manages its account with whoever hosts it, " +
+            "and switches a closed one back on (ACCOUNT_URL). null: there is no such place",
+        }),
+    })
+    .openapi({ description: "Whether the company's account is open" }),
   preferences: Preferences.openapi({
     description: "Your time zone, distance unit and language (PATCH /v1/me), and the zone the server uses",
   }),
@@ -376,6 +409,8 @@ export function buildApp(given: AppDeps) {
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
   mountCors(app, deps.config, builtin?.corsPaths ?? []);
+  // A closed company's people may sign in and export its records, nothing else.
+  app.use("*", closedCompanyGate(deps.db));
   // Before the body limits and the resolver: a retired path reads nothing.
   mountRetired(app);
   // After CORS, so a 429 carries its headers; before every body limit (the
@@ -436,6 +471,7 @@ export function buildApp(given: AppDeps) {
       issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
       preferences: await preferencesOf(bound.db, p),
       brand: await brandShown(bound.db),
+      company: await companyShown(bound.db, bound.config.accountUrl, p.scopes),
       ...(p.kind === "device"
         ? {
             truck: await truckLabel(bound.db, p.truckId),
@@ -486,6 +522,7 @@ export function buildApp(given: AppDeps) {
   const blobs = deps.blobStore ?? blobStoreFor(deps.config.documents);
   mountDocumentRoutes(app, bound, blobs);
   mountPermitBookRoutes(app, bound, blobs);
+  mountExportRoutes(app, bound, blobs);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateContract(
     annotateScopes(

@@ -14,6 +14,7 @@ import {
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
 import { UNDER_WAY } from "../policy/positions.js";
+import { isKeptSql } from "../tenancy/state.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -386,17 +387,19 @@ export async function prunePositions(
   keepIftaFrom: Date = iftaKeepFrom(new Date()),
 ): Promise<number> {
   const old = cutoff < keepIftaFrom ? cutoff : keepIftaFrom;
+  // A closed company's records stay as they were when it closed.
+  const kept = isKeptSql(sql`tenant_id`);
   // Older than anything kept.
   const a = await db.execute(sql`
     delete from ${position} where id in (
-      select id from ${position} where recorded_at < ${old.toISOString()}
+      select id from ${position} where recorded_at < ${old.toISOString()} and not ${kept}
       order by recorded_at limit ${batch})`);
   let gone = a.rowCount ?? 0;
   if (cutoff <= keepIftaFrom) return gone;
   // Points with no truck.
   const b = await db.execute(sql`
     delete from ${position} where id in (
-      select id from ${position} where truck_id is null and recorded_at < ${cutoff.toISOString()}
+      select id from ${position} where truck_id is null and recorded_at < ${cutoff.toISOString()} and not ${kept}
       order by recorded_at limit ${batch})`);
   gone += b.rowCount ?? 0;
   // Trucks not reported for IFTA, one truck's points at a time by its index.
@@ -407,7 +410,7 @@ export async function prunePositions(
         select id from ${position} p
         where p.truck_id = t.id and p.recorded_at < ${cutoff.toISOString()}
         order by p.recorded_at limit ${batch}) p
-      where not (t.ifta_coverage = 'own' and exists (
+      where not ${isKeptSql(sql`t.tenant_id`)} and not (t.ifta_coverage = 'own' and exists (
         select 1 from ${iftaProfile} f where f.tenant_id = t.tenant_id))
       limit ${batch})`);
   return gone + (c.rowCount ?? 0);

@@ -9,6 +9,7 @@ import {
 } from "../db/schema/index.js";
 import { uuidv7 } from "../ids.js";
 import { enqueue } from "../jobs/queue.js";
+import { isKeptSql } from "../tenancy/state.js";
 
 // Every write to email_message and email_suppression outside the send job
 // (send.ts). Email is a core service (decision B1): any feature queues a
@@ -146,7 +147,7 @@ export async function listSuppressions(
 export async function pruneMessages(db: Pick<Db, "delete">, before: Date): Promise<number> {
   const gone = await db
     .delete(emailMessage)
-    .where(lt(emailMessage.createdAt, before))
+    .where(and(lt(emailMessage.createdAt, before), sql`not ${isKeptSql(sql`${emailMessage}.tenant_id`)}`))
     .returning({ id: emailMessage.id });
   return gone.length;
 }

@@ -58,6 +58,9 @@ export type JobHandler = {
   // whatever it throws and however often, is tried again with backoff, since
   // nothing else would queue it before the next boot. maxAttempts is not read.
   recurring?: true;
+  // Waits while its company is closed: it goes on for as long as the company
+  // does, or calls on a module. Any other queued job is finished (claim).
+  heldWhenClosed?: true;
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
   // maxAttempts; any other error is a bug or bad data, and gives up at once
   // (but see recurring).
@@ -98,6 +101,7 @@ export function createJobRunner(opts: {
   const log = opts.log ?? console;
   const handlers = new Map(opts.handlers.map((h) => [h.kind, h]));
   const kinds = [...handlers.keys()];
+  const heldWhenClosed = opts.handlers.filter((h) => h.heldWhenClosed).map((h) => h.kind);
   const kindsOf = (lane: JobLane) => opts.handlers.filter((h) => h.lane === lane).map((h) => h.kind);
   const concurrency = { ...DEFAULT_LANE_CONCURRENCY, ...opts.lanes };
   const name = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
@@ -164,7 +168,7 @@ export function createJobRunner(opts: {
   }
 
   async function runOnce(lane?: JobLane): Promise<boolean> {
-    const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs);
+    const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs, heldWhenClosed);
     if (!job) return false;
     // The job runs, and is finished, as its tenant: every query it makes sees
     // that tenant's rows only. An instance-level job runs as system work.

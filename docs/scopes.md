@@ -19,6 +19,7 @@ give it, to a service account (docs/operations/operator-access.md).
 | Scope | Wire name | Reach | Built-in bundles | Status | Description |
 | --- | --- | --- | --- | --- | --- |
 | `system:admin` | `olliefms:system:admin` | all | O | in use | Administer the company: its email, brand, fleet settings and modules, its OAuth clients and service accounts, everyone's webhooks, and who is an owner |
+| `company:export` | `olliefms:company:export` | all | O | in use | Download all of the company's records and documents at once, pay, licences and medical cards included |
 | `instance:read` | `olliefms:instance:read` | instance | - | in use; operator only | List and read the tenants this server serves, never a tenant's own records |
 | `instance:write` | `olliefms:instance:write` | instance | - | in use; operator only | Add, suspend and resume tenants of this server |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |

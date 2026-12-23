@@ -4,11 +4,14 @@ import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { DEFAULT_TENANT_ID } from "./context.js";
+import { stateOf } from "./state.js";
 import {
+  type Closure,
   createTenant,
   findTenantBySlug,
   listTenants,
   lockTenantBySlug,
+  setTenantClosure,
   setTenantStatus,
   type TenantRow,
 } from "./store.js";
@@ -85,9 +88,36 @@ export async function changeTenantStatus(
   return { before, after: (await setTenantStatus(tx, before.id, to)) ?? before };
 }
 
+// From when a tenant may only sign in and export (src/tenancy/closed.ts), and
+// what its people are told of it. Closing one again replaces all of it, but
+// with no time given one that is closed already stays closed since when it was.
+export async function closeTenant(
+  tx: Tx,
+  slug: string,
+  input: Omit<Closure, "from"> & { from: Date | null },
+): Promise<{ before: TenantRow; after: TenantRow }> {
+  const before = await lockTenantBySlug(tx, slug);
+  if (!before) throw notFound("no_such_tenant", "no such tenant");
+  if (before.id === DEFAULT_TENANT_ID) throw refused("default-tenant", "the default tenant cannot be closed");
+  const now = new Date();
+  const since = before.closedFrom !== null && before.closedFrom <= now ? before.closedFrom : now;
+  const from = input.from ?? since;
+  if (input.recordsKeptUntil !== null && input.recordsKeptUntil <= from) {
+    throw refused("kept-until-too-early", "the records must be kept until after the company closes");
+  }
+  return { before, after: await setTenantClosure(tx, before.id, { ...input, from }) };
+}
+
+export async function reopenTenant(tx: Tx, slug: string): Promise<{ before: TenantRow; after: TenantRow }> {
+  const before = await lockTenantBySlug(tx, slug);
+  if (!before) throw notFound("no_such_tenant", "no such tenant");
+  if (before.closedFrom === null) return { before, after: before };
+  return { before, after: await setTenantClosure(tx, before.id, null) };
+}
+
 // A tenant whose first owner may be made from outside: not the default one,
-// whose owner is made on the host, and not a suspended one, where the link
-// would open nothing. Its row is locked, so it is not suspended meanwhile.
+// whose owner is made on the host, and not a suspended or closed one, where the
+// link would open nothing. Its row is locked, so it is not suspended meanwhile.
 export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> {
   const tenant = await lockTenantBySlug(tx, slug);
   if (!tenant) throw notFound("no_such_tenant", "no such tenant");
@@ -95,6 +125,7 @@ export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> 
     throw refused("default-tenant", "the default tenant's owner is made on the server's host");
   }
   if (tenant.status !== "active") throw refused("tenant-suspended", "the tenant is suspended");
+  if (stateOf(tenant) === "closed") throw refused("tenant-closed", "the tenant is closed");
   // Its links would name the server's own address, where they can't work.
   if (!tenant.baseUrl) throw refused("no-base-url", "the tenant has no base URL for its links to name");
   return tenant;

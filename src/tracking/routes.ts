@@ -755,7 +755,10 @@ export const TRACKING_SIGNUP_PATHS = [
 ] as const;
 
 const STYLE_HASH = `sha256-${createHash("sha256").update(STYLE_TEXT).digest("base64")}`;
-const PAGE_HEADERS = {
+export const linkGone = () =>
+  new Problem(410, "link-gone", "Gone", "This tracking link was revoked or has expired");
+
+export const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
   "x-robots-tag": "noindex, nofollow",
@@ -1185,8 +1188,7 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     c.header("x-robots-tag", "noindex, nofollow");
     c.header("referrer-policy", "no-referrer");
     if (r.kind === "unknown") throw notFound("No such tracking link");
-    if (r.kind === "gone")
-      throw new Problem(410, "link-gone", "Gone", "This tracking link was revoked or has expired");
+    if (r.kind === "gone") throw linkGone();
     const brand = await getBrand(deps.db);
     await noteOpen(deps.db, r.link.id);
     if (r.kind === "paused") return c.json(pausedView(brand), 200);
@@ -1243,8 +1245,7 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   async function activeSource(token: string): Promise<LinkRow> {
     const r = await resolve(token);
     if (r.kind === "unknown") throw notFound("No such tracking link");
-    if (r.kind === "gone")
-      throw new Problem(410, "link-gone", "Gone", "This tracking link was revoked or has expired");
+    if (r.kind === "gone") throw linkGone();
     if (r.kind === "paused") throw conflict("link-paused", "Tracking is paused for this load");
     return r.link;
   }

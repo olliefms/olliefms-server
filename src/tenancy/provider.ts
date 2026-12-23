@@ -9,8 +9,9 @@ import type {
   TenantResolution,
 } from "../module-api/index.js";
 import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
-import { findTenant, findTenantBySlug, listTenants, type TenantRow } from "./store.js";
-import { noteTenant } from "./urls.js";
+import { tenantNow } from "./service.js";
+import { stateOf } from "./state.js";
+import { findTenantBySlug, listTenants, type TenantRow } from "./store.js";
 
 // Which tenant a request is for (ADR 0002 section 5, docs/operations/tenancy.md).
 // Without a provider from a module the server serves its one tenant, `default`,
@@ -28,6 +29,8 @@ const info = (t: TenantRow): TenantInfo => ({
   id: t.id,
   slug: t.slug,
   name: t.name,
+  // A closed company is served still (it may sign in and export), so a provider
+  // maps its address as before.
   status: t.status,
   baseUrl: t.baseUrl,
 });
@@ -68,10 +71,6 @@ export function moduleTenancy(db: Db, provider: TenancyProvider): Tenancy {
 export const tenantSuspended = () =>
   new Problem(403, "tenant-suspended", "Tenant Suspended", "This fleet's service is suspended");
 
-// How long a tenant's status is trusted before it is read again: a suspension
-// takes effect on every instance within this.
-const STATUS_TTL_MS = 10_000;
-
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
 // body and a suspended tenant 403, and runs everything after it as the tenant.
 // prepare, when given, runs once per tenant and process on its first request
@@ -90,18 +89,6 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     }
     return p;
   };
-  const statuses = new Map<string, { status: TenantRow["status"] | "missing"; at: number }>();
-  // The tenant's base URL and slug are learnt with its status (src/tenancy/urls.ts).
-  const statusOf = async (id: string) => {
-    const now = Date.now();
-    const hit = statuses.get(id);
-    if (hit && now - hit.at < STATUS_TTL_MS) return hit.status;
-    const t = await findTenant(db, id);
-    const status = t?.status ?? "missing";
-    if (t) noteTenant(t);
-    statuses.set(id, { status, at: now });
-    return status;
-  };
   return async (c, next) => {
     const url = new URL(c.req.url);
     const resolution = await tenancy.resolve({
@@ -115,9 +102,10 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     // A single-tenant server serves its default tenant, which cannot be
     // suspended, and needs no lookup.
     if (!tenancy.multiTenant) return runInTenant(resolution.tenant, () => next());
-    const status = await statusOf(resolution.tenant);
-    if (status === "missing") return c.body(null, 404);
-    if (status === "suspended") return tenantSuspended().respond(c);
+    const row = await tenantNow(db, resolution.tenant);
+    if (!row) return c.body(null, 404);
+    // A closed company goes on: src/tenancy/closed.ts decides what it may do.
+    if (stateOf(row) === "suspended") return tenantSuspended().respond(c);
     await prepareOnce(resolution.tenant);
     await runInTenant(resolution.tenant, () => next());
   };

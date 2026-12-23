@@ -1,0 +1,1 @@
+ALTER TABLE "route_leg" ADD COLUMN "pace" jsonb;

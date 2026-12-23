@@ -575,13 +575,14 @@ for a caller not shown the stops); `q` finds text in the trip number, truck or t
 shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`,
 and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, status ready|pending|incomplete|off,
-attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
+attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop, minutesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
 road|straight|null, provider, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
 `provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
 current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
-device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+device, `positions:write:self`); a leg's `miles` need `trips:read`. `minutesToNextStop` is what `milesToNextStop` takes to drive, from `recordedAt`:
+no breaks, rests or traffic, so add them for an arrival time; null when the routing service gave no time. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`

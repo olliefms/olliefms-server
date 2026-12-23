@@ -1,6 +1,7 @@
 import { haversineMiles } from "../ifta/distance.js";
 import type { LegIssue, Point, RoutedLeg } from "./legs.js";
 import { splitLine } from "./line.js";
+import { STREETS_MPH, secondsLeft } from "./pace.js";
 import { METERS_PER_MILE, ROUTE_CREDIT, ROUTES_HAZMAT, type RouteProvider } from "./router.js";
 
 // A trip's or a load's route as a map draws it: each leg's line by road, or a
@@ -48,6 +49,7 @@ export type RouteView = {
     onRoute: boolean;
     milesFromRoute: number;
     milesToNextStop: number | null;
+    minutesToNextStop: number | null;
   } | null;
   legs: RouteLegView[];
 };
@@ -83,7 +85,8 @@ export function currentLeg(
 
 // Where along a leg by road a truck is; null when no road is known. miles: left
 // by road to its stop, null when it is too far off the line to say. Never less
-// than straight to the line's end: it may be past that, or beside it.
+// than straight to the line's end: it may be past that, or beside it. minutes:
+// what those miles take, driving, where the service said.
 export function alongLeg(leg: RoutedLeg, at: Point) {
   if (!leg.line) return null;
   const cut = splitLine(leg.line, at);
@@ -91,7 +94,20 @@ export function alongLeg(leg: RoutedLeg, at: Point) {
   const near = off <= NEAR_ROUTE_MILES;
   const end = leg.line.at(-1) as Point;
   const left = Math.max((leg.miles ?? 0) * cut.left, haversineMiles(at.lat, at.lng, end.lat, end.lng));
-  return { cut, off, near, miles: near && leg.miles !== null ? tenth(left) : null };
+  const known = near && leg.miles !== null;
+  // Two stops at one place: nobody was asked, and streets are all there is.
+  const seconds = !known
+    ? null
+    : leg.miles === 0
+      ? (left / STREETS_MPH) * 3_600
+      : secondsLeft(leg.pace, left, leg.miles as number);
+  return {
+    cut,
+    off,
+    near,
+    miles: known ? tenth(left) : null,
+    minutes: seconds === null ? null : Math.round(seconds / 60),
+  };
 }
 
 export function routeView(input: {
@@ -126,6 +142,7 @@ export function routeView(input: {
         onRoute: off <= ON_ROUTE_MILES,
         milesFromRoute: tenth(off),
         milesToNextStop: along.miles,
+        minutesToNextStop: along.minutes,
       };
       if (near) parts = { driven: cut.driven, ahead: cut.ahead };
     }

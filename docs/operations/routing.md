@@ -4,8 +4,10 @@ For whoever deploys and administers an olliefms server. The decisions are in
 `docs/design/truck-routes.md`, the rules in `docs/STATE_MACHINES.md`
 (section 52).
 
-A routing service works out how a truck drives between two places. With one set
-up, the server has
+Routing works out how a truck drives between two places. Out of the box the server
+does it itself, in the United States, from a map of the main roads that comes with
+it: nothing to set up, no key, and nothing sent anywhere. A routing service, hosted or
+your own, does it better. Either way the server has
 
 - the **route to draw** for each trip and load, `GET /v1/trips/{id}/route` and
   `GET /v1/loads/{id}/route`: a line along the road for every leg, what is
@@ -13,7 +15,7 @@ up, the server has
 - **suggested miles** beside the ones people enter
   ([computed-miles.md](computed-miles.md)), which hours of service plans use too.
 
-With none, the default, both still answer: the route is straight lines
+With `HIGHWAY_MAP=off` and no service, both still answer: the route is straight lines
 (`status` `off`), and there are no suggested miles.
 
 A route is for the office to see and plan by. It is no substitute for a truck
@@ -21,8 +23,17 @@ navigator, a permit's route or the signs on the road.
 
 ## Choosing one
 
-All three are free software on OpenStreetMap data. Set up one: two URLs fail
-boot.
+| | Built-in map | A routing service |
+| --- | --- | --- |
+| Set up | Nothing | A free key, or a server of your own |
+| Where | The 50 states and DC | Wherever its map reaches |
+| Roads | Interstates, US and state highways, ramps | Every road |
+| Low bridges, weight limits, hazmat | **Not known**: hazardous legs say `not_checked` | Known where the map has them (but see OSRM) |
+| Miles | Close on long runs, rougher across town | As good as the map |
+| Stops' coordinates | Never leave the server | Go to the service |
+
+The three services are free software on OpenStreetMap data. Set up one: two URLs
+fail boot.
 
 | | openrouteservice | Valhalla | OSRM |
 | --- | --- | --- | --- |
@@ -33,13 +44,11 @@ boot.
 | Memory | None for the hosted one. Your own holds the map in memory | Tiles are read from disk as needed, so running it takes little. Building takes much more | Holds the whole map in memory: about 24 GB for North America, and 64 GB to build it ([one report](https://gist.github.com/akiatoji/42c04598535e823637ba18a54747fca5)) |
 | Good for | **Most self-hosted servers**: a free key and nothing to run. A key from olliefms v2 works as it is | A large fleet, a server for many companies, or one whose stops must not leave it | A fleet that already runs OSRM |
 
-**Start with an openrouteservice key.** It knows trucks, costs nothing within its
+**Start with the built-in map, and add an openrouteservice key** when you want routes
+that mind a truck's size, or run in Canada or Mexico. It knows trucks, costs nothing within its
 limits (below) and gives you nothing to run. Move to your own Valhalla when you
 outgrow those limits, or when the places you serve must stay on your machines; it
 is the lightest of the three to run yourself. Changing later is one setting.
-
-With no key and nothing of your own to run, leave them all unset: routes are
-straight lines that say so. A key takes an account and an email address.
 
 Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
 80,000 lb on five axles.
@@ -48,6 +57,7 @@ Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `HIGHWAY_MAP` | `on` | `on` or `off`. The built-in map, used when no service below is named |
 | `VALHALLA_URL` | unset | The base URL of a Valhalla server |
 | `OSRM_URL` | unset | The base URL of an OSRM server (`osrm-routed`) |
 | `ORS_API_KEY` | unset | A key for openrouteservice. By itself, the hosted one is asked. Ignored beside `VALHALLA_URL` or `OSRM_URL` |
@@ -57,9 +67,41 @@ URLs are `http` or `https`, with no credentials, query or fragment. A value that
 is not valid fails boot. They are the server operator's settings, for every
 company on the server.
 
+## The built-in map
+
+It has the freeways, US and state highways and their ramps of the 50 states and DC,
+from the Census Bureau's roads as the USGS publishes them (public domain). It takes
+the shortest way, keeping to freeways where they are not much longer.
+
+- **Miles.** Over 32 long lanes, such as Dallas to Memphis, it was within 1% of the
+  usual figure on 28, and 11% over on the worst (Albuquerque to Phoenix, where it
+  stays on the interstates). Expect less across town, where it guesses at the streets,
+  and far from interstates, where the government's data has holes: those found in US
+  highways are bridged, but one in a state road can send a route the long way round.
+- **What it doesn't know**: low bridges, weight limits, hazmat routes, one-way roads,
+  closures, seasons, ferries, and streets. The last stretch from the main road to a
+  stop is a straight line, which for a stop on an island can be over water. Most
+  parkways shut to trucks around New York and in Connecticut are left out; other roads
+  that ban trucks are not. **Don't hand it to a driver as a truck route.** Clients can
+  tell by `provider` `highways` on a leg.
+- **Where it can't.** A stop outside the 50 states and DC, or more than 10 miles from
+  every main road, gets a straight line with `issue` `no_route`.
+- **What it costs.** Under 5 MB on disk, and about 40 MB of memory from the first route
+  asked for. A route takes about a tenth of a second, in the background.
+- **When you name a service**, it takes over and answers again for open trips and loads.
+  The built-in map does not stand in while a service is down or its allowance is used
+  up: new legs are straight until it answers. Its own old lines are shown until then,
+  each leg's `provider` saying whose they are.
+- **When you take a service away**, its answers are kept and used until they are 180 days
+  old, and the built-in map answers only for new legs.
+
+Its road data is from 2026 and is renewed with new versions of the server. To build it
+yourself see `scripts/build-highways.ts`.
+
 ## What is sent, and to whom
 
-One leg at a time: the coordinates of its two ends, the truck's size, and (but
+With the built-in map, nothing. To a routing service, one leg at a
+time: the coordinates of its two ends, the truck's size, and (but
 to OSRM) whether it carries hazardous materials. Never a name, an address, a
 customer, a load or a time.
 
@@ -298,12 +340,18 @@ How legs are queued, retried and kept is in
 
 ## Upgrading
 
+**The built-in map is on by default.** After the upgrade a server with no routing
+service, which drew straight lines, works out the roads of every open trip and load
+in the background, once, and shows `suggestedMiles`, which hours of service plans use
+where no miles are entered. No entered miles change. Set `HIGHWAY_MAP=off` first to
+stay as you were. A server that names a service sees no change.
+
 Migration 0082 adds two empty columns to `route_leg`, which are filled as legs are
 asked for again. With `VALHALLA_URL` set, that is every open trip's and load's
 legs, once, in the background after the upgrade: until then their routes are
 straight lines with `status` `pending`, and suggested miles stay as they were.
 Trips and loads already closed keep straight lines. With no routing service
-nothing changes.
+nothing changes but for the built-in map, above.
 
 **If `ORS_API_KEY` is still in the environment from olliefms v2**, it now has a
 meaning: with no other routing service named, the server starts asking the hosted
@@ -317,7 +365,7 @@ service and host that coordinates are sent to.
 | `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
 | `no_previous_trip` | Where the truck comes from is not known | Name the trip this one follows (`previousTripId`) |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
-| `no_route` | No truck route joins the two: a place more than 5 km from a road, outside the map, or shut to trucks | Check the coordinates and the map's area |
+| `no_route` | No truck route joins the two: a place more than 5 km from a road (10 miles from a main road on the built-in map), outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |
 
 In `psql`:

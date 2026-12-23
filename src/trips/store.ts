@@ -839,7 +839,7 @@ async function complianceDates(
           kind: DRIVER_KIND,
           id: r.id,
           subject: r.name,
-          item: "driver's licence",
+          item: "driver's license",
           expiresOn: r.license,
         });
       if (r.medical)

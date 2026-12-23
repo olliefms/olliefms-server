@@ -14,7 +14,7 @@
     "dev": "node --env-file=.env --watch --import tsx src/index.ts",
     "build": "tsc -p tsconfig.json && npm run build:data",
     "build:image": "tsc -p tsconfig.json --noCheck && npm run build:data",
-    "build:data": "cp src/llms.txt dist/ && cp -R src/drizzle dist/drizzle",
+    "build:data": "cp src/llms.txt dist/ && cp src/routing/highways.bin dist/routing/ && cp -R src/drizzle dist/drizzle",
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",

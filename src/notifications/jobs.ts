@@ -114,7 +114,7 @@ export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
       zone: d.tz ?? fallback,
       driverId: d.id,
     };
-    out.push({ ...base, field: "licenseExpiresOn", itemLabel: "Driver's licence", expiresOn: d.license });
+    out.push({ ...base, field: "licenseExpiresOn", itemLabel: "Driver's license", expiresOn: d.license });
     out.push({ ...base, field: "medicalCardExpiresOn", itemLabel: "Medical card", expiresOn: d.medical });
   }
   for (const [kind, table] of [

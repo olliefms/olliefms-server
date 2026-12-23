@@ -89,13 +89,13 @@ After that `now` is empty and `unusable` says why; ask for the hours again.
 booked yet. Where a plan's figures come from:
 
 - **Miles:** the trip's deadhead miles to the first stop and its loaded miles,
-  shared over the legs by distance. With a routing service
+  shared over the legs by distance. With routing on, as it is by default
   ([computed-miles.md](computed-miles.md)), entered loaded miles are shared
   over the legs with freight aboard by their road miles, and empty legs between
   loads take their own. Entered deadhead may then be the run to the first stop
   or all the trip's empty miles: the run is never planned shorter than its own
-  road miles, or the deadhead entered if that is less. Finally, miles not entered are the truck route's. Without
-  one, or until it has answered, they are estimated as the straight line
+  road miles, or the deadhead entered if that is less. Finally, miles not entered are the road's. With routing
+  off, or until it has answered, they are estimated as the straight line
   between facilities plus a fifth (`miles_estimated`).
 - **Progress:** under way, from the truck's position of the last two hours,
   else by the time since the last stop was left, less any rest entered

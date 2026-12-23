@@ -358,9 +358,9 @@ const Trip = z
       .optional()
       .openapi({
         description:
-          "Truck-route miles from the server's routing service, worked out from the stops each time the trip is " +
+          "Road miles from the server's routing service or its built-in map, worked out from the stops each time the trip is " +
           "read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers " +
-          "shown. Null with fewer than two stops, when the server has no routing service, and on a trip closed before " +
+          "shown. Null with fewer than two stops, when the server has routing off, and on a trip closed before " +
           "they were known. With trips:read only.",
       }),
     notes: z.string().nullable().openapi({ description: "For the driver" }),

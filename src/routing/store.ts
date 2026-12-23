@@ -149,7 +149,8 @@ type Kept = {
 
 // The answers kept for these legs, by keyOf; with their lines, which are long,
 // only when asked. asking: the service that would be asked now, whose own
-// answers alone are not stale.
+// answers alone are not stale. The built-in map is no better than any service, so
+// it leaves their answers until they grow old.
 async function keptFor(
   db: Pick<Tx, "execute">,
   wanted: Map<string, Wanted>,
@@ -169,7 +170,11 @@ async function keptFor(
   const result = await db.execute(sql`
     select w.key, r.miles::float8 as miles, r.provider,
       ${opts.lines ? sql`r.line` : sql`null`} as line,
-      (r.provider is distinct from ${opts.asking ?? null}::text) or r.answered_at < now() - make_interval(days =>
+      (${
+        opts.asking === "highways"
+          ? sql`r.provider is null`
+          : sql`r.provider is distinct from ${opts.asking ?? null}::text`
+      }) or r.answered_at < now() - make_interval(days =>
         case when r.miles is null then ${NO_ROUTE_DAYS}::int else ${FRESH_DAYS}::int end) as stale
     from jsonb_to_recordset(${list}::jsonb) as w(key text, a float8, b float8, c float8, d float8, h boolean)
     join ${routeLeg} r on r.from_lat = w.a and r.from_lng = w.b and r.to_lat = w.c and r.to_lng = w.d

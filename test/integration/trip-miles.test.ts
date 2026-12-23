@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { job, routeLeg, trip as tripTable } from "../../src/db/schema/index.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { highwayRouter } from "../../src/routing/highways.js";
 import { ROUTE_JOB, routeHandler, routeIfNeeded, routeTickHandler } from "../../src/routing/job.js";
 import type { Point } from "../../src/routing/legs.js";
 import { RouterUnavailable, type TruckRouter } from "../../src/routing/router.js";
@@ -537,6 +538,7 @@ type RouteRec = {
   legs: Array<{
     fromStopId: string | null;
     stopId: string;
+    provider: string | null;
     kind: string | null;
     progress: string;
     miles: number | null;
@@ -585,6 +587,42 @@ describe("a route to draw", () => {
     expect(load.legs[0]?.ahead).toEqual(trip.legs[1]?.ahead);
     expect((await send("GET", `/v1/trips/${loadId}/route`)).status).toBe(404);
     expect((await send("GET", `/v1/loads/${made.id}/route`)).status).toBe(404);
+  });
+
+  it("follows the built-in map where no service is named, and says hazmat was not checked", async () => {
+    // Dallas to Memphis.
+    const [a, b] = [await place(32.777), await place(35.149)];
+    await ok(send("PATCH", `/v1/facilities/${b}`, { lat: 35.149, lng: -90.049 }));
+    const made = await newTrip(await loadOf(a, b, { hazmat: true }));
+    const own = createJobRunner({ db: t.db, handlers: [routeHandler(t.db, highwayRouter())], log: quiet });
+    while (await own.runOnce("routing")) {}
+    const drawn = await ok<{ attribution: string; legs: Array<Record<string, unknown>> }>(
+      send("GET", `/v1/trips/${made.id}/route`),
+    );
+    expect(drawn.attribution).toContain("Census");
+    const leg = drawn.legs.at(-1);
+    expect(leg).toMatchObject({ kind: "road", provider: "highways", hazmat: "not_checked", issue: null });
+    expect(leg?.miles).toBeGreaterThan(440);
+    expect(leg?.miles).toBeLessThan(465);
+  });
+
+  it("keeps a service's answers when only the built-in map is left, and says whose they are", async () => {
+    const [a, b] = [await place(32), await place(33)];
+    const made = await newTrip(await loadOf(a, b));
+    await route();
+    // The built-in map is asked for nothing it can't do better, and a service for all of the map's.
+    expect(await routeIfNeeded(t.db, "highways")).toBe(false);
+    await t.db.update(routeLeg).set({ provider: "highways" });
+    expect((await routeOf(`/v1/trips/${made.id}`)).legs[1]).toMatchObject({
+      kind: "road",
+      provider: "highways",
+    });
+    expect(await routeIfNeeded(t.db, "highways")).toBe(false);
+    expect(await routeIfNeeded(t.db, "valhalla")).toBe(true);
+    // An answer from before anyone was named is asked for again.
+    await t.db.delete(job);
+    await t.db.update(routeLeg).set({ provider: null });
+    expect(await routeIfNeeded(t.db, "highways")).toBe(true);
   });
 
   it("asks again for an answer of another service, or from before lines were kept", async () => {

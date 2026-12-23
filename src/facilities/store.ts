@@ -208,6 +208,7 @@ const CHANGE_NAMES: Record<string, string> = {
   archivedAt: "archived",
   movedAt: "address",
   lat: "coordinates",
+  lng: "coordinates",
   geocodeStatus: "geocode",
   geocodeSource: "geocode",
   geocodedAddress: "geocode",
@@ -360,11 +361,7 @@ function changedColumns(before: FacilityRow, want: Partial<FacilityRow>): Partia
 }
 
 const changedNames = (next: Partial<FacilityRow>) => [
-  ...new Set(
-    Object.keys(next)
-      .filter((key) => key !== "lng")
-      .map((key) => CHANGE_NAMES[key] ?? key),
-  ),
+  ...new Set(Object.keys(next).map((key) => CHANGE_NAMES[key] ?? key)),
 ];
 
 // Forget the coordinates and geocode the address again, whatever they were:

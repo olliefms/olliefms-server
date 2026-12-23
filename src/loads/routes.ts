@@ -189,9 +189,9 @@ const Load = z
       .optional()
       .openapi({
         description:
-          "Truck-route miles from the server's routing service, worked out from the planned stops each time the " +
+          "Road miles from the server's routing service or its built-in map, worked out from the planned stops each time the " +
           "load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles " +
-          "with the number shown. Null with fewer than two stops, when the server has no routing service, and where " +
+          "with the number shown. Null with fewer than two stops, when the server has routing off, and where " +
           "they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went " +
           "30 days past its last appointment and last change.",
       }),

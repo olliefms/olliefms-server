@@ -487,8 +487,8 @@ number can be tendered again. `kind` is `freight` (the default) or `administrati
 such as a weekly guarantee; it has no stops: 409 `load-has-stops`). The kind is fixed at creation (409
 `load-kind-fixed`). `equipmentType` is a trailer type. `miles` is
 kept as entered; `suggestedMiles` `{miles, status ready|pending|incomplete, issues no_delivery|no_coordinates|no_route, legs:
-[{stopId, miles}]}` (null: no routing service, fewer than two stops, or a load cancelled, invoiced or 30 days over before
-they were known; not shown with only `loads:read:self`) is what a truck route takes from the first pickup to
+[{stopId, miles}]}` (null: routing off, fewer than two stops, or a load cancelled, invoiced or 30 days over before
+they were known; not shown with only `loads:read:self`) is what the road takes from the first pickup to
 the last delivery, worked out in the background with or without a trip: to accept it, PATCH `miles`. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
 `{id, name}`.
 
@@ -545,9 +545,10 @@ shown the stops, a load number or a stop's name, facility or "City, ST") and GET
 (driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`,
 and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, status ready|pending|incomplete|off,
 attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
-road|straight|null, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
+road|straight|null, provider, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
-([lng, lat]) or null. `off`: the server has no routing service and every line is straight. `truck` and the split of the
+([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
+`provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
 current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
 device, `positions:write:self`); a leg's `miles` need `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
@@ -559,8 +560,8 @@ needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paid
 (409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
 drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. Miles are kept as
 entered and only those are paid; with `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues
-no_previous_trip|no_coordinates|no_route, legs: [{stopId, miles, loaded}]}` (null: no routing service, or fewer than two
-stops) is what a truck route takes, worked out in the background: to accept it, PATCH `loadedMiles` and `deadheadMiles`. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
+no_previous_trip|no_coordinates|no_route, legs: [{stopId, miles, loaded}]}` (null: routing off, or fewer than two
+stops) is what the road takes, worked out in the background: to accept it, PATCH `loadedMiles` and `deadheadMiles`. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
 
 `stops` is the whole list in order, as for loads: an entry with `id` edits that stop, one without is new, a stop left
 out is removed. A new stop is `{loadStopId}` (a load's planned stop: facility, time and pickup or delivery from the

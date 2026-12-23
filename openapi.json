@@ -5952,7 +5952,7 @@
               }
             },
             "required": ["miles", "status", "issues", "legs"],
-            "description": "Truck-route miles from the server's routing service, worked out from the planned stops each time the load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles with the number shown. Null with fewer than two stops, when the server has no routing service, and where they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went 30 days past its last appointment and last change."
+            "description": "Road miles from the server's routing service or its built-in map, worked out from the planned stops each time the load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles with the number shown. Null with fewer than two stops, when the server has routing off, and where they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went 30 days past its last appointment and last change."
           },
           "cargoValue": {
             "type": ["number", "null"],
@@ -6298,8 +6298,8 @@
         "properties": {
           "provider": {
             "type": ["string", "null"],
-            "enum": ["valhalla", "osrm", "openrouteservice", null],
-            "description": "The server's routing service; null when it has none, and every line is straight"
+            "enum": ["valhalla", "osrm", "openrouteservice", "highways", null],
+            "description": "The server's routing service; null when it has none, and every line is straight. highways: its own map of US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)"
           },
           "status": {
             "type": "string",
@@ -6364,6 +6364,11 @@
             "enum": ["road", "straight", null],
             "description": "road: the way a truck drives. straight: a straight line between the two, where the road is not known (draw it differently). Null when one end is not known: no line"
           },
+          "provider": {
+            "type": ["string", "null"],
+            "enum": ["valhalla", "osrm", "openrouteservice", "highways", null],
+            "description": "Who gave this road, which can be a service the server used before; null for a straight line. highways: the server's own map of US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)"
+          },
           "progress": {
             "type": "string",
             "enum": ["done", "current", "ahead"],
@@ -6402,6 +6407,7 @@
           "stopId",
           "loaded",
           "kind",
+          "provider",
           "progress",
           "miles",
           "hazmat",
@@ -19219,7 +19225,7 @@
               }
             },
             "required": ["loaded", "deadhead", "status", "issues", "legs"],
-            "description": "Truck-route miles from the server's routing service, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, when the server has no routing service, and on a trip closed before they were known. With trips:read only."
+            "description": "Road miles from the server's routing service or its built-in map, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, when the server has routing off, and on a trip closed before they were known. With trips:read only."
           },
           "notes": {
             "type": ["string", "null"],

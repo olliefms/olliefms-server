@@ -185,7 +185,7 @@ export const STARTER_ACCOUNTS: readonly StarterAccount[] = [
   { number: "5310", name: "Owner-operator pay", type: "expense" },
   { number: "5400", name: "Payroll taxes and benefits", type: "expense" },
   { number: "5500", name: "Insurance", type: "expense" },
-  { number: "5600", name: "Permits and licences", type: "expense" },
+  { number: "5600", name: "Permits and licenses", type: "expense" },
   { number: "5610", name: "Fuel tax", type: "expense" },
   { number: "5700", name: "Truck and trailer lease payments", type: "expense" },
   { number: "5900", name: "Other operating costs", type: "expense" },

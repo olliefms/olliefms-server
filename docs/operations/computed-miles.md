@@ -46,16 +46,17 @@ number and instructions only, do not.
 
 ## Setting
 
-Suggested miles come on with a routing service: `ORS_API_KEY`, `VALHALLA_URL` or
-`OSRM_URL`. Which to choose, how to run it and what is sent to it are in
-[routing.md](routing.md). With none set no service is asked. Turning it
-off again shows no more suggestions and asks for nothing; hours of service plans
+Suggested miles are on by default, from the built-in map of US main roads, or come
+from the routing service you name: `ORS_API_KEY`, `VALHALLA_URL` or `OSRM_URL`. "A
+routing service" below means either. Which to choose, how to run it and what is
+sent to it are in [routing.md](routing.md). `HIGHWAY_MAP=off` with no service named
+shows no more suggestions and asks for nothing; hours of service plans
 go on using the distances already kept until you delete them (below).
 
-With OSRM the miles of hazardous freight are those of any other: it can't route
-hazmat apart.
+With OSRM or the built-in map the miles of hazardous freight are those of any other:
+they can't route hazmat apart.
 
-Miles come from OpenStreetMap data (ODbL), so credit
+The services' miles come from OpenStreetMap data (ODbL), so credit
 "© OpenStreetMap contributors" where you publish them, and openrouteservice too
 when it gave them ([its terms](routing.md#openrouteservices-limits-and-terms)).
 
@@ -80,7 +81,8 @@ loads', so a backlog of loads holds up no trip.
 ## Upgrading
 
 Migration 0077 adds the empty `route_leg` table and changes no trip. With
-no routing service nothing else changes.
+routing off nothing else changes; the built-in map came later and is on by default
+([routing.md](routing.md#upgrading)).
 
 Suggested miles on loads came after it, with no migration and no setting of
 their own: with a routing service, every open load's legs are asked for in the
@@ -90,7 +92,7 @@ background after the upgrade, those no trip has driven yet among them.
 
 | `status`, `issues` | Meaning | What to do |
 | --- | --- | --- |
-| `suggestedMiles` null | No routing service, fewer than two stops, or a trip closed (or delivered over 30 days ago) before they were known | Set up a routing service, or add the stops |
+| `suggestedMiles` null | Routing off, fewer than two stops, or a trip closed (or delivered over 30 days ago) before they were known | Turn `HIGHWAY_MAP` on or set up a routing service, or add the stops |
 | `pending` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
 | `no_previous_trip` | Where the truck comes from is not known (loaded miles are still given, unless freight was aboard before the first stop) | Name the trip this one follows (`previousTripId`), or enter deadhead by hand |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
@@ -100,7 +102,7 @@ On a load, `no_coordinates`, `no_route` and `pending` mean the same, and:
 
 | `status`, `issues` | Meaning | What to do |
 | --- | --- | --- |
-| `suggestedMiles` null | No routing service, fewer than two stops, or a load cancelled, invoiced, long delivered or long untouched before they were known | Set up a routing service, or add the stops; any change to an old load asks again |
+| `suggestedMiles` null | Routing off, fewer than two stops, or a load cancelled, invoiced, long delivered or long untouched before they were known | Turn `HIGHWAY_MAP` on or set up a routing service, or add the stops; any change to an old load asks again |
 | `no_delivery` | The last stop is a pickup, so where its freight goes is not known | Add the delivery |
 
 In `psql`:

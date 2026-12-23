@@ -68,9 +68,10 @@ downloaded it.
   reopening. Apps should keep what they have queued to send, not drop it.
 - **CC10. Broker links are gone, without a reason.** A tracking page answers as an ended
   link does: that a carrier has stopped paying is not its customer's business.
-- **CC11. Old rows are kept.** What prunes positions, notifications, logs and emails by age
-  leaves a closed or suspended company alone, so what it exports in month eleven is
-  what it had on the day it closed.
+- **CC11. Rows with a time limit still end.** Positions, notifications and the logs are deleted
+  by age in a closed company as in any other. The privacy policy gives those times without an
+  exception for a company that left, and keeping where drivers were for longer than was
+  promised would be the wrong surprise.
 
 ## The export
 
@@ -118,25 +119,14 @@ Offering modules a way to add theirs changes the module interface, so it is left
 
 ## Known limits
 
-- Pruning by age reads past the old rows of closed companies each time. That is fine for
-  dozens of companies; with many large ones, prune company by company.
 - The list of file parts is made when it is asked for. Files added afterwards may need a new
   list, which can't happen in a closed company.
 
-## Not built: deleting after the year
+## Next: deleting after the year
 
-Nothing deletes a closed company. That can't be undone, and the owner has not decided it
-yet. If the answer is yes, the design would be:
+The terms the owner approved on 2026-12-23 say that records are deleted within 30 days after
+the kept year, or sooner when the company asks. That can't be undone, so it is a change of its
+own, with its own safeguards. Until it is in, nothing deletes a closed company.
 
-1. Never by the server alone. An operator's call names the company, and it is refused
-   unless the company is closed and `records_kept_until` has passed.
-2. Two steps, 30 days apart: marked for deletion, with an email to every owner, then
-   deleted. Reopening in between calls it off.
-3. Rows go table by table under the company's row-level security, then its files
-   (`t/<tenant id>/`), then the tenant's row is emptied down to its slug, so the address is
-   never given to another company.
-4. One audit row stays: which company, when, how many rows and files. Backups still hold the
-   data until they expire, and the terms have to say so.
-
-Also undecided: whether an operator may refuse an export when it would put others at risk or
-the law forbids it. Today the only way is a suspension.
+The same terms let the operator block an export only when it would put the service or other
+people at risk, or the law forbids it. That is what a suspension is for.

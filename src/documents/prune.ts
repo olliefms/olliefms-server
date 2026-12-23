@@ -5,7 +5,6 @@ import { documentAccess } from "../db/schema/index.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
-import { isKeptSql } from "../tenancy/state.js";
 
 // The documents.access-prune job: deletes access log rows older than
 // DOCUMENT_ACCESS_LOG_RETENTION_DAYS, a batch at a time, and queues itself
@@ -27,7 +26,6 @@ export async function pruneAccessLog(db: Db, cutoff: Date, batch: number): Promi
   const result = await db.execute(sql`
     delete from ${documentAccess} where id in (
       select id from ${documentAccess} where accessed_at < ${cutoff.toISOString()}
-        and not ${isKeptSql(sql`tenant_id`)}
       order by accessed_at limit ${batch}
     )`);
   return result.rowCount ?? 0;

@@ -275,7 +275,7 @@ reopen. Both can be repeated. A `PUT` replaces the reason and both times; withou
 | Daily work, modules | Stop | Stop |
 | Drivers, tablets | Refused; nothing they have is lost, and pairings last | Refused |
 | Customers' tracking links | Answer as ended | 403 |
-| Pruning by age | Stops: its records stay as they were | Stops |
+| Deleting old positions, notifications and logs by age | Goes on | Goes on |
 
 A company can be both. A suspension wins, and once it is lifted the company is still
 closed. `tenant list` and the API show `closing` in either case.

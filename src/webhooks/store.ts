@@ -5,7 +5,6 @@ import { webhook, webhookDelivery } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookPlaces } from "../notifications/fanout.js";
-import { isKeptSql } from "../tenancy/state.js";
 import { newSecret } from "./sign.js";
 
 // Every write to webhook and webhook_delivery outside the delivery job
@@ -247,7 +246,6 @@ export async function pruneDeliveryLog(db: Db, olderThan: Date) {
       and(
         lt(webhookDelivery.createdAt, olderThan),
         inArray(webhookDelivery.status, ["succeeded", "failed", "skipped"]),
-        sql`not ${isKeptSql(sql`${webhookDelivery}.tenant_id`)}`,
       ),
     )
     .returning({ id: webhookDelivery.id });

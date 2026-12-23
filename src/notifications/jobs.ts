@@ -22,7 +22,6 @@ import { scanReceivables } from "../receivables/scan.js";
 import { scanSettlements } from "../settlements/scan.js";
 import { asSystem } from "../tenancy/context.js";
 import { tenantOverrides } from "../tenancy/settings.js";
-import { isKeptSql } from "../tenancy/state.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { pruneDeliveryLog } from "../webhooks/store.js";
 import { raiseFromJob } from "./raise.js";
@@ -269,8 +268,7 @@ export async function pruneNotifications(db: Db, config: NotificationsConfig, no
     const cutoff = new Date(now.getTime() - config.retentionDays * DAY_MS);
     const r = await db.execute(sql`
       delete from ${notification} where id in (
-        select id from ${notification} where ${lt(notification.createdAt, cutoff)}
-          and not ${isKeptSql(sql`tenant_id`)} limit ${BATCH})`);
+        select id from ${notification} where ${lt(notification.createdAt, cutoff)} limit ${BATCH})`);
     notifications = r.rowCount ?? 0;
   }
   const deliveries = await pruneDeliveryLog(

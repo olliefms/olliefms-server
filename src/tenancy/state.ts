@@ -1,5 +1,5 @@
 import { type SQL, sql } from "drizzle-orm";
-import { tenant } from "../db/schema/index.js";
+import type { tenant } from "../db/schema/index.js";
 
 type Row = typeof tenant.$inferSelect;
 
@@ -40,10 +40,3 @@ export const closureAudit = (before: Row, after: Row) => ({
 // Whether a tenant is active, in SQL, on a tenant row under the alias given.
 export const isActiveSql = (alias: SQL) =>
   sql`(${alias}.status = 'active' and (${alias}.closed_from is null or ${alias}.closed_from > now()))`;
-
-// A row of a tenant that is closed or suspended: its records are kept as they
-// are, so what deletes old rows of every tenant leaves them alone. tenantColumn
-// names the row's tenant_id.
-export const isKeptSql = (tenantColumn: SQL) =>
-  sql`(${tenantColumn} is not null and ${tenantColumn} in (
-    select kept.id from ${tenant} kept where not ${isActiveSql(sql`kept`)}))`;

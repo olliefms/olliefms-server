@@ -150,7 +150,10 @@ describe("who may still change credentials", () => {
   // All an owner holds, without the owner role: only a change made in the database gives it.
   it("any holder of all that an owner holds", async () => {
     const ops = await owner();
-    await changesEverything(ops, await person("root", ["fleet_manager"], [SCOPE.systemAdmin, SCOPE.companyExport]));
+    await changesEverything(
+      ops,
+      await person("root", ["fleet_manager"], [SCOPE.systemAdmin, SCOPE.companyExport]),
+    );
   });
 
   it("users:write, on a user who is not an owner", async () => {

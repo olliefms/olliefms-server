@@ -6,19 +6,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
-import { adminAudit, job, notification, position, principal, truck } from "../../src/db/schema/index.js";
-import { pruneAccessLog } from "../../src/documents/prune.js";
-import { pruneMessages } from "../../src/email/store.js";
+import { adminAudit, job, principal, truck } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner, type JobHandler } from "../../src/jobs/runner.js";
-import { pruneNotifications } from "../../src/notifications/jobs.js";
-import { prunePositions } from "../../src/positions/store.js";
 import { OPEN_WHEN_CLOSED } from "../../src/tenancy/closed.js";
 import {
-  asSystem,
   currentTenantId,
   DEFAULT_TENANT_ID,
   runInTenant,
@@ -500,60 +495,6 @@ describe("behind a closed company", () => {
     expect(await runInTenant(acme, () => t.db.select().from(job).where(eq(job.status, "queued")))).toEqual(
       [],
     );
-  });
-
-  it("old positions are kept, and pruned again once it is open", async () => {
-    const other = (await findTenantBySlug(t.db, "other"))?.id as string;
-    const old = new Date("2020-01-01T00:00:00Z");
-    for (const tenant of [acme, other])
-      await runInTenant(tenant, async () => {
-        const { truckId, createdBy } = await newTruck("OLD-1");
-        await t.db
-          .insert(position)
-          .values({ truckId, recordedAt: old, lat: 35, lng: -90, source: "device", reportedBy: createdBy });
-      });
-    const left = (tenant: string) =>
-      runInTenant(tenant, async () => (await t.db.select().from(position)).length);
-    await close("acme", LONG_AGO);
-    await asSystem(() => prunePositions(t.db, new Date("2026-01-01"), 100));
-    expect([await left(acme), await left(other)]).toEqual([1, 0]);
-    await open("acme");
-    await asSystem(() => prunePositions(t.db, new Date("2026-01-01"), 100));
-    expect(await left(acme)).toBe(0);
-  });
-
-  it("nor are its notifications, emails and access log pruned", async () => {
-    const other = (await findTenantBySlug(t.db, "other"))?.id as string;
-    const old = new Date("2020-01-01T00:00:00Z");
-    for (const tenant of [acme, other])
-      await runInTenant(tenant, async () => {
-        const { createdBy } = await newTruck("OLD-2");
-        await t.db
-          .insert(notification)
-          .values({ recipientPrincipalId: createdBy, type: "x", createdAt: old });
-        await t.db.execute(sql`
-          insert into document (id, type, uploaded_by) values (gen_random_uuid(), 'other', ${createdBy})`);
-        await t.db.execute(sql`
-          insert into document_access (id, document_id, page, principal_id, via, accessed_at)
-          select gen_random_uuid(), id, 1, ${createdBy}, 'bearer', ${old.toISOString()} from document`);
-        await t.db.execute(sql`
-          insert into email_message (id, to_address, purpose, subject, message_id_header, status, created_at)
-          values (gen_random_uuid(), 'a@b.test', 'test', 's', gen_random_uuid()::text, 'sent', ${old.toISOString()})`);
-      });
-    await close("acme", LONG_AGO);
-    await asSystem(async () => {
-      await pruneNotifications(t.db, config.notifications);
-      await pruneAccessLog(t.db, new Date("2026-01-01"), 100);
-      await pruneMessages(t.db, new Date("2026-01-01"));
-    });
-    const left = (tenant: string) =>
-      runInTenant(tenant, async () => {
-        const { rows } = await t.db.execute<{ n: number }>(sql`
-          select (select count(*) from notification where type = 'x')::int + (select count(*) from document_access)::int
-            + (select count(*) from email_message)::int as n`);
-        return rows[0]?.n;
-      });
-    expect([await left(acme), await left(other)]).toEqual([3, 0]);
   });
 
   it("its documents still download, from its own part of the store", async () => {

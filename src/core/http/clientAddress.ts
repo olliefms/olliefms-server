@@ -220,8 +220,8 @@ export function resolveClientAddress(
   return isLoopback(client) ? null : client;
 }
 
-// Tailscale's IPv6 range. Every device of every tailnet has one address in it,
-// given by Tailscale and not the device's to change.
+// Tailscale's IPv6 range. A device of a tailnet has one address in it at a
+// time, given by Tailscale.
 const TAILSCALE_IPV6 = "fd7a:115c:a1e0:";
 
 // The network an address is counted in: its /24 for IPv4, its /56 for IPv6

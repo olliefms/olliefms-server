@@ -221,7 +221,7 @@ async function admitPace(db: SqlDb, key: string): Promise<FailureCharge> {
   return chargedRow(firstRow(result));
 }
 
-// A refusal says how long the row that refused has left.
+// A refusal says how long until an attempt may be admitted.
 export type SignInCharge =
   | { ok: false; waitSeconds: number }
   | { ok: true; keys: SignInKeys; charge: FailureCharge; pace: FailureCharge | null };
@@ -232,29 +232,36 @@ export type SignInCharge =
 // A known network (a password sign-in for this identifier from it within the
 // last 90 days) neither checks nor takes the pace; its own failure row still
 // applies.
-export async function chargeSignIn(
-  db: SqlDb,
-  keys: SignInKeys,
-  opts?: { prune?: boolean },
-): Promise<SignInCharge> {
-  const charge = await chargeFailure(db, keys.failure, opts);
-  if (!charge.ok) return { ok: false, waitSeconds: await waitLeft(db, keys.failure) };
+export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
+  // Looked at first, so that an attempt that must wait writes nothing: a charge
+  // put back a moment later could be read by another attempt as its own wait.
+  const waitSeconds = await waitLeft(db, keys);
+  if (waitSeconds > 0) return { ok: false, waitSeconds };
+  const charge = await chargeFailure(db, keys.failure);
+  if (!charge.ok) return { ok: false, waitSeconds: await waitLeft(db, keys) };
   if (keys.pace === null || (await isKnownNetwork(db, keys.failure))) {
     return { ok: true, keys, charge, pace: null };
   }
   const pace = await admitPace(db, keys.pace);
   if (!pace.ok) {
     await undoCharge(db, keys.failure, charge);
-    return { ok: false, waitSeconds: await waitLeft(db, keys.pace) };
+    return { ok: false, waitSeconds: await waitLeft(db, keys) };
   }
   return { ok: true, keys, charge, pace };
 }
 
-async function waitLeft(db: SqlDb, key: string): Promise<number> {
+// How long until the rows would admit an attempt; 0 when they would now.
+async function waitLeft(db: SqlDb, keys: SignInKeys): Promise<number> {
   const result = await db.execute(sql`
-    select extract(epoch from next_allowed_at - ${limiterNow()})::float8 as wait from auth_failure where key = ${key}
+    select extract(epoch from max(next_allowed_at) - ${limiterNow()})::float8 as wait
+    from auth_failure
+    where key = ${keys.failure}
+      or (key = ${keys.pace} and not exists (
+        select 1 from auth_known_network
+        where key = ${keys.failure}
+          and last_sign_in_at > ${limiterNow()} - make_interval(days => ${KNOWN_NETWORK_DAYS})
+      ))
   `);
-  // No row: the attempt it stood for has just succeeded.
   return Math.max(0, asNumber(firstRow(result)?.wait) ?? 0);
 }
 
@@ -280,7 +287,7 @@ export async function admitSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCh
     while (!charge.ok && performance.now() + charge.waitSeconds * 1000 < deadline) {
       const pause = Math.min(Math.max(charge.waitSeconds * 1000, 20), LOOK_AGAIN_MS);
       await new Promise((resolve) => setTimeout(resolve, pause));
-      charge = await chargeSignIn(db, keys, { prune: false });
+      charge = await chargeSignIn(db, keys);
     }
     return charge;
   } finally {

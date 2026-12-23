@@ -1509,7 +1509,7 @@ excepted, for Persian and emoji), reading as an admin's client's name, or
 containing `IDP_INSTANCE_NAME`, is refused with one message for every reason.
 Names are compared after compatibility folding, dropping combining marks, case
 folding, i, I, l and 1 as one letter, 0 as o, Cyrillic, Greek, Armenian and
-small-capital look-alikes, and white space. The consent page always asks its user,
+small-capital look-alikes, and white space. The consent page asks its user first,
 saying the application registered itself and that its name is not verified,
 with its client id and the host its answer goes to; a consent the user gave is
 remembered for the same scopes, as for any other third-party client.

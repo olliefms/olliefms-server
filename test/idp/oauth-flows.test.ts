@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { session as sessionTable, user as userTable, verification } from "../../src/db/schema/auth.js";
@@ -592,14 +592,18 @@ describe("consent", () => {
     const first = await ask(wide);
     expect(await first.page.text()).toContain("Allow access?");
     await consentVia(first.location, cookie, "accept");
-    // The page it came from shows the question still, for whoever goes back.
-    const back = await t.app.request(first.location, { headers: { cookie } });
-    expect(await back.text()).toContain("Allow access?");
-
-    // The consent's time is kept in whole seconds.
-    await t.db.execute(sql`update oauth_consent set updated_at = updated_at - interval '1 second'`);
+    // Allowed before for more than this request: that stays as it was given.
+    await t.db
+      .update(oauthConsent)
+      .set({ scopes: ["openid", "offline_access", "olliefms:trips:read"] })
+      .where(eq(oauthConsent.clientId, clientId));
     const { page } = await ask(wide);
-    const code = queryOf(page.headers.get("location") ?? "").get("code") ?? "";
+    const again = page.headers.get("location") ?? "";
+    expect(again.startsWith("/idp/oauth2/authorize?"), again).toBe(true);
+    const answer = await t.app.request(again, { headers: { cookie } });
+    const code = queryOf(answer.headers.get("location") ?? "").get("code") ?? "";
+    const [kept] = await t.db.select().from(oauthConsent).where(eq(oauthConsent.clientId, clientId));
+    expect(kept?.scopes).toEqual(["openid", "offline_access", "olliefms:trips:read"]);
     const { body } = await tokenRequest({
       grant_type: "authorization_code",
       code,
@@ -612,13 +616,13 @@ describe("consent", () => {
     // Anything not yet allowed is asked about, and so is everything when the
     // client wants the question, or for another user.
     const other = idpCookie(await issueSession(driverId));
-    for (const again of [
+    for (const asked of [
       await ask(`${wide} olliefms:loads:read`),
       await ask(wide, { prompt: "consent" }),
       await ask("openid olliefms:trips:read:self olliefms:users:read", {}, other),
     ]) {
-      expect(again.page.headers.get("location")).toBeNull();
-      expect(await again.page.text()).toContain("Allow access?");
+      expect(asked.page.headers.get("location")).toBeNull();
+      expect(await asked.page.text()).toContain("Allow access?");
     }
   });
 });

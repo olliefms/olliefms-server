@@ -594,7 +594,8 @@ function trustedProxySecret(value: string | undefined): string | null {
 // TRUSTED_PROXIES: a comma list of CIDR blocks (or single addresses). Only a
 // request whose socket peer is in one of them has its X-Forwarded-For read.
 // The word gateway stands for the gateway of the container's network, whose
-// address can change each time the network is made.
+// address can change each time the network is made. Outside a container it is
+// the router, which the guides warn of: not every runtime can be told apart.
 function trustedProxies(value: string | undefined): string[] {
   return list(value ?? "").map((entry) => {
     if (entry === "gateway") {

@@ -84,6 +84,21 @@ describe("per-account sign-in limit", () => {
     expect(both.map((res) => res.status)).toEqual([200, 200]);
   });
 
+  it("says only how long the name's pace lasts, whatever else is waiting on it", async () => {
+    // A wait of 512 s would follow the next attempt from this network.
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at)
+      values ('name:busy net:203.0.113.0/24', 9, now() - interval '1 second'),
+        ('pace:name:busy', 1, now() + interval '10 seconds')
+    `);
+    const keys = signInKeys("name:busy", "203.0.113.0/24");
+    const charges = await Promise.all(Array.from({ length: 20 }, () => admitSignIn(t.db, keys)));
+    for (const charge of charges) {
+      expect(charge.ok).toBe(false);
+      if (!charge.ok) expect(charge.waitSeconds).toBeLessThanOrEqual(10);
+    }
+  });
+
   it("holds at most 32 attempts at once", async () => {
     const frozen = new Date();
     setLimiterClock(() => frozen);

@@ -46,6 +46,7 @@ import { confirmConsent } from "./issuance.js";
 import { publishedKeys } from "./keys.js";
 import {
   ASSET_PATHS,
+  AUTHORIZE_PATH,
   type ClientRow,
   END_SESSION_CONFIRM_PATH,
   END_SESSION_PATH,
@@ -471,76 +472,34 @@ ${items(rest)}
 </details>`;
   };
 
-  // The answer to a consent, given to the instance: a scope list accepts it for
-  // exactly those, none refuses it.
-  const answerConsent = async (input: {
-    query: URLSearchParams;
-    oauthQuery: string;
-    userId: string;
-    scope: string | undefined;
-    headers: Headers;
-  }): Promise<Response> => {
-    const { query, userId, scope } = input;
-    const accepted = scope !== undefined;
-    const res = await callInstance(
-      "/oauth2/consent",
-      { accept: accepted, oauth_query: input.oauthQuery, ...(accepted ? { scope } : {}) },
-      input.headers,
-      { keepSession: true },
-    );
-    // The plugin stores the consent before it makes the code, so a disable
-    // committing in between would leave it behind: once the plugin has
-    // answered, a user no longer active holds none (src/idp/issuance.ts).
-    if (!(await confirmConsent(db, userId))) return fail("access_denied", "consent: account inactive");
-    const location = await redirectOf(res);
-    if (location) {
-      // Accepting has stored the consent by now; a denial stores none, so a
-      // client that registered itself is not told of it: the answer is ours.
-      if (offServer(location)) {
-        const next = await nextStop(query);
-        // A metadata client's user has just been shown this very address.
-        const answered = next?.client.kind === "metadata" && accepted;
-        if (!next || !(answered || (await mayRedirectTo(db, next.client, userId)))) {
-          return fail("access_denied", "consent post: unregistered client without consent");
-        }
-      }
-      return moveOn(location, res.headers.getSetCookie());
-    }
-    return fail("server_error", `consent: instance answered ${res.status}`);
-  };
-
-  // Whether the user has allowed this client all that the page would ask about.
-  // The instance compares what the client asks for, held or not, so a client
-  // that asks for everything would be asked about for ever. Allowed since the
-  // request was made does not count: going back to a page shows it as it was.
-  // A client that wants the question (prompt), or claims by name, gets it.
-  const alreadyAllowed = async (
+  // The same request again, asking only for what the user holds, when the user
+  // has allowed all of that; null when there is something to ask. The instance
+  // compares the consent with everything a client asks for, held or not, so one
+  // that asks for every scope would be asked about for ever. The instance still
+  // judges the new request, and the consent stays as the user gave it. It asks
+  // for less than this one, so it can't come back here for the same reason. A
+  // client that wants the question (prompt) gets it.
+  const askingOnlyFor = async (
     query: URLSearchParams,
     client: ClientRow,
     userId: string,
     scopes: readonly string[],
-  ): Promise<boolean> => {
-    if (client.kind === "metadata" || query.has("prompt") || query.has("claims")) return false;
-    const issuedAt = Number(query.get("ba_iat"));
-    const resources = query.getAll("resource");
+  ): Promise<string | null> => {
+    const requested = splitScope(query.get("scope"));
+    if (client.kind === "metadata" || query.has("prompt")) return null;
+    if (requested.every((scope) => scopes.includes(scope))) return null;
     const [consent] = await db
-      .select({
-        scopes: oauthConsent.scopes,
-        resources: oauthConsent.resources,
-        updatedAt: oauthConsent.updatedAt,
-      })
+      .select({ scopes: oauthConsent.scopes })
       .from(oauthConsent)
       .where(and(eq(oauthConsent.clientId, client.clientId), eq(oauthConsent.userId, userId)))
       .orderBy(desc(oauthConsent.updatedAt))
       .limit(1);
-    return (
-      consent?.updatedAt != null &&
-      // Stored in whole seconds, rounded down.
-      consent.updatedAt.getTime() + 1000 <= issuedAt &&
-      scopes.every((scope) => consent.scopes.includes(scope)) &&
-      resources.length > 0 &&
-      resources.every((resource) => consent.resources?.includes(resource))
-    );
+    if (!consent || !scopes.every((scope) => consent.scopes.includes(scope))) return null;
+    const params = new URLSearchParams(query);
+    // What the instance added to sign the request.
+    for (const name of ["sig", "exp", "ba_iat", "ba_pl", "ba_param"]) params.delete(name);
+    params.set("scope", scopes.join(" "));
+    return `${AUTHORIZE_PATH}?${params}`;
   };
 
   app.get(CONSENT_PAGE, async (c) => {
@@ -560,15 +519,8 @@ ${items(rest)}
       requested: splitScope(query.get("scope")),
     });
     if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
-    if (await alreadyAllowed(query, next.client, signedIn.userId, assessed.grant.scopes)) {
-      return answerConsent({
-        query,
-        oauthQuery: raw,
-        userId: signedIn.userId,
-        scope: assessed.grant.scopes.join(" "),
-        headers: c.req.raw.headers,
-      });
-    }
+    const narrowed = await askingOnlyFor(query, next.client, signedIn.userId, assessed.grant.scopes);
+    if (narrowed) return seeOther(narrowed, []);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
     const name = next.client.name ?? next.client.clientId;
@@ -643,7 +595,32 @@ ${scopeList(assessed.grant.scopes)}
       }
       scope = granted.join(" ");
     }
-    return answerConsent({ query, oauthQuery, userId: signedIn.userId, scope, headers });
+    const res = await callInstance(
+      "/oauth2/consent",
+      { accept: decision === "accept", oauth_query: oauthQuery, ...(scope !== undefined ? { scope } : {}) },
+      headers,
+      { keepSession: true },
+    );
+    // The plugin stores the consent before it makes the code, so a disable
+    // committing in between would leave it behind: once the plugin has
+    // answered, a user no longer active holds none (src/idp/issuance.ts).
+    if (!(await confirmConsent(db, signedIn.userId)))
+      return fail("access_denied", "consent: account inactive");
+    const location = await redirectOf(res);
+    if (location) {
+      // Accepting has stored the consent by now; a denial stores none, so a
+      // client that registered itself is not told of it: the answer is ours.
+      if (offServer(location)) {
+        const next = await nextStop(query);
+        // A metadata client's user has just been shown this very address.
+        const answered = next?.client.kind === "metadata" && decision === "accept";
+        if (!next || !(answered || (await mayRedirectTo(db, next.client, signedIn.userId)))) {
+          return fail("access_denied", "consent post: unregistered client without consent");
+        }
+      }
+      return moveOn(location, res.headers.getSetCookie());
+    }
+    return fail("server_error", `consent: instance answered ${res.status}`);
   });
 
   // ---- Sign-out (RP-initiated logout) ------------------------------------

@@ -2,7 +2,8 @@
 
 For whoever runs an olliefms server for people and tablets that are all on one
 [Tailscale](https://tailscale.com) network (a tailnet). `tailscale serve` gives
-the server an https address that only your tailnet can open, with a certificate
+the server an https address that only your tailnet can open (and people you share
+the machine with), with a certificate
 it renews by itself. You need no domain, open port or proxy of your own.
 
 It fits a small fleet, an office server or a trial. Some things need an address
@@ -72,12 +73,13 @@ quick attempts on one device make the others wait.
 | --- | --- |
 | In a container with a published port ([macOS containers](macos-containers.md), or `docker run -p 127.0.0.1:3000:3000`) | `gateway` |
 | Directly on the machine | `127.0.0.1/32,::1/128` |
-| From the shipped `docker-compose.yml` | Set already, and it has its own Caddy in front. Leave Caddy out and point `tailscale serve` at `http://127.0.0.1:13000` |
+| From the shipped `docker-compose.yml` | Set already, and it has its own Caddy in front. Turn Caddy off, or the server stays open to your local network and every device counts as one: `docker compose stop proxy`, and from then on start with `docker compose up -d server`. In step 2, use `http://127.0.0.1:13000` |
 
 `gateway` stands for the gateway of the container's network. That is where
 requests through a published port come from. The server looks its address up at
 each start, since it can change when the network is made again. Don't use it in
-a container on the host's own network, where the gateway is your router.
+a container on the host's own network or outside a container: there the gateway
+is your router, and the server can't tell the difference.
 
 ### What stays open
 
@@ -88,13 +90,20 @@ unset. The server then notes at each start that the secret is unset.
 
 What that leaves: **any program on the machine itself can give the server any
 device's address.** A container that can reach the machine's own ports can too.
-Such a program could get around the limits per network, or use up another
-device's. It can't sign in without a password, and the limit on guesses for each
-username still holds: one every two seconds, wherever they come from. On
-a machine that runs only programs you trust, that is a fair trade. On a shared
-one, put a reverse proxy that sends the secret between `tailscale serve` and the
-server. It must pass on the `X-Forwarded-For` it gets from Tailscale instead of
-replacing it.
+Such a program could:
+
+- get around the limits per network;
+- use up another device's limits, or fail sign-ins in its name, so that someone's
+  password is refused there for up to 15 minutes at a time. Passkeys keep
+  working;
+- guess at a username's password about once every two seconds, as fast as many
+  devices together could.
+
+It can't sign in without a password. On a machine that runs only programs you
+trust, that is a fair trade. On a machine you share with people or programs you
+don't trust, use a domain and a reverse proxy that sends the secret instead. A
+proxy between `tailscale serve` and the server doesn't help: the same program
+could call that proxy.
 
 The server doesn't use the names Tailscale sends of who is connected. People
 sign in to OllieFMS as anywhere else.
@@ -119,8 +128,7 @@ The MCP server's own guide has its settings.
 | `tailscale serve` says HTTPS isn't enabled | Turn on HTTPS certificates on the admin console's DNS page |
 | The first visit takes a while or fails once | The certificate is being made. Try again after a minute |
 | Sign-in is refused, or a passkey isn't offered | The address in the browser must be `PUBLIC_BASE_URL` exactly, port included, and `RP_ID` its name without the port |
-| `TRUSTED_PROXIES: gateway works only in a container…` at start | The server isn't in a container with its own network. Use `127.0.0.1/32,::1/128` |
-| People on different devices wait for each other's sign-in attempts | `TRUSTED_PROXIES` is empty or names another address. The server's log warns of it |
+| People on different devices wait for each other's sign-in attempts | `TRUSTED_PROXIES` is empty or names another address, such as `gateway` for a server that isn't in a container. The server's log warns of it |
 
 Tailscale's own guides: [Serve](https://tailscale.com/docs/features/tailscale-serve),
 [its command](https://tailscale.com/docs/reference/tailscale-cli/serve),

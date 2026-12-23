@@ -1289,6 +1289,8 @@ its own authorization server at `<base URL>/idp`, with its own keys, users and
 clients; `IDP_ISSUER`, `PUBLIC_BASE_URL`, `API_RESOURCE` and `RP_ID` describe
 only the tenant with no base URL. See
 [docs/operations/tenancy.md](docs/operations/tenancy.md#addresses-and-sign-in).
+What a change of address asks of you is in
+[docs/operations/changing-address.md](docs/operations/changing-address.md).
 
 It offers the authorization code flow with PKCE (S256 only), refresh tokens
 (issued only with `offline_access`, rotated on every use; reusing one revokes

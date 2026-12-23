@@ -1,3 +1,4 @@
+import type { MilesFillMode } from "../config.js";
 import { type MilesSource, milesSourceOf } from "../db/schema/miles.js";
 import { haversineMiles } from "../ifta/distance.js";
 import type { Pace } from "./pace.js";
@@ -174,9 +175,28 @@ export type MilesField = {
 // What fills empty miles in: a routing service's route (auto), the built-in
 // map's too (all), or nothing (no routing, or MILES_FILL=suggest).
 export type Fills = "auto" | "all" | "none";
+// The same for a server that asks this service. The built-in map only stands in for
+// one for a while, so a company that takes the map's miles waits for the service's.
+export const fillsBy = (provider: RouteProvider | null, mode: MilesFillMode): Fills =>
+  provider === null || mode === "suggest" ? "none" : provider === "highways" ? mode : "auto";
 const fillable = (f: MilesField, fills: Fills) => fills === "all" || (fills === "auto" && !f.rough);
 
 export const isRough = (legs: readonly RoutedLeg[]) => legs.some((l) => l.provider === "highways");
+
+// What is said of a record's miles while the built-in map stands in on its legs for
+// the service that will still be asked (asked): not settled, and nothing for a
+// person to enter meanwhile, as a number entered would stay.
+export function whileStoodIn<S extends { status: "ready" | "pending" | "incomplete" }>(
+  s: S,
+  legs: readonly RoutedLeg[],
+  fields: readonly MilesField[],
+  by: { provider: RouteProvider | null; asked: boolean },
+): S & { review: MilesReview | null } {
+  const stoodIn = by.asked && by.provider !== null && by.provider !== "highways" && isRough(legs);
+  const status = stoodIn ? "pending" : s.status;
+  const own = stoodIn ? fields.filter((f) => !f.rough) : fields;
+  return { ...s, status, review: reviewOf(status, own) };
+}
 
 // A person's number, or one left empty for a person.
 const byHand = (f: MilesField) => f.source === "entered" || milesSourceOf(f.miles, f.source) === "entered";

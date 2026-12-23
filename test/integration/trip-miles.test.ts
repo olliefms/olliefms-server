@@ -12,6 +12,8 @@ import {
   routeHandler,
   routeIfNeeded,
   routeTickHandler,
+  STAND_IN_JOB,
+  standInHandler,
 } from "../../src/routing/job.js";
 import type { Point } from "../../src/routing/legs.js";
 import { paceOf } from "../../src/routing/pace.js";
@@ -52,6 +54,7 @@ let driverUser: H;
 let customerId: string;
 let runner: JobRunner;
 let n = 0;
+let service: TestApp["config"]["routing"];
 // How far ahead the routing job's clock is.
 let later = 0;
 
@@ -77,6 +80,7 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 beforeAll(async () => {
   t = await testApp({ VALHALLA_URL: "http://valhalla.invalid:8002" });
+  service = t.config.routing;
   await createUser(t, { username: "mi-owner", password: PASSWORD, roles: ["owner"] });
   await createUser(t, { username: "mi-driver", password: PASSWORD, roles: ["driver"] });
   owner = (await accessTokenFor(t, "mi-owner")).headers;
@@ -90,7 +94,7 @@ beforeAll(async () => {
     db: t.db,
     handlers: [
       routeHandler(t.db, router, { now: () => Date.now() + later }),
-      fillHandler(t.db),
+      fillHandler(t.db, "valhalla"),
       routeTickHandler(t.db, "valhalla"),
     ],
     log: quiet,
@@ -101,6 +105,7 @@ afterAll(async () => {
 });
 // Each test has only its own trips and loads to route.
 beforeEach(async () => {
+  t.config.routing = service;
   await t.db.update(tripTable).set({ previousTripId: null });
   await t.db.execute(sql`delete from trip_stop`);
   await t.db.execute(sql`delete from load_stop`);
@@ -159,7 +164,11 @@ const route = async () => {
   while (await runner.runOnce("routing")) {}
 };
 // What the tick does for this tenant.
-const fill = () => fillMiles(t.db, Date.now() + 60_000);
+const fill = () => fillMiles(t.db, t.config.routing?.provider ?? "valhalla", Date.now() + 60_000);
+// The server as one that names no service, until the next test.
+const onMapOnly = () => {
+  t.config.routing = { provider: "highways" };
+};
 const setFill = (milesFill: "auto" | "all" | "suggest") => {
   setInstanceTunables({ ...instanceTunables(), milesFill });
   forgetTunables();
@@ -646,15 +655,21 @@ describe("miles filled in", () => {
     expect((await read(made.id)).loadedMiles).toBe(0);
     await t.db.update(tripTable).set({ loadedMiles: null, loadedMilesSource: null });
     await t.db.update(routeLeg).set({ provider: "highways" });
+    onMapOnly();
     await fill();
     expect((await read(made.id)).loadedMiles).toBeNull();
     setFill("all");
     await t.db.delete(job);
     await queueRouteTick(t.db);
-    await runner.runOnce("default");
+    const own = createJobRunner({
+      db: t.db,
+      handlers: [routeTickHandler(t.db, "highways"), fillHandler(t.db, "highways")],
+      log: quiet,
+    });
+    await own.runOnce("default");
     expect(await t.db.select().from(job).where(eq(job.kind, FILL_JOB))).toHaveLength(1);
     expect((await read(made.id)).loadedMiles).toBeNull();
-    await route();
+    while (await own.runOnce("routing")) {}
     expect((await read(made.id)).loadedMiles).toBe(0);
   });
 
@@ -670,6 +685,14 @@ describe("miles filled in", () => {
     };
     expect(await seen()).toEqual([null, 300, "empty"]);
     await t.db.update(routeLeg).set({ provider: "highways" });
+    // Where a service is named the map only stands in: nobody is to enter
+    // anything, and nothing is filled in, even for a company that takes the map's.
+    for (const mode of ["auto", "all"] as const) {
+      setFill(mode);
+      expect(await seen()).toEqual([null, 300, null]);
+      expect((await read(made.id)).suggestedMiles?.status).toBe("pending");
+    }
+    onMapOnly();
     setFill("auto");
     expect(await seen()).toEqual([null, 300, "empty"]);
     setFill("all");
@@ -963,6 +986,158 @@ describe("a route to draw", () => {
     expect(leg).toMatchObject({ kind: "road", provider: "highways", hazmat: "not_checked", issue: null });
     expect(leg?.miles).toBeGreaterThan(440);
     expect(leg?.miles).toBeLessThan(465);
+  });
+
+  it("comes from the built-in map while the service can't answer, and from the service once it can", async () => {
+    const mapped: number[] = [];
+    // It has no road to anywhere north of 36.
+    const map: TruckRouter = {
+      provider: "highways",
+      async route(from, to) {
+        mapped.push(to.lat);
+        const miles = Math.abs(from.lat - to.lat) * 200;
+        return to.lat > 36
+          ? null
+          : { miles, line: [from, to], pace: paceOf([{ miles, seconds: miles * 90 }]) };
+      },
+    };
+    let clock = 0;
+    const own = createJobRunner({
+      db: t.db,
+      handlers: [
+        routeHandler(t.db, router, { now: () => Date.now() + clock, standIn: map }),
+        standInHandler(t.db, "valhalla", map),
+        fillHandler(t.db, "valhalla"),
+        routeTickHandler(t.db, "valhalla", { standIn: true }),
+      ],
+      log: quiet,
+    });
+    const tick = async () => {
+      await t.db.execute(sql`delete from job where kind = 'miles.tick'`);
+      await queueRouteTick(t.db);
+      await own.runOnce("default");
+      while (await own.runOnce("routing")) {}
+    };
+    const legOf = async (id: string) => (await routeOf(`/v1/trips/${id}`)).legs[1];
+
+    const known = await newTrip(await loadOf(await place(30), await place(31)));
+    await tick();
+    expect(await legOf(known.id)).toMatchObject({ provider: "valhalla" });
+
+    answer = () => {
+      throw new RouterUnavailable("HTTP 429", HOUR);
+    };
+    // The leg that was refused, at once; one that came while the service is left alone, by the tick.
+    const first = await newTrip(await loadOf(await place(32), await place(33), { hazmat: true }));
+    while (await own.runOnce("routing")) {}
+    const second = await newTrip(await loadOf(await place(34), await place(35)));
+    const far = await newTrip(await loadOf(await place(36), await place(37)));
+    asked.length = 0;
+    await tick();
+    await tick();
+    expect(asked).toEqual([]);
+    expect(mapped).toEqual([33, expect.any(Number), expect.any(Number)]);
+    expect(await legOf(first.id)).toMatchObject({
+      kind: "road",
+      provider: "highways",
+      hazmat: "not_checked",
+      issue: null,
+      miles: 200,
+    });
+    expect(await legOf(second.id)).toMatchObject({ kind: "road", provider: "highways" });
+    expect(await legOf(far.id)).toMatchObject({ kind: "straight", issue: "waiting" });
+    expect(await legOf(known.id)).toMatchObject({ provider: "valhalla" });
+    // Shown as a suggestion, but nobody is paid by it, or asked to enter it.
+    expect(await read(second.id)).toMatchObject({
+      loadedMiles: null,
+      suggestedMiles: { loaded: 200, status: "pending", review: null },
+    });
+
+    answer = () => 300;
+    clock += HOUR;
+    await t.db.execute(sql`update job set run_after = now() where kind = ${ROUTE_JOB}`);
+    // An old answer of the service's own comes after what the map stood in for.
+    await t.db
+      .update(routeLeg)
+      .set({ answeredAt: new Date(Date.now() - 200 * 24 * HOUR) })
+      .where(eq(routeLeg.provider, "valhalla"));
+    while (await own.runOnce("routing")) {}
+    expect(asked.at(-1)?.to.lat).toBe(31);
+    expect(asked).toHaveLength(4);
+    expect(await legOf(first.id)).toMatchObject({ provider: "valhalla", miles: 300 });
+    expect(await read(second.id)).toMatchObject({ loadedMiles: 300, loadedMilesSource: "calculated" });
+  });
+
+  it("stands in late, after a map that could not be read, and keeps the service's loaded miles", async () => {
+    let broken = true;
+    const map: TruckRouter = {
+      provider: "highways",
+      async route(from, to) {
+        if (broken) throw new RouterUnavailable("the highway map: unreadable");
+        return { miles: 150, line: [from, to], pace: paceOf([{ miles: 150, seconds: 9_000 }]) };
+      },
+    };
+    const own = createJobRunner({
+      db: t.db,
+      handlers: [
+        routeHandler(t.db, router, { standIn: map }),
+        standInHandler(t.db, "valhalla", map),
+        fillHandler(t.db, "valhalla"),
+        routeTickHandler(t.db, "valhalla", { standIn: true }),
+      ],
+      log: quiet,
+    });
+    // The way to the first pickup is refused; the loaded leg is answered.
+    const [before, a, b] = [await place(30), await place(32), await place(33)];
+    const prior = await newTrip(await loadOf(await place(29), before));
+    answer = (_, to) => {
+      if (to.lat === 32) throw new RouterUnavailable("HTTP 429", HOUR);
+      return 300;
+    };
+    const made = await newTrip(await loadOf(a, b), { previousTripId: prior.id });
+    for (let i = 0; i < 10; i++) {
+      await t.db.execute(
+        sql`update job set run_after = now() where kind = ${ROUTE_JOB} and status = 'queued'`,
+      );
+      await own.runOnce("routing");
+      if ((await t.db.select().from(routeLeg).where(eq(routeLeg.toLat, 33))).length) break;
+    }
+    const toPickup = async () => (await routeOf(`/v1/trips/${made.id}`)).legs[0];
+    expect(await toPickup()).toMatchObject({ kind: "straight", issue: "waiting" });
+
+    // Queued once, however often the tick looks; and good though the service's
+    // turn has come round again, ahead of it in a busy lane.
+    const tick = async () => {
+      await t.db.execute(sql`delete from job where kind = 'miles.tick'`);
+      await queueRouteTick(t.db);
+      await own.runOnce("default");
+    };
+    const queued = () => t.db.select().from(job).where(eq(job.kind, STAND_IN_JOB));
+    await routeIfNeeded(t.db, "valhalla");
+    await t.db.execute(
+      sql`update job set attempts = 1, run_after = now() + interval '1 hour' where kind = ${ROUTE_JOB}`,
+    );
+    await tick();
+    const [one] = await queued();
+    await tick();
+    expect(await queued()).toMatchObject([{ id: one?.id, runAfter: one?.runAfter }]);
+    while (await own.runOnce("routing")) {}
+    expect(await toPickup()).toMatchObject({ issue: "waiting" });
+
+    broken = false;
+    await tick();
+    await t.db.execute(
+      sql`update job set run_after = now() + interval '1 millisecond' where kind = ${ROUTE_JOB}`,
+    );
+    await standInHandler(t.db, "valhalla", map).run({}, {} as never);
+    expect(await toPickup()).toMatchObject({ kind: "road", provider: "highways" });
+    await fill();
+    expect(await read(made.id)).toMatchObject({
+      loadedMiles: 300,
+      loadedMilesSource: "calculated",
+      deadheadMiles: null,
+      suggestedMiles: { status: "pending", review: null },
+    });
   });
 
   it("keeps a service's answers when only the built-in map is left, and says whose they are", async () => {

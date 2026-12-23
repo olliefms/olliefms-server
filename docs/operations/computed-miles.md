@@ -55,7 +55,7 @@ days only about its deadhead.
 | --- | --- | --- |
 | `incomplete` | A number is missing and the route can't give it | See `issues`, below |
 | `differs` | Entered miles are over 5 miles and 10% away from the route's, or 20% where the built-in map gave a leg | Check for a typing error or stops changed since. Send `null` for the calculated number, or leave it |
-| `empty` | The route gives a number that is not filled in: it is the built-in map's, `MILES_FILL=suggest`, or a trip delivered before the upgrade | Enter it. To have it filled in, name a routing service |
+| `empty` | The route gives a number that is not filled in: it is the built-in map's on a server that names no service, `MILES_FILL=suggest`, or a trip delivered before the upgrade | Enter it. To have it filled in, name a routing service |
 
 ### On loads
 
@@ -78,7 +78,7 @@ number and instructions only, do not.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `MILES_FILL` | `auto` | `auto`: miles nobody entered are filled in, from a routing service only. `all`: from the built-in map too. `suggest`: they stay empty and `suggestedMiles` only shows the route's, for a company that pays by another mileage. Each tenant may set its own ([tenancy.md](tenancy.md)). Changed to less, numbers filled in before stay until their stops change, and then go empty |
+| `MILES_FILL` | `auto` | `auto`: miles nobody entered are filled in, from a routing service only. `all`: from the built-in map too, where no service is named; with one named it is the same as `auto`. `suggest`: they stay empty and `suggestedMiles` only shows the route's, for a company that pays by another mileage. Each tenant may set its own ([tenancy.md](tenancy.md)). Changed to less, numbers filled in before stay until their stops change, and then go empty |
 
 **The built-in map only suggests**, unless you set `MILES_FILL=all`. It is on without
 anyone choosing it, knows only main roads and no truck restrictions, and though
@@ -107,7 +107,8 @@ looks every minute for anything else to ask (a facility geocoded or moved, a
 trip's load changed, every open trip and load when routing is first turned on). Each
 instance asks one leg at a time. While the service is down the job retries with
 backoff, up to 15 minutes apart or as long as the service asks, trips show `pending`, and nothing else waits
-for it. One leg the service keeps failing is tried again by itself, a minute
+for it. New legs meanwhile have the built-in map's road, from the `miles.standin` job ([routing.md](routing.md)): `suggestedMiles` has its
+number, still `pending`, but it is not filled in and there is nothing to enter. The service's is filled in once it answers. One leg the service keeps failing is tried again by itself, a minute
 later and then up to 15 apart, with a `miles.route` warning in the log.
 
 Each answer is kept in `route_leg` by place, so a lane driven every day is
@@ -166,7 +167,7 @@ In `psql`:
 -- As the server's own database role: see every company's rows (tenancy.md).
 select set_config('app.tenant_scope', 'all', false);
 -- Whether the service answers: the last error of the job.
-select status, attempts, run_after, last_error from job where kind = 'miles.route';
+select status, attempts, run_after, last_error from job where kind in ('miles.route', 'miles.standin');
 -- Ask for everything again, after rebuilding the tiles from a new map.
 -- The old answers are used until the new ones come.
 update route_leg set answered_at = '-infinity';

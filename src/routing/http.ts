@@ -43,7 +43,8 @@ const Leg = z
       .nullable()
       .openapi({
         description:
-          "Who gave this road, which can be a service the server used before; null for a straight line. highways: the " +
+          "Who gave this road, which can be a service the server used before, or highways while the server's own can't " +
+          "answer; null for a straight line. highways: the " +
           "server's own map of US main roads, which knows no truck restriction (low bridges, weight limits, hazmat)",
       }),
     progress: z.enum(LEG_PROGRESS).openapi({

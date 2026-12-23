@@ -84,19 +84,25 @@ export const tripFieldsOf = (
   legs: readonly RoutedLeg[],
 ): { loadedMiles: MilesField; deadheadMiles: MilesField } => {
   const s = suggestionOf(legs);
-  const shared = { rough: isRough(legs), closed: row.completedAt !== null || row.cancelledAt !== null };
+  const closed = row.completedAt !== null || row.cancelledAt !== null;
+  // Each by its own legs: the map's on the way there says nothing of the loaded
+  // miles. That there are none is as the whole trip has it.
+  const shared = (loaded: boolean) => {
+    const own = legs.filter((l) => l.loaded === loaded);
+    return { rough: isRough(own.length ? own : legs), closed };
+  };
   return {
     loadedMiles: {
       miles: row.loadedMiles,
       source: row.loadedMilesSource,
       known: s?.loaded ?? null,
-      ...shared,
+      ...shared(true),
     },
     deadheadMiles: {
       miles: row.deadheadMiles,
       source: row.deadheadMilesSource,
       known: s?.deadhead ?? null,
-      ...shared,
+      ...shared(false),
     },
   };
 };
@@ -365,7 +371,8 @@ export async function loadRoutesOf(
 
 // The legs of the current tenant's open trips and loads the service has yet to
 // answer for, or should be asked about again. Each once, however many drive it.
-// fresh: nothing is known of it yet, so it is asked for first. forTrip: a trip
+// unknown: nothing is kept for it. fresh: nor by a service, so it is asked for
+// first, also when the built-in map stood in. forTrip: a trip
 // drives it, and plans wait for it, so it comes before the rest.
 export async function legsToAsk(
   db: Pick<Db, "select" | "execute">,
@@ -377,7 +384,7 @@ export async function legsToAsk(
   return [...out.values()];
 }
 
-type Asked = Wanted & { fresh: boolean; forTrip: boolean };
+type Asked = Wanted & { unknown: boolean; fresh: boolean; forTrip: boolean };
 type ToAsk = Map<string, Asked>;
 
 // Adds the legs of these not answered, or answered long ago or by another
@@ -393,7 +400,10 @@ async function addUnanswered(
   const kept = await keptFor(db, wanted, { asking: provider });
   for (const [key, w] of wanted) {
     const answer = kept.get(key);
-    if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, fresh: !answer, forTrip });
+    if (!out.has(key) && (!answer || answer.stale)) {
+      const fresh = !answer || answer.provider === "highways";
+      out.set(key, { ...w, unknown: !answer, fresh, forTrip });
+    }
   }
 }
 
@@ -517,29 +527,43 @@ export async function stillWanted(
 
 export const legKey = (w: Wanted) => keyOf(w.from, w.to, w.hazmat);
 
+// The built-in map's road for a leg nobody has answered for. Says whether it was
+// kept: an answer that came meanwhile is better.
+export async function keepStandIn(db: Pick<Tx, "insert">, w: Wanted, route: RoadRoute): Promise<boolean> {
+  const kept = await db
+    .insert(routeLeg)
+    .values(rowOf(w, route, "highways"))
+    .onConflictDoNothing()
+    .returning({ provider: routeLeg.provider });
+  return kept.length > 0;
+}
+
+const answerOf = (route: RoadRoute | null, provider: RouteProvider) => ({
+  miles: route ? route.miles.toFixed(2) : null,
+  line: route ? encodeLine(route.line) : null,
+  pace: route ? route.pace : null,
+  provider,
+  answeredAt: new Date(),
+});
+
+const rowOf = (w: Wanted, route: RoadRoute | null, provider: RouteProvider) => ({
+  fromLat: w.from.lat,
+  fromLng: w.from.lng,
+  toLat: w.to.lat,
+  toLng: w.to.lng,
+  hazmat: w.hazmat,
+  ...answerOf(route, provider),
+});
+
 export async function keepLeg(
   db: Pick<Tx, "insert">,
   w: Wanted,
   route: RoadRoute | null,
   provider: RouteProvider,
 ): Promise<void> {
-  const answer = {
-    miles: route ? route.miles.toFixed(2) : null,
-    line: route ? encodeLine(route.line) : null,
-    pace: route ? route.pace : null,
-    provider,
-    answeredAt: new Date(),
-  };
   await db
     .insert(routeLeg)
-    .values({
-      fromLat: w.from.lat,
-      fromLng: w.from.lng,
-      toLat: w.to.lat,
-      toLng: w.to.lng,
-      hazmat: w.hazmat,
-      ...answer,
-    })
+    .values(rowOf(w, route, provider))
     .onConflictDoUpdate({
       target: [
         routeLeg.tenantId,
@@ -549,6 +573,6 @@ export async function keepLeg(
         routeLeg.toLng,
         routeLeg.hazmat,
       ],
-      set: answer,
+      set: answerOf(route, provider),
     });
 }

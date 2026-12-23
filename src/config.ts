@@ -734,12 +734,13 @@ function milesConfig(env: NodeJS.ProcessEnv) {
 }
 
 export type RoutingConfig =
-  | { provider: Exclude<RouteProvider, "highways">; url: string; apiKey: string | null }
+  | { provider: Exclude<RouteProvider, "highways">; url: string; apiKey: string | null; standIn: boolean }
   | { provider: "highways" };
 
 // Truck routes and suggested miles (src/routing/): one service, chosen by whose
 // setting is there. With none, the default, the server's own map of main roads,
-// so no stop's location leaves it; null when that is turned off too.
+// so no stop's location leaves it; null when that is turned off too. standIn: that
+// map answers while the service can't.
 function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
   const own = !isSet(env.HIGHWAY_MAP) || onOff("HIGHWAY_MAP", env.HIGHWAY_MAP);
   const [name, other] = ["VALHALLA_URL", "OSRM_URL", "ORS_URL"].filter((n) => isSet(env[n]));
@@ -752,12 +753,18 @@ function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
       provider: name === "OSRM_URL" ? "osrm" : "valhalla",
       url: serviceUrl(name, env[name], ""),
       apiKey: null,
+      standIn: own,
     };
   }
   const apiKey = isSet(env.ORS_API_KEY) ? (env.ORS_API_KEY as string).trim() : null;
   // It goes in a header, where anything else would only fail later.
   if (apiKey !== null && !/^[\x21-\x7e]+$/.test(apiKey)) fail("ORS_API_KEY", "is not an API key");
-  return { provider: "openrouteservice", url: serviceUrl("ORS_URL", env.ORS_URL, DEFAULT_ORS_URL), apiKey };
+  return {
+    provider: "openrouteservice",
+    url: serviceUrl("ORS_URL", env.ORS_URL, DEFAULT_ORS_URL),
+    apiKey,
+    standIn: own,
+  };
 }
 
 // A whole number in a range, or the default when unset.

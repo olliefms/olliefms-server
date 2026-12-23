@@ -80,10 +80,15 @@ It is a paid navigation product on Samsara's own hardware and maps.
   of state files and writes the map, joining roads the data broke (I-94 in North
   Dakota and US 2 in Michigan lack several stretches). Natural Earth's roads were tried first and were
   too coarse: Denver to Salt Lake City came out 80% long, or short once snapped.
-- **TR18. It never stands in for a named service.** One route by two makers would change
-  its miles from one hour to the next. A leg waits, straight, for the service named.
-  Nor does it replace a service's answers when the service is taken away: they are
-  better than its own.
+- **TR18. It stands in for a named service only where there is nothing else.** At first it
+  never did, as one route by two makers changes its miles from one hour to the next. But
+  then a driver has a straight line and no arrival time for as long as a day's
+  allowance is used up. Miles that change matter where they are paid by, and there a stand-in
+  fills nothing in, whatever the company set, nor asks a person to. So while the service can't answer, a leg nobody has answered for has the map's
+  road, marked `highways`; the service is asked for it first once it is back.
+  The map never replaces a service's answer, even an old one or one of a service since
+  taken away: they are better than its own. *Better than* a planner whose
+  route is missing when its maps provider is down.
 - **TR19. In the US only.** A stop abroad has no route, rather than one along the wrong
   side of the border.
 

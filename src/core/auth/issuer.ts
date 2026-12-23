@@ -92,14 +92,17 @@ export interface KeySource {
   lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup>;
 }
 
-const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
+const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"] as const;
+
+// AKP is the type of an ML-DSA key.
+const KEY_TYPES = new Set(["RSA", "EC", "OKP", "AKP"]);
 
 // A published key the verifier may use: asymmetric, public only, for
 // signatures, with a kid. Anything else is dropped from the set.
 export function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   const jwk = entry as Record<string, unknown>;
-  if (jwk.kty !== "RSA" && jwk.kty !== "EC" && jwk.kty !== "OKP") return false;
+  if (typeof jwk.kty !== "string" || !KEY_TYPES.has(jwk.kty)) return false;
   if (typeof jwk.kid !== "string" || jwk.kid === "" || jwk.kid.length > MAX_KID_LENGTH) return false;
   if (jwk.use !== undefined && jwk.use !== "sig") return false;
   return PRIVATE_MEMBERS.every((member) => !(member in jwk));
@@ -117,6 +120,8 @@ const CURVES: Partial<Record<IssuerAlgorithm, readonly string[]>> = {
 export function keyFits(jwk: JWK, alg: IssuerAlgorithm): boolean {
   if (jwk.alg !== undefined && jwk.alg !== alg) return false;
   if (alg.startsWith("RS") || alg.startsWith("PS")) return jwk.kty === "RSA";
+  // An ML-DSA key must name its algorithm: nothing else in it does.
+  if (alg.startsWith("ML-DSA-")) return jwk.kty === "AKP" && jwk.alg === alg;
   const curves = CURVES[alg];
   const kty = alg === "EdDSA" ? "OKP" : "EC";
   return jwk.kty === kty && typeof jwk.crv === "string" && !!curves?.includes(jwk.crv);

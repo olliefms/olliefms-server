@@ -1,7 +1,16 @@
-import { createHash, createSign, generateKeyPairSync, type KeyObject, randomBytes } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  type KeyObject,
+  randomBytes,
+  sign,
+} from "node:crypto";
 
 const RP_ID = "localhost";
 const ORIGIN = "http://localhost:3000";
+
+export type PasskeyAlg = "ES256" | "ES384" | "ML-DSA-65";
 
 export type SoftwarePasskey = {
   id: string;
@@ -11,8 +20,11 @@ export type SoftwarePasskey = {
 // A software authenticator for the registration and authentication ceremonies.
 // Attestation is "none". The signature is the DER form Node produces, which
 // @simplewebauthn/server unwraps.
-export function createSoftwarePasskey(): SoftwarePasskey {
-  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+export function createSoftwarePasskey(alg: PasskeyAlg = "ES256"): SoftwarePasskey {
+  const { privateKey } =
+    alg === "ML-DSA-65"
+      ? generateKeyPairSync("ml-dsa-65")
+      : generateKeyPairSync("ec", { namedCurve: alg === "ES384" ? "secp384r1" : "prime256v1" });
   return { id: randomBytes(32).toString("base64url"), privateKey };
 }
 
@@ -60,9 +72,13 @@ export function authenticationResponse(
     counter,
   ]);
   const clientHash = createHash("sha256").update(client).digest();
-  const signature = createSign("SHA256")
-    .update(Buffer.concat([authData, clientHash]))
-    .sign(passkey.privateKey);
+  const type = passkey.privateKey.asymmetricKeyType;
+  const curve = passkey.privateKey.asymmetricKeyDetails?.namedCurve;
+  const signature = sign(
+    type === "ml-dsa-65" ? null : curve === "secp384r1" ? "sha384" : "sha256",
+    Buffer.concat([authData, clientHash]),
+    passkey.privateKey,
+  );
   return {
     id: passkey.id,
     rawId: passkey.id,
@@ -88,13 +104,27 @@ function clientData(type: "webauthn.create" | "webauthn.get", challenge: string,
 }
 
 // The passkey's public key as the passkey table stores it: COSE, base64.
-export function storedPublicKey(passkey: SoftwarePasskey): string {
-  const jwk = passkey.privateKey.export({ format: "jwk" }) as { x: string; y: string };
-  return coseP256(Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")).toString("base64");
+export const storedPublicKey = (passkey: SoftwarePasskey): string => coseKey(passkey).toString("base64");
+
+function coseKey(passkey: SoftwarePasskey): Buffer {
+  if (passkey.privateKey.asymmetricKeyType === "ml-dsa-65") {
+    // The raw key is the end of its SPKI form.
+    const spki = createPublicKey(passkey.privateKey).export({ format: "der", type: "spki" });
+    return Buffer.concat([
+      Buffer.from([0xa3]),
+      cborUint(1),
+      cborUint(7),
+      cborUint(3),
+      cborNeg(-49),
+      cborNeg(-1),
+      cborBytes(spki.subarray(-1952)),
+    ]);
+  }
+  const jwk = passkey.privateKey.export({ format: "jwk" }) as { crv: string; x: string; y: string };
+  return coseEc(jwk.crv === "P-384", Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url"));
 }
 
 function registrationAuthData(passkey: SoftwarePasskey, flags: number): Buffer {
-  const jwk = passkey.privateKey.export({ format: "jwk" }) as { x: string; y: string };
   const credId = Buffer.from(passkey.id, "base64url");
   const credLen = Buffer.alloc(2);
   credLen.writeUInt16BE(credId.length);
@@ -105,7 +135,7 @@ function registrationAuthData(passkey: SoftwarePasskey, flags: number): Buffer {
     Buffer.alloc(16),
     credLen,
     credId,
-    coseP256(Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")),
+    coseKey(passkey),
   ]);
 }
 
@@ -121,15 +151,15 @@ function attestationObject(authData: Buffer): Buffer {
   ]);
 }
 
-function coseP256(x: Buffer, y: Buffer): Buffer {
+function coseEc(p384: boolean, x: Buffer, y: Buffer): Buffer {
   return Buffer.concat([
     Buffer.from([0xa5]),
     cborUint(1),
     cborUint(2),
     cborUint(3),
-    cborNeg(-7),
+    cborNeg(p384 ? -35 : -7),
     cborNeg(-1),
-    cborUint(1),
+    cborUint(p384 ? 2 : 1),
     cborNeg(-2),
     cborBytes(x),
     cborNeg(-3),
@@ -153,5 +183,6 @@ function cborUint(value: number): Buffer {
 }
 
 function cborNeg(value: number): Buffer {
-  return Buffer.from([0x20 + (-1 - value)]);
+  const n = -1 - value;
+  return Buffer.from(n < 24 ? [0x20 + n] : [0x38, n]);
 }

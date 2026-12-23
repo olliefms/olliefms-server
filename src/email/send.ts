@@ -204,7 +204,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
     const e = err instanceof EmailSendError ? err : new EmailSendError((err as Error).message, false);
     if (e.permanent) {
       await finish(db, m.id, { ...DROP_BODY, status: "failed", lastError: e.message, transport: which });
-      await addSuppression(db, m.toAddress, "rejected", e.message);
+      if (e.aboutAddress) await addSuppression(db, m.toAddress, "rejected", e.message);
       await noteEmailOutcome(db, m, "failed", e.message);
       return "rejected";
     }

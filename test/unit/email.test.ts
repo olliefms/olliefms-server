@@ -1,8 +1,14 @@
+import { type AddressInfo, createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
 import { checkLogo, imageInfo, LogoRefused } from "../../src/email/brand.js";
 import { escapeHtml, renderEmail } from "../../src/email/render.js";
-import { classifySmtpError, resolveTenantSmtpHost, SmtpTargetError } from "../../src/email/transport.js";
+import {
+  classifySmtpError,
+  resolveTenantSmtpHost,
+  SmtpTargetError,
+  smtpTransport,
+} from "../../src/email/transport.js";
 
 const base = {
   DATABASE_URL: "postgres://x@localhost/x",
@@ -52,6 +58,47 @@ describe("email settings", () => {
   });
 });
 
+describe("the SMTP connection", () => {
+  it("gives the name it was told to, since a relay may refuse a container's own", async () => {
+    const heard: string[] = [];
+    const relay = createServer((socket) => {
+      socket.write("220 relay.test ESMTP\r\n");
+      socket.on("data", (data) => {
+        heard.push(data.toString());
+        socket.end("421 closing\r\n");
+      });
+      socket.on("error", () => {});
+    });
+    await new Promise<void>((done) => relay.listen(0, "127.0.0.1", done));
+    try {
+      const transport = smtpTransport({
+        host: "127.0.0.1",
+        port: (relay.address() as AddressInfo).port,
+        tls: "none",
+        user: null,
+        password: null,
+        clientName: "mail.fleet.test",
+      });
+      await expect(
+        transport.send({
+          from: { name: "Fleet", address: "ops@fleet.test" },
+          replyTo: null,
+          to: "a@b.test",
+          subject: "s",
+          text: "t",
+          html: null,
+          messageId: "<1@fleet.test>",
+          headers: {},
+          attachments: [],
+        }),
+      ).rejects.toThrow();
+      expect(heard[0]).toBe("EHLO mail.fleet.test\r\n");
+    } finally {
+      relay.close();
+    }
+  });
+});
+
 describe("SMTP answers", () => {
   it("suppresses only for a refusal of the recipient, never our own sign-in", () => {
     expect(
@@ -68,6 +115,15 @@ describe("SMTP answers", () => {
     expect(permanent("550 5.7.1 Mail relay denied")).toBe(false);
     expect(permanent("550 5.4.5 Daily sending limit exceeded")).toBe(false);
     expect(permanent("550 5.1.1 No such user, see 5.7.1")).toBe(true);
+    expect(permanent("550 Relay not permitted")).toBe(false);
+    expect(permanent("550 5.1.1 <a@b.test>: User unknown in relay recipient table")).toBe(true);
+    const suppresses = (response: string) =>
+      classifySmtpError(Object.assign(new Error("x"), { responseCode: 550, response })).aboutAddress;
+    expect(suppresses("550 no such user")).toBe(true);
+    expect(suppresses("550 5.7.1 Mail relay denied")).toBe(false);
+    // A policy: failed at once, and the address may still be written to.
+    expect(permanent("550 5.7.1 Message rejected as spam")).toBe(true);
+    expect(suppresses("550 5.7.1 Message rejected as spam")).toBe(false);
     expect(classifySmtpError(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })).message).toBe(
       "ETIMEDOUT: timeout",
     );

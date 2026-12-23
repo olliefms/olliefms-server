@@ -82,13 +82,13 @@ queued and are tried again, with its answer as the error in the email log.
    and its body is deleted (bodies can hold a secret link; the log keeps the
    subject, recipient and outcome).
 4. A temporary failure (no connection, a timeout, an SMTP 4xx answer, or the
-   relay refusing this server: its sign-in, its network address, a policy
-   (5.7.x) or a sending limit (5.4.5)) is tried again after about 1 minute, 5
-   minutes, 30 minutes, 2, 4, 8 and 8 hours: eight tries over about a day,
-   then `failed`.
-5. A refusal for good (an SMTP 5xx answer about the recipient) marks the
-   message `failed` and puts the address on the tenant's suppression list
-   (`rejected`). Bounces that arrive later by email are not read: the server
+   relay refusing this server: its sign-in, its network address or a sending
+   limit (5.4.5)) is tried again after about 1 minute, 5 minutes, 30 minutes, 2,
+   4, 8 and 8 hours: eight tries over about a day, then `failed`.
+5. A refusal for good (any other SMTP 5xx answer) marks the message `failed` at
+   once. It also puts the address on the tenant's suppression list (`rejected`),
+   unless the refusal was a policy (5.7.x: taken for spam, a DMARC failure, a
+   group closed to outsiders), which says nothing about the next message. Bounces that arrive later by email are not read: the server
    has no inbound mail.
 
 A tenant's own SMTP host is checked like a webhook URL: it must resolve only

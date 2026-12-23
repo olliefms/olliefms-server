@@ -18,8 +18,9 @@ and an app on an address of its own could not call the server, since
   no mail settings yet.
 - **TP3. It can be repeated until the account is set up, and never after.** Emails
   get lost and addresses mistyped, so the same username may be invited again, with
-  a new address. Once an owner has a password or a passkey the answer is `owner-exists`
-  for good. The operator's account therefore can't open a company in use, which keeps
+  a new address. Once an owner has had a password or a passkey the answer is `owner-exists`
+  for good. The database marks that moment (`user.set_up_at`), because asking what
+  the owner has now would reopen a company whose owner removed a passkey. The operator's account therefore can't open a company in use, which keeps
   the split between operator and company ([operator access](../operations/operator-access.md)).
 - **TP4. Not the default tenant.** An owner there holds `system:admin` where the
   operator's own account lives, so that one is still made on the host.
@@ -30,12 +31,19 @@ and an app on an address of its own could not call the server, since
 - **TP6. App clients come from one file, not from the call.** Every company has the
   same apps, so they are the deployment's to declare: `IDP_TENANT_CLIENTS_FILE`, with
   `{tenant}` and `{base_url}` in the URIs. Existing companies follow a change at the
-  next start, which a copy made at sign-up would not.
+  next start, which a copy made at sign-up would not. During a rolling deployment
+  an old process can put the old file back for a company it first meets then, so an
+  address is changed by adding, then removing.
 - **TP7. A clash is logged, not fatal.** One company using a client id for something
   else must not take that company offline, nor any other.
 - **TP8. `{tenant}` in `CORS_ORIGINS` means this tenant only.** A wildcard would have
   let any company's app address, or anything else under the domain, call every
   company. The placeholder is filled with the slug of the tenant being called.
+
+- **TP9. A policy refusal fails the email, but doesn't block the address.** A
+  relay that doesn't know the server is retried, since fixing the relay fixes the
+  message. Spam or DMARC refusals (5.7.x) fail at once so the office sees them, and
+  the next message to that person is still sent.
 
 Compared with other products: Alvys asks carriers to
 [request a demo](https://alvys.com/sign-up) and

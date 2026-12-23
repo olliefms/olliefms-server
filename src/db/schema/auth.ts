@@ -41,7 +41,10 @@ export const user = pgTable(
     status: text("status").default("active").notNull(),
   },
   // Unique within a tenant (migration 0046). tenant_id is in the table but not
-  // declared here (src/db/schema/tenant.ts).
+  // declared here (src/db/schema/tenant.ts). Nor is set_up_at (migration 0095):
+  // when the account first had a password or a passkey, set by triggers on
+  // account and passkey and never cleared. Only src/idp/ownerInvitation.ts reads
+  // it, so the account store never selects it.
   (table) => [
     uniqueIndex("user_email_unique").on(TENANT_COLUMN, table.email),
     uniqueIndex("user_username_unique").on(TENANT_COLUMN, table.username),

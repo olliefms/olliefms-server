@@ -1,5 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { UNSAFE_NAME } from "../cli/args.js";
 import {
   type AuditDraft,
   type AuditedCommand,
@@ -111,7 +112,9 @@ const OwnerInvitation = z
       .string()
       .regex(/^[a-z0-9._-]{3,64}$/, "3 to 64 characters from a-z 0-9 . _ -")
       .refine((v) => !UUID_RE.test(v), "must not have the form of a user id"),
-    displayName: singleLine(200).optional(),
+    displayName: singleLine(200)
+      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls")
+      .optional(),
     email: z.string().max(254).email().optional(),
     ttlSeconds: z
       .number()
@@ -244,8 +247,8 @@ const inviteOwnerRoute = classifyRoute(
     description:
       "Makes the account with no password and answers a link for its person, for the caller to send. Until " +
       "the person has set a password or a passkey, the same username may be invited again: the new link ends " +
-      "the one before, and a displayName or email given replaces the account's. After that, or with another " +
-      "username, it is 409 owner-exists: it never opens an account a company already uses. Built-in accounts " +
+      "the one before, and a displayName or email given replaces the account's. After that, even if " +
+      "the credential is removed later, or with another username, it is 409 owner-exists: it never opens an account a company already uses. Built-in accounts " +
       "only. The response is a secret: Idempotency-Key is refused (400). Audited.",
     middleware: [
       requireScope(SCOPE.instanceWrite),
@@ -257,8 +260,9 @@ const inviteOwnerRoute = classifyRoute(
       400: problemResponse("A bad body, or an Idempotency-Key (validation)"),
       404: problemResponse("No such tenant"),
       409: problemResponse(
-        "The tenant has an owner (owner-exists), is the default one (default-tenant) or suspended " +
-          "(tenant-suspended), the username or address is another user's (username-taken, email-taken), the " +
+        "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended " +
+          "(tenant-suspended) or has no base URL (no-base-url), the username or address is another user's " +
+          "(username-taken, email-taken), the address is a reserved one (reserved-email), the " +
           "invited account was disabled (account-inactive), or the server trusts an outside identity " +
           "provider (external-accounts)",
       ),

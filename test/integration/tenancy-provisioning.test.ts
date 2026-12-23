@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { accountLink, user as userTable } from "../../src/db/schema/auth.js";
+import { accountLink, passkey, user as userTable } from "../../src/db/schema/auth.js";
 import { oauthClient } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
@@ -15,7 +15,7 @@ import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { findTenantBySlug } from "../../src/tenancy/store.js";
-import { tenantConfig } from "../../src/tenancy/urls.js";
+import { learnTenantAddress, tenantConfig } from "../../src/tenancy/urls.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 // A company set up from outside the server, as a sign-up service does it
@@ -62,7 +62,8 @@ const writeClients = (redirectUris = [`${DRIVER}/callback`, "{base_url}/callback
   );
 
 // A server process: what it knows of the tenants starts empty.
-function startServer() {
+const settings = () => config;
+function startServer(config = settings()) {
   const builtin = createBuiltinAccounts({ db: t.db, config });
   const server = buildApp({
     db: t.db,
@@ -217,6 +218,91 @@ describe("a company's first owner", () => {
     expect(await runInTenant(id, () => t.db.select().from(userTable))).toHaveLength(1);
   });
 
+  // The company's requests are one at a time already (its row is locked), so
+  // these two call what the route calls.
+  const inviteDirectly = (id: string, builtin = startServer().builtin) =>
+    runInTenant(id, () =>
+      t.db.transaction(async (tx) => {
+        await learnTenantAddress(t.db, id);
+        return builtin.inviteOwner(tx, { username: "olive", ttlSeconds: 3600 });
+      }),
+    );
+
+  it("is one owner whatever else holds the requests apart", async () => {
+    const id = await newTenant("abreast");
+    const both = await Promise.all([inviteDirectly(id), inviteDirectly(id)]);
+    expect(both.map((r) => r.created).sort()).toEqual([false, true]);
+  });
+
+  const addPasskey = (tx: Pick<typeof t.db, "insert">, userId: string) =>
+    tx.insert(passkey).values({
+      userId,
+      publicKey: "key",
+      credentialID: `cred-${userId}`,
+      counter: 0,
+      deviceType: "singleDevice",
+      backedUp: false,
+    });
+
+  it("waits for a link being used, and then refuses", async () => {
+    const id = await newTenant("racing");
+    const { userId } = (await invite("racing")).body as { userId: string };
+    let late: Promise<unknown> = Promise.resolve();
+    await runInTenant(id, () =>
+      t.db.transaction(async (tx) => {
+        await tx.select().from(userTable).where(eq(userTable.id, userId)).for("update");
+        late = inviteDirectly(id).then(
+          () => "invited",
+          (err: Error) => err.message,
+        );
+        // Until the invitation waits for the row.
+        await vi.waitFor(async () => {
+          const { rows } = await t.pool.query(
+            "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+          );
+          expect(rows).toHaveLength(1);
+        });
+        await addPasskey(tx, userId);
+      }),
+    );
+    expect(await late).toMatch(/already has an owner/);
+  });
+
+  it("stays refused when the owner's passkey is removed later", async () => {
+    app = startServer({ ...settings(), authLocalSignIn: false }).server;
+    try {
+      const id = await newTenant("keyless");
+      const first = await invite("keyless");
+      expect(first.body.purpose).toBe("passkey-enrol");
+      await runInTenant(id, () => addPasskey(t.db, String(first.body.userId)));
+      expect(slugOf(await invite("keyless"))).toBe("owner-exists");
+      await runInTenant(id, () => t.db.delete(passkey));
+      expect(slugOf(await invite("keyless"))).toBe("owner-exists");
+    } finally {
+      app = startServer().server;
+    }
+  });
+
+  it("has one link at a time, also when AUTH_LOCAL_SIGNIN changed in between", async () => {
+    const id = await newTenant("switched");
+    app = startServer({ ...settings(), authLocalSignIn: false }).server;
+    await invite("switched");
+    app = startServer().server;
+    await invite("switched");
+    const links = await runInTenant(id, () =>
+      t.db.select({ purpose: accountLink.purpose }).from(accountLink),
+    );
+    expect(links).toEqual([{ purpose: "password-reset" }]);
+  });
+
+  it("needs a tenant with an address, and a name and email that can be used", async () => {
+    await call("POST", "/v1/instance/tenants", { slug: "nowhere", name: "Nowhere" });
+    expect(slugOf(await invite("nowhere"))).toBe("no-base-url");
+    await newTenant("named");
+    expect((await invite("named", { username: "olive", displayName: "Olive\u202E" })).status).toBe(400);
+    expect(slugOf(await invite("named", { username: "olive", email: "o@x.invalid" }))).toBe("reserved-email");
+  });
+
   it("is refused for the default, a suspended or an unknown tenant, and with an Idempotency-Key", async () => {
     expect(slugOf(await invite("default"))).toBe("default-tenant");
     await newTenant("asleep");
@@ -291,10 +377,25 @@ describe("IDP_TENANT_CLIENTS_FILE", () => {
   });
 
   it("fails boot on a file that could not work", () => {
-    writeClients(["{tenant}/callback"]);
+    writeClients(["http://app.fleet.test/callback"]);
     expect(() => startServer()).toThrow(/IDP_TENANT_CLIENTS_FILE: clients\.0/);
     writeClients(["https://{company}.fleet.test/callback"]);
     expect(() => startServer()).toThrow(/only placeholders/);
+    // Where a slug could complete a stranger's address.
+    for (const uri of [
+      "{tenant}/callback",
+      "https://{tenant}.test/callback",
+      "https://drivers.{tenant}/callback",
+      "https://app.fleet.test{tenant}/callback",
+      "https://{tenant}@fleet.test/callback",
+      "{base_url}callback",
+      "https://app.fleet.test/{base_url}",
+    ]) {
+      writeClients([uri]);
+      expect(() => startServer(), uri).toThrow(/IDP_TENANT_CLIENTS_FILE/);
+    }
+    writeClients(["https://app.fleet.test/{tenant}/callback", "{base_url}/{tenant}"]);
+    expect(() => startServer()).not.toThrow();
     writeClients();
   });
 });

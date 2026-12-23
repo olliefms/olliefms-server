@@ -95,5 +95,7 @@ export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> 
     throw refused("default-tenant", "the default tenant's owner is made on the server's host");
   }
   if (tenant.status !== "active") throw refused("tenant-suspended", "the tenant is suspended");
+  // Its links would name the server's own address, where they can't work.
+  if (!tenant.baseUrl) throw refused("no-base-url", "the tenant has no base URL for its links to name");
   return tenant;
 }

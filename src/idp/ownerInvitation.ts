@@ -1,9 +1,9 @@
-import { and, arrayContains, eq, isNotNull, sql } from "drizzle-orm";
+import { arrayContains, eq, sql } from "drizzle-orm";
 import { refused } from "../cli/errors.js";
 import type { Config } from "../config.js";
 import type { BuiltinAccounts } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
-import { account as accountTable, passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
+import { accountLink, user as userTable } from "../db/schema/auth.js";
 import { addAccount } from "./accountOps.js";
 import { emailTaken, findUser } from "./cli/accounts.js";
 import { assertUsableEmail } from "./cli/args.js";
@@ -17,9 +17,10 @@ import { lockOwners, OWNER_ROLE } from "./ownerProtection.js";
 //
 // Until the person has used a link, the same username may be invited again: the
 // new link ends the one before, and the name and address given replace the
-// account's, so a lost email or a mistyped address is put right. Once any owner
-// has a password or a passkey it is refused for good: whoever runs the server
-// has no way into a company's account through here.
+// account's, so a lost email or a mistyped address is put right. Once anyone in the
+// company has had a password or a passkey it is refused for good, even if that
+// is removed later: whoever runs the server has no way into a company's account
+// through here.
 export const inviteOwner = async (
   tx: Tx,
   config: Config,
@@ -32,7 +33,7 @@ export const inviteOwner = async (
     .where(arrayContains(userTable.roles, [OWNER_ROLE]))
     .limit(2);
   const [only] = owners;
-  if (only && (owners.length > 1 || only.username !== input.username || (await isSetUp(tx, only.id)))) {
+  if ((only && (owners.length > 1 || only.username !== input.username)) || (await isSetUp(tx))) {
     throw refused("owner-exists", "this company already has an owner");
   }
   const email = input.email?.toLowerCase();
@@ -40,7 +41,7 @@ export const inviteOwner = async (
     assertUsableEmail(email);
     // Locked before it is judged again: a link being used right now holds the row.
     const user = await findUser(tx, only.id, { lock: true });
-    if (!user || (await isSetUp(tx, only.id))) {
+    if (!user || (await isSetUp(tx))) {
       throw refused("owner-exists", "this company already has an owner");
     }
     if (email !== undefined) {
@@ -75,26 +76,31 @@ export const inviteOwner = async (
   return { userId: user.id, created: true, link: await linkFor(tx, config, user, input.ttlSeconds) };
 };
 
-const linkFor = (tx: Tx, config: Config, user: Parameters<typeof issueLink>[2]["user"], ttlSeconds: number) =>
-  issueLink(tx, config, {
+const linkFor = async (
+  tx: Tx,
+  config: Config,
+  user: Parameters<typeof issueLink>[2]["user"],
+  ttlSeconds: number,
+) => {
+  // issueLink replaces a link of the same purpose only, and AUTH_LOCAL_SIGNIN
+  // may have changed since the one before.
+  await tx.delete(accountLink).where(eq(accountLink.userId, user.id));
+  return issueLink(tx, config, {
     user,
     purpose: config.authLocalSignIn ? "password-reset" : "passkey-enrol",
     ttlSeconds,
     // The caller's principal is the default tenant's, unknown in this one.
     createdBy: null,
   });
+};
 
-async function isSetUp(tx: Tx, userId: string): Promise<boolean> {
-  const [password] = await tx
-    .select({ id: accountTable.id })
-    .from(accountTable)
-    .where(and(eq(accountTable.userId, userId), isNotNull(accountTable.password)))
+// Whether anyone in this tenant ever had a way to sign in. Not whether they have
+// one now: a passkey that was removed must not hand a company in use to the operator.
+async function isSetUp(tx: Tx): Promise<boolean> {
+  const [person] = await tx
+    .select({ id: userTable.id })
+    .from(userTable)
+    .where(sql`${userTable}.set_up_at is not null`)
     .limit(1);
-  if (password) return true;
-  const [passkey] = await tx
-    .select({ id: passkeyTable.id })
-    .from(passkeyTable)
-    .where(eq(passkeyTable.userId, userId))
-    .limit(1);
-  return passkey !== undefined;
+  return person !== undefined;
 }

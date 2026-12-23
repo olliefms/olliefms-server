@@ -120,9 +120,10 @@ const isSet = (value: string | undefined): value is string => value !== undefine
 const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
 
 // An origin of each tenant's: {tenant}, its slug, as the whole first label of
-// the host name. The rest must be a domain of its own (or localhost), so a slug
-// never completes a name anyone could register.
-const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.]+\.[^/:.])/i;
+// the host name. The rest must have a dot of its own (or be localhost), so a slug
+// never completes a name under a top-level domain. A suffix shared by strangers
+// (co.uk, run.app) is not recognized: the domain has to be the operator's.
+export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.]+\.[^/:.])/i;
 
 // The browser origins CORS answers, each as a browser sends it in Origin:
 // scheme://host[:port], lowercased, without a default port. One with {tenant}

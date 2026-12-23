@@ -134,7 +134,8 @@ What a sign-up service, or a script, does for a new company. It needs a service
 account with `instance:write` ([operator access](operator-access.md)) and no
 shell on the host.
 
-1. `POST /v1/instance/tenants` with the slug, name and base URL.
+1. `POST /v1/instance/tenants` with the slug, name and base URL. The base URL
+   is optional there, but without one step 2 answers 409 `no-base-url`.
 2. `POST /v1/instance/tenants/{slug}/owner-invitation` with `{"username":
    "olive", "displayName": "Olive Owner", "email": "olive@acme.example"}`. The
    answer holds a one-time `url` at the company's own address. Send it to the
@@ -149,7 +150,7 @@ company's owner. The answer is never stored, so the call refuses an
 If the email is lost or the address was wrong, call it again with the same
 `username`: the new link ends the one before, and a `displayName` or `email` you
 send replaces the account's. Once the person has set a password or a passkey the
-call answers 409 `owner-exists` for good, so it can't be used to get into a
+call answers 409 `owner-exists` for good, even if that is removed later, so it can't be used to get into a
 company that is in use. For that company's owner who is locked out, use the CLI
 on the host. On the host, `olliefms --tenant <slug> create-owner ...` still
 makes a first owner with a password.
@@ -157,7 +158,9 @@ makes a first owner with a password.
 **The apps' clients.** `IDP_TENANT_CLIENTS_FILE` names a file in the form of
 [`IDP_CLIENTS_FILE`](../../README.md#clients), applied to every tenant except
 `default`. In its `redirectUris` and `postLogoutRedirectUris`, `{tenant}` is the
-tenant's slug and `{base_url}` its base URL without a trailing slash:
+tenant's slug and `{base_url}` its base URL without a trailing slash. `{base_url}`
+can only start a URI, and `{tenant}` can only be the whole first part of a host
+name under a domain you own, or come after the host:
 
 ```json
 {
@@ -190,6 +193,13 @@ self-registered client, nothing in the file is applied to that company, and the
 server logs `IDP_TENANT_CLIENTS_FILE: nothing applied to <slug>`. A client secret
 in the file is the same for every company, so give the apps `"authMethod":
 "none"`.
+
+**Changing a redirect address without breaking sign-ins.** While old and new
+server processes run side by side (a rolling deployment), an old one that meets a
+company for the first time puts the old file's addresses back, and a client whose
+addresses change loses its users' sign-ins. So add the new address beside the old
+one, deploy, move the app, and take the old address out in a later deployment.
+Or stop the old processes before you start the new ones.
 
 **An app at an address of its own.** When a company's app is not at its base URL
 (`https://acme.driver.example.com` calling `https://acme.example.com`), list it in

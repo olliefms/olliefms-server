@@ -345,6 +345,12 @@ its next request and end its streams within a heartbeat. `password set` and
 `sessions revoke` end the sessions and refresh tokens, not access tokens
 already issued.
 
+<a id="new-permissions"></a>A promotion, or a permission an upgrade adds to a role, reaches people when they next
+sign in. Renewing a token only ever keeps or narrows what the sign-in was
+given, so someone who stays signed in goes without it until they sign out and
+in again. To move everyone along after an upgrade, sign them out
+(`olliefms user sessions revoke <user>`, or `POST /v1/idp/users/{id}/sign-out`).
+
 For a lost phone, sign the user out everywhere: `olliefms user sessions revoke
 <user>` or `POST /v1/idp/users/{id}/sign-out` (`users:write`, the same rules as
 every change to a user). The account stays active and keeps its password,
@@ -1293,7 +1299,7 @@ same resource, and its tokens are the same (`aud` names `API_RESOURCE`;
 [docs/operations/agents.md](docs/operations/agents.md)). A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
 `scp`, with the prefix); a request left with no API scope is refused with
-`access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token.
+`access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token. It never adds a scope the sign-in was not given: that takes a new sign-in ([new permissions](#new-permissions)).
 The address of a user who has none is never in a token or in userinfo.
 
 ### Sign-in, consent and sign-out pages

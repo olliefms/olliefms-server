@@ -152,7 +152,8 @@ already under way, drivers see positions from the upgrade on. There is no
 setting.
 
 - **Built-in identity provider:** the driver, owner and fleet manager roles have
-  it. People get it at their next sign-in or token refresh. A client registered
+  it. Someone already signed in gets it when they sign out and in again, not
+  when their token renews ([new permissions](../../README.md#new-permissions)). A client registered
   with a list of scopes (`idp client add --scope`) needs it added to its list, and an app
   that asks for scopes by name has to ask for it.
 - **External identity provider:** add `olliefms:positions:read:self` (with your

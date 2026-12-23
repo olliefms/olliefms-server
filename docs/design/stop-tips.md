@@ -24,9 +24,10 @@ of `docs/STATE_MACHINES.md`.
   how the place is now. A trip cancelled at the gate counts: that driver saw it.
 - **TP5. Standing is worked out when read, never stored.** A tip is `current`,
   `disputed` or `outdated`, with the reasons and the date someone last vouched
-  for it. One report disputes it. Two since it was last confirmed, or its own
-  author's, make it outdated. As many confirmations as there were reports, at
-  most two, settle it again.
+  for it. One report disputes it. Two since it was last confirmed make it outdated,
+  and so does its own author's while nobody else vouches for it: being first to
+  answer is no veto. As many confirmations as there were reports, at
+  most two and not the author's, settle it again.
 - **TP6. Disagreement is shown, not resolved by a majority.** When two tips give
   different answers to a question with one right answer, both are marked, and the
   office is told. The office checking one settles it. Sending a truck to
@@ -35,17 +36,17 @@ of `docs/STATE_MACHINES.md`.
   at most disputed, until the office hides it. The person who left it
   may withdraw it for a day.
 - **TP8. A hazard is told to crews already on the way.** Every other dispatched
-  trip that has not reached the facility gets a high-urgency notification, once.
+  trip that has not reached the facility has its drivers notified, high urgency, once.
   The office is told too, and can check or hide it.
 - **TP9. Drivers don't see who left a tip.** The office does. Naming the driver
   helps nobody at the gate and makes people careful about saying a customer's
-  dock is bad. The note a driver adds when reporting a tip is for the office alone.
+  dock is bad. A photo is shown to them without its uploader, notes or file name. The note a driver adds when reporting a tip is for the office alone.
 - **TP10. A driver's phone and their truck's tablet are one person.** A tip or
   vote from a tablet counts as the driver seated in it, when exactly one is. A
   driver can't confirm their own tip from the other screen and have it count twice.
 - **TP11. Answering twice does the sensible thing.** An answer that is already
   there confirms it, so ten drivers saying "yes" are one tip confirmed nine
-  times. A different answer from the same person takes back their old one.
+  times. A different answer from the same person takes back their old one, whether they left it or confirmed it.
 - **TP12. The author has a day to fix it; the office always can.** Rewording
   starts the votes again. Nothing is deleted: a tip is hidden, with a reason, and
   can be brought back.

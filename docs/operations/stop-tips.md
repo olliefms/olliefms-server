@@ -23,7 +23,7 @@ to turn it off.
 | --- | --- | --- |
 | A driver, or a truck's tablet, on its own trip | `stops:read:self` | read the tips of every place the trip goes to, but not who left them |
 | | `stops:write:self` | leave a tip, confirm one or say it is out of date; reword or withdraw their own for 24 hours, until the office checks it |
-| The office, reading | `facilities:read` (owner, fleet manager, dispatcher) | read every tip, hidden ones too, with who left it, who voted and what they noted |
+| The office, reading | `facilities:read` (every office role: owner, fleet manager, dispatcher, billing, safety) | read every tip, hidden ones too, with who left it, who voted and what they noted |
 | The office | `facilities:write` (owner, fleet manager, dispatcher) | leave tips, correct, check, hide and restore any |
 
 A driver can leave a tip once the trip is dispatched and until 30 days after the
@@ -36,7 +36,7 @@ broker's tracking page.
 | --- | --- |
 | `current` | nobody doubts it |
 | `disputed` | one person reported it, another tip answers differently, or the facility's address changed since |
-| `outdated` | its author, or two people since it was last confirmed, say it is no longer so |
+| `outdated` | two people since it was last confirmed say it is no longer so, or its author does while nobody else has confirmed or checked it |
 
 Drivers see all three, with the date someone last confirmed it. Only hiding a tip
 takes it from them. A `hazard` is never outdated by votes: hide it once the
@@ -47,7 +47,8 @@ danger is gone.
 Two notifications come of it
 ([notifications](notifications-and-webhooks.md)): `facility_tip.review` to the
 office, for a new hazard, a tip someone reported and answers that
-disagree; and `facility_tip.hazard` to the crews of other trips on the way there.
+disagree; and `facility_tip.hazard` to the drivers of other trips on the way there. A tablet gets no
+notifications: it shows the hazard first when it reads the trip's tips.
 
 `GET /v1/facility-tips?needsReview=true` lists what waits. For each one,
 `PATCH /v1/facility-tips/{id}`:

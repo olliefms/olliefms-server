@@ -22,7 +22,7 @@ import {
   tripsOfLinks,
 } from "../documents/store.js";
 import { registerEventVisibility } from "../events/policy.js";
-import { mayStillChange, personOf } from "../facilityTips/store.js";
+import { mayStillChange, personOf, tellerOf } from "../facilityTips/store.js";
 import { OWN_TICKET_WINDOW_MS } from "../scaleTickets/reach.js";
 import { fields, internal, present } from "./present.js";
 
@@ -132,9 +132,10 @@ async function linksAreOwn(
     // The photo of a tip the caller left, while it may still change it.
     if (link.kind === "facilityTip") {
       const [row] = await db.select().from(facilityTip).where(eq(facilityTip.id, link.id));
-      if (!row || row.createdBy !== p.principalId) return false;
+      const { person } = await tellerOf(db, p);
+      if (!row || personOf(row) !== person) return false;
       if (before.some((l) => l.kind === link.kind && l.id === link.id)) continue;
-      if (!mayStillChange(row, personOf(row))) return false;
+      if (!mayStillChange(row, person)) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
@@ -212,7 +213,7 @@ export type DocumentView = {
   pages: DocumentPageView[];
   links: LinkRef[];
   audience: AudienceRef[];
-  uploadedBy: string;
+  uploadedBy: string | null;
   onBehalfOf: string[] | null;
   archivedAt: string | null;
   archivedBy: string | null;
@@ -269,12 +270,14 @@ function viewOf(row: DocumentRecord, now: Date): DocumentView {
 }
 
 // Called only for a document the caller may read: all of it is shown, except
-// that a driver is not told who took the photo of a tip, nor on which trip.
+// that a driver is not told who took the photo of a tip, nor what was written about it
+// in the office or in its file name.
 export function presentDocument(p: SignedIn, row: DocumentRecord, now = new Date()) {
   const view = viewOf(row, now);
   const tipPhoto = row.links.some((l) => l.kind === "facilityTip");
   if (tipPhoto && documentReadReach(p).kind !== "all" && row.uploadedBy !== p.principalId) {
-    view.onBehalfOf = null;
+    Object.assign(view, { uploadedBy: null, onBehalfOf: null, title: null, notes: null, tags: [] });
+    view.pages = view.pages.map((pg) => ({ ...pg, filename: null }));
     view.links = view.links.filter((l) => l.kind === "facilityTip");
   }
   return present(internal(view), SHOWN);

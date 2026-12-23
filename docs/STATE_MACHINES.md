@@ -2018,19 +2018,19 @@ Standing of a tip, from each person's last vote at or after `basis_at`:
 
 | Standing | When |
 | --- | --- |
-| outdated | not a hazard, not settled, and its author or two people since it was last confirmed say so |
+| outdated | not a hazard, not settled, and two people since it was last confirmed say so, or its author does while nobody else confirms it and the office has not checked it |
 | disputed | reported and not settled otherwise (`reported`); a different answer to the same exclusive topic stands and the office has not checked this one since anyone vouched for that one (`conflicting`); or the facility's `moved_at` is later than `lastConfirmedAt` (`moved`) |
 | current | none of these |
 
-A report is settled once min(reports, 2) people confirmed after the last one.
+A report is settled once min(reports, 2) people other than the author confirmed after the last one.
 
 Invariants:
 
 - **TI1.** `facility_tip_vote` is a log: rows are added, never changed. A person is a driver, else an account (`personOf`); a truck device counts as the driver seated in it when exactly one is.
 - **TI2.** A tip says something: an answer its topic takes, a text or a place (CHECK `facility_tip_says_something`; `checkContent`).
-- **TI3.** Every write locks the facility's row (`for no key update`) before it reads the tips, so two answers given at once are compared with each other, and a move waits its turn.
+- **TI3.** Every write takes the facility's tips lock (`lockTips`, an advisory lock) before it reads the tips and takes its time, so two answers given at once are compared with each other. It never locks the facility's row: a trip write holds the trip while it waits for that row, and a tip's foreign key needs the trip.
 - **TI4.** A crew member's tip or vote needs a trip that was dispatched, a stop not skipped (or arrived at), and at most 30 days since the visit (409 `tip-state`).
 - **TI5.** Who left a tip, who voted, notes and hidden tips are shown only with `facilities:read` or `facilities:write`; events need `facilities:read`. Someone else's tip is 404 to a caller with neither who names it by id.
 - **TI6.** A hazard is never `outdated`. One left, or made or restored by the office, raises `facility_tip.hazard` once for each other trip dispatched or in transit with a stop there neither reached nor skipped.
 - **TI7.** A tip is never deleted, so a facility with one is `facility-in-use`.
-- **TI8.** A photo is linked to a tip by the one who left it or with `blobs:write`, and read by a `:self` caller only while the tip is not hidden and one of the caller's trips goes to the facility. To another driver it names no driver (`onBehalfOf` null) and no trip (only its tip links); `uploadedBy` is an id a driver can look up nowhere.
+- **TI8.** A photo is linked to a tip by the one who left it or with `blobs:write`, and read by a `:self` caller only while the tip is not hidden and one of the caller's trips goes to the facility. To another driver its `uploadedBy`, `onBehalfOf`, title, notes, tags and file names are empty and its only links are to tips.

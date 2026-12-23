@@ -22,8 +22,9 @@ export type Judged = {
 export type Standing = {
   status: TipStatus;
   doubts: TipDoubt[];
-  // People other than the author who say so now.
+  // People other than the author who vouch for it now.
   confirmations: number;
+  // People who say it is out of date now, the author too.
   reports: number;
   lastConfirmedAt: Date;
 };
@@ -43,7 +44,7 @@ function alone(tip: Judged): Alone {
   const lastConfirmedAt = latest(confirms, tip.basisAt);
   const base = {
     confirmations: confirms.filter((o) => o.person !== tip.author).length,
-    reports: reports.filter((o) => o.person !== tip.author).length,
+    reports: reports.length,
     lastConfirmedAt,
   };
   const judge = (reported: Alone["reported"]): Alone => ({
@@ -53,13 +54,15 @@ function alone(tip: Judged): Alone {
     doubts: reported === "no" ? [] : ["reported"],
   });
   if (!reports.length) return judge("no");
-  // Settled once as many people as it takes confirmed it after the last report.
+  // Settled once as many others as it takes confirmed it after the last report.
   const lastReport = latest(reports, tip.basisAt);
-  const since = confirms.filter((o) => o.at > lastReport).length;
+  const since = confirms.filter((o) => o.person !== tip.author && o.at > lastReport).length;
   if (since >= Math.min(reports.length, ENOUGH)) return judge("no");
   // A warning is never taken back by drivers alone: that is for the office.
   if (tip.topic === "hazard") return judge("disputed");
-  const withdrawn = reports.some((o) => o.person === tip.author);
+  // The author takes back only what nobody else stands behind.
+  const withdrawn =
+    base.confirmations === 0 && !tip.checkedAt && reports.some((o) => o.person === tip.author);
   const unanswered = reports.filter((o) => o.at >= lastConfirmedAt).length;
   return judge(withdrawn || unanswered >= ENOUGH ? "outdated" : "disputed");
 }

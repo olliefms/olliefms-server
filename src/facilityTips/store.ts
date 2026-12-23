@@ -3,6 +3,7 @@ import { groupBy } from "../accounting/bankSuggest.js";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import {
   document,
   documentLink,
@@ -28,8 +29,8 @@ import type { TripRecord, TripStopRecord } from "../trips/store.js";
 import { type Standing, standingsOf, type TipStatus } from "./standing.js";
 
 // Every write to facility tips and what people say of them, and their reads
-// (docs/STATE_MACHINES.md section 53). A write locks the facility's row, so
-// the tips it compares with stay as they are. Nothing is deleted.
+// (docs/STATE_MACHINES.md section 53). A write locks the facility's tips, so
+// those it compares with stay as they are. Nothing is deleted.
 
 export const FACILITY_TIP_KIND = "facility_tip" as const;
 
@@ -38,7 +39,7 @@ export const FACILITY_TIP_KIND = "facility_tip" as const;
 export const TELL_WITHIN_DAYS = 30;
 // How long the one who left a tip may change or withdraw it.
 export const OWN_TIP_WINDOW_MS = 24 * 60 * 60 * 1000;
-// Tips and votes together, from one caller who is not the office.
+// Tips and votes together, from one caller through the stops of trips.
 export const TIPS_PER_HOUR = 60;
 // The most tips of one facility a trip's answer carries.
 export const TIPS_SHOWN = 100;
@@ -48,6 +49,7 @@ export type TipRow = typeof facilityTip.$inferSelect;
 export type TipVoteRow = typeof facilityTipVote.$inferSelect;
 export type TipRecord = TipRow & {
   facilityName: string;
+  facilityMovedAt: Date | null;
   votes: TipVoteRow[];
   photoIds: string[];
   standing: Standing;
@@ -178,11 +180,12 @@ export async function tipsAt(db: Pick<Tx, "select">, facilityIds: string[]): Pro
       })),
       group[0]?.movedAt ?? null,
     );
-    for (const { tip, name } of group) {
+    for (const { tip, name, movedAt } of group) {
       const standing = standings.get(tip.id) as Standing;
       out.push({
         ...tip,
         facilityName: name,
+        facilityMovedAt: movedAt,
         votes: votesOf.get(tip.id) ?? [],
         photoIds: (photosOf.get(tip.id) ?? []).map((p) => p.id),
         standing,
@@ -227,6 +230,10 @@ export type TipListQuery = {
   needsReview?: true | undefined;
 };
 
+const EXCLUSIVE = TIP_TOPIC_NAMES.filter((t) => TIP_TOPICS[t].exclusive);
+// How many tips that might need review are judged at a time.
+const REVIEW_BATCH = 200;
+
 // For the office, oldest first by id. What needs review is worked out, not
 // stored, so SQL picks every tip that might and the rest are dropped here.
 export async function listTips(db: Pick<Tx, "select">, q: TipListQuery): Promise<TipRecord[]> {
@@ -237,8 +244,9 @@ export async function listTips(db: Pick<Tx, "select">, q: TipListQuery): Promise
     sql`exists (select 1 from ${facility} f where f.id = ${facilityTip}.facility_id
       and f.moved_at > ${facilityTip}.basis_at)`,
     sql`exists (select 1 from ${facilityTip} o where o.facility_id = ${facilityTip}.facility_id
-      and o.topic = ${facilityTip}.topic and o.answer <> ${facilityTip}.answer and o.hidden_at is null)`,
+      and ${inArray(facilityTip.topic, EXCLUSIVE)} and o.topic = ${facilityTip}.topic and o.answer <> ${facilityTip}.answer and o.hidden_at is null)`,
   );
+  const batch = q.needsReview ? Math.max(REVIEW_BATCH, q.limit + 1) : q.limit + 1;
   const out: TipRecord[] = [];
   let after = q.after;
   for (;;) {
@@ -255,7 +263,7 @@ export async function listTips(db: Pick<Tx, "select">, q: TipListQuery): Promise
         ),
       )
       .orderBy(asc(facilityTip.id))
-      .limit(q.limit + 1);
+      .limit(batch);
     const byId = new Map(
       (await tipsAt(db, [...new Set(rows.map((r) => r.facilityId))])).map((t) => [t.id, t]),
     );
@@ -263,17 +271,18 @@ export async function listTips(db: Pick<Tx, "select">, q: TipListQuery): Promise
       const tip = byId.get(id);
       if (tip && (!q.needsReview || tip.needsReview)) out.push(tip);
     }
-    if (out.length > q.limit || rows.length <= q.limit) return out.slice(0, q.limit + 1);
+    if (out.length > q.limit || rows.length < batch) return out.slice(0, q.limit + 1);
     after = rows.at(-1)?.id;
   }
 }
 
 // ---- writes ----
 
-// The facility, locked against another tip write and a move.
-async function lockFacility(tx: Tx, id: string) {
-  const [row] = await tx.select().from(facility).where(eq(facility.id, id)).for("no key update");
-  return row;
+// Tip writes at one facility go one at a time. Never its row: a trip write
+// holds the trip while it waits for that, and a tip needs the trip (its foreign
+// key), so the two would deadlock.
+async function lockTips(tx: Tx, facilityId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(${tenantLockPart(`facility_tips:${facilityId}`)})`);
 }
 
 type Reason = "hazard" | "reported" | "conflicting";
@@ -296,7 +305,10 @@ function tellOffice(tx: Tx, tip: TipRecord, reason: Reason) {
   });
 }
 
-// A new warning reaches whoever is on the way there now.
+const disagrees = (t: TipRecord) =>
+  t.standing.status !== "outdated" && t.standing.doubts.includes("conflicting");
+
+// A new warning reaches whoever is on the way there now, but its author.
 async function warnCrews(tx: Tx, tip: TipRecord) {
   const heading = await tx
     .selectDistinct({
@@ -316,6 +328,7 @@ async function warnCrews(tx: Tx, tip: TipRecord) {
         isNull(tripStop.skippedAt),
         eq(sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})`, tip.facilityId),
         tip.tripId ? ne(trip.id, tip.tripId) : undefined,
+        tip.driverId ? sql`${trip.driverId} is distinct from ${tip.driverId}` : undefined,
       ),
     );
   for (const t of heading) {
@@ -339,8 +352,12 @@ async function warnCrews(tx: Tx, tip: TipRecord) {
   }
 }
 
+// What a person last said of the tip as it is written now.
+const lastSaid = (tip: TipRecord, person: string) =>
+  tip.votes.findLast((v) => personOf(v) === person && v.at >= tip.basisAt);
+
 // Records what a person says of a tip, unless they said just that within the
-// last day.
+// last day and nothing has put it in question since.
 async function say(
   tx: Tx,
   actor: SignedIn,
@@ -349,9 +366,13 @@ async function say(
   said: { verdict: TipVerdict; note?: string | null | undefined; tripId: string | null },
   now: Date,
 ) {
-  const last = tip.votes.findLast((v) => personOf(v) === who.person && v.at >= tip.basisAt);
+  const last = lastSaid(tip, who.person);
   const again =
-    last?.verdict === said.verdict && !said.note && now.getTime() - last.at.getTime() < 86_400_000;
+    last?.verdict === said.verdict &&
+    !said.note &&
+    now.getTime() - last.at.getTime() < 86_400_000 &&
+    !tip.votes.some((v) => v.verdict !== said.verdict && v.at >= last.at) &&
+    !(tip.facilityMovedAt && tip.facilityMovedAt > last.at);
   if (again) return;
   await tx.insert(facilityTipVote).values({
     tipId: tip.id,
@@ -375,14 +396,14 @@ async function say(
 export type NewTip = TipContent & { facilityId: string; tripId: string | null; source: TipSource };
 
 // Leaves a tip. A quick answer already given there, with nothing added, is
-// that tip confirmed (created false). A driver who changes their own answer
-// takes the old one back. The office's own tips count as checked. Undefined
+// that tip confirmed, or checked by the office (created false). Someone who
+// changes their answer takes back the old one, their own tip or one they
+// confirmed. The office's own tips count as checked. Undefined
 // when there is no such facility.
 export async function createTip(
   tx: Tx,
   actor: SignedIn,
   input: NewTip,
-  now = new Date(),
 ): Promise<{ tip: TipRecord; created: boolean } | undefined> {
   const content = {
     topic: input.topic,
@@ -393,8 +414,11 @@ export async function createTip(
   };
   checkContent(content);
   if (input.source === "crew") await limitTeller(tx, actor);
-  const at = await lockFacility(tx, input.facilityId);
+  const [at] = await tx.select({ id: facility.id }).from(facility).where(eq(facility.id, input.facilityId));
   if (!at) return undefined;
+  await lockTips(tx, at.id);
+  const now = new Date();
+  const office = input.source === "office";
   const who = await tellerOf(tx, actor, now);
   if (content.answer !== null) {
     const same = (await tipsAt(tx, [at.id])).filter((t) => t.hiddenAt === null && t.topic === content.topic);
@@ -402,16 +426,20 @@ export async function createTip(
     const bare = content.text === null && content.lat === null;
     for (const old of same) {
       const changed = old.answer !== null && old.answer !== content.answer && TIP_TOPICS[old.topic].exclusive;
-      if (changed && personOf(old) === who.person && old.standing.status !== "outdated") {
+      const theirs = lastSaid(old, who.person)?.verdict ?? (personOf(old) === who.person && "confirm");
+      if (changed && theirs === "confirm") {
         await say(tx, actor, who, old, { verdict: "outdated", tripId: input.tripId }, now);
       }
+    }
+    if (given && bare && office) {
+      const tip = await updateTip(tx, actor, given.id, { checked: true }, true, () => {});
+      return tip && { tip, created: false };
     }
     if (given && bare) {
       await say(tx, actor, who, given, { verdict: "confirm", tripId: input.tripId }, now);
       return { tip: (await findTip(tx, given.id)) as TipRecord, created: false };
     }
   }
-  const office = input.source === "office";
   const [row] = await tx
     .insert(facilityTip)
     .values({
@@ -447,7 +475,7 @@ export async function createTip(
   if (tip.topic === "hazard") {
     if (!office) tellOffice(tx, tip, "hazard");
     await warnCrews(tx, tip);
-  } else if (tip.standing.doubts.includes("conflicting")) {
+  } else if (disagrees(tip)) {
     tellOffice(tx, tip, "conflicting");
   }
   return { tip, created: true };
@@ -460,10 +488,10 @@ export async function voteOnTip(
   actor: SignedIn,
   at: { tipId: string; facilityId: string; tripId: string },
   said: { verdict: TipVerdict; note?: string | null | undefined },
-  now = new Date(),
 ): Promise<TipRecord | undefined> {
   await limitTeller(tx, actor);
-  if (!(await lockFacility(tx, at.facilityId))) return undefined;
+  await lockTips(tx, at.facilityId);
+  const now = new Date();
   const before = await findTip(tx, at.tipId);
   if (!before || before.facilityId !== at.facilityId || before.hiddenAt) return undefined;
   const who = await tellerOf(tx, actor, now);
@@ -471,6 +499,7 @@ export async function voteOnTip(
   const after = (await findTip(tx, at.tipId)) as TipRecord;
   const doubted = (t: TipRecord) => t.standing.doubts.includes("reported");
   if (doubted(after) && !doubted(before)) tellOffice(tx, after, "reported");
+  else if (disagrees(after) && !disagrees(before)) tellOffice(tx, after, "conflicting");
   return after;
 }
 
@@ -492,14 +521,14 @@ export async function updateTip(
   patch: TipPatch,
   office: boolean,
   may: (tip: TipRecord) => void,
-  now = new Date(),
 ): Promise<TipRecord | undefined> {
   const [at] = await tx
     .select({ facilityId: facilityTip.facilityId })
     .from(facilityTip)
     .where(eq(facilityTip.id, id));
   if (!at) return undefined;
-  await lockFacility(tx, at.facilityId);
+  await lockTips(tx, at.facilityId);
+  const now = new Date();
   const before = await findTip(tx, id);
   if (!before) return undefined;
   may(before);
@@ -551,5 +580,8 @@ export async function updateTip(
   // Made a warning, or brought back as one: once per trip, as when it was left.
   const warns = (t: TipRecord) => t.topic === "hazard" && t.hiddenAt === null;
   if (warns(after) && !warns(before)) await warnCrews(tx, after);
+  if (!office && !after.hiddenAt && disagrees(after) && !disagrees(before)) {
+    tellOffice(tx, after, "conflicting");
+  }
   return after;
 }

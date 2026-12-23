@@ -194,13 +194,58 @@ describe("leaving a tip", () => {
       myVote: "confirm",
       mine: false,
     });
+    // The first to say it does not speak for those who confirmed it.
+    const reviews = (await raised("facility_tip.review")).length;
     const no = await ok(send(ann.h, "POST", a.at, { topic: "overnight_parking", answer: "no" }), 201);
-    expect((await tips(bob.h, b.trip)).map((x) => [x.id, x.status])).toEqual([
-      [no.id, "current"],
-      [yes.id, "outdated"],
+    expect(no).toMatchObject({ status: "disputed", doubts: ["conflicting"] });
+    expect((await raised("facility_tip.review")).slice(reviews)).toMatchObject([
+      { data: { tipId: no.id, reason: "conflicting" } },
+    ]);
+    // Bob changes his mind too: his word for "yes" goes with it.
+    await ok(send(bob.h, "POST", b.at, { topic: "overnight_parking", answer: "no" }));
+    expect((await tips(bob.h, b.trip)).map((x) => [x.id, x.status, x.confirmations])).toEqual([
+      [no.id, "current", 1],
+      [yes.id, "outdated", 0],
     ]);
     await done(a.trip);
     await done(b.trip);
+  });
+
+  it("counts the same word again once someone disagreed or the place moved", async () => {
+    const plant = await place();
+    const a = await newTrip(ann.id, plant.id);
+    const b = await newTrip(bob.id, plant.id);
+    const c = await newTrip(cy.id, plant.id);
+    const tip = await ok(send(ann.h, "POST", a.at, { topic: "waiting", answer: "none" }), 201);
+    const say = (h: H, at: string, verdict: string) =>
+      ok(send(h, "POST", `${at}/${tip.id}/votes`, { verdict }));
+    await say(bob.h, b.at, "confirm");
+    expect(await say(cy.h, c.at, "outdated")).toMatchObject({ status: "disputed" });
+    expect(await say(bob.h, b.at, "confirm")).toMatchObject({ status: "current" });
+    const address = { ...(plant.address as Rec), line1: "77 Other Rd" };
+    await ok(send(owner, "PATCH", `/v1/facilities/${plant.id}`, { address }));
+    expect((await tips(bob.h, b.trip))[0]).toMatchObject({ doubts: ["moved"] });
+    expect(await say(bob.h, b.at, "confirm")).toMatchObject({ status: "current" });
+    for (const x of [a, b, c]) await done(x.trip);
+  });
+
+  it("does not deadlock with an edit of the same trip", async () => {
+    const plant = await place();
+    const { trip, truck, at } = await newTrip(ann.id, plant.id);
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Tablet" });
+    const tablet = (await unlock(t.app, device.device.id, device.secret)).headers;
+    const stops = [0, 1, 2, 3].map((i) => ({ kind: "terminal", facilityId: plant.id, label: `S${i}` }));
+    for (let round = 0; round < 12; round++) {
+      const got = await Promise.all([
+        send(owner, "PATCH", `/v1/trips/${trip.id}`, {
+          stops: [{ id: trip.stops[0]?.id }, ...stops.slice(0, 1 + (round % 4))],
+        }),
+        ...[1, 2, 3].map((i) => send(tablet, "POST", at, { topic: "other", text: `R${round} ${i}` })),
+      ]);
+      expect(got.map((r) => r.status)).toEqual([200, 201, 201, 201]);
+    }
+    await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { stops: [{ id: trip.stops[0]?.id }] }));
+    await done(trip);
   });
 
   it("works from the truck's tablet, as the one driver seated", async () => {
@@ -211,12 +256,22 @@ describe("leaving a tip", () => {
     const tablet = (await unlock(t.app, device.device.id, device.secret)).headers;
     const tip = await ok(send(tablet, "POST", at, { topic: "lumper", answer: "required" }), 201);
     expect(tip).toMatchObject({ mine: true, source: "crew" });
+    const photo = (h: H) => {
+      const form = new FormData();
+      form.set("metadata", JSON.stringify({ type: "photo", links: [{ kind: "facilityTip", id: tip.id }] }));
+      form.append("page", new Blob([JPEG]), "x.jpg");
+      return t.app.request("/v1/documents", { method: "POST", headers: h, body: form });
+    };
+    await ok(photo(ann.h), 201);
     // The same person on their phone.
     expect((await tips(ann.h, trip))[0]).toMatchObject({ id: tip.id, mine: true, canChange: true });
     expect(await ok(send(owner, "GET", `/v1/facility-tips/${tip.id}`))).toMatchObject({
       driverId: ann.id,
       onBehalfOf: [ann.id],
     });
+    // Someone else in the seat did not leave it.
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [bob.id] }));
+    await refused(photo(tablet), 403, "forbidden");
     await done(trip);
   });
 
@@ -299,7 +354,7 @@ describe("a hazard", () => {
       const h = x === a ? ann.h : x === b ? bob.h : cy.h;
       await ok(send(h, "POST", `${x.at}/${tip.id}/votes`, { verdict: "outdated" }));
     }
-    expect((await tips(bob.h, b.trip))[0]).toMatchObject({ id: tip.id, status: "disputed", reports: 2 });
+    expect((await tips(bob.h, b.trip))[0]).toMatchObject({ id: tip.id, status: "disputed", reports: 3 });
     for (const x of [a, b]) await done(x.trip);
   });
 
@@ -362,7 +417,7 @@ describe("the office", () => {
       source: "crew",
     });
     await refused(patch(owner, no.id, { topic: "restroom" }), 400, "validation");
-    const rows = await t.db.select().from(events).where(eq(events.entityId, no.id));
+    const rows = await t.db.select().from(events).where(eq(events.entityId, no.id)).orderBy(events.id);
     expect(rows.map((r) => r.type)).toEqual([
       "facility_tip.created",
       ...Array(3).fill("facility_tip.updated"),
@@ -385,6 +440,14 @@ describe("the office", () => {
       201,
     );
     expect(tip).toMatchObject({ source: "office", needsReview: false, tripId: null });
+    // An answer a driver gave already is checked by the office giving it too.
+    const { trip, at } = await newTrip(ann.id, plant.id);
+    const lumper = await ok(send(ann.h, "POST", at, { topic: "lumper", answer: "optional" }), 201);
+    const same = { facilityId: plant.id, topic: "lumper", answer: "optional" };
+    const checked = await ok(send(owner, "POST", "/v1/facility-tips", same));
+    expect(checked).toMatchObject({ id: lumper.id });
+    expect(checked.checkedAt).toBeTruthy();
+    await done(trip);
     expect(
       (await send(billing, "POST", "/v1/facility-tips", { facilityId: plant.id, topic: "other", text: "x" }))
         .status,
@@ -447,7 +510,7 @@ describe("the one who left a tip", () => {
     const links = [about, { kind: "trip", id: a.trip.id }];
     const upload = (h: H, type: string) => {
       const form = new FormData();
-      form.set("metadata", JSON.stringify({ type, links }));
+      form.set("metadata", JSON.stringify({ type, links, notes: "Ann took it" }));
       form.append("page", new Blob([JPEG]), "gate.jpg");
       return t.app.request("/v1/documents", { method: "POST", headers: h, body: form });
     };
@@ -463,7 +526,11 @@ describe("the one who left a tip", () => {
     expect(await ok(send(bob.h, "GET", `/v1/documents/${photo.id}`))).toMatchObject({
       links: [about],
       onBehalfOf: null,
+      uploadedBy: null,
+      notes: null,
+      pages: [{ filename: null }],
     });
+    expect((await send(bob.h, "GET", file)).headers.get("content-disposition")).not.toContain("gate");
     expect((await send(cy.h, "GET", file)).status).toBe(404);
     await ok(send(owner, "PATCH", `/v1/facility-tips/${tip.id}`, { hidden: true, hiddenReason: "Private" }));
     expect((await send(bob.h, "GET", file)).status).toBe(404);

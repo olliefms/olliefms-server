@@ -63,8 +63,8 @@ const Tip = z
     myVote: z.enum(TIP_VERDICTS).nullable().openapi({ description: "What the caller last said of it" }),
     status: z.enum(["current", "disputed", "outdated"]).openapi({
       description:
-        "current: nobody doubts it. disputed: see doubts; check before relying on it. outdated: the one who left " +
-        "it, or two people since it was last confirmed, say it is no longer so. A hazard is never outdated by " +
+        "current: nobody doubts it. disputed: see doubts; check before relying on it. outdated: two people since it " +
+        "was last confirmed, or the one who left it while nobody else vouches for it, say it is no longer so. A hazard is never outdated by " +
         "votes, only disputed",
     }),
     doubts: z.array(z.enum(["reported", "conflicting", "moved"])).openapi({
@@ -73,7 +73,7 @@ const Tip = z
         "facility's address changed since",
     }),
     confirmations: z.number().int().openapi({ description: "Other people who say it is right" }),
-    reports: z.number().int().openapi({ description: "Other people who say it is out of date" }),
+    reports: z.number().int().openapi({ description: "People who say it is out of date" }),
     lastConfirmedAt: z
       .string()
       .datetime()
@@ -270,7 +270,7 @@ const voteRoute = classifyRoute(
     tags: ["facility tips"],
     operationId: "trips.voteOnTip",
     summary: "Confirm a tip about a stop's facility, or say it is out of date",
-    description: `A person's last vote counts; the same one again within a day changes nothing. ${IDEMPOTENT}`,
+    description: `A person's last vote counts; the same one again within a day changes nothing, unless someone disagreed or the facility moved since. ${IDEMPOTENT}`,
     middleware: [requireScope(...stopWrites)],
     request: {
       params: StopId.extend({ tipId: z.string() }),
@@ -334,7 +334,7 @@ const officeRoute = classifyRoute(
     operationId: "facilityTips.create",
     summary: "Leave a tip from the office",
     description:
-      "Counts as checked. An answer alone that is already there confirms that tip (200). A facility's own " +
+      "Counts as checked. An answer alone that is already there checks that tip (200). A facility's own " +
       `driverInstructions are the place for what the office tells every driver at length. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.facilitiesWrite)],
     request: { body: { content: json(OfficeCreateBody), required: true } },

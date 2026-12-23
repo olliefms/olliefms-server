@@ -15543,7 +15543,7 @@
           "status": {
             "type": "string",
             "enum": ["current", "disputed", "outdated"],
-            "description": "current: nobody doubts it. disputed: see doubts; check before relying on it. outdated: the one who left it, or two people since it was last confirmed, say it is no longer so. A hazard is never outdated by votes, only disputed"
+            "description": "current: nobody doubts it. disputed: see doubts; check before relying on it. outdated: two people since it was last confirmed, or the one who left it while nobody else vouches for it, say it is no longer so. A hazard is never outdated by votes, only disputed"
           },
           "doubts": {
             "type": "array",
@@ -15559,7 +15559,7 @@
           },
           "reports": {
             "type": "integer",
-            "description": "Other people who say it is out of date"
+            "description": "People who say it is out of date"
           },
           "lastConfirmedAt": {
             "type": "string",
@@ -21485,8 +21485,8 @@
             }
           },
           "uploadedBy": {
-            "type": "string",
-            "description": "The principal that uploaded it"
+            "type": ["string", "null"],
+            "description": "The principal that uploaded it; null on the photo of another driver's tip"
           },
           "onBehalfOf": {
             "type": ["array", "null"],
@@ -81758,7 +81758,7 @@
         "tags": ["facility tips"],
         "operationId": "trips.voteOnTip",
         "summary": "Confirm a tip about a stop's facility, or say it is out of date",
-        "description": "A person's last vote counts; the same one again within a day changes nothing. Accepts Idempotency-Key.",
+        "description": "A person's last vote counts; the same one again within a day changes nothing, unless someone disagreed or the facility moved since. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -82258,7 +82258,7 @@
         "tags": ["facility tips"],
         "operationId": "facilityTips.create",
         "summary": "Leave a tip from the office",
-        "description": "Counts as checked. An answer alone that is already there confirms that tip (200). A facility's own driverInstructions are the place for what the office tells every driver at length. Accepts Idempotency-Key.",
+        "description": "Counts as checked. An answer alone that is already there checks that tip (200). A facility's own driverInstructions are the place for what the office tells every driver at length. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -100199,7 +100199,7 @@
         "tags": ["documents"],
         "operationId": "documents.create",
         "summary": "Upload a document",
-        "description": "multipart/form-data: a `metadata` part (JSON, DocumentCreate) and one `page` part per page, in order (at most 50). Each page must be a PDF, JPEG, PNG, HEIC, WebP or TIFF, told by its bytes; the whole upload is limited by DOCUMENT_MAX_MB. blobs:write:self uploads a driver's paper types (bol, pod, lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, other) linked only to its own trips, trip stops, or the loads and load stops they carry. Money documents need rates:read as well. Accepts Idempotency-Key.",
+        "description": "multipart/form-data: a `metadata` part (JSON, DocumentCreate) and one `page` part per page, in order (at most 50). Each page must be a PDF, JPEG, PNG, HEIC, WebP or TIFF, told by its bytes; the whole upload is limited by DOCUMENT_MAX_MB. blobs:write:self uploads a driver's paper types (bol, pod, lumper_receipt, scale_ticket, fuel_receipt, toll_receipt, parking_receipt, receipt, photo, other) linked only to its own trips, trip stops, or the loads and load stops they carry, or a photo to a tip it left. Money documents need rates:read as well. Accepts Idempotency-Key.",
         "responses": {
           "201": {
             "description": "The document",

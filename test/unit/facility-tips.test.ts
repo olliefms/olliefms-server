@@ -50,7 +50,19 @@ describe("one tip", () => {
     });
     const two = [said("bob", "outdated", 2), said("cy", "outdated", 3)];
     expect(one({ opinions: two })).toMatchObject({ status: "outdated", reports: 2 });
-    expect(one({ opinions: [said("ann", "outdated", 2)] })).toMatchObject({ status: "outdated", reports: 0 });
+    expect(one({ opinions: [said("ann", "outdated", 2)] })).toMatchObject({ status: "outdated", reports: 1 });
+  });
+
+  it("is not its author's alone to take back once others vouch for it, nor to settle", () => {
+    const back = said("ann", "outdated", 5);
+    expect(one({ opinions: [said("bob", "confirm", 3), back] })).toMatchObject({
+      status: "disputed",
+      confirmations: 1,
+    });
+    expect(one({ basisAt: day(3), checkedAt: day(3), opinions: [back] })?.status).toBe("disputed");
+    expect(one({ opinions: [said("bob", "outdated", 3), said("ann", "confirm", 4)] })?.status).toBe(
+      "disputed",
+    );
   });
 
   it("is settled by as many confirmations after the reports, two at most", () => {

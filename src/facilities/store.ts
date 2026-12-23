@@ -288,7 +288,7 @@ export async function updateFacility(
   const relocated = patch.address !== undefined && !sameQuery(addressQueryOf(before), patch.address);
   const polygon =
     patch.geofencePolygon !== undefined ? patch.geofencePolygon : relocated ? null : before.geofencePolygon;
-  if (relocated) next.movedAt = now;
+  if (relocated) next.movedAt = new Date();
   if (!sameJson(polygon, before.geofencePolygon)) next.geofencePolygon = polygon;
   if (patch.geofencePolygon !== undefined || patch.lat != null) assertPolygonNear(polygon, coords);
   if (patch.hours !== undefined && !sameJson(patch.hours, before.hours)) next.hours = patch.hours;

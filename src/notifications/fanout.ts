@@ -33,6 +33,8 @@ export type FanoutDeps = {
   // Built-in mode: what a person is entitled to now.
   entitlement?: (tx: Tx, principalId: string) => Promise<readonly string[] | null>;
   now?: () => Date;
+  // Where the push lines go; console.log unless given.
+  log?: (line: string) => void;
   // Tells the runner that delivery jobs were queued.
   wake?: () => void;
 };
@@ -53,6 +55,7 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
   const now = deps.now?.() ?? new Date();
   const cfg = deps.config;
   let inserted = 0;
+  const lines: string[] = [];
   await db.transaction(async (tx) => {
     const target = n.target as Target;
     const found = await candidates(tx, {
@@ -124,8 +127,19 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
           .returning({ id: notification.id });
         if (!row) continue;
         inserted++;
+        const mine = subs.filter((x) => x.principalId === principalId);
+        // Where a push that never came was lost: here, or on its way
+        // (src/push/deliver.ts logs each try).
+        if (cfg.vapidSubject) {
+          const what = !wants.push
+            ? "not pushed, push is turned off for this type"
+            : mine.length
+              ? `queued for ${mine.length} subscription${mine.length === 1 ? "" : "s"}`
+              : "not pushed, no subscription is registered";
+          lines.push(`push: notification ${row.id} (${n.type}) for principal ${principalId}: ${what}`);
+        }
         if (wants.push) {
-          for (const sub of subs.filter((x) => x.principalId === principalId)) {
+          for (const sub of mine) {
             await enqueue(t, {
               kind: PUSH_JOB,
               payload: { notificationId: row.id, subscriptionId: sub.id, unlessRead: wants.inApp },
@@ -159,6 +173,8 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
       }
     });
   });
+  const log = deps.log ?? console.log;
+  for (const line of lines) log(line);
   if (inserted) deps.wake?.();
   return inserted;
 }

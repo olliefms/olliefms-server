@@ -25,7 +25,7 @@ it("words a core type, a module's type, and one nothing raises any more", () => 
       title: "New trip T-1",
       body: "First stop: Memphis",
       path: "/trips/x",
-      urgency: "normal",
+      urgency: "high",
     },
   );
   expect(wordingOf(row("wordy.ready", { name: "a " }))).toEqual({

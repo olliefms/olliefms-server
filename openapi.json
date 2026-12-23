@@ -76657,10 +76657,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true: only those with a truck or trailer that awaitsReview; false: the others"
+              "description": "true: only those with a truck or trailer that awaitsReview; false: the others. With trailerId, that trailer"
             },
             "required": false,
-            "description": "true: only those with a truck or trailer that awaitsReview; false: the others",
+            "description": "true: only those with a truck or trailer that awaitsReview; false: the others. With trailerId, that trailer",
             "name": "awaitsReview",
             "in": "query"
           },

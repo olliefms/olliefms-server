@@ -50,7 +50,9 @@ linked to the truck.
   `/v1/maintenance/inspections/{id}/pdf` for an audit.
 - **See what still waits for a driver** with `awaitsReview=true`. Only the last
   report that lists a defect on a truck or trailer waits; an older one stops
-  waiting when a later one lists a defect, reviewed or not.
+  waiting when a later one lists a defect, reviewed or not. An archived or
+  parked unit waits until somebody drives it. With `trailerId`, only that
+  trailer is looked at.
 - **A repair that did not hold** comes back as a new defect with `repeatOfId`
   naming the first.
 

@@ -1,18 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  getTableColumns,
-  gte,
-  inArray,
-  isNull,
-  lt,
-  lte,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -115,7 +101,7 @@ export type UnitRecord = UnitRow & {
   defects: ListedDefect[];
   reviews: ReviewRow[];
   // It is the last report that lists defects on this unit, and no driver has
-  // signed for them since the last was certified. AWAITS_REVIEW says the same in SQL.
+  // signed for them since the last was certified. awaiting() says the same in SQL.
   awaitsReview: boolean;
 };
 export type ReportRecord = typeof inspectionReport.$inferSelect & {
@@ -644,8 +630,8 @@ const sameReview = (a: ReviewedDefect[], b: ReviewedDefect[]) =>
     return x.defectId === y?.defectId && x.resolution === y.resolution && x.resolvedAt === y.resolvedAt;
   });
 
-function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[], replaced: boolean): boolean {
-  if (!defects.length || replaced) return false;
+function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[], last: boolean): boolean {
+  if (!defects.length || !last) return false;
   return !reviews.some(
     (r) =>
       r.certified &&
@@ -659,30 +645,48 @@ function awaitsReview(defects: ListedDefect[], reviews: ReviewRow[], replaced: b
 
 // ---- reads ----
 
-const LISTS_DEFECTS = sql`exists (select 1 from ${inspectionDefect}
-  where ${inspectionDefect}.unit_id = ${inspectionUnit}.id)`;
+// The last inspection that lists a defect on each truck or trailer, which is
+// the one a driver reviews (396.13(b)). By when they were signed, so a report
+// that comes late replaces nothing newer. Found once for each unit in scope (u
+// is the inspection_unit): asking of every row whether a later one exists
+// takes seconds on a truck with years of reports.
+const lastWithDefects = (scope: SQL) => sql`(
+  select distinct on (u.truck_id, u.trailer_id) u.id
+  from inspection_unit u join inspection_report r on r.id = u.report_id
+  where ${scope} and exists (select 1 from inspection_defect l where l.unit_id = u.id)
+  order by u.truck_id, u.trailer_id, r.inspected_at desc, r.id desc)`;
 
-// A later inspection of the same truck or trailer lists defects too: that
-// report is the last one, which is what a driver reviews (396.13(b)). By when
-// they were signed, so a report that comes late replaces nothing newer.
-const REPLACED = sql<boolean>`exists (
-  select 1 from inspection_unit later
-  join inspection_report later_report on later_report.id = later.report_id
-  join inspection_report this_report on this_report.id = ${inspectionUnit}.report_id
-  where (later.truck_id = ${inspectionUnit}.truck_id or later.trailer_id = ${inspectionUnit}.trailer_id)
-    and (later_report.inspected_at, later_report.id) > (this_report.inspected_at, this_report.id)
-    and exists (select 1 from inspection_defect listed where listed.unit_id = later.id))`;
+// awaitsReview, for a filter: the reports with such a unit in scope. Moments
+// are kept to the millisecond in a review.
+const awaiting = (scope: SQL) => sql`(
+  select unit.report_id from inspection_unit unit
+  where unit.id in ${lastWithDefects(scope)} and not exists (
+    select 1 from inspection_review signed
+    where signed.unit_id = unit.id and signed.certified and not exists (
+      select 1 from inspection_defect listed
+      join maintenance_defect d on d.id = listed.defect_id
+      where listed.unit_id = unit.id and not exists (
+        select 1 from jsonb_array_elements(signed.defects) seen
+        where seen->>'defectId' = d.id::text
+          and (seen->>'resolvedAt')::timestamptz = date_trunc('milliseconds', d.resolved_at)))))`;
 
-// awaitsReview, for a filter. Moments are kept to the millisecond in a review.
-const AWAITS_REVIEW = sql`${LISTS_DEFECTS} and not ${REPLACED} and not exists (
-  select 1 from inspection_review signed
-  where signed.unit_id = ${inspectionUnit}.id and signed.certified and not exists (
-    select 1 from inspection_defect listed
-    join maintenance_defect d on d.id = listed.defect_id
-    where listed.unit_id = signed.unit_id and not exists (
-      select 1 from jsonb_array_elements(signed.defects) seen
-      where seen->>'defectId' = d.id::text
-        and (seen->>'resolvedAt')::timestamptz = date_trunc('milliseconds', d.resolved_at))))`;
+// The last inspection that lists a defect on each of these trucks and trailers.
+async function lastUnits(
+  db: Pick<Tx, "select">,
+  on: Array<{ truckId: string | null; trailerId: string | null }>,
+): Promise<Array<{ id: string; reportId: string }>> {
+  const ids = (key: "truckId" | "trailerId") => [...new Set(on.flatMap((u) => u[key] ?? []))];
+  const [trucks, trailers] = [ids("truckId"), ids("trailerId")];
+  const scope = or(
+    trucks.length ? inArray(sql`u.truck_id`, trucks) : undefined,
+    trailers.length ? inArray(sql`u.trailer_id`, trailers) : undefined,
+  );
+  if (!scope) return [];
+  return db
+    .select({ id: inspectionUnit.id, reportId: inspectionUnit.reportId })
+    .from(inspectionUnit)
+    .where(sql`${inspectionUnit.id} in ${lastWithDefects(sql`(${scope})`)}`);
+}
 
 export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promise<ReportRecord[]> {
   if (!ids.length) return [];
@@ -694,7 +698,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
       .innerJoin(truck, eq(truck.id, inspectionReport.truckId))
       .where(inArray(inspectionReport.id, ids)),
     db
-      .select({ ...getTableColumns(inspectionUnit), replaced: REPLACED })
+      .select()
       .from(inspectionUnit)
       .where(inArray(inspectionUnit.reportId, ids))
       .orderBy(asc(inspectionUnit.reportId), asc(inspectionUnit.position)),
@@ -723,6 +727,15 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
   const defects = new Map(
     (await findDefects(db, [...new Set(listed.map((l) => l.row.defectId))])).map((d) => [d.id, d]),
   );
+  const faulty = new Set(listed.map((l) => l.row.unitId));
+  const last = new Set(
+    (
+      await lastUnits(
+        db,
+        units.filter((u) => faulty.has(u.id)),
+      )
+    ).map((u) => u.id),
+  );
   return ids.flatMap((id) => {
     const found = rows.find((r) => r.report.id === id);
     if (!found) return [];
@@ -733,7 +746,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
         driverName: found.driverName,
         units: units
           .filter((u) => u.reportId === id)
-          .map(({ replaced, ...u }) => {
+          .map((u) => {
             const own = listed
               .filter((l) => l.row.unitId === u.id)
               .map((l) => ({
@@ -743,7 +756,12 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
                 vendor: l.vendor,
               }));
             const signed = reviews.filter((r) => r.unitId === u.id);
-            return { ...u, defects: own, reviews: signed, awaitsReview: awaitsReview(own, signed, replaced) };
+            return {
+              ...u,
+              defects: own,
+              reviews: signed,
+              awaitsReview: awaitsReview(own, signed, last.has(u.id)),
+            };
           }),
       },
     ];
@@ -776,6 +794,11 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
   const lists = sql`exists (select 1 from ${inspectionUnit} join ${inspectionDefect}
     on ${inspectionDefect}.unit_id = ${inspectionUnit}.id
     where ${inspectionUnit}.report_id = ${inspectionReport}.id)`;
+  // With a trailer named, what waits is that trailer.
+  const waiting =
+    q.awaitsReview === undefined
+      ? undefined
+      : awaiting(q.trailerId ? sql`u.trailer_id = ${q.trailerId}` : sql`true`);
   const rows = await db
     .select({ id: inspectionReport.id })
     .from(inspectionReport)
@@ -785,11 +808,7 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
         q.truckId ? eq(inspectionReport.truckId, q.truckId) : undefined,
         q.trailerId ? covers(sql`${inspectionUnit}.trailer_id = ${q.trailerId}`) : undefined,
         q.driverId ? eq(inspectionReport.driverId, q.driverId) : undefined,
-        q.awaitsReview === undefined
-          ? undefined
-          : q.awaitsReview
-            ? covers(AWAITS_REVIEW)
-            : sql`not ${covers(AWAITS_REVIEW)}`,
+        waiting && sql`${inspectionReport.id} ${q.awaitsReview ? sql`in` : sql`not in`} ${waiting}`,
         q.withDefects === undefined ? undefined : q.withDefects ? lists : sql`not ${lists}`,
         q.from ? sql`${inspectionReport.inspectedAt} >= ${dayStart(q.from, zone)}` : undefined,
         q.to ? sql`${inspectionReport.inspectedAt} < ${dayEnd(q.to, zone)}` : undefined,
@@ -811,16 +830,11 @@ export async function reportsToReview(
   db: Pick<Tx, "select">,
   own: Pick<OwnEquipment, "truckId" | "trailerIds">,
 ): Promise<ReportRecord[]> {
-  const is = or(
-    own.truckId ? eq(inspectionUnit.truckId, own.truckId) : undefined,
-    own.trailerIds.length ? inArray(inspectionUnit.trailerId, own.trailerIds) : undefined,
-  );
-  if (!is) return [];
-  const last = await db
-    .select({ reportId: inspectionUnit.reportId, unitId: inspectionUnit.id })
-    .from(inspectionUnit)
-    .where(and(is, LISTS_DEFECTS, sql`not ${REPLACED}`));
-  const unitIds = new Set(last.map((l) => l.unitId));
+  const last = await lastUnits(db, [
+    { truckId: own.truckId, trailerId: null },
+    ...own.trailerIds.map((trailerId) => ({ truckId: null, trailerId })),
+  ]);
+  const unitIds = new Set(last.map((l) => l.id));
   const reports = await findReports(db, [...new Set(last.map((l) => l.reportId))]);
   return reports.filter((r) => r.units.some((u) => unitIds.has(u.id) && u.awaitsReview));
 }

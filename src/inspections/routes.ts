@@ -303,7 +303,8 @@ const Filters = listParamsSchema.extend({
     description: "true: only those that list a defect; false: those that list none",
   }),
   awaitsReview: flag.openapi({
-    description: "true: only those with a truck or trailer that awaitsReview; false: the others",
+    description:
+      "true: only those with a truck or trailer that awaitsReview; false: the others. With trailerId, that trailer",
   }),
   from: day("Signed on or after"),
   to: day("Signed on or before"),

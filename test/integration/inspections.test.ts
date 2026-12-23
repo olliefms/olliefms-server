@@ -507,6 +507,17 @@ describe("repairs and the next driver", () => {
     await ok(send(me.headers, "POST", `/v1/me/inspections/${second.id}/review`, { signedName: "Pat" }));
     expect(await waits(second.id)).toEqual([false]);
     expect(await listed(true)).toEqual([first.id]);
+    const onTrailer = async () =>
+      (
+        await ok(
+          send(owner, "GET", `/v1/maintenance/inspections?trailerId=${me.trailer.id}&awaitsReview=true`),
+        )
+      ).items;
+    expect(await onTrailer()).toHaveLength(1);
+    await close(first.units[1].defects[0]);
+    await ok(send(me.headers, "POST", `/v1/me/inspections/${first.id}/review`, { signedName: "Pat" }));
+    // The truck's older defect is still open; the trailer asked about waits for nobody.
+    expect(await onTrailer()).toEqual([]);
   });
 
   it("shows the next driver the photo of a defect, sent after the report", async () => {

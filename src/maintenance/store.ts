@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lte, ne } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lte, ne } from "drizzle-orm";
 import { updateTrailer, updateTruck } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";

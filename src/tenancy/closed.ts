@@ -24,6 +24,8 @@ export const OPEN_WHEN_CLOSED: ReadonlyArray<readonly [method: string, path: str
   ["GET", EXPORT_PATHS.plan],
   ["GET", EXPORT_PATHS.records],
   ["GET", EXPORT_PATHS.files],
+  // The look of the sign-in page.
+  ["GET", "/v1/brand"],
   // Who I am, and that the company is closed.
   ["GET", "/v1/me"],
   ["POST", "/v1/me/sign-out-everywhere"],

@@ -6,6 +6,7 @@ import { loadConfig } from "../../src/config.js";
 import { RateLimiter } from "../../src/core/http/limiter.js";
 import { oauthClient, oauthClientResource, oauthConsent } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
+import { setBrandText } from "../../src/email/brand.js";
 import { DCR_GLOBAL_PER_HOUR, DCR_LIVE_MAX, narrowDynamicClients } from "../../src/idp/dcr.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
@@ -192,6 +193,16 @@ describe("POST /idp/oauth2/register", () => {
     }
     // Another dynamic client's name is not protected.
     expect((await register({ redirect_uris: [REDIRECT], client_name: "Notes" })).status).toBe(201);
+  });
+
+  it("refuses the company's own name once its pages show it", async () => {
+    await setBrandText(t.db, { displayName: "Oak Freight" });
+    try {
+      const res = await register({ redirect_uris: [REDIRECT], client_name: "0ak Frelght" });
+      expect(res.status).toBe(400);
+    } finally {
+      await setBrandText(t.db, { displayName: null });
+    }
   });
 
   it("ignores a cookie and an Authorization header", async () => {

@@ -13,6 +13,7 @@ import {
   verification,
 } from "../../src/db/schema/auth.js";
 import { adminAudit, oauthConsent } from "../../src/db/schema/index.js";
+import { clearLogo, setBrandText, setLogo } from "../../src/email/brand.js";
 import {
   chargeSignIn,
   setLimiterClock,
@@ -51,6 +52,11 @@ const NET_B = "198.51.100.7";
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
   "form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 
 type App = { request: TestApp["app"]["request"] };
 
@@ -326,6 +332,49 @@ describe("the sign-in page", () => {
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     }
     expect((await t.app.request("/idp/assets/logo")).status).toBe(404);
+  });
+
+  it("shows the server's own mark and name until the company has a name", async () => {
+    const { text } = await toSignIn(new Browser());
+    expect(text).toContain('<img src="/idp/assets/mark.svg" alt="" class="mark" width="56" height="56">');
+    expect(text).toContain('<p class="instance">OllieFMS</p>');
+    expect(text).not.toContain("<footer>");
+    expect(await (await t.app.request("/v1/brand")).json()).toEqual({ brand: null });
+    const mark = await t.app.request("/idp/assets/mark.svg");
+    expect(mark.headers.get("content-type")).toBe("image/svg+xml");
+  });
+
+  it("shows the company's name, logo and color once set, and so do the other pages", async () => {
+    await setBrandText(t.db, { displayName: 'Acme <b>"Freight"</b>', mainColor: "#ffd400" });
+    await setLogo(t.db, PNG);
+    try {
+      const { text, page } = await toSignIn(new Browser());
+      const shown = "Acme &lt;b&gt;&quot;Freight&quot;&lt;/b&gt;";
+      expect(text).toContain(`<p class="instance">${shown}</p>`);
+      expect(text).toContain(`<title>Sign in · ${shown}</title>`);
+      expect(text).toContain("<footer>OllieFMS</footer>");
+      expect(text).not.toContain("<b>");
+      expect(text).not.toMatch(/\sstyle\s*=/i);
+      expect(page.headers.get("content-security-policy")).toBe(CSP);
+      const logo = /<img src="([^"]+)" alt="" class="logo">/.exec(text)?.[1] ?? "";
+      expect((await t.app.request(logo)).headers.get("content-type")).toBe("image/png");
+      const sheet = await t.app.request("/idp/assets/color/ffd400.css");
+      expect(text).toContain('<link rel="stylesheet" href="/idp/assets/color/ffd400.css">');
+      expect(sheet.headers.get("content-type")).toContain("text/css");
+      expect(await sheet.text()).toContain("--accent: #ffd400; --on-accent: #000000;");
+      expect((await t.app.request("/idp/assets/color/red.css")).status).toBe(404);
+      // Every page that may be shown.
+      for (const path of ["/idp/error", "/idp/account/reset", "/idp/account/enrol", "/idp/sign-in"])
+        expect(await (await new Browser().get(path)).text(), path).toContain(shown);
+      // What an app may read before sign-in: the same, and nothing else.
+      const res = await t.app.request("/v1/brand");
+      expect(await res.json()).toEqual({
+        brand: { name: 'Acme <b>"Freight"</b>', mainColor: "#ffd400", logoUrl: logo },
+      });
+    } finally {
+      await clearLogo(t.db);
+      await setBrandText(t.db, { displayName: null, mainColor: null });
+    }
   });
 
   it("escapes what it shows: the client's name and a username echoed back", async () => {

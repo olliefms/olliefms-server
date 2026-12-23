@@ -1,5 +1,6 @@
 import { type MilesSource, milesSourceOf } from "../db/schema/miles.js";
 import { haversineMiles } from "../ifta/distance.js";
+import type { Pace } from "./pace.js";
 import type { RouteProvider } from "./router.js";
 
 // A trip or a load as the legs it drives, and what they add up to. Pure: no database, no
@@ -32,9 +33,10 @@ export type LegIssue = (typeof LEG_ISSUES)[number];
 export type RoutedLeg = Leg & {
   miles: number | null;
   why: LegIssue | "waiting" | null;
-  // The way there, and which service answered it: read only for a route
+  // The way there, its time, and which service answered: read only for a route
   // (src/routing/route.ts), null everywhere else and when it is not known.
   line?: Point[] | null;
+  pace?: Pace | null;
   provider?: RouteProvider | null;
 };
 

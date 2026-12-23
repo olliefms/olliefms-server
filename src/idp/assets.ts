@@ -82,13 +82,18 @@ export const PASSKEY_SCRIPT = `"use strict";
 })();
 `;
 
-// The app's own colours (olliefms-app, src/theme/builtin.ts), so signing in
-// looks like part of it. The instance's logo and name are the only branding.
+// OllieFMS's own mark, for a server that has set no logo.
+export const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path fill="#0d3b30" d="M0 0h512v512H0z"/><circle cx="256" cy="256" r="112" fill="none" stroke="#fff" stroke-width="52"/><path stroke="#5cc3a6" stroke-width="52" stroke-linecap="round" d="M300 300l76 76"/></svg>`;
+
+// The app's own signed-out page and colours (olliefms-app, src/theme/builtin.ts
+// and .outside in src/styles.css), so signing in looks like part of it: change
+// both. A company's color comes over these from its own sheet (company.ts).
 export const PAGE_STYLE = `:root {
   color-scheme: light dark;
   --background: #f1f5f3; --surface: #ffffff; --text: #17211f; --muted: #55635f;
   --border: #dce4e1; --control: #7d8f89; --accent: #0e5a47; --on-accent: #ffffff;
   --danger: #a02a10; --danger-soft: #fbe5de; --warning: #754800; --warning-soft: #fbebc6;
+  --band: #0d3b30; --edge: transparent; --focus: var(--accent);
   font: 100%/1.5 system-ui, sans-serif;
   color: var(--text);
   background: var(--background);
@@ -98,24 +103,27 @@ export const PAGE_STYLE = `:root {
     --background: #101715; --surface: #18211e; --text: #edf3f1; --muted: #a5b5b0;
     --border: #2c3935; --control: #6e827b; --accent: #5cc3a6; --on-accent: #06231b;
     --danger: #ffb3a1; --danger-soft: #4a2018; --warning: #ffd48a; --warning-soft: #43320f;
+    --band: #1d3a32;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; padding: 1rem; min-height: 100vh; min-height: 100dvh; display: flex; justify-content: center; align-items: center; }
-main { width: 100%; max-width: 26rem; padding: 2rem; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow-wrap: anywhere; }
-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; }
-.logo { max-height: 3rem; max-width: 8rem; }
-.instance { margin: 0; font-weight: 600; color: var(--muted); }
-h1 { margin: 0 0 0.5rem; font-size: 1.75rem; line-height: 1.2; }
+body { margin: 0; padding: min(14vh, 8rem) 1rem 1rem; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: 1rem; background: linear-gradient(var(--band), var(--band)) top / 100% calc(min(14vh, 8rem) + 5.5rem) no-repeat; }
+main { width: 100%; max-width: 25rem; padding: 2rem; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.14); overflow-wrap: anywhere; }
+header { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; text-align: center; }
+.logo { max-height: 5rem; max-width: 100%; }
+.mark { width: 3.5rem; height: 3.5rem; border-radius: 14px; }
+.instance { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+h1 { margin: 0 0 0.5rem; font-size: 1.1rem; line-height: 1.3; }
 p { margin: 0 0 0.75rem; }
+a { color: inherit; }
 label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
 input[type="text"], input[type="password"] { width: 100%; min-height: 2.75rem; padding: 0.5rem 0.75rem; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--control); border-radius: 10px; }
-button { width: 100%; min-height: 2.75rem; margin-top: 1.25rem; padding: 0.5rem 1.1rem; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+button { width: 100%; min-height: 2.75rem; margin-top: 1.25rem; padding: 0.5rem 1.1rem; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 1px solid var(--edge); border-radius: 10px; cursor: pointer; }
 button:disabled { opacity: 0.7; cursor: default; }
 form + #passkey-form button, button[value="deny"] { color: var(--text); background: var(--surface); border-color: var(--control); }
 form + #passkey-form button { margin-top: 0.75rem; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 [role="status"] { margin: 0.75rem 0 0; }
 [role="status"]:empty { margin: 0; }
 .error, .notice { padding: 0.75rem; border-radius: 7px; }
@@ -125,6 +133,9 @@ form + #passkey-form button { margin-top: 0.75rem; }
 ul.scopes { padding-left: 1.2rem; }
 ul.scopes code { font-size: 0.85rem; color: var(--muted); }
 .actions { display: flex; gap: 0.75rem; }
+footer { font-size: 0.85rem; color: var(--muted); }
+/* Logos are made for white, as the tracking page and email show them. */
+@media (prefers-color-scheme: dark) { .logo { padding: 0.75rem; background: #ffffff; border-radius: 10px; } }
 @media (forced-colors: active) { button { border-color: ButtonText; } }
 `;
 

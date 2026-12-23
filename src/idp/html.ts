@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import type { PublicBrand } from "../core/auth/public.js";
+import { PAGE_STYLE } from "./assets.js";
+import { colorStylePath } from "./company.js";
+
 // The one way the IdP's pages write HTML: the html tag. Every interpolated
 // value is escaped unless it is itself the output of html (Html), and an array
 // is the concatenation of its items, each treated the same way. Nothing else
@@ -86,10 +91,31 @@ export function pageHeaders(options: PageOptions = {}): Headers {
   return headers;
 }
 
-export type Branding = { instanceName: string; hasLogo: boolean };
+// A browser keeps the stylesheet for an hour: a page after an upgrade asks for
+// the one it was written with.
+const STYLE_VERSION = createHash("sha256").update(PAGE_STYLE).digest("hex").slice(0, 8);
 
-// The page frame: the instance's name and logo, one stylesheet, and at most
-// one script, all from /idp/assets. No inline script, style or handler.
+export type Branding = {
+  instanceName: string;
+  hasLogo: boolean;
+  // The company signing in, when it has set a name: shown over the two above.
+  readonly company: PublicBrand | null;
+};
+
+// What the page is headed with. The server's own mark stands in for a logo
+// nobody has set; a company without one is headed by its name alone.
+function heading({ instanceName, hasLogo, company }: Branding): Html {
+  const src = company ? company.logoUrl : hasLogo ? "/idp/assets/logo" : null;
+  const logo = src
+    ? html`<img src="${src}" alt="" class="logo">`
+    : company
+      ? ""
+      : html`<img src="/idp/assets/mark.svg" alt="" class="mark" width="56" height="56">`;
+  return html`<header>${logo}<p class="instance">${company?.name ?? instanceName}</p></header>`;
+}
+
+// The page frame: the company's or the instance's name and logo, the
+// stylesheet and the company's color, and at most one script, all from /idp/assets. No inline script, style or handler.
 // script: true for the sign-in page's passkey script, or the path of another
 // script under /idp/assets. refresh: where the page moves on to at once.
 export function layout(
@@ -98,6 +124,7 @@ export function layout(
   body: Html,
   options: { script?: boolean | `/idp/assets/${string}.js`; refresh?: string } = {},
 ): Html {
+  const { company } = branding;
   const script = options.script === true ? "/idp/assets/passkey.js" : options.script || null;
   return html`<!doctype html>
 <html lang="en">
@@ -105,16 +132,18 @@ export function layout(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${options.refresh ? html`<meta http-equiv="refresh" content="0;url=${options.refresh}">` : ""}
-<title>${title} · ${branding.instanceName}</title>
-<link rel="stylesheet" href="/idp/assets/idp.css">
+<title>${title} · ${company?.name ?? branding.instanceName}</title>
+<link rel="stylesheet" href="/idp/assets/idp.css?v=${STYLE_VERSION}">
+${company?.mainColor ? html`<link rel="stylesheet" href="${colorStylePath(company.mainColor)}">` : ""}
 ${script ? html`<script src="${script}" defer></script>` : ""}
 </head>
 <body>
 <main>
-<header>${branding.hasLogo ? html`<img src="/idp/assets/logo" alt="" class="logo">` : ""}<p class="instance">${branding.instanceName}</p></header>
+${heading(branding)}
 <h1>${title}</h1>
 ${body}
 </main>
+${company ? html`<footer>${branding.instanceName}</footer>` : ""}
 </body>
 </html>`;
 }

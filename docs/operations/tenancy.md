@@ -292,7 +292,7 @@ host name or after the host:
 ACCOUNT_URL=https://billing.example.com/?company={tenant}
 ```
 
-On upgrade (migration 0096) no company is closed and nothing changes for anyone, except
+On upgrade (migration 0097) no company is closed and nothing changes for anyone, except
 that owners gain the `company:export` scope. It builds an index on `position` and one on
 `events`, a few seconds per million rows, during which nothing can be written to them.
 Close no company until every server process runs the new version: an older one serves it

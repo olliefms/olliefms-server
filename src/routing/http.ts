@@ -98,6 +98,15 @@ export const Route = z
         milesToNextStop: z.number().nullable().openapi({
           description: "By road along the line; null when the truck is over 5 miles off it",
         }),
+        minutesToNextStop: z
+          .number()
+          .int()
+          .nullable()
+          .openapi({
+            description:
+              "What those miles take a truck, driving, from recordedAt: no breaks, rests or stops, and no traffic. " +
+              "Null with milesToNextStop, and when the routing service gave no time for this road",
+          }),
       })
       .nullable()
       .openapi({
@@ -110,8 +119,7 @@ export const Route = z
     legs: z.array(Leg).openapi({ description: "In driving order" }),
   })
   .openapi("Route", {
-    description:
-      "For drawing on a map, and no substitute for a truck navigator or the signs on the road. It has no drive times.",
+    description: "For drawing on a map, and no substitute for a truck navigator or the signs on the road.",
   });
 
 // Where the truck was last.

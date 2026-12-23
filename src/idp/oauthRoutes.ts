@@ -21,6 +21,7 @@ import { canonicalResources, mcpResource } from "../http/mcpResource.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
 import { looksLikeMetadataId, type MetadataClients } from "./clientMetadata.js";
 import { isStranger } from "./clients.js";
+import { COLOR_STYLE_PATH, withCompany } from "./company.js";
 import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
 import { errorCodeOf, errorPage } from "./errors.js";
@@ -71,6 +72,8 @@ export const ASSET_PATHS = {
   script: "/idp/assets/passkey.js",
   style: "/idp/assets/idp.css",
   logo: "/idp/assets/logo",
+  mark: "/idp/assets/mark.svg",
+  color: COLOR_STYLE_PATH,
 } as const;
 
 // Every route mounted here. Anything else under /idp is the app's 404.
@@ -97,6 +100,8 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: ASSET_PATHS.script },
   { method: "GET", path: ASSET_PATHS.style },
   { method: "GET", path: ASSET_PATHS.logo },
+  { method: "GET", path: ASSET_PATHS.mark },
+  { method: "GET", path: ASSET_PATHS.color },
   // The one-time link pages (src/idp/linkPages.ts).
   { method: "GET", path: RESET_PAGE },
   { method: "POST", path: RESET_PAGE },
@@ -107,6 +112,21 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: DONE_PAGE },
   { method: "GET", path: LINK_SCRIPT_PATH },
 ] as const;
+
+// The addresses that may answer with a page, which is headed with the company's
+// name and logo.
+const PAGE_PATHS = [
+  AUTHORIZE_PATH,
+  END_SESSION_PATH,
+  END_SESSION_CONFIRM_PATH,
+  LOGIN_PAGE,
+  CONSENT_PAGE,
+  DENIED_PAGE,
+  ERROR_PAGE,
+  RESET_PAGE,
+  ENROL_PAGE,
+  DONE_PAGE,
+];
 
 // The plugin paths the app forwards to from outside, each from its own route.
 // Consent is reached only through the consent page, never by a client.
@@ -493,6 +513,12 @@ export function mountAuthorizationServer(
       onError: () => oauthError(400, "invalid_request", "the request body exceeds 64 KiB"),
     }),
   );
+
+  const company = withCompany(db);
+  for (const path of PAGE_PATHS) {
+    declareRoute("ALL", path);
+    app.use(path, company);
+  }
 
   app.get(DISCOVERY_PATH, (c) => serveDiscovery(c));
   app.get(RFC8414_DISCOVERY_PATH, (c) => serveDiscovery(c));

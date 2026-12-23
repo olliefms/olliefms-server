@@ -76,7 +76,7 @@ the `scope` it asks the authorization server for, and `GET /v1/events` and
 `/v1/events/stream` need `events:read`. A stream's frames carry the event's
 payload, masked per field as `GET /v1/events` masks it. One caller may hold
 `STREAMS_PER_PRINCIPAL` open streams (events, notifications and a truck tablet's changes
-together, default 5) on each instance; one more is refused with 429.
+together, default 20) on each instance; one more ends the caller's oldest, which reconnects if its page is still open.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
@@ -1355,8 +1355,8 @@ itself gets that only when a session was ended.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `IDP_INSTANCE_NAME` | `olliefms` | The name the pages show, at most 64 characters |
-| `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot). A client's logo is never fetched or shown |
+| `IDP_INSTANCE_NAME` | `OllieFMS` | The name the pages show, at most 64 characters. Once the company has a name of its own, that heads the pages and this goes below them ([The brand](docs/operations/email-and-branding.md#the-brand)) |
+| `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot); unset, OllieFMS's mark. A company with a name of its own shows its own logo or none. A client's logo is never fetched or shown |
 
 `IDP_ISSUER`'s host must be `RP_ID` or a subdomain of it, or boot fails:
 passkeys made for `RP_ID` would not work on the sign-in page otherwise.

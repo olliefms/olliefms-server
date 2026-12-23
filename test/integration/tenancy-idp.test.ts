@@ -4,6 +4,7 @@ import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { oauthClient } from "../../src/db/schema/idp.js";
+import { setBrandText } from "../../src/email/brand.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { perTenantAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -205,6 +206,19 @@ describe("the built-in identity provider per tenant", () => {
     // Another tenant's issuer: refused before any key is read.
     expect((await me("localhost", tokenB)).status).toBe(401);
     expect((await me("b.test", tokenA)).status).toBe(401);
+  });
+
+  it("shows each company its own name before sign-in, and never another's", async () => {
+    await runInTenant(tenantB, () => setBrandText(t.db, { mainColor: "#0a7b55" }));
+    const shown = async (host: string) =>
+      (await (await app.request(`http://${host}/v1/brand`)).json()) as { brand: unknown };
+    expect(await shown("b.test")).toEqual({
+      brand: { name: "Fleet B", mainColor: "#0a7b55", logoUrl: null },
+    });
+    expect(await shown("localhost")).toEqual({ brand: null });
+    const page = async (host: string) => (await app.request(`http://${host}/idp/error`)).text();
+    expect(await page("b.test")).toContain('<p class="instance">Fleet B</p>');
+    expect(await page("localhost")).not.toContain("Fleet B");
   });
 
   it("keeps a tenant with no base URL of its own apart from the default", async () => {

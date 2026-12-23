@@ -45,10 +45,28 @@ export type Settled = {
 
 // Writes a new version when what the crew is told has changed, and gives it to
 // drivers the trip is new to. The caller holds the fleet write lock and the
-// trip's row. was: the trip before the write, for one under way since before
-// it had versions; without it such a trip starts at what it is now. Undefined
-// when nothing changed, or nobody has the trip.
-export async function settlePlan(
+// trip's row. was: the trip before the write; without it a trip under way
+// since before it had versions starts at what it is now. Empty when nothing
+// changed, or nobody has the trip; two when a change made on a load or a
+// facility was still waiting for its job: that one is not this actor's.
+export async function settlePlans(
+  tx: Tx,
+  was: TripRecord | null,
+  now: TripRecord,
+  actor: Actor,
+  at: Date,
+): Promise<Settled[]> {
+  const [versioned] = await tx
+    .select({ version: tripPlan.version })
+    .from(tripPlan)
+    .where(eq(tripPlan.tripId, now.id))
+    .limit(1);
+  const earlier = versioned && was ? await settlePlan(tx, null, was, { kind: "system" }, at) : undefined;
+  const settled = await settlePlan(tx, was, now, actor, at);
+  return [earlier, settled].filter((s): s is Settled => s !== undefined);
+}
+
+async function settlePlan(
   tx: Tx,
   was: TripRecord | null,
   now: TripRecord,
@@ -102,6 +120,13 @@ export async function settlePlan(
   const version = last.version + 1;
   await write(version, next);
   const by = await driversOf(tx, actor, now.truckId, at);
+  // A confirmation under way is waited for, or waits and then sees this version.
+  await tx
+    .select({ driverId: tripPlanDriver.driverId })
+    .from(tripPlanDriver)
+    .where(eq(tripPlanDriver.tripId, now.id))
+    .orderBy(asc(tripPlanDriver.driverId))
+    .for("update");
   const rows = await standings(tx, [now.id]);
   const held = next.state === "under_way" ? next.drivers.map((d) => d.id) : [];
   const start = [...new Set([...held, ...by])].filter((id) => {
@@ -181,7 +206,7 @@ const ENDED_ASKS_MS = 7 * 86_400_000;
 
 export type DriverNews = News & {
   // Since when they have not known: the first of the versions, up to now,
-  // that all differ from what they know.
+  // that are all this news to them.
   since: Date;
 };
 export type DriverStanding = {
@@ -225,7 +250,8 @@ export async function driverStandings(
     const latest = over ? null : newsAt(r.latest);
     if (latest) {
       let first = r.latest;
-      while (first - 1 > r.knownVersion && newsAt(first - 1)) first--;
+      // An end counts from when it ended, not from a change before it.
+      while (first - 1 > r.knownVersion && newsAt(first - 1)?.what === latest.what) first--;
       const since = r.ats.get(first) as Date;
       if (latest.what === "changed" || opts.now.getTime() - since.getTime() < ENDED_ASKS_MS)
         news = { ...latest, since };
@@ -346,10 +372,21 @@ export async function confirmPlan(
     throw new Problem(400, "validation", "Bad Request", `version: the trip is at version ${latest}`);
   }
   if (row.confirmedVersion !== null && row.confirmedVersion >= c.version) return true;
+  const plans = await tx
+    .select({ version: tripPlan.version, plan: tripPlan.plan })
+    .from(tripPlan)
+    .where(and(eq(tripPlan.tripId, c.tripId), inArray(tripPlan.version, [c.version, latest])));
+  const theirs = (version: number) => {
+    const plan = plans.find((p) => p.version === version)?.plan;
+    return plan?.state === "under_way" && plan.drivers.some((d) => d.id === c.driverId);
+  };
+  // They know it ended, but it has been theirs again since: what is new is
+  // still told against the last version they had.
+  const ended = !theirs(c.version) && theirs(latest);
   await tx
     .update(tripPlanDriver)
     .set({
-      knownVersion: Math.max(row.knownVersion, c.version),
+      knownVersion: ended ? row.knownVersion : Math.max(row.knownVersion, c.version),
       confirmedVersion: c.version,
       confirmedAt: now,
       confirmedBy: actor.principalId,

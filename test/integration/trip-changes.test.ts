@@ -1,10 +1,11 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { principal, tripPlan, tripPlanDriver } from "../../src/db/schema/index.js";
+import { lockFleet } from "../../src/fleet/common.js";
 import type { Role } from "../../src/idp/roles.js";
-import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { createJobRunner, type JobRunner, RetryableJobError } from "../../src/jobs/runner.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
-import { planHandler } from "../../src/trips/planJob.js";
+import { planHandler, planTrips } from "../../src/trips/planJob.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -364,6 +365,131 @@ describe("a change made elsewhere", () => {
     expect(JSON.stringify(note)).not.toContain("5th");
     await over(x.id);
   });
+});
+
+describe("the order things happen in", () => {
+  const earlier = (x: { load: Rec }) =>
+    ok(
+      send(as.owner, "PATCH", `/v1/loads/${x.load.id}`, {
+        stops: (x.load.stops as Rec[]).map((s, i) => ({
+          id: s.id,
+          type: i ? "delivery" : "pickup",
+          facilityId: i ? to : from,
+          appointmentStart: i ? "2030-01-01T16:00" : "2030-01-01T05:30",
+        })),
+      }),
+    );
+  const eta = (h: H, x: { id: string; stops: Rec[] }) =>
+    ok(send(h, "PATCH", `/v1/trips/${x.id}/stops/${x.stops[0]?.id}`, { eta: "2030-01-01T12:00:00Z" }));
+
+  it("a driver's own write before the job does not swallow the office's change", async () => {
+    const x = await trip();
+    await earlier(x);
+    await eta(as.dan, x);
+    expect((await only(as.dan, x.id)).changes.map((c) => c.what)).toEqual(["appointment"]);
+    // Told once, whichever came first.
+    expect(await notes(as.dan, x.id)).toMatchObject([{ body: "From DC: now Tue, Jan 1, 5:30 AM" }]);
+  });
+
+  it("nor does the tablet's", async () => {
+    const x = await trip({ coDriverId: driverId.eve });
+    await ok(
+      send(as.owner, "PUT", `/v1/trucks/${x.truckId}/roster`, { driverIds: [driverId.dan, driverId.eve] }),
+    );
+    const { device, secret } = await enrol(t, as.owner, { truckId: x.truckId, name: "Cab" });
+    const cab = (await unlock(t.app, device.id, secret)).headers;
+    await earlier(x);
+    await eta(cab, x);
+    expect(await waiting(cab, x.id)).toHaveLength(2);
+    expect(await notes(as.dan, x.id)).toHaveLength(1);
+    expect(await notes(as.eve, x.id)).toHaveLength(1);
+  });
+
+  it("an end confirmed after the trip came back leaves what is new waiting", async () => {
+    const x = await trip();
+    await undispatch(x.id);
+    await edit(x.id, { notes: "New plan" });
+    await dispatch(x.id);
+    const { items } = await ok<{ items: Waiting[] }>(gotIt(as.dan, x.id, 2));
+    expect(items).toMatchObject([{ version: 3, changes: [{ what: "trip_notes" }] }]);
+    await edit(x.id, { notes: "Newer plan" });
+    expect(await only(as.dan, x.id)).toMatchObject({
+      version: 4,
+      changes: [{ was: null, now: { text: "Newer plan" } }],
+    });
+    await ok(gotIt(as.dan, x.id, 4));
+    expect(await waiting(as.dan, x.id)).toEqual([]);
+    // Being taken off and put back on likewise.
+    await edit(x.id, { driverId: driverId.eve });
+    await edit(x.id, { driverId: driverId.dan, notes: "Third plan" });
+    expect((await ok<{ items: Waiting[] }>(gotIt(as.dan, x.id, 5))).items).toHaveLength(1);
+  });
+
+  it("an end is asked about although an old change never was confirmed", async () => {
+    const x = await trip();
+    await edit(x.id, { notes: "Long ago" });
+    await t.db.execute(sql`update trip_plan set at = now() - interval '8 days' where trip_id = ${x.id}`);
+    await ok(send(as.dispatcher, "PUT", `/v1/trips/${x.id}/cancellation`, { reason: "weather" }));
+    expect(await only(as.dan, x.id)).toMatchObject({ what: "cancelled" });
+  });
+
+  it("a driver put on it half way hears of the next stop", async () => {
+    const x = await trip();
+    const at = `/v1/trips/${x.id}/stops/${x.stops[0]?.id}`;
+    await ok(
+      send(as.dispatcher, "PATCH", at, {
+        actualArrival: new Date(Date.now() - 7_200_000).toISOString(),
+        actualDeparture: new Date(Date.now() - 3_600_000).toISOString(),
+      }),
+    );
+    await edit(x.id, { driverId: driverId.eve });
+    expect((await notes(as.eve, x.id, "trip.dispatched"))[0]?.body).toBe("First stop: To DC");
+    await ok(send(as.dispatcher, "PATCH", `/v1/trips/${x.id}/stops/${x.stops[1]?.id}`, { skipped: true }));
+  });
+
+  it("the office's confirmation takes the fleet lock before the driver's row", async () => {
+    const x = await trip();
+    await edit(x.id, { notes: "Hm" });
+    let sent: Promise<Response> | undefined;
+    await t.db.transaction(async (tx) => {
+      await lockFleet(tx);
+      sent = Promise.resolve(
+        send(as.dispatcher, "PUT", `/v1/trips/${x.id}/confirmations/${driverId.dan}`, { version: 2 }),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      await tx.execute(sql`set local lock_timeout = '2s'`);
+      await tx.execute(sql`select 1 from trip_plan_driver where trip_id = ${x.id} for update`);
+    });
+    expect((await sent)?.status).toBe(200);
+  });
+});
+
+it("a token that may not read trips confirms and is shown nothing", async () => {
+  const x = await trip();
+  await edit(x.id, { notes: "Hidden" });
+  await edit(x.id, { notes: "Hidden too" });
+  const narrow = (await accessTokenFor(t, "tc-dan", ["stops:write:self"])).headers;
+  expect(await status(send(narrow, "GET", "/v1/me/trip-changes"))).toBe(403);
+  expect((await ok<{ items: Waiting[] }>(gotIt(narrow, x.id, 2))).items).toEqual([]);
+  expect(await waiting(as.dan, x.id)).toHaveLength(1);
+});
+
+it("one trip that fails is tried again and holds up no other", async () => {
+  const x = await trip();
+  const y = await trip({ driverId: driverId.eve });
+  const site = { facilityId: from };
+  await ok(send(as.owner, "PATCH", `/v1/facilities/${from}`, { driverInstructions: "Ring twice" }));
+  await t.db.execute(sql`delete from job where kind = 'trip.plan'`);
+  const bad = sql.raw(`'${x.id}'`);
+  await t.db.execute(
+    sql`alter table trip_plan add constraint tc_fail check (trip_id <> ${bad} or version < 2) not valid`,
+  );
+  await expect(planTrips(t.db, site)).rejects.toBeInstanceOf(RetryableJobError);
+  expect(await waiting(as.eve, y.id)).toHaveLength(1);
+  expect(await waiting(as.dan, x.id)).toEqual([]);
+  await t.db.execute(sql`alter table trip_plan drop constraint tc_fail`);
+  await planTrips(t.db, site);
+  expect(await waiting(as.dan, x.id)).toHaveLength(1);
 });
 
 describe("a trip under way since before the upgrade", () => {

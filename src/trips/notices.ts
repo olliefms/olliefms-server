@@ -7,7 +7,7 @@ import { formatInZone } from "../loads/time.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { changesBetween, HOLDING, type PlanChange, type PlanChangeKind } from "./planChanges.js";
-import { type Settled, settlePlan } from "./plans.js";
+import { type Settled, settlePlans } from "./plans.js";
 import { closedAtEta, stopIssues } from "./site.js";
 import type { TripRecord, TripStopRecord } from "./store.js";
 
@@ -61,7 +61,7 @@ export function crewNotices(tx: Tx, trip: Pick<TripRecord, "id" | "tripNumber">,
     raiseNotification(tx, {
       type: "trip.dispatched",
       entity,
-      data: { ...base, firstStop: s.now.stops[0]?.name ?? null },
+      data: { ...base, firstStop: s.now.stops.find((x) => !s.behind.has(x.id))?.name ?? null },
       target: to(fresh),
       key: `trip.dispatched:${trip.id}:${s.version}`,
     });
@@ -120,8 +120,7 @@ export async function tripNotices(
 ): Promise<void> {
   const base = { tripId: now.id, tripNumber: now.tripNumber };
   const entity = { kind: "trip", id: now.id };
-  const settled = await settlePlan(tx, was, now, actor, at);
-  if (settled) crewNotices(tx, now, settled);
+  for (const settled of await settlePlans(tx, was, now, actor, at)) crewNotices(tx, now, settled);
   if (!HOLDING.includes(now.status)) return;
   const threshold = (await tenantTunables(tx)).runningLateMinutes;
   for (const s of now.stops) {

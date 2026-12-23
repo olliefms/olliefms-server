@@ -176,7 +176,7 @@ Changes to pay, office notes and load notes ask nothing.
   trip stops asking after 7 days.
 
 There is nothing to set up and no new permission. Migration 0092 adds two tables
-and changes no existing row. A trip under way during the upgrade is followed from its
+and changes no existing row. A trip under way during the upgrade, or imported from v2, is followed from its
 next change; if that is a change to its load or a facility, tell the driver of
 that one yourself. After it, everything is told as described. Changes on a load or
 facility are passed on by a background job (`trip.plan`,

@@ -63,9 +63,19 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
     });
     // Only those who can read notifications: a truck device holds no
     // notifications:read, so a crew notification reaches its drivers only.
-    const recipients = found
-      .filter((c) => hasScope(c.scopes, SCOPE.notificationsRead) && reaches(n.type, target, c))
-      .map((c) => c.principalId);
+    const reached = found.filter(
+      (c) => hasScope(c.scopes, SCOPE.notificationsRead) && reaches(n.type, target, c),
+    );
+    const recipients = reached.map((c) => c.principalId);
+    // selfPath is the driver's own page: only the driver it is about gets it.
+    const { selfPath, ...rest } = n.data;
+    const about = new Set(
+      reached
+        .filter(
+          (c) => target.kind === "compliance" && c.kind === "token" && c.driverProfileId === target.driverId,
+        )
+        .map((c) => c.principalId),
+    );
     if (!recipients.length) return;
     const settings = await tx
       .select()
@@ -104,7 +114,7 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
             type: n.type,
             entityKind: n.entity.kind,
             entityId: n.entity.id,
-            payload: n.data,
+            payload: selfPath === undefined || about.has(principalId) ? n.data : rest,
             causeEventId: n.eventId,
             dedupeKey: n.key,
             // In-app turned off: it arrives already read, for push and webhooks only.

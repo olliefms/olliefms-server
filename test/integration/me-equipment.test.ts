@@ -336,6 +336,62 @@ describe("equipment and trailers (ME2, ME3)", () => {
       "asset-unavailable",
     );
   });
+
+  it("lets a driver change the others while a hooked trailer is out of service", async () => {
+    const me = await crew();
+    const [a, b, c, broken] = [
+      await newTrailer(),
+      await newTrailer(),
+      await newTrailer(),
+      await newTrailer(),
+    ];
+    const hook = (...ids: string[]) =>
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: ids.map((trailerId) => ({ trailerId })),
+      });
+    const outOfService = (id: string) =>
+      ok(send(owner, "PATCH", `/v1/trailers/${id}`, { outOfService: true }));
+    await ok(hook(a.id, b.id));
+    const trip = await ok(
+      send(dispatcher, "POST", "/v1/trips", {
+        truckId: me.truck?.id,
+        driverId: me.driver.id,
+        // The trip does not have A: the office left it off.
+        trailerIds: [b.id],
+        stops: [{ kind: "waypoint", facilityId: pickup }],
+      }),
+      201,
+    );
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    const onTrip = async () =>
+      ((await ok(send(dispatcher, "GET", `/v1/trips/${trip.id}`))).trailers as Rec[]).map((r) => r.id);
+    await outOfService(a.id);
+    await outOfService(broken.id);
+
+    // Drop B and keep A; hook C behind A; swap their places.
+    expect((await ok(hook(a.id))).trailerIds).toEqual([a.id]);
+    expect(await onTrip()).toEqual([a.id]);
+    expect((await ok(hook(a.id, c.id))).trailerIds).toEqual([a.id, c.id]);
+    expect((await ok(hook(c.id, a.id))).trailerIds).toEqual([c.id, a.id]);
+    expect(await onTrip()).toEqual([c.id, a.id]);
+    // One newly hooked must be in service, and nothing changes.
+    await refused(hook(c.id, a.id, broken.id), 409, "asset-unavailable");
+    expect(await onTrip()).toEqual([c.id, a.id]);
+    // The office can change the rest of the trip too, but add no broken trailer.
+    const patch = (ids: string[]) => send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { trailerIds: ids });
+    await refused(patch([a.id, broken.id]), 409, "asset-unavailable");
+    await ok(patch([a.id]));
+    // Another truck would hook the broken one anew.
+    const other = await newTruck();
+    await refused(
+      send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { truckId: other.id }),
+      409,
+      "asset-unavailable",
+    );
+    // Once dropped, A is not hooked again.
+    await ok(hook(c.id));
+    await refused(hook(c.id, a.id), 409, "asset-unavailable");
+  });
 });
 
 describe("defects (MA6)", () => {

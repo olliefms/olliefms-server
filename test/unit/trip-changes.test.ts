@@ -10,7 +10,14 @@ const stop = (id: string, over: Partial<PlanStop> = {}): PlanStop => ({
   id,
   type: "pickup",
   name: `Stop ${id}`,
-  facility: { id: `f-${id}`, name: `Stop ${id}`, address: "1 Main St", city: "Memphis", state: "TN" },
+  facility: {
+    id: `f-${id}`,
+    name: `Stop ${id}`,
+    address: "1 Main St",
+    city: "Memphis",
+    state: "TN",
+    postalCode: "38101",
+  },
   zone: "America/Chicago",
   start: "2026-01-07T14:00:00.000Z",
   end: null,
@@ -73,9 +80,19 @@ describe("what changed", () => {
   });
 
   it("says a new place once, not also its name and address", () => {
-    const there = { id: "f-z", name: "Z", address: "9 Elm", city: "Tulsa", state: "OK" };
+    const there = { id: "f-z", name: "Z", address: "9 Elm", city: "Tulsa", state: "OK", postalCode: null };
     const b = plan({ stops: [stop("a", { name: "Z", facility: there }), stop("b"), stop("c")] });
     expect(kinds(plan(), b)).toEqual(["facility"]);
+  });
+
+  it("tells of a corrected ZIP code", () => {
+    const a = stop("a");
+    const b = plan({
+      stops: [{ ...a, facility: { ...a.facility, postalCode: "38118" } }, stop("b"), stop("c")],
+    });
+    expect(changesBetween(plan(), b, none)).toMatchObject([
+      { what: "address", now: { text: "1 Main St, Memphis, TN 38118" } },
+    ]);
   });
 
   it("names the truck, trailers, drivers, notes and what a stop asks for", () => {

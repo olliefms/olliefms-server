@@ -91,7 +91,9 @@ const confirmRoute = route(
       },
     },
     responses: {
-      200: answer("What still waits on this trip for the same driver; empty when they know it all"),
+      200: answer(
+        "What still waits on this trip for the same driver; empty when they know it all, or without trips:read:self",
+      ),
       400: problemResponse(
         "A version the trip has not reached, or a tablet that must say which driver (validation)",
       ),
@@ -102,9 +104,9 @@ const confirmRoute = route(
 );
 
 type Waiting = Awaited<ReturnType<typeof waitingTrips>>;
-// The changes name the stops, so they need the scope that shows those.
+// Only what the caller may read of the trip; the changes name the stops too.
 const itemsOf = (p: SignedIn, trips: Waiting) =>
-  trips.flatMap((t) =>
+  (covers(p.scopes, SCOPE.tripsReadSelf) ? trips : []).flatMap((t) =>
     t.standings.flatMap((s) =>
       s.news
         ? [

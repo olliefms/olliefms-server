@@ -56,7 +56,7 @@ see. The rules are section 55 of `docs/STATE_MACHINES.md`; the office's guide is
 
 ## Limits
 
-- A trip under way at the upgrade has no version yet. The first change to the
+- A trip under way at the upgrade, or brought in from v2, has no version yet. The first change to the
   trip itself is compared with the trip before it. If the first change is to its load
   or facility, the server can't know what it was before: that one change is not
   told, and the trip starts at version 1.

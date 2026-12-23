@@ -24,7 +24,14 @@ export type PlanStop = {
   id: string;
   type: string;
   name: string;
-  facility: { id: string; name: string; address: string; city: string; state: string };
+  facility: {
+    id: string;
+    name: string;
+    address: string;
+    city: string;
+    state: string;
+    postalCode: string | null;
+  };
   zone: string;
   // Instants.
   start: string | null;
@@ -51,7 +58,7 @@ export type TripPlan = {
 };
 
 // Each version of what a trip's crew was told, from its dispatch on: 1, then
-// one more each time it differs. Never changed. Written by settlePlan
+// one more each time it differs. Never changed. Written by settlePlans
 // (src/trips/plans.ts) under the fleet write lock.
 export const tripPlan = pgTable(
   "trip_plan",

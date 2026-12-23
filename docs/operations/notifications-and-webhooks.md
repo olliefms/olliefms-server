@@ -17,7 +17,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
   | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched, or a driver is put on a trip already dispatched |
   | `trip.changed` | those who had the trip, but not a driver who made the change | a held trip is undispatched, cancelled, TONU'd, given to another driver, or what its crew is told changes, on the trip, its load or a facility. Says what changed (`changes`, at most ten of `changeCount`); notes, instructions and reference numbers are named without their text ([trips](trips.md#changes-a-driver-has-to-confirm)) |
-  | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence, medical card and driver-held permits or filings carried in the cab (a driver app opens `selfPath`, `/me/permit-book`, not `path`) | a licence, medical card, truck or trailer inspection or registration, or a permit, filing or insurance policy (docs/operations/compliance.md), is `COMPLIANCE_NOTICE_DAYS` from running out |
+  | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence, medical card and driver-held permits or filings carried in the cab (a driver app opens `selfPath`, not `path`: `/me/driver` for a licence or medical card, `/me/permit-book` for the rest) | a licence, medical card, truck or trailer inspection or registration, or a permit, filing or insurance policy (docs/operations/compliance.md), is `COMPLIANCE_NOTICE_DAYS` from running out |
   | `maintenance.due` | `maintenance:read` holders (owner, fleet manager, dispatcher, safety) | once a day from 06:00 fleet time, a program service on a truck or trailer is due soon or overdue; once per state until a record completes it ([maintenance](maintenance.md)) |
   | `maintenance.defect_reported` | `maintenance:read` holders | a driver or truck device reported a defect; high urgency, "Unsafe" in the title when it is ([maintenance](maintenance.md#defects-from-the-road)) |
   | `scale_ticket.overweight` | `scale-tickets:read` holders (owner, fleet manager, dispatcher, safety) | a scale ticket weighed in the last 24 hours is over a federal limit; once per ticket, high urgency ([scale tickets](scale-tickets.md)) |
@@ -46,7 +46,9 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   push service (Google, Mozilla, Apple, Microsoft). A client gets the
   server's public key at `GET /v1/push/key` and registers the browser's
   subscription at `POST /v1/push/subscriptions` (at most 10 a person; the
-  oldest goes). Messages carry the title, a short body and a path in the app.
+  oldest goes). Messages carry the title, a short body and a path in the app, and
+  `selfPath` for a driver whose own page differs from the office's. Only the
+  driver it is about gets `selfPath`.
   A message still queued is not sent once the person has read the
   notification in the app or turned push off for its type.
 - **Webhooks**: a person registers an HTTPS URL (`/v1/webhooks`) and gets
@@ -149,7 +151,7 @@ key. Back it up with the database. Nothing to configure.
   delivery log.
 
 What is sent: a push message holds the notification's title, a one-line
-body and an app path. A webhook body holds the notification as its owner's
+body and an app path (and `selfPath`, for the driver it is about). A webhook body holds the notification as its owner's
 own list shows it (ids, numbers, names; never whole records).
 
 ## Jobs

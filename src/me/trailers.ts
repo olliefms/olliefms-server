@@ -125,13 +125,16 @@ export async function hookOwnTrailers(
   const ids: string[] = [];
   for (const [i, item] of items.entries()) ids.push(await resolveItem(tx, actor, item, i, added, now));
   const wanted = [...new Set(ids)];
+  const before = (await crewOf(tx, [truckId])).get(truckId)?.trailerIds ?? [];
   // A driver never hooks a trailer that is out of service (an archived one
-  // setTrailers refuses).
-  if (wanted.length) {
+  // setTrailers refuses). One already on the truck may stay in the list: it
+  // must not hold up dropping or hooking the others.
+  const hooking = wanted.filter((id) => !before.includes(id));
+  if (hooking.length) {
     const out = await tx
       .select({ unitNumber: trailer.unitNumber })
       .from(trailer)
-      .where(and(inArray(trailer.id, wanted), sql`${trailer.outOfServiceAt} is not null`));
+      .where(and(inArray(trailer.id, hooking), sql`${trailer.outOfServiceAt} is not null`));
     if (out[0]) throw assetUnavailable(`Trailer ${out[0].unitNumber} is out of service`);
   }
   // Where each wanted trailer is hooked now, to tell dispatch of a move.
@@ -147,7 +150,6 @@ export async function hookOwnTrailers(
           ),
         )
     : [];
-  const before = (await crewOf(tx, [truckId])).get(truckId)?.trailerIds ?? [];
   const after = await setTrailers(tx, actor, truckId, wanted, { dropFacilityId }, now);
   if (!after) throw noTruck();
   // The truck's trip under way takes the same trailers.
@@ -158,7 +160,7 @@ export async function hookOwnTrailers(
       .where(and(eq(trip.truckId, truckId), inArray(trip.status, ["dispatched", "in_transit"])))
       .orderBy(asc(trip.id))
       .limit(1);
-    if (live) await updateTrip(tx, actor, live.id, { trailerIds: after.trailerIds }, now);
+    if (live) await updateTrip(tx, actor, live.id, { trailerIds: after.trailerIds }, now, before);
   }
   const numbers = new Map<string, string>();
   const truckIds = [truckId, ...elsewhere.map((e) => e.truckId)];

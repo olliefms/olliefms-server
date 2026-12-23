@@ -83,6 +83,7 @@ import {
   fillTripMiles,
   findTrip,
   listTrips,
+  lockTrip,
   reinstateTrip,
   reopenTrip,
   type TripRecord,
@@ -1410,7 +1411,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const { version } = c.req.valid("json");
     const path = id && driverId ? `/v1/trips/${id}/confirmations/${driverId}` : c.req.path;
     const body = await write(c, SCOPE.tripsWrite, "PUT", path, async (tx, current) => {
-      if (!id || !driverId) return undefined;
+      // Its locks come first: the answer may fill in the trip's miles.
+      if (!id || !driverId || !(await lockTrip(tx, id))) return undefined;
       const told = await confirmPlan(tx, current, { tripId: id, driverId, version, via: "office" });
       return told ? findTrip(tx, id) : undefined;
     });

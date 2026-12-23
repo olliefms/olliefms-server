@@ -314,7 +314,7 @@ export async function updateFacility(
   await handOnTimeZone(tx, actor, id, next.timezone);
   event(tx, actor, "facility.updated", row.id, changePayload("facility", before, row, changed));
   // What the crews on their way there are told of it.
-  if (changed.some((c) => ["name", "address", "driverInstructions", "timezone"].includes(c)))
+  if (changed.some((c) => ["name", "address", "driverInstructions"].includes(c)))
     await askPlans(tx, { facilityId: row.id });
   return row;
 }

@@ -87,6 +87,7 @@ export function planOf(t: TripRecord): TripPlan | undefined {
           address: joined([s.directions.address.line1, s.directions.address.line2], ", "),
           city: s.place.city,
           state: s.place.state,
+          postalCode: s.directions.address.postalCode,
         },
         zone: s.zone,
         start: s.plannedStart?.toISOString() ?? null,
@@ -149,7 +150,11 @@ export function changesBetween(was: TripPlan, now: TripPlan, behind: ReadonlySet
     if (old.type !== s.type) add("stop_type", words(old.type), words(s.type), s);
     if (old.facility.id !== s.facility.id) add("facility", words(place(old)), words(place(s)), s);
     else {
-      const full = (x: PlanStop) => joined([x.facility.address, x.facility.city, x.facility.state], ", ");
+      const full = (x: PlanStop) =>
+        joined(
+          [x.facility.address, x.facility.city, joined([x.facility.state, x.facility.postalCode], " ")],
+          ", ",
+        );
       if (old.name !== s.name) add("stop_name", words(old.name), words(s.name), s);
       if (full(old) !== full(s)) add("address", words(full(old)), words(full(s)), s);
     }
@@ -191,7 +196,7 @@ export function newsFor(
   behind: ReadonlySet<string>,
 ): News | null {
   const on = (p: TripPlan) => p.drivers.some((d) => d.id === driverId);
-  // They know it is not with them: being sent it again starts over (settlePlan).
+  // They know it is not with them: being sent it again starts over (settlePlans).
   if (knew.state !== "under_way" || !on(knew)) return null;
   if (!on(now)) return { what: "reassigned", changes: [] };
   if (now.state !== "under_way") return { what: now.state, changes: [] };

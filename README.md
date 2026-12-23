@@ -1989,7 +1989,7 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-### Truck routes and suggested miles
+### Truck routes and calculated miles
 
 Trips and loads get a route to draw on a map
 (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`): the road a truck takes
@@ -2005,12 +2005,13 @@ the truck's size and whether the freight is hazardous, and nothing else.
 Comparing them, running one (on a Mac too), egress and upgrade notes:
 [docs/operations/routing.md](docs/operations/routing.md).
 
-The same service gives every trip the loaded and deadhead miles a truck route
-takes (`suggestedMiles`), for the office to accept or not. A load shows them for
-its planned stops too, before any trip carries it, to enter as its `miles`. They
-are never entered by themselves: pay and reports count only miles a person
-entered, and entered miles are never changed. Hours of service plans use them
-where no miles are entered. How to look into a trip or load without miles:
+A named routing service also fills in every trip's loaded and deadhead miles, and every
+load's miles before any trip carries it, wherever nobody entered them. They are
+marked `calculated`, follow the stops until the trip is completed or the load
+invoiced, and count for pay by the mile. Entered miles always win and are never
+changed. The built-in map only suggests miles (`suggestedMiles`), since they can reach
+driver pay and it can be 11% off: `MILES_FILL=all` fills in from it too, and
+`suggest` never fills in, for the server or one tenant. Stop older servers before migrating to 0089. Upgrade notes, and how to look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 
 ### Background jobs and geocoding

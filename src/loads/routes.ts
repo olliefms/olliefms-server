@@ -11,6 +11,7 @@ import {
   CANCEL_REASONS,
   LOAD_KINDS,
   LOAD_STATUSES,
+  MILES_SOURCES,
   RATE_ITEM_TYPES,
   SERVICE_TYPES,
   STOP_TYPES,
@@ -45,16 +46,25 @@ import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
 import { canReadPositions } from "../policy/positions.js";
 import { showsListedStops, tripReach } from "../policy/trips.js";
+import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
-import { LOAD_LEG_ISSUES, type LoadSuggestion, loadSuggestionOf, type RoutedLeg } from "../routing/legs.js";
+import {
+  LOAD_LEG_ISSUES,
+  loadSuggestionOf,
+  MILES_REVIEWS,
+  type ReviewedLoadSuggestion,
+  type RoutedLeg,
+  reviewOf,
+} from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
-import { loadRoutesOf, loadStillAsked, ownersOfTripId } from "../routing/store.js";
+import { loadFieldOf, loadRoutesOf, loadStillAsked, ownersOfTripId } from "../routing/store.js";
 import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
   createLoad,
   deleteLoad,
+  fillLoadMiles,
   findLoad,
   type LoadRecord,
   listLoads,
@@ -150,6 +160,15 @@ const SuggestedMiles = z
     legs: z
       .array(z.object({ stopId: z.string(), miles: z.number().nullable() }))
       .openapi({ description: "The drive to each stop after the first, in order" }),
+    review: z
+      .enum(MILES_REVIEWS)
+      .nullable()
+      .openapi({
+        description:
+          "Why a person should look at an open load's miles. incomplete: there are none and the route can't give " +
+          "them (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route " +
+          "gives them, but they are not filled in (it is the built-in map's, or MILES_FILL is suggest). Null when there is nothing to do",
+      }),
   })
   .openapi("LoadSuggestedMiles");
 
@@ -182,16 +201,32 @@ const Load = z
       .nullable()
       .optional()
       .openapi({ description: "The trailer type the load needs" }),
-    miles: z.number().nullable().optional().openapi({
-      description: "As entered; nothing recomputes it",
-    }),
+    miles: z
+      .number()
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "Entered by a person, or filled in from the truck route (milesSource) and kept in step with the planned " +
+          "stops while the load is open",
+      }),
+    milesSource: z
+      .enum(MILES_SOURCES)
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "entered: a person's number, never changed by the server. calculated: the truck route's. Null with no " +
+          "miles. PATCH miles with null to go back to the calculated number",
+      }),
     suggestedMiles: SuggestedMiles.nullable()
       .optional()
       .openapi({
         description:
-          "Road miles from the server's routing service or its built-in map, worked out from the planned stops each time the " +
-          "load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles " +
-          "with the number shown. Null with fewer than two stops, when the server has routing off, and where " +
+          "Road miles from the server's routing service or its built-in map, worked out from the planned stops each " +
+          "time the load is read, whether or not a trip carries it. A routing service's fill in miles where nobody " +
+          "entered them, and the built-in map's only if the company says so (MILES_FILL). Null with fewer than two " +
+          "stops, when the server has routing off, and where " +
           "they were not known before the load was cancelled or invoiced, was delivered over 30 days ago, or went " +
           "30 days past its last appointment and last change.",
       }),
@@ -776,7 +811,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       async (tx, current) => {
         const row = await run(tx, current);
         if (!row) throw noSuchLoad();
-        return { status: 200, body: presentLoad(current, row, await afterWrite(tx, current, row)) };
+        return { status: 200, body: await afterWrite(tx, current, row) };
       },
       authority.config,
       authority.current,
@@ -786,14 +821,21 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   };
   // The miles suggested for a load, for a caller shown them. A load no longer
   // asked about has them only if they were known.
-  const suggestedFrom = (p: SignedIn, row: LoadRecord, legs: RoutedLeg[] = []): LoadSuggestion | null => {
+  const suggestedFrom = (
+    p: SignedIn,
+    row: LoadRecord,
+    legs: RoutedLeg[] = [],
+  ): ReviewedLoadSuggestion | null => {
     const s = showsWholeLoad(p) ? loadSuggestionOf(legs, row.stops.at(-1)?.type === "delivery") : null;
-    return s?.status === "pending" && !loadStillAsked(row) ? null : s;
+    if (!s || (s.status === "pending" && !loadStillAsked(row))) return null;
+    const field = loadFieldOf(row, legs, row.stops.at(-1)?.type === "delivery");
+    const review = row.status === "open" ? reviewOf(s.status, [field]) : null;
+    return { ...s, review };
   };
   const suggestions = async (
     p: SignedIn,
     rows: LoadRecord[],
-  ): Promise<Map<string, LoadSuggestion | null>> => {
+  ): Promise<Map<string, ReviewedLoadSuggestion | null>> => {
     if (!deps.config.routing || !showsWholeLoad(p)) return new Map();
     const routes = await loadRoutesOf(
       deps.db,
@@ -801,13 +843,17 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     );
     return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
   };
-  // After a write to a load: its answer's suggestion, and a leg nobody has
-  // asked about yet is queued with this write (a trip's legs go first).
-  const afterWrite = async (tx: Tx, p: SignedIn, row: LoadRecord): Promise<LoadSuggestion | null> => {
-    if (!deps.config.routing) return null;
+  // After a write to a load: its answer, with its miles filled in or kept in
+  // step (without a routing service, only a number filled in before). A leg nobody
+  // has asked about yet is queued with this write (a trip's legs go first).
+  const afterWrite = async (tx: Tx, p: SignedIn, written: LoadRecord) => {
+    if (!deps.config.routing && written.milesSource !== "calculated") return presentLoad(p, written);
+    const fills = await fillsMiles(tx, deps.config.routing !== null);
+    const row = (await fillLoadMiles(tx, written.id, fills)) ?? written;
+    if (!deps.config.routing) return presentLoad(p, row);
     const legs = (await loadRoutesOf(tx, [row.id])).get(row.id);
     if (loadStillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return suggestedFrom(p, row, legs);
+    return presentLoad(p, row, suggestedFrom(p, row, legs));
   };
   const loadPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/loads/${id}${suffix}`;
@@ -915,7 +961,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       async (tx, current) => {
         if (input.rateItems) assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix"));
         const row = await createLoad(tx, current, input);
-        return { status: 201, body: presentLoad(current, row, await afterWrite(tx, current, row)) };
+        return { status: 201, body: await afterWrite(tx, current, row) };
       },
       authority.config,
       authority.current,

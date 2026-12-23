@@ -19,6 +19,7 @@ import { TRAILER_TYPES } from "./asset.js";
 import { customer } from "./customer.js";
 import { facility } from "./facility.js";
 import { factor } from "./factoring.js";
+import { MILES_SOURCES, milesSourceChecks } from "./miles.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
@@ -73,8 +74,11 @@ export const load = pgTable(
     weightLbs: integer("weight_lbs"),
     pieceCount: integer("piece_count"),
     equipmentType: text("equipment_type"),
-    // Billed or planned miles, as entered; nothing recomputes them.
+    // Billed or planned miles: entered by a person, or filled in from the
+    // truck route while the load is open (fillLoadMiles).
     miles: numeric("miles", { precision: 8, scale: 1 }),
+    // Whose number it is (milesSourceOf).
+    milesSource: text("miles_source", { enum: MILES_SOURCES }),
     // What the freight is worth, as the customer states it: dispatch warns
     // when it is more than the cargo cover (PI17).
     cargoValue: numeric("cargo_value", { precision: 12, scale: 2 }),
@@ -124,6 +128,7 @@ export const load = pgTable(
     check("load_equipment_type_known", sql`${table.equipmentType} in (${listOf(TRAILER_TYPES)})`),
     check("load_weight_range", sql`${table.weightLbs} between 0 and 1000000`),
     check("load_piece_count_range", sql`${table.pieceCount} between 0 and 1000000`),
+    ...milesSourceChecks("load_miles", table.miles, table.milesSource),
     check("load_miles_range", sql`${table.miles} >= 0`),
     check("load_cargo_value_range", sql`${table.cargoValue} >= 0`),
     check("load_cancel_reason_known", sql`${table.cancelReason} in (${listOf(CANCEL_REASONS)})`),

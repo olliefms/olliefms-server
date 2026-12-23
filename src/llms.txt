@@ -506,10 +506,11 @@ is unique per customer among loads not cancelled, ignoring case (409 `load-numbe
 number can be tendered again. `kind` is `freight` (the default) or `administrative` (billing with nothing to move,
 such as a weekly guarantee; it has no stops: 409 `load-has-stops`). The kind is fixed at creation (409
 `load-kind-fixed`). `equipmentType` is a trailer type. `miles` is
-kept as entered; `suggestedMiles` `{miles, status ready|pending|incomplete, issues no_delivery|no_coordinates|no_route, legs:
-[{stopId, miles}]}` (null: routing off, fewer than two stops, or a load cancelled, invoiced or 30 days over before
-they were known; not shown with only `loads:read:self`) is what the road takes from the first pickup to
-the last delivery, worked out in the background with or without a trip: to accept it, PATCH `miles`. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
+a person's number (`milesSource` `entered`, never changed) or, where nobody entered one, a routing service's truck route's (`calculated`,
+following the planned stops while the load is open; PATCH `miles` null to go back to it). `suggestedMiles` `{miles, status ready|pending|incomplete, issues no_delivery|no_coordinates|no_route, legs:
+[{stopId, miles}], review incomplete|differs|empty|null}` (null: routing off, fewer than two stops, or a load cancelled, invoiced or 30 days over before
+they were known; not shown with only `loads:read:self`) is what a truck route takes from the first pickup to
+the last delivery, worked out in the background with or without a trip; `review` says why a person should look. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
 `{id, name}`.
 
 A PATCH changes only the fields it names: nothing else is recomputed or cleared. `stops` in a PATCH is the whole
@@ -578,10 +579,12 @@ needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paid
 0 to 744, two decimals; null clears; only the trip's drivers, else 400; `pay:write`), the hours paid under hourly pay, and `driverRates`
 `[{driverId, payRates}]` (`pay:write`), rates for one driver of the trip that win over the trip's `payRates`. Without `tripNumber` the next `TR-<year>-<n>` is used
 (409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
-drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. Miles are kept as
-entered and only those are paid; with `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues
-no_previous_trip|no_coordinates|no_route, legs: [{stopId, miles, loaded}]}` (null: routing off, or fewer than two
-stops) is what the road takes, worked out in the background: to accept it, PATCH `loadedMiles` and `deadheadMiles`. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
+drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. `loadedMiles` and `deadheadMiles` are what
+is paid: a person's (`loadedMilesSource`, `deadheadMilesSource` `entered`, never changed) or, where nobody entered one, the
+routing service's truck route's (`calculated`, following the stops until the trip is completed, dropped when it is cancelled; PATCH null to go
+back to it; a company may turn this off). With `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues
+no_previous_trip|no_coordinates|no_route, legs: [{stopId, miles, loaded}], review incomplete|differs|empty|null}` (null: routing off, or fewer than two
+stops) is what a truck route takes, worked out in the background; `review` says why a person should look. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
 
 `stops` is the whole list in order, as for loads: an entry with `id` edits that stop, one without is new, a stop left
 out is removed. A new stop is `{loadStopId}` (a load's planned stop: facility, time and pickup or delivery from the

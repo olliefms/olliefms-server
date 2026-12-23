@@ -33,7 +33,7 @@ import {
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
-import { queueRouteTick, routeHandler, routeTickHandler } from "./routing/job.js";
+import { fillHandler, queueRouteTick, routeHandler, routeTickHandler } from "./routing/job.js";
 import { truckRouter } from "./routing/provider.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
@@ -56,7 +56,11 @@ export function jobHandlers(
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
   if (config.routing) {
     const router = truckRouter(config.routing, `olliefms-server/${version}`);
-    handlers.push(routeHandler(db, router), routeTickHandler(db, router.provider, opts.wake));
+    handlers.push(
+      routeHandler(db, router),
+      fillHandler(db),
+      routeTickHandler(db, router.provider, opts.wake),
+    );
   }
   const n = config.notifications;
   const builtin = opts.builtin;

@@ -7,6 +7,8 @@ import {
   HOS_SPLIT_MODES,
   type HosCycle,
   type HosSplitMode,
+  MILES_FILL_MODES,
+  type MilesFillMode,
 } from "../config.js";
 import type { Db } from "../db/client.js";
 import { tenantSetting } from "../db/schema/index.js";
@@ -38,6 +40,7 @@ export type Tunables = {
   attentionSilentMinutes: number;
   attentionFreeMinutes: number;
   attentionPickupHours: number;
+  milesFill: MilesFillMode;
 };
 
 type Def = {
@@ -188,6 +191,16 @@ export const TENANT_TUNABLES = {
     parse: whole(1, 336),
     show: String,
   },
+  MILES_FILL: {
+    field: "milesFill",
+    summary:
+      "auto fills in the miles nobody entered on trips and loads from a routing service, all from the built-in map too, suggest only shows them",
+    parse: (raw) =>
+      (MILES_FILL_MODES as readonly string[]).includes(raw)
+        ? { value: raw as MilesFillMode }
+        : { error: "must be auto, all or suggest" },
+    show: (v: MilesFillMode) => v,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -216,6 +229,7 @@ let instance: Tunables = {
   attentionSilentMinutes: 240,
   attentionFreeMinutes: 120,
   attentionPickupHours: 48,
+  milesFill: "auto",
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -229,6 +243,7 @@ export function setInstanceTunablesFrom(config: {
   maintenance?: Partial<Config["maintenance"]>;
   hos?: Partial<Config["hos"]>;
   attention?: Partial<Config["attention"]>;
+  miles?: Partial<Config["miles"]>;
 }): void {
   const p = config.positions ?? {};
   const n = config.notifications ?? {};
@@ -255,6 +270,7 @@ export function setInstanceTunablesFrom(config: {
     attentionSilentMinutes: a.silentMinutes ?? instance.attentionSilentMinutes,
     attentionFreeMinutes: a.freeMinutes ?? instance.attentionFreeMinutes,
     attentionPickupHours: a.pickupHours ?? instance.attentionPickupHours,
+    milesFill: config.miles?.fill ?? instance.milesFill,
   });
 }
 export function instanceTunables(): Tunables {

@@ -1,7 +1,8 @@
 # Computed miles: decisions
 
 A record of what was chosen for `suggestedMiles` on trips (2026-12-22) and why.
-CM13 to CM17 add the same on loads, the same day.
+CM13 to CM17 add the same on loads, the same day. CM18 to CM26 (2026-12-23)
+fill the miles in by themselves, and take the place of CM1 and CM2.
 The rules themselves are in `docs/STATE_MACHINES.md` (section 52).
 
 Dispatchers typed every trip's miles from another program, or left them out,
@@ -17,11 +18,11 @@ PC*MILER's own default, and the usual one for pay, is the practical route
 rather than the shortest
 ([Tai](https://learn.tai-software.com/knowledge/pc-miler-configurable-routing-and-mileage-options)).
 
-- **CM1. A suggestion is never a trip's miles.** It is its own field, worked
+- **CM1. A suggestion is never a trip's miles.** (Until CM18.) It is its own field, worked
   out when the trip is read. Pay, settlements, percent shares, reports and
   accounting go on reading only what a person entered, so no driver is paid by a
   number nobody looked at.
-- **CM2. Accepting is entering.** The office sends the numbers it saw as
+- **CM2. Accepting is entering.** (Until CM18.) The office sends the numbers it saw as
   `loadedMiles` and `deadheadMiles`. There is no "accept" call that could take
   a figure that changed since it was shown.
 - **CM3. Both stay in view.** Entered miles are never overwritten, and the
@@ -57,7 +58,7 @@ rather than the shortest
   by the fleet's average speed. A commercial mileage service (PC*MILER and the
   like) and a module contract for one wait for the owner.
 - **CM12. For the office.** Suggestions need `trips:read`. A driver sees the
-  miles they are paid by, not a figure still being decided. (An hours plan of
+  miles they are paid by, and since CM18 whether those were calculated. (An hours plan of
   their own trip shows the miles it was planned with.)
 
 ## On loads
@@ -87,3 +88,49 @@ others show a notice that they did not
   one that never rode a trip and was left behind as long ago. A trip's legs go
   first, since hours plans wait on them. Shown to whoever
   sees the load itself; drivers see its number and instructions only.
+
+## Filled in by themselves
+
+The owner, on the first version: "Is there a reason I keep having to press 'use
+suggested miles'? Are we not automatically calculating those?" (2026-12-23).
+CM1 guarded against pay by a number nobody looked at, at the price of a click on
+every trip. These decisions keep the guard where it matters and drop the click.
+
+- **CM18. Empty miles are filled in.** Where nobody entered a trip's loaded or
+  deadhead miles, or a load's miles, and the route gives them, they are the
+  route's, marked `calculated`. Each number stands alone: loaded miles are
+  filled in while deadhead waits for a previous trip to be named.
+- **CM19. A person's number always wins**, and is never changed. Clearing it
+  gives the number back to the route. Sending the same number back (a form saved
+  as it was) changes nothing, so a calculated number stays one.
+- **CM20. In step until closed.** A calculated number follows the stops, the
+  facilities and the trip before, and goes empty again while a leg isn't known:
+  a number for other stops is worse than none. Completing a trip fixes it, after a last
+  look at the route; invoicing a load fixes it as it stands, since a load's number moves
+  no money. A trip completed while a number was still unknown gets it once it
+  is known, so nobody has to wait for a routing service before closing a trip.
+- **CM21. Settled pay doesn't move.** Statements pay completed trips only, which
+  no longer change. A relay whose load an approved statement already shared out
+  by miles keeps its loaded miles too, though still open, and through a cancellation. A
+  number missing on a trip that an approved statement counts stays missing.
+- **CM22. A cancelled trip keeps only entered miles.** Nobody drove the route,
+  and a cancelled trip's deadhead is paid. The office enters what was driven
+  (`PATCH /v1/trips/{id}/pay`), and `review` asks for it when the trip was dispatched. Reinstated, the trip is calculated again.
+- **CM23. Trips delivered before the upgrade are left alone.** They were about to
+  be paid as they stood. Undelivered ones are filled in, which is the point.
+- **CM24. A person is asked only when there is something to decide.**
+  `suggestedMiles.review` is `incomplete` (the route can't give a missing
+  number), `differs` (an entered number is over 5 miles and 10% off) or `empty`.
+  *This is where we do better*: Alvys marks a manual number whose stops moved,
+  but not that the number is far from the road, and blanks miles on a failed
+  lookup without saying what to fix.
+- **CM25. The built-in map fills nothing in by itself.** It suggests, as before. It
+  is on where nobody chose a routing service, so miles filled in from it would start paying
+  drivers by a source the company never picked. It knows no truck restrictions, and against
+  the usual miles for 32 long trips 28 came within 1% but the worst was 11% over: on
+  1,000 miles at $0.60, $66 too much. The error doesn't show on the trip, so
+  no per-trip rule could catch it. `MILES_FILL=all` takes it anyway, and one free
+  openrouteservice key avoids the question. A number with a single leg from
+  the map counts as the map's.
+- **CM26. A company can turn it off** (`MILES_FILL=suggest`), for one that pays by
+  the customer's miles or a mileage guide and wants an empty number to stay empty.

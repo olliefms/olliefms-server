@@ -2,25 +2,39 @@ import { and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm"
 import type { RecordOwners } from "../core/auth/reach.js";
 import type { Db, Tx } from "../db/client.js";
 import { facility, load, loadStop, routeLeg, trip, tripStop } from "../db/schema/index.js";
+import type { MilesSource } from "../db/schema/miles.js";
 import { centreOf } from "../facilities/polygon.js";
 import { deliveredAtOf } from "../trips/coverage.js";
 import {
+  isRough,
   type Leg,
   legsOf,
   loadLegsOf,
+  loadSuggestionOf,
+  type MilesField,
   type PathStop,
   type Point,
   type RoutedLeg,
   roundPoint,
+  suggestionOf,
 } from "./legs.js";
 import { decodeLine, encodeLine } from "./line.js";
 import type { RoadRoute, RouteProvider } from "./router.js";
 
 // The legs of trips and loads and the distances kept for them. What their
-// miles would be is worked out here each time it is asked for, never written on
-// them: trip.loaded_miles and deadhead_miles and load.miles hold only what a
-// person entered.
+// miles would be is worked out here each time it is asked for. src/trips/store.ts
+// and src/loads/store.ts write it on the records nobody entered miles on
+// (fillTripMiles, fillLoadMiles).
 
+type MilesColumns = Pick<
+  typeof trip.$inferSelect,
+  | "loadedMiles"
+  | "loadedMilesSource"
+  | "deadheadMiles"
+  | "deadheadMilesSource"
+  | "completedAt"
+  | "cancelledAt"
+>;
 type TripRef = { id: string; previousTripId: string | null };
 
 // How long an answer is used before the service is asked again (roads and map
@@ -32,12 +46,12 @@ const NO_ROUTE_DAYS = 7;
 const DELIVERED_DAYS = 30;
 const PAGE = 500;
 
-// Whether distances are still asked for on this trip (as tripsToAsk selects).
-export const stillAsked = (
-  row: { completedAt: Date | null; cancelledAt: Date | null; deliveredAt: Date | null },
-  now = Date.now(),
-) =>
-  row.completedAt === null &&
+// Whether this trip's miles are still followed (as openTrips selects). One
+// completed before a number was known is, until it has it: its pay waits for that.
+export const stillAsked = (row: MilesColumns & { deliveredAt: Date | null }, now = Date.now()) =>
+  (row.completedAt === null ||
+    (row.loadedMiles === null && row.loadedMilesSource === null) ||
+    (row.deadheadMiles === null && row.deadheadMilesSource === null)) &&
   row.cancelledAt === null &&
   (row.deliveredAt === null || row.deliveredAt.getTime() > now - DELIVERED_DAYS * 86_400_000);
 
@@ -58,6 +72,42 @@ export function loadStillAsked(
   if (row.deliveredAt !== null) return row.deliveredAt.getTime() > since;
   return [row.updatedAt, ...row.stops.map((s) => s.appointmentStart)].some((d) => d && d.getTime() > since);
 }
+
+// A trip's two numbers beside what its route gives for them.
+export const tripFieldsOf = (
+  row: MilesColumns,
+  legs: readonly RoutedLeg[],
+): { loadedMiles: MilesField; deadheadMiles: MilesField } => {
+  const s = suggestionOf(legs);
+  const shared = { rough: isRough(legs), closed: row.completedAt !== null || row.cancelledAt !== null };
+  return {
+    loadedMiles: {
+      miles: row.loadedMiles,
+      source: row.loadedMilesSource,
+      known: s?.loaded ?? null,
+      ...shared,
+    },
+    deadheadMiles: {
+      miles: row.deadheadMiles,
+      source: row.deadheadMilesSource,
+      known: s?.deadhead ?? null,
+      ...shared,
+    },
+  };
+};
+
+// A load's number beside what the route over its planned stops gives for it.
+export const loadFieldOf = (
+  row: { miles: string | null; milesSource: MilesSource | null },
+  legs: readonly RoutedLeg[],
+  delivers: boolean,
+): MilesField => ({
+  miles: row.miles,
+  source: row.milesSource,
+  known: loadSuggestionOf(legs, delivers)?.miles ?? null,
+  rough: isRough(legs),
+  closed: false,
+});
 
 const same = (a: Point, b: Point) => a.lat === b.lat && a.lng === b.lng;
 const keyOf = (from: Point, to: Point, hazmat: boolean) =>
@@ -297,6 +347,20 @@ async function addUnanswered(
 }
 
 async function loadsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
+  for await (const ids of openLoads(db)) {
+    await addUnanswered(db, provider, [...(await legsOfLoads(db, ids)).values()].flat(), false, out);
+  }
+}
+
+async function tripsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
+  for await (const trips of openTrips(db)) {
+    const legs = (await legsOfTrips(db, trips)).flatMap((f) => f.legs);
+    await addUnanswered(db, provider, legs, true, out);
+  }
+}
+
+// The loads whose miles are still followed (loadStillAsked), a page at a time.
+export async function* openLoads(db: Pick<Db, "select">): AsyncGenerator<string[]> {
   const since = new Date(Date.now() - DELIVERED_DAYS * 86_400_000);
   let after: string | undefined;
   for (;;) {
@@ -333,29 +397,40 @@ async function loadsToAsk(db: Pick<Db, "select" | "execute">, provider: RoutePro
       db,
       loads.map((l) => l.id),
     );
-    const asked = loads.filter((l) => {
+    yield loads.flatMap((l) => {
       const at = delivered.get(l.id);
-      return !at || at > since;
+      return !at || at > since ? [l.id] : [];
     });
-    const legs = await legsOfLoads(
-      db,
-      asked.map((l) => l.id),
-    );
-    await addUnanswered(db, provider, [...legs.values()].flat(), false, out);
     if (loads.length < PAGE) return;
     after = loads.at(-1)?.id;
   }
 }
 
-async function tripsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
+export type OpenTrip = TripRef & MilesColumns;
+
+// The trips whose miles are still followed (stillAsked), a page at a time.
+export async function* openTrips(db: Pick<Db, "select">): AsyncGenerator<OpenTrip[]> {
   let after: string | undefined;
   for (;;) {
     const trips = await db
-      .select({ id: trip.id, previousTripId: trip.previousTripId })
+      .select({
+        id: trip.id,
+        previousTripId: trip.previousTripId,
+        loadedMiles: trip.loadedMiles,
+        loadedMilesSource: trip.loadedMilesSource,
+        deadheadMiles: trip.deadheadMiles,
+        deadheadMilesSource: trip.deadheadMilesSource,
+        completedAt: trip.completedAt,
+        cancelledAt: trip.cancelledAt,
+      })
       .from(trip)
       .where(
         and(
-          isNull(trip.completedAt),
+          or(
+            isNull(trip.completedAt),
+            and(isNull(trip.loadedMiles), isNull(trip.loadedMilesSource)),
+            and(isNull(trip.deadheadMiles), isNull(trip.deadheadMilesSource)),
+          ),
           isNull(trip.cancelledAt),
           or(
             isNull(trip.deliveredAt),
@@ -366,8 +441,7 @@ async function tripsToAsk(db: Pick<Db, "select" | "execute">, provider: RoutePro
       )
       .orderBy(asc(trip.id))
       .limit(PAGE);
-    const legs = (await legsOfTrips(db, trips)).flatMap((f) => f.legs);
-    await addUnanswered(db, provider, legs, true, out);
+    yield trips;
     if (trips.length < PAGE) return;
     after = trips.at(-1)?.id;
   }

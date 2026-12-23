@@ -166,7 +166,7 @@ A tablet reports about every 5 minutes, and when its power changes
 Android's version, and how many things it saved that the server has not had
 yet. `GET /v1/devices` shows the last report as `health`, and `lastSeenAt`,
 when the tablet last called at all (to within 5 minutes). Only the last report
-is kept (`device_health`, migration 0089).
+is kept (`device_health`, migration 0090).
 
 - **Not seen for hours, and its truck is moving:** no signal, switched off, or
   the app was closed.

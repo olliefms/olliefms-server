@@ -63,6 +63,7 @@ describe("tenant settings", () => {
       "ATTENTION_SILENT_MINUTES",
       "ATTENTION_FREE_MINUTES",
       "ATTENTION_PICKUP_HOURS",
+      "MILES_FILL",
     ]);
     expect(rows.find((r) => r.name === "GEOFENCE_RADIUS_METERS")).toMatchObject({
       value: null,

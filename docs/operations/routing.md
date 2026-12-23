@@ -12,11 +12,11 @@ your own, does it better. Either way the server has
 - the **route to draw** for each trip and load, `GET /v1/trips/{id}/route` and
   `GET /v1/loads/{id}/route`: a line along the road for every leg, what is
   driven apart from what is ahead;
-- **suggested miles** beside the ones people enter
+- **calculated miles**, filled in where nobody entered any
   ([computed-miles.md](computed-miles.md)), which hours of service plans use too.
 
 With `HIGHWAY_MAP=off` and no service, both still answer: the route is straight lines
-(`status` `off`), and there are no suggested miles.
+(`status` `off`), and no miles are calculated.
 
 A route is for the office to see and plan by. It is no substitute for a truck
 navigator, a permit's route or the signs on the road.

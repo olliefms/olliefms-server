@@ -1,5 +1,5 @@
 {
-  "id": "8c637163-c518-4921-8874-037bca08b135",
+  "id": "a4c30281-d938-423e-a03e-c06edf88e073",
   "prevId": "4760f6f7-6ed3-49b8-bbaf-39c403fb6d40",
   "version": "7",
   "dialect": "postgresql",
@@ -5716,85 +5716,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.device_health": {
-      "name": "device_health",
-      "schema": "",
-      "columns": {
-        "device_id": {
-          "name": "device_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "battery_percent": {
-          "name": "battery_percent",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "on_power": {
-          "name": "on_power",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "app_version": {
-          "name": "app_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "os_version": {
-          "name": "os_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "unsent": {
-          "name": "unsent",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reported_at": {
-          "name": "reported_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "device_health_device_id_device_id_fk": {
-          "name": "device_health_device_id_device_id_fk",
-          "tableFrom": "device_health",
-          "tableTo": "device",
-          "columnsFrom": [
-            "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "device_health_battery_range": {
-          "name": "device_health_battery_range",
-          "value": "\"device_health\".\"battery_percent\" between 0 and 100"
-        },
-        "device_health_unsent_range": {
-          "name": "device_health_unsent_range",
-          "value": "\"device_health\".\"unsent\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.device_pairing": {
       "name": "device_pairing",
       "schema": "",
@@ -8038,12 +7959,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "main_color": {
-          "name": "main_color",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "logo": {
           "name": "logo",
           "type": "bytea",
@@ -8105,10 +8020,6 @@
         "tenant_brand_logo_whole": {
           "name": "tenant_brand_logo_whole",
           "value": "(\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_media_type\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_sha256\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_width\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_height\" is null)"
-        },
-        "tenant_brand_main_color": {
-          "name": "tenant_brand_main_color",
-          "value": "\"tenant_brand\".\"main_color\" ~ '^#[0-9a-f]{6}$'"
         },
         "tenant_brand_logo_size": {
           "name": "tenant_brand_logo_size",
@@ -14933,6 +14844,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "miles_source": {
+          "name": "miles_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "cargo_value": {
           "name": "cargo_value",
           "type": "numeric(12, 2)",
@@ -15230,6 +15147,14 @@
         "load_piece_count_range": {
           "name": "load_piece_count_range",
           "value": "\"load\".\"piece_count\" between 0 and 1000000"
+        },
+        "load_miles_source_known": {
+          "name": "load_miles_source_known",
+          "value": "\"load\".\"miles_source\" in ('entered', 'calculated')"
+        },
+        "load_miles_source_whole": {
+          "name": "load_miles_source_whole",
+          "value": "\"load\".\"miles\" is not null or \"load\".\"miles_source\" is distinct from 'calculated'"
         },
         "load_miles_range": {
           "name": "load_miles_range",
@@ -24673,6 +24598,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "loaded_miles_source": {
+          "name": "loaded_miles_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deadhead_miles_source": {
+          "name": "deadhead_miles_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "notes": {
           "name": "notes",
           "type": "text",
@@ -25084,6 +25021,22 @@
         "trip_not_own_previous": {
           "name": "trip_not_own_previous",
           "value": "\"trip\".\"previous_trip_id\" is null or \"trip\".\"previous_trip_id\" <> \"trip\".\"id\""
+        },
+        "trip_loaded_miles_source_known": {
+          "name": "trip_loaded_miles_source_known",
+          "value": "\"trip\".\"loaded_miles_source\" in ('entered', 'calculated')"
+        },
+        "trip_loaded_miles_source_whole": {
+          "name": "trip_loaded_miles_source_whole",
+          "value": "\"trip\".\"loaded_miles\" is not null or \"trip\".\"loaded_miles_source\" is distinct from 'calculated'"
+        },
+        "trip_deadhead_miles_source_known": {
+          "name": "trip_deadhead_miles_source_known",
+          "value": "\"trip\".\"deadhead_miles_source\" in ('entered', 'calculated')"
+        },
+        "trip_deadhead_miles_source_whole": {
+          "name": "trip_deadhead_miles_source_whole",
+          "value": "\"trip\".\"deadhead_miles\" is not null or \"trip\".\"deadhead_miles_source\" is distinct from 'calculated'"
         },
         "trip_loaded_miles_range": {
           "name": "trip_loaded_miles_range",

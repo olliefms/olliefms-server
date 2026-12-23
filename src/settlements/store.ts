@@ -588,7 +588,7 @@ export async function approveSettlement(
       409,
       "pay-incomplete",
       "Conflict",
-      "Some trips' pay can't be worked out yet (a rate is not set): set it, or hold the trip over",
+      "Some trips' pay can't be worked out yet (a rate, or the trip's loaded or deadhead miles, is not set): set it, or hold the trip over",
       { tripIds: worked.incomplete },
     );
   }

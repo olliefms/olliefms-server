@@ -55,6 +55,8 @@ import {
   loadOnTrip,
   Problem,
 } from "../http/problems.js";
+import { type Fills, refill } from "../routing/legs.js";
+import { loadFieldOf, loadRoutesOf, loadStillAsked } from "../routing/store.js";
 import { seedFromCustomer } from "../tracking/store.js";
 import {
   carriedBy,
@@ -189,9 +191,12 @@ const PLAIN = [
 
 const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
 
+// Who writes: a caller, or the system (miles filled in).
+type Actor = SignedIn | { kind: "system" };
+
 export const loadEvent = (
   tx: Tx,
-  actor: SignedIn,
+  actor: Actor,
   type: "created" | "updated" | "deleted",
   id: string,
   payload: Record<string, unknown>,
@@ -202,13 +207,14 @@ export const loadEvent = (
 // after its row lock, before the write.
 export async function loadUpdated(
   tx: Tx,
-  actor: SignedIn,
+  actor: Actor,
   was: LoadRecord,
   changed: string[],
+  extra: Record<string, unknown> = {},
 ): Promise<LoadRecord> {
   const now = await findLoad(tx, was.id);
   if (!now) throw new Error("load update: the load is gone");
-  loadEvent(tx, actor, "updated", was.id, changePayload(LOAD_KIND, was, now, changed));
+  loadEvent(tx, actor, "updated", was.id, { ...changePayload(LOAD_KIND, was, now, changed), ...extra });
   return now;
 }
 
@@ -691,6 +697,7 @@ export async function createLoad(
         pieceCount: input.pieceCount ?? null,
         equipmentType: input.equipmentType ?? null,
         miles: milesColumn(input.miles ?? null),
+        milesSource: input.miles == null ? null : "entered",
         cargoValue: moneyColumn(input.cargoValue ?? null),
         hazmat: input.hazmat ?? false,
         specialInstructions: input.specialInstructions ?? null,
@@ -743,6 +750,7 @@ export async function updateLoad(
   }
   if (patch.miles !== undefined && !sameMiles(milesColumn(patch.miles), before.miles)) {
     next.miles = milesColumn(patch.miles);
+    next.milesSource = patch.miles === null ? null : "entered";
     changed.push("miles");
   }
   if (patch.cargoValue !== undefined && !sameMiles(moneyColumn(patch.cargoValue), before.cargoValue)) {
@@ -817,6 +825,23 @@ export async function updateLoad(
   }
   if (next.customerId) await seedFromCustomer(tx, actor, id, next.customerId, true);
   return loadUpdated(tx, actor, was, changed);
+}
+
+// Brings the miles nobody entered on an open load in step with the truck route
+// over its planned stops, as fillTripMiles does a trip's.
+export async function fillLoadMiles(tx: Tx, id: string, fills: Fills): Promise<LoadRecord | undefined> {
+  const before = await lockLoad(tx, id);
+  if (!before) return undefined;
+  const was = await lockedRecord(tx, id);
+  if (!loadStillAsked(was)) return undefined;
+  const legs = (await loadRoutesOf(tx, [id])).get(id) ?? [];
+  const to = refill(loadFieldOf(before, legs, was.stops.at(-1)?.type === "delivery"), fills);
+  if (!to) return undefined;
+  await tx
+    .update(load)
+    .set({ miles: milesColumn(to.miles), milesSource: to.miles === null ? null : "calculated" })
+    .where(eq(load.id, id));
+  return loadUpdated(tx, { kind: "system" }, was, ["miles"], { source: "route" });
 }
 
 // On an invoiced load, a stops list is accepted only when it changes nothing.

@@ -16,6 +16,7 @@ export type LogoMediaType = "image/png" | "image/jpeg" | "image/webp";
 export type Brand = {
   name: string;
   replyTo: string | null;
+  mainColor: string | null;
   logo: { sha256: string; mediaType: LogoMediaType; width: number; height: number } | null;
 };
 
@@ -89,6 +90,7 @@ async function rowOf(db: Pick<Db, "select">) {
     .select({
       displayName: tenantBrand.displayName,
       replyTo: tenantBrand.replyTo,
+      mainColor: tenantBrand.mainColor,
       logoMediaType: tenantBrand.logoMediaType,
       logoSha256: tenantBrand.logoSha256,
       logoWidth: tenantBrand.logoWidth,
@@ -107,6 +109,7 @@ export async function getBrand(db: Pick<Db, "select">): Promise<Brand & { displa
     name: row?.displayName ?? t?.name ?? "OllieFMS",
     displayName: row?.displayName ?? null,
     replyTo: row?.replyTo ?? null,
+    mainColor: row?.mainColor ?? null,
     logo:
       row?.logoSha256 && row.logoMediaType && row.logoWidth && row.logoHeight
         ? {
@@ -140,11 +143,16 @@ const upsert = (db: Pick<Db, "insert">, set: Partial<BrandRow>) =>
 
 export async function setBrandText(
   db: Pick<Db, "insert">,
-  patch: { displayName?: string | null | undefined; replyTo?: string | null | undefined },
+  patch: {
+    displayName?: string | null | undefined;
+    replyTo?: string | null | undefined;
+    mainColor?: string | null | undefined;
+  },
 ): Promise<void> {
   const set: Partial<BrandRow> = {};
   if (patch.displayName !== undefined) set.displayName = patch.displayName;
   if (patch.replyTo !== undefined) set.replyTo = patch.replyTo;
+  if (patch.mainColor !== undefined) set.mainColor = patch.mainColor;
   if (Object.keys(set).length) await upsert(db, set);
 }
 
@@ -179,3 +187,10 @@ const EXT: Record<LogoMediaType, string> = { "image/png": "png", "image/jpeg": "
 // it can be cached for ever and a new logo is a new URL.
 export const logoPath = (logo: NonNullable<Brand["logo"]>) =>
   `/brand/logo/${logo.sha256}.${EXT[logo.mediaType]}`;
+
+// What every app shows of the company, to anyone signed in to it. The path is
+// on the server the app talks to.
+export async function brandShown(db: Pick<Db, "select">) {
+  const { name, mainColor, logo } = await getBrand(db);
+  return { name, mainColor, logoUrl: logo ? logoPath(logo) : null };
+}

@@ -65,6 +65,27 @@ out, the window is taken as already leaving the rest out, the safe reading. A
 window of 0 gets nothing back either way until the second part is taken: a log
 does not show how long ago it ran out.
 
+**What an entry leaves out.** A tablet or a quick entry often has the four
+clocks and nothing more. The new entry is then kept with the rest filled in
+from the driver's entry before it, but only where nothing in between can have
+ended it. In doubt it is left empty, which plans for fewer hours, never more:
+
+- `recapMinutes`: those not yet come back, by the midnights since in the home
+  terminal's zone. Empty when the driver may have had 34 hours off in between,
+  when the cycle hours do not fit the entry before, or when that one was typed
+  within 15 minutes after midnight. A driver with no home terminal keeps it
+  only while it is the same day across the mainland US, so **give drivers a
+  home terminal**.
+- `split`: while the time between the entries, less the driving time used,
+  leaves no room for another rest of 2 hours (15 minutes are allowed for
+  typing), and the window has not grown. The driving since is added to
+  `drivenMinutes`.
+
+Send `recapMinutes: []` or `split: null` to say there is none, as when an entry
+before was wrong. After changing the fleet between 60 and 70 hours, have the
+recaps entered again. Hours given to a plan without being kept take nothing
+from earlier ones.
+
 **In a check call.** `POST /v1/trips/{id}/check-calls` takes the same fields as
 `hours` (without `asOf`: the call's `recordedAt` counts). They are kept with all
 the other hours and used by plans from then on; the call shows them to whoever

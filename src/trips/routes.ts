@@ -331,7 +331,7 @@ const SuggestedMiles = z
         description:
           "Why a person should look at the trip's miles: while it is open; completed, only at a number it still " +
           "lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't " +
-          "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the " +
+          "give it (issues). differs: entered miles are over 5 miles and 10% away from the route's (20% where the built-in map gave a leg). empty: the " +
           "route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before " +
           "miles were filled in). Null when there is nothing to do",
       }),
@@ -608,19 +608,25 @@ const driverRates = z
   .array(z.object({ driverId: z.string().uuid(), payRates: PayRatesPatchSchema }).strict())
   .max(2);
 
-const PatchBody = CreateBody.extend({
-  tripNumber: tripFields.tripNumber.optional(),
-  driverRates: driverRates.optional().openapi({
-    description:
-      "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs " +
-      "pay:write as well",
-  }),
-  paidHours: paidHours.optional().openapi({
-    description:
-      "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
-      "departure. Needs pay:write as well",
-  }),
-}).openapi("TripPatch");
+// Written out, not CreateBody.extend(): that is published as an allOf of two
+// closed objects, which a strict reader of openapi.json can never satisfy.
+const PatchBody = z
+  .object({
+    ...CreateBody.shape,
+    tripNumber: tripFields.tripNumber.optional(),
+    driverRates: driverRates.optional().openapi({
+      description:
+        "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs " +
+        "pay:write as well",
+    }),
+    paidHours: paidHours.optional().openapi({
+      description:
+        "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
+        "departure. Needs pay:write as well",
+    }),
+  })
+  .strict()
+  .openapi("TripPatch");
 
 const payFields = {
   loadedMiles: tripFields.loadedMiles.optional(),

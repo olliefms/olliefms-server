@@ -359,6 +359,38 @@
           "revokedAt": {
             "type": ["string", "null"],
             "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it last called the server, within a few minutes; null: never"
+          },
+          "health": {
+            "type": ["object", "null"],
+            "properties": {
+              "batteryPercent": {
+                "type": ["integer", "null"]
+              },
+              "onPower": {
+                "type": ["boolean", "null"]
+              },
+              "appVersion": {
+                "type": "string"
+              },
+              "osVersion": {
+                "type": ["string", "null"]
+              },
+              "unsent": {
+                "type": ["integer", "null"],
+                "description": "Things saved on the tablet that the server had not had yet"
+              },
+              "reportedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["batteryPercent", "onPower", "appVersion", "osVersion", "unsent", "reportedAt"],
+            "description": "What the tablet last said of itself (PUT /v1/me/health); null: nothing yet"
           }
         },
         "required": [
@@ -372,7 +404,9 @@
           "createdAt",
           "secretRotatedAt",
           "lastUnlockAt",
-          "revokedAt"
+          "revokedAt",
+          "lastSeenAt",
+          "health"
         ]
       },
       "DevicePairing": {
@@ -1606,6 +1640,11 @@
           "replyTo": {
             "type": ["string", "null"]
           },
+          "mainColor": {
+            "type": ["string", "null"],
+            "description": "#rrggbb; null: each app's own color",
+            "example": "#1f5fbf"
+          },
           "logo": {
             "type": ["object", "null"],
             "properties": {
@@ -1626,7 +1665,7 @@
             "required": ["url", "mediaType", "width", "height"]
           }
         },
-        "required": ["name", "displayName", "replyTo", "logo"]
+        "required": ["name", "displayName", "replyTo", "mainColor", "logo"]
       },
       "BrandPatch": {
         "type": "object",
@@ -1639,6 +1678,11 @@
           "replyTo": {
             "type": ["string", "null"],
             "maxLength": 254
+          },
+          "mainColor": {
+            "type": ["string", "null"],
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "The company's main color, which its tablets use (GET /v1/me, brand)"
           }
         },
         "additionalProperties": false
@@ -4900,6 +4944,70 @@
           "droppedFacilityId"
         ]
       },
+      "TabletVersions": {
+        "type": "object",
+        "properties": {
+          "trip": {
+            "type": ["string", "null"],
+            "description": "The truck's trips not yet completed, their crew, trailers, stops, loads, facilities and origin; null while the tablet may not see trips. Read GET /v1/trips again"
+          },
+          "tips": {
+            "type": ["string", "null"],
+            "description": "What drivers say of the stops of those trips; null as for trip. Read GET /v1/trips/{id}/tips again"
+          },
+          "choices": {
+            "type": ["string", "null"],
+            "description": "Its settings. Read GET /v1/me again"
+          },
+          "crew": {
+            "type": ["string", "null"],
+            "description": "The drivers seated, the truck's number and the time zone. Read GET /v1/me again"
+          },
+          "equipment": {
+            "type": ["string", "null"],
+            "description": "The truck and the trailers hooked, their open defects and, once a day, the maintenance due. Read GET /v1/me/equipment again"
+          },
+          "brand": {
+            "type": ["string", "null"],
+            "description": "The company's name, logo and color. Read GET /v1/me again"
+          }
+        },
+        "required": ["trip", "tips", "choices", "crew", "equipment", "brand"],
+        "description": "Short versions of what a tablet shows. Compare each with the one you kept: when it differs, read that part again. They mean nothing else, and cover nothing else: the permit book, check calls, hours, scale tickets and documents have none, so read those when their screen opens."
+      },
+      "TabletHealth": {
+        "type": "object",
+        "properties": {
+          "batteryPercent": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 100
+          },
+          "onPower": {
+            "type": ["boolean", "null"],
+            "description": "On a charger or the mount's power"
+          },
+          "appVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "osVersion": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 40,
+            "example": "Android 16"
+          },
+          "unsent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "description": "Things saved on the tablet that the server has not had yet"
+          }
+        },
+        "required": ["appVersion"],
+        "additionalProperties": false
+      },
       "Truck": {
         "type": "object",
         "properties": {
@@ -6295,7 +6403,7 @@
               "review": {
                 "type": ["string", "null"],
                 "enum": ["incomplete", "differs", "empty", null],
-                "description": "Why a person should look at an open load's miles. incomplete: there are none and the route can't give them (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route gives them, but they are not filled in (it is the built-in map's, or MILES_FILL is suggest). Null when there is nothing to do"
+                "description": "Why a person should look at an open load's miles. incomplete: there are none and the route can't give them (issues). differs: entered miles are over 5 miles and 10% away from the route's (20% where the built-in map gave a leg). empty: the route gives them, but they are not filled in (it is the built-in map's, or MILES_FILL is suggest). Null when there is nothing to do"
               }
             },
             "required": ["miles", "status", "issues", "legs", "review"],
@@ -6736,17 +6844,26 @@
             "description": "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck comes from is not known. no_coordinates: a facility has none. no_route: no truck route joins the two. not_known: the trip or load was closed before the road was known"
           },
           "driven": {
-            "$ref": "#/components/schemas/RouteLine"
-          },
-          "ahead": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/RouteLine"
               },
               {
-                "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
+                "type": "null"
               }
-            ]
+            ],
+            "description": "The part behind the truck: all of a leg that is done"
+          },
+          "ahead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteLine"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position near the road since it left the stop before; otherwise all of it is ahead"
           }
         },
         "required": [
@@ -6764,7 +6881,7 @@
         ]
       },
       "RouteLine": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "type": {
             "type": "string",
@@ -6784,7 +6901,7 @@
           }
         },
         "required": ["type", "coordinates"],
-        "description": "The part behind the truck: all of a leg that is done"
+        "description": "A GeoJSON LineString"
       },
       "LoadCreate": {
         "type": "object",
@@ -14508,7 +14625,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between or the two do not agree; [] says none. Left out of hours given to a plan, none come back"
           },
           "split": {
             "type": ["object", "null"],
@@ -14541,7 +14658,7 @@
             },
             "required": ["endedAt", "minutes"],
             "additionalProperties": false,
-            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while the time and driving since leave no room for another rest of 2 hours; null says there is none"
           },
           "notes": {
             "type": ["string", "null"],
@@ -14567,15 +14684,15 @@
             "required": ["id", "name"]
           },
           "entered": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/HosHours"
               },
               {
-                "type": ["object", "null"],
-                "description": "The hours that count: the latest asOf entered"
+                "type": "null"
               }
-            ]
+            ],
+            "description": "The hours that count: the latest asOf entered"
           },
           "now": {
             "$ref": "#/components/schemas/HosHoursLeft"
@@ -15039,7 +15156,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between or the two do not agree; [] says none. Left out of hours given to a plan, none come back"
           },
           "split": {
             "type": ["object", "null"],
@@ -15072,7 +15189,7 @@
             },
             "required": ["endedAt", "minutes"],
             "additionalProperties": false,
-            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+            "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while the time and driving since leave no room for another rest of 2 hours; null says there is none"
           }
         },
         "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
@@ -19587,7 +19704,7 @@
               "review": {
                 "type": ["string", "null"],
                 "enum": ["incomplete", "differs", "empty", null],
-                "description": "Why a person should look at the trip's miles: while it is open; completed, only at a number it still lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't give it (issues). differs: entered miles are over 5 miles and 10% away from the route's. empty: the route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before miles were filled in). Null when there is nothing to do"
+                "description": "Why a person should look at the trip's miles: while it is open; completed, only at a number it still lacks; cancelled after dispatch, only at its deadhead, which is paid once entered. incomplete: a number is missing and the route can't give it (issues). differs: entered miles are over 5 miles and 10% away from the route's (20% where the built-in map gave a leg). empty: the route gives a number that is not filled in (it is the built-in map's, MILES_FILL is suggest, or the trip was delivered before miles were filled in). Null when there is nothing to do"
               }
             },
             "required": ["loaded", "deadhead", "status", "issues", "legs", "review"],
@@ -20702,64 +20819,121 @@
         "additionalProperties": false
       },
       "TripPatch": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/TripCreate"
+        "type": "object",
+        "properties": {
+          "tripNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Unique, ignoring case (409 trip-number-taken)"
           },
-          {
-            "type": "object",
-            "properties": {
-              "tripNumber": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "description": "Unique, ignoring case (409 trip-number-taken)"
-              },
-              "driverRates": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "driverId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "payRates": {
-                      "$ref": "#/components/schemas/PayRatesPatch"
-                    }
-                  },
-                  "required": ["driverId", "payRates"],
-                  "additionalProperties": false
-                },
-                "maxItems": 2,
-                "description": "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs pay:write as well"
-              },
-              "paidHours": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "driverId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "hours": {
-                      "type": ["number", "null"],
-                      "minimum": 0,
-                      "maximum": 744,
-                      "description": "null clears the entry: the trip's own times count again"
-                    }
-                  },
-                  "required": ["driverId", "hours"],
-                  "additionalProperties": false
-                },
-                "maxItems": 2,
-                "description": "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last departure. Needs pay:write as well"
-              }
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active truck. Newly named on a trip with no driver (or no trailers), it brings the drivers seated in it (and the trailers hooked to it) unless those are given too."
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "coDriverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "A team's second driver"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
-            "additionalProperties": false
+            "maxItems": 3,
+            "description": "Front to back; the whole list"
+          },
+          "previousTripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The trip this one follows; its delivery dispatches this one when the truck or driver match"
+          },
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "internalNotes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "payRates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PayRatesPatch"
+              },
+              {
+                "description": "Needs pay:write as well"
+              }
+            ]
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripStopEntry"
+            },
+            "maxItems": 60,
+            "description": "The whole list of stops, in order: an entry with an id edits that stop, one without is a new stop, a stop left out is removed. Stops up to the last one reached stay first, in their order (409 stop-order). Needs stops:write as well."
+          },
+          "driverRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "payRates": {
+                  "$ref": "#/components/schemas/PayRatesPatch"
+                }
+              },
+              "required": ["driverId", "payRates"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Rates for one driver of the trip, over payRates; only those given change, null clears one. Needs pay:write as well"
+          },
+          "paidHours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "driverId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hours": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 744,
+                  "description": "null clears the entry: the trip's own times count again"
+                }
+              },
+              "required": ["driverId", "hours"],
+              "additionalProperties": false
+            },
+            "maxItems": 2,
+            "description": "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last departure. Needs pay:write as well"
           }
-        ]
+        },
+        "additionalProperties": false
       },
       "TripPayCorrection": {
         "type": "object",
@@ -21617,7 +21791,7 @@
                   "maximum": 1440
                 },
                 "maxItems": 8,
-                "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+                "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out of hours entered, those of the entry before are kept, less the midnights since, unless a 34-hour restart may have come between or the two do not agree; [] says none. Left out of hours given to a plan, none come back"
               },
               "split": {
                 "type": ["object", "null"],
@@ -21650,7 +21824,7 @@
                 },
                 "required": ["endedAt", "minutes"],
                 "additionalProperties": false,
-                "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince"
+                "description": "For a driver splitting their rest: the last rest of 2 hours or more before the one under way. The rest under way is told by status and restingSince. Left out of hours entered, the one of the entry before is kept while the time and driving since leave no room for another rest of 2 hours; null says there is none"
               }
             },
             "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
@@ -28721,9 +28895,12 @@
                         "properties": {
                           "driverProfileId": {
                             "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
                           }
                         },
-                        "required": ["driverProfileId"]
+                        "required": ["driverProfileId", "name"]
                       },
                       "description": "A device only: the drivers seated in its truck now, in the order they were seated (together: id order)."
                     },
@@ -28746,6 +28923,24 @@
                       "type": ["string", "null"],
                       "description": "The identity provider that issued the access token presented: the external issuer, or the built-in one (IDP_ISSUER). Null for a device."
                     },
+                    "brand": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "mainColor": {
+                          "type": ["string", "null"],
+                          "description": "#rrggbb; null: the app's own color"
+                        },
+                        "logoUrl": {
+                          "type": ["string", "null"],
+                          "description": "A path on this server, public; it changes when the logo does. null: no logo"
+                        }
+                      },
+                      "required": ["name", "mainColor", "logoUrl"],
+                      "description": "The company, as its apps show it (PATCH /v1/system/brand)"
+                    },
                     "preferences": {
                       "$ref": "#/components/schemas/Preferences"
                     }
@@ -28759,6 +28954,7 @@
                     "driverProfileId",
                     "expiresAt",
                     "issuer",
+                    "brand",
                     "preferences"
                   ]
                 }
@@ -36048,7 +36244,7 @@
       "patch": {
         "tags": ["email"],
         "operationId": "brand.update",
-        "summary": "Change the display name or Reply-To",
+        "summary": "Change the display name, Reply-To or main color",
         "description": "Changes only the fields named; null clears one. Audited.",
         "requestBody": {
           "required": true,
@@ -36072,7 +36268,7 @@
             }
           },
           "400": {
-            "description": "Not an email address (validation)",
+            "description": "Not an email address or a color (validation)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -45046,6 +45242,320 @@
           }
         ],
         "x-required-scopes": ["olliefms:me:write"]
+      }
+    },
+    "/v1/me/changes": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.changes",
+        "summary": "Whether anything the tablet shows has changed",
+        "description": "For a truck device. The stream sends the same as it changes.",
+        "responses": {
+          "200": {
+            "description": "The versions now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TabletVersions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a truck's tablet (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
+      }
+    },
+    "/v1/me/changes/stream": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.changesStream",
+        "summary": "Told as something the tablet shows changes",
+        "description": "For a truck device. Server-sent events named versions, whose data is TabletVersions: one as the stream opens, then one each time a version differs, a trip's within about a second and settings' and the brand's within 20. Reconnecting sends them all again, so nothing is missed and Last-Event-ID is not needed. The stream ends when the bearer expires, or when a feature is switched off: connect again. A tablet has one of these at a time: a new one ends the last.",
+        "responses": {
+          "200": {
+            "description": "Server-sent events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a truck's tablet (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has too many streams open on this server (too-many-streams): ask GET /v1/me/changes instead",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
+      }
+    },
+    "/v1/me/health": {
+      "put": {
+        "tags": ["me"],
+        "operationId": "me.reportHealth",
+        "summary": "How the tablet is doing",
+        "description": "For a truck device. Replaces its last report, which the office sees on the device (GET /v1/devices). Send it about every 5 minutes, and when power is connected or lost. Only the last one is kept.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TabletHealth"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Noted"
+          },
+          "400": {
+            "description": "A bad body (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a truck's tablet (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:positions:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:positions:write:self"]
       }
     },
     "/v1/trucks": {

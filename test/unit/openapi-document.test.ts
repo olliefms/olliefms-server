@@ -65,7 +65,63 @@ describe("the served document", () => {
   });
 });
 
+type Schema = {
+  $ref?: string;
+  allOf?: Schema[];
+  properties?: Record<string, Schema>;
+  additionalProperties?: boolean | Schema;
+};
+
+// The allOfs that refuse their own fields: one part allows no properties but
+// its own, and another part has some it doesn't know. Where, and which fields.
+const contradictions = (doc: object): string[] => {
+  const schemas = (doc as { components?: { schemas?: Record<string, Schema> } }).components?.schemas ?? {};
+  const resolve = (s: Schema): Schema =>
+    s.$ref ? resolve(schemas[s.$ref.replace("#/components/schemas/", "")] ?? {}) : s;
+  const fieldsOf = (s: Schema): string[] => {
+    const r = resolve(s);
+    return [...Object.keys(r.properties ?? {}), ...(r.allOf ?? []).flatMap(fieldsOf)];
+  };
+  const closed = (s: Schema): Schema[] => {
+    const r = resolve(s);
+    return [...(r.additionalProperties === false ? [r] : []), ...(r.allOf ?? []).flatMap(closed)];
+  };
+  const found: string[] = [];
+  const walk = (node: unknown, at: string) => {
+    if (node === null || typeof node !== "object") return;
+    if ("allOf" in node && Array.isArray(node.allOf)) {
+      const fields = fieldsOf(node as Schema);
+      const refused = closed(node as Schema).flatMap((part) =>
+        fields.filter((name) => !Object.hasOwn(part.properties ?? {}, name)),
+      );
+      if (refused.length) found.push(`${at}: ${[...new Set(refused)].join(", ")}`);
+    }
+    for (const [key, value] of Object.entries(node)) walk(value, `${at}/${key}`);
+  };
+  walk(doc, "#");
+  return found;
+};
+
 describe("the committed openapi.json", () => {
+  // zod's extend() of a named strict object is published this way: spread its
+  // shape into a new object instead.
+  it("has no schema that refuses its own fields", () => {
+    expect(contradictions(committed(join(ROOT, "openapi.json")))).toEqual([]);
+  });
+
+  it("would notice one", () => {
+    const Base = { type: "object", properties: { a: {} }, additionalProperties: false };
+    const Patch = {
+      allOf: [
+        { $ref: "#/components/schemas/Base" },
+        { type: "object", properties: { b: {} }, additionalProperties: false },
+      ],
+    };
+    expect(contradictions({ components: { schemas: { Base, Patch } } })).toEqual([
+      "#/components/schemas/Patch: b, a",
+    ]);
+  });
+
   it("carries the default prefix and matches what a default server serves", async () => {
     const file = committed(join(ROOT, "openapi.json"));
     expect(file["x-scope-prefix"]).toBe(DEFAULT_SCOPE_PREFIX);

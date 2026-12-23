@@ -60,8 +60,11 @@ const Leg = z
           "comes from is not known. no_coordinates: a facility has none. no_route: no " +
           "truck route joins the two. not_known: the trip or load was closed before the road was known",
       }),
-    driven: Line.nullable().openapi({ description: "The part behind the truck: all of a leg that is done" }),
-    ahead: Line.nullable().openapi({
+    // A union, so that what is said of each is not said of every RouteLine.
+    driven: z
+      .union([Line, z.null()])
+      .openapi({ description: "The part behind the truck: all of a leg that is done" }),
+    ahead: z.union([Line, z.null()]).openapi({
       description:
         "The part still to drive. A current leg is split where the truck is, for a caller shown truck, with a position " +
         "near the road since it left the stop before; otherwise all of it is ahead",

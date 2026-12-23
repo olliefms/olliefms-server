@@ -129,6 +129,10 @@ const BrandBody = z
     name: z.string().openapi({ description: "The name shown: displayName, else the tenant's name" }),
     displayName: z.string().nullable(),
     replyTo: z.string().nullable(),
+    mainColor: z
+      .string()
+      .nullable()
+      .openapi({ description: "#rrggbb; null: each app's own color", example: "#1f5fbf" }),
     logo: z
       .object({
         url: z.string().openapi({ description: "Public, on the tenant's host; changes when the logo does" }),
@@ -144,6 +148,12 @@ const BrandPatch = z
   .object({
     displayName: z.string().min(1).max(120).nullable().optional(),
     replyTo: z.string().max(254).nullable().optional(),
+    mainColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, "must be a color like #1f5fbf")
+      .nullable()
+      .optional()
+      .openapi({ description: "The company's main color, which its tablets use (GET /v1/me, brand)" }),
   })
   .strict()
   .openapi("BrandPatch");
@@ -264,11 +274,14 @@ const patchBrand = def({
   path: "/v1/system/brand",
   tags,
   operationId: "brand.update",
-  summary: "Change the display name or Reply-To",
+  summary: "Change the display name, Reply-To or main color",
   description: "Changes only the fields named; null clears one. Audited.",
   middleware: mw(),
   request: body(BrandPatch),
-  responses: { 200: json(BrandBody, "The brand"), 400: problemResponse("Not an email address (validation)") },
+  responses: {
+    200: json(BrandBody, "The brand"),
+    400: problemResponse("Not an email address or a color (validation)"),
+  },
 });
 const putLogo = def({
   method: "put",
@@ -346,6 +359,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       name: b.name,
       displayName: b.displayName,
       replyTo: b.replyTo,
+      mainColor: b.mainColor,
       logo: b.logo
         ? { url: logoPath(b.logo), mediaType: b.logo.mediaType, width: b.logo.width, height: b.logo.height }
         : null,
@@ -564,12 +578,13 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const patch = c.req.valid("json") as z.infer<typeof BrandPatch>;
     const displayName = patch.displayName === undefined ? undefined : patch.displayName?.trim() || null;
     const replyTo = patch.replyTo === undefined ? undefined : patch.replyTo?.trim().toLowerCase() || null;
+    const mainColor = patch.mainColor === undefined ? undefined : (patch.mainColor?.toLowerCase() ?? null);
     if (displayName && /\p{Cc}/u.test(displayName))
       throw badInput("displayName: must not contain control characters");
     if (replyTo && !isEmailAddress(replyTo)) throw badInput("replyTo: must be an email address");
-    const draft: AuditDraft = { target: null, detail: { displayName, replyTo } };
+    const draft: AuditDraft = { target: null, detail: { displayName, replyTo, mainColor } };
     const out = await adminWrite(c, "brand set", draft, async (tx) => {
-      await setBrandText(tx, { displayName, replyTo });
+      await setBrandText(tx, { displayName, replyTo, mainColor });
       return brandOut(tx);
     });
     return c.json(out, 200);

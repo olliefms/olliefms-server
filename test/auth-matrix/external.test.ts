@@ -130,6 +130,7 @@ describe("a real provider's tokens", () => {
         effectiveTimeZone: "UTC",
         effectiveTimeZoneSource: "default",
       },
+      brand: { name: "Default", mainColor: null, logoUrl: null },
     });
     expect((await ext.request("/v1/events", { headers: bearer(token) })).status).toBe(200);
   });

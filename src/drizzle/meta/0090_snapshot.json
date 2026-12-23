@@ -1,5 +1,5 @@
 {
-  "id": "bd7d3588-d15a-474f-8841-ec3e531b2ab1",
+  "id": "9cca24c1-99f1-4ccd-b218-b190c8a1f354",
   "prevId": "a4c30281-d938-423e-a03e-c06edf88e073",
   "version": "7",
   "dialect": "postgresql",
@@ -5716,6 +5716,85 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.device_health": {
+      "name": "device_health",
+      "schema": "",
+      "columns": {
+        "device_id": {
+          "name": "device_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "battery_percent": {
+          "name": "battery_percent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "on_power": {
+          "name": "on_power",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "app_version": {
+          "name": "app_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "os_version": {
+          "name": "os_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unsent": {
+          "name": "unsent",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "device_health_device_id_device_id_fk": {
+          "name": "device_health_device_id_device_id_fk",
+          "tableFrom": "device_health",
+          "tableTo": "device",
+          "columnsFrom": [
+            "device_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "device_health_battery_range": {
+          "name": "device_health_battery_range",
+          "value": "\"device_health\".\"battery_percent\" between 0 and 100"
+        },
+        "device_health_unsent_range": {
+          "name": "device_health_unsent_range",
+          "value": "\"device_health\".\"unsent\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.device_pairing": {
       "name": "device_pairing",
       "schema": "",
@@ -7959,6 +8038,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "main_color": {
+          "name": "main_color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "logo": {
           "name": "logo",
           "type": "bytea",
@@ -8020,6 +8105,10 @@
         "tenant_brand_logo_whole": {
           "name": "tenant_brand_logo_whole",
           "value": "(\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_media_type\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_sha256\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_width\" is null)\n        and (\"tenant_brand\".\"logo\" is null) = (\"tenant_brand\".\"logo_height\" is null)"
+        },
+        "tenant_brand_main_color": {
+          "name": "tenant_brand_main_color",
+          "value": "\"tenant_brand\".\"main_color\" ~ '^#[0-9a-f]{6}$'"
         },
         "tenant_brand_logo_size": {
           "name": "tenant_brand_logo_size",
@@ -26069,125 +26158,6 @@
           "value": "\"trip_trailer\".\"position\" between 0 and 2"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.v2_import_record": {
-      "name": "v2_import_record",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "v2_table": {
-          "name": "v2_table",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "v2_id": {
-          "name": "v2_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "source": {
-          "name": "source",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "v3_table": {
-          "name": "v3_table",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "v3_id": {
-          "name": "v3_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "v2_import_record_v2_idx": {
-          "name": "v2_import_record_v2_idx",
-          "columns": [
-            {
-              "expression": "v2_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "v2_import_record_v3_unique": {
-          "name": "v2_import_record_v3_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "v3_table",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "v3_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "v2_import_record_tenant_id_tenant_id_fk": {
-          "name": "v2_import_record_tenant_id_tenant_id_fk",
-          "tableFrom": "v2_import_record",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

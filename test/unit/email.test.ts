@@ -115,7 +115,7 @@ describe("email markup", () => {
   it("escapes everything it is given", () => {
     expect(escapeHtml(`<a href="x">'&'</a>`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
     const r = renderEmail(
-      { name: "<Acme>", replyTo: null, logo: null },
+      { name: "<Acme>", replyTo: null, mainColor: null, logo: null },
       {
         heading: "Hi <there>",
         paragraphs: ["a & b"],

@@ -5,11 +5,13 @@ import { serve } from "@hono/node-server";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { loadConfig } from "../../src/config.js";
+import { type Config, loadConfig } from "../../src/config.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
+import { findUser } from "../../src/idp/cli/accounts.js";
 import { registerClient } from "../../src/idp/clients.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { issueLink, type LinkPurpose } from "../../src/idp/links.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { pkce } from "../helpers/oauth.js";
@@ -36,6 +38,9 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
   let browser: Browser;
   let at: string;
   let client: string;
+  let officeApp: string;
+  let config: Config;
+  let officeClient = "";
   const servers: Server[] = [];
 
   beforeAll(async () => {
@@ -50,6 +55,25 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
       res.writeHead(308, { location: `http://127.0.0.1:${portOf(arrival)}${req.url}` }).end();
     });
     client = `http://localhost:${portOf(forwarder)}`;
+    // The office app: opened, it goes to sign in, and is signed in on the way back.
+    const office = await listen((req, res) => {
+      if (req.url?.startsWith("/callback")) {
+        res.writeHead(200, { "content-type": "text/html" }).end("<h1>Arrived</h1>");
+      } else {
+        const query = new URLSearchParams({
+          response_type: "code",
+          client_id: officeClient,
+          redirect_uri: `${officeApp}/callback`,
+          scope: "openid olliefms:me:read",
+          state: "s",
+          code_challenge: pkce().challenge,
+          code_challenge_method: "S256",
+          resource: at,
+        });
+        res.writeHead(302, { location: `${at}/idp/oauth2/authorize?${query}` }).end();
+      }
+    });
+    officeApp = `http://localhost:${portOf(office)}`;
 
     t = await testApp();
     await t.builtin?.prepare();
@@ -63,14 +87,16 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
     }) as Server;
     if (!server.listening) await new Promise((resolve) => server.once("listening", resolve));
     at = `http://localhost:${portOf(server)}`;
-    servers.push(arrival, forwarder, server);
-    const config = loadConfig({
+    servers.push(arrival, forwarder, office, server);
+    config = loadConfig({
       DATABASE_URL: t.url,
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: at,
       RP_ID: "localhost",
       RATE_LIMIT: "off",
       HIGHWAY_MAP: "off",
+      OFFICE_APP_URL: `${officeApp}/`,
+      DRIVER_APP_URL: `${client}/driver`,
     });
     const authServer = createAuthServer(t.db, config);
     const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
@@ -211,6 +237,102 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
     await arrived(page);
     expect(new URL(page.url()).pathname).toBe("/bye");
     expect(complaints).toEqual([]);
+    await page.context().close();
+  });
+
+  const linkFor = async (username: string, purpose: LinkPurpose) => {
+    const issued = await t.db.transaction(async (tx) => {
+      const user = await findUser(tx, username, { lock: true });
+      if (!user) throw new Error("no such user");
+      return issueLink(tx, config, { user, purpose, ttlSeconds: 3600, createdBy: null });
+    });
+    return issued.url;
+  };
+
+  it("leads a new owner from the emailed link to the signed-in office app", async () => {
+    const registered = await t.db.transaction((tx) =>
+      registerClient(tx, at, {
+        name: "Office",
+        authMethod: "none",
+        scopes: null,
+        firstParty: true,
+        redirectUris: [`${officeApp}/callback`],
+        postLogoutRedirectUris: [],
+      }),
+    );
+    officeClient = registered.clientId;
+    await createUser(t, { username: "nora", password: PASSWORD, roles: ["owner"] });
+    const url = await linkFor("nora", "password-reset");
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(url);
+    await page.getByText("For the account nora").waitFor();
+    await page.fill("#password", "a first password");
+    await page.fill("#confirm", "a first password");
+    await page.click("#reset-submit");
+    await page.getByText("Your password is set. Sign in with it.").waitFor();
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await page.fill("#username", "nora");
+    await page.fill("#password", "a first password");
+    await page.click("button[type=submit]");
+    await arrived(page);
+    expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();
+
+    // The same link again, now used, and then the page without it.
+    await page.goto("about:blank");
+    await page.goto(url);
+    await page.fill("#password", "another password");
+    await page.fill("#confirm", "another password");
+    await page.click("#reset-submit");
+    await page.getByText("This link cannot be used").waitFor();
+    const ways = async () =>
+      Promise.all(
+        ["Sign in", "Sign in as a driver"].map((name) =>
+          page.getByRole("link", { name, exact: true }).getAttribute("href"),
+        ),
+      );
+    expect(await ways()).toEqual([`${officeApp}/`, `${client}/driver`]);
+    await page.goto(url.split("#")[0] ?? "");
+    await page.getByText("Open that link again.").waitFor();
+    expect(await ways()).toEqual([`${officeApp}/`, `${client}/driver`]);
+    await page.context().close();
+  });
+
+  it("asks who it is on a computer where someone else is signed in", async () => {
+    await createUser(t, { username: "shared", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "newcomer", password: PASSWORD, roles: ["dispatcher"] });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${officeApp}/`);
+    await page.fill("#username", "shared");
+    await page.fill("#password", PASSWORD);
+    await page.click("button[type=submit]");
+    await arrived(page);
+    // Signed in: the app's next sign-in asks nothing.
+    await page.goto(`${officeApp}/`);
+    await arrived(page);
+    await page.goto(await linkFor("newcomer", "password-reset"));
+    await page.fill("#password", "a first password");
+    await page.fill("#confirm", "a first password");
+    await page.click("#reset-submit");
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await page.waitForSelector("#username");
+    // The page writes its own address, which picks an app and nothing else.
+    for (const app of ["https://evil.example/", "__proto__"]) {
+      await page.goto(`${at}/idp/account/done?purpose=password-reset&app=${encodeURIComponent(app)}`);
+      expect(await page.locator("main a").count(), app).toBe(0);
+    }
+    await page.context().close();
+  });
+
+  it("leads a driver to the driver app", async () => {
+    await createUser(t, { username: "dev", password: PASSWORD, roles: ["driver"] });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(await linkFor("dev", "password-reset"));
+    await page.fill("#password", "a first password");
+    await page.fill("#confirm", "a first password");
+    await page.click("#reset-submit");
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await arrived(page);
+    expect(new URL(page.url()).pathname).toBe("/driver");
     await page.context().close();
   });
 });

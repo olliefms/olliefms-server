@@ -120,6 +120,9 @@ a { color: inherit; }
 label { display: block; margin: 1rem 0 0.25rem; font-weight: 600; }
 input[type="text"], input[type="password"] { width: 100%; min-height: 2.75rem; padding: 0.5rem 0.75rem; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--control); border-radius: 10px; }
 button { width: 100%; min-height: 2.75rem; margin-top: 1.25rem; padding: 0.5rem 1.1rem; font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent); border: 1px solid var(--edge); border-radius: 10px; cursor: pointer; }
+a.button { display: block; margin-top: 1.25rem; padding: 0.6rem 1.1rem; font-weight: 600; text-align: center; text-decoration: none; color: var(--on-accent); background: var(--accent); border: 1px solid var(--edge); border-radius: 10px; }
+a.button.quiet { margin-top: 0.75rem; color: var(--text); background: var(--surface); border-color: var(--control); }
+a.button ~ .reference { margin-top: 1.25rem; }
 button:disabled { opacity: 0.7; cursor: default; }
 form + #passkey-form button, button[value="deny"] { color: var(--text); background: var(--surface); border-color: var(--control); }
 form + #passkey-form button { margin-top: 0.75rem; }
@@ -136,7 +139,7 @@ ul.scopes code { font-size: 0.85rem; color: var(--muted); }
 footer { font-size: 0.85rem; color: var(--muted); }
 /* Logos are made for white, as the tracking page and email show them. */
 @media (prefers-color-scheme: dark) { .logo { padding: 0.75rem; background: #ffffff; border-radius: 10px; } }
-@media (forced-colors: active) { button { border-color: ButtonText; } }
+@media (forced-colors: active) { button, a.button { border-color: ButtonText; } }
 `;
 
 // The one-time link pages' script (src/idp/linkPages.ts). The link's token is

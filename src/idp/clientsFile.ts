@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { UNSAFE_NAME } from "../cli/args.js";
-import { type Config, TENANT_ORIGIN } from "../config.js";
-import { isScope, TENANT_PLACEHOLDER, toWire } from "../core/auth/public.js";
+import { type Config, wellPlaced } from "../config.js";
+import { BASE_URL_PLACEHOLDER, isScope, TENANT_PLACEHOLDER, toWire } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
@@ -88,20 +88,6 @@ export function readClientsFile(path: string, prefix: string): SeedEntry[] {
 }
 
 export type TenantPlace = { slug: string; baseUrl: string };
-const BASE_URL_PLACEHOLDER = "{base_url}";
-
-// Whether a slug or an address filled in here can only ever name the tenant's
-// own place: {base_url} is the whole start of the URI, and {tenant} is the whole
-// first label of the host (as in CORS_ORIGINS) or comes after the host. Anywhere
-// else a slug someone picks at sign-up could complete a stranger's host name.
-function wellPlaced(uri: string): boolean {
-  const own = uri.startsWith(BASE_URL_PLACEHOLDER);
-  const rest = own ? uri.slice(BASE_URL_PLACEHOLDER.length) : uri.replace(TENANT_ORIGIN, "$1");
-  if (rest.includes(BASE_URL_PLACEHOLDER)) return false;
-  if (own) return rest === "" || rest.startsWith("/");
-  const beforePath = /^[^:/?#\\]*:(?:\/\/[^/?#\\]*)?/.exec(rest)?.[0];
-  return beforePath !== undefined && !beforePath.includes("{");
-}
 
 // The entries for one tenant. The file is read once, here, and checked with an
 // example tenant, so a bad file or a bad URI fails boot.

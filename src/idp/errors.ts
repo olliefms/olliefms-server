@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type Branding, html, layout, type PageOptions, pageResponse } from "./html.js";
+import { waysIn } from "./waysIn.js";
 
 // The IdP's error pages: a fixed list of codes, each with fixed text. Nothing
 // from the request is ever shown. Each page carries a correlation id that is
@@ -24,7 +25,7 @@ export const IDP_ERRORS = {
   signed_out: "You are signed out.",
   link_invalid:
     "This link cannot be used: it has expired, has already been used, or was replaced by a newer one. " +
-    "Ask your administrator for a new link.",
+    "Ask your administrator, or whoever sent it to you, for a new one.",
   server_error: "Something went wrong. Try again later.",
   // The per-network limiter's refusal (src/idp/limits.ts).
   rate_limited: "Too many requests came from your network. Wait a minute and try again.",
@@ -48,6 +49,20 @@ export function errorCodeOf(raw: string | null | undefined): IdpErrorCode {
   if (raw && Object.hasOwn(ALIASES, raw)) return ALIASES[raw] as IdpErrorCode;
   return "invalid_request";
 }
+
+// Pages a person leaves by signing in anew, where the server can say where.
+const LEADS_BACK: ReadonlySet<IdpErrorCode> = new Set([
+  "invalid_request",
+  "session_invalid",
+  "signed_out",
+  "link_invalid",
+]);
+
+// With a "Sign in" link below, in place of going back to an application.
+const WITH_WAYS: Partial<Record<IdpErrorCode, string>> = {
+  invalid_request: "The sign-in request is not valid or has expired. Start again.",
+  session_invalid: "Your sign-in here cannot be used. Sign in again.",
+};
 
 const STATUS: Partial<Record<IdpErrorCode, number>> = {
   forbidden: 403,
@@ -87,7 +102,11 @@ export function errorPage(
   }
   const id = randomBytes(8).toString("hex");
   console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
-  const body = html`<p>${IDP_ERRORS[code]}</p>
+  const ways = LEADS_BACK.has(code) ? waysIn(branding) : null;
+  const already = ways && code === "link_invalid" ? html`<p>If you have already used it, sign in.</p>` : "";
+  const text = (ways && WITH_WAYS[code]) || IDP_ERRORS[code];
+  const body = html`<p>${text}</p>
+${already}${ways ?? ""}
 <p class="reference">Reference: ${id}</p>`;
   return pageResponse(layout(branding, title, body), {
     ...options,

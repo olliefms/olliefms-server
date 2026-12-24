@@ -825,6 +825,15 @@ describe("the done page", () => {
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain("<b>x");
   });
+
+  it("says to go back to the application when no app's address is known, whatever is asked", async () => {
+    for (const app of ["", "&app=office", "&app=https://evil.example/"]) {
+      const res = await t.app.request(`${ORIGIN}/idp/account/done?purpose=password-reset${app}`);
+      const text = await res.text();
+      expect(text, app).toContain("Go back to your application");
+      expect(text, app).not.toContain("<a ");
+    }
+  });
 });
 
 describe("links per user", () => {

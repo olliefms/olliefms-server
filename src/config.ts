@@ -123,7 +123,21 @@ const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
 // the host name. The rest must have a dot of its own (or be localhost), so a slug
 // never completes a name under a top-level domain. A suffix shared by strangers
 // (co.uk, run.app) is not recognized: the domain has to be the operator's.
-export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.]+\.[^/:.])/i;
+export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.?#\\@]+\.[^/:.?#\\@])/i;
+
+// Whether a slug ({tenant}) or an address ({base_url}) filled in here can only
+// ever name the tenant's own place: {base_url} is the whole start of the URI,
+// and {tenant} is the whole first label of the host (as in CORS_ORIGINS) or comes
+// after the host. Anywhere else a slug someone picks at sign-up could complete a
+// stranger's host name.
+export function wellPlaced(uri: string): boolean {
+  const own = uri.startsWith("{base_url}");
+  const rest = own ? uri.slice("{base_url}".length) : uri.replace(TENANT_ORIGIN, "$1");
+  if (rest.includes("{base_url}")) return false;
+  if (own) return rest === "" || rest.startsWith("/");
+  const beforePath = /^[^:/?#\\]*:(?:\/\/[^/?#\\]*)?/.exec(rest)?.[0];
+  return beforePath !== undefined && !beforePath.includes("{");
+}
 
 // The browser origins CORS answers, each as a browser sends it in Origin:
 // scheme://host[:port], lowercased, without a default port. One with {tenant}
@@ -174,6 +188,25 @@ function accountUrl(value: string | undefined): string | null {
   const host = /^[a-z]+:\/\/([^/?#]*)/i.exec(written)?.[1] ?? "";
   if (host.replace(/^\{tenant\}\.(?=[^.]+\.)/, "").includes("{")) return invalid();
   return written;
+}
+
+// OFFICE_APP_URL and DRIVER_APP_URL: where people open each app, for the "Sign
+// in" links on the pages an account link ends on (src/idp/waysIn.ts). As
+// written: tenantConfig (src/tenancy/urls.ts) fills the placeholders in.
+function appUrl(name: string, value: string | undefined): string | null {
+  if (!isSet(value)) return null;
+  const invalid = () =>
+    fail(
+      name,
+      "must be an http or https URL with no credentials, such as https://app.example.com/; it may start with " +
+        "{base_url}, and {tenant} may be the first part of its host name or come after the host",
+    );
+  const written = value.trim();
+  if (!wellPlaced(written)) return invalid();
+  const sample = written.replace("{base_url}", "https://example.com").replaceAll("{tenant}", "example");
+  if (/[{}\\\s]/.test(sample) || !/^https?:\/\//i.test(sample) || !URL.canParse(sample)) return invalid();
+  const url = new URL(sample);
+  return url.username || url.password ? invalid() : written;
 }
 
 function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
@@ -1142,6 +1175,9 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     corsOrigins: corsOrigins(env.CORS_ORIGINS),
     // Null: this server has no such place.
     accountUrl: accountUrl(env.ACCOUNT_URL),
+    // Null: this server doesn't know where the app is.
+    officeAppUrl: appUrl("OFFICE_APP_URL", env.OFFICE_APP_URL),
+    driverAppUrl: appUrl("DRIVER_APP_URL", env.DRIVER_APP_URL),
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
     scopePrefix: e.OIDC_SCOPE_PREFIX,
     apiResource,

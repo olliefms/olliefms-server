@@ -143,7 +143,7 @@ function atStop(stay: { from: number; to: number; box: Box }, stops: readonly St
 // mile from there however slowly or often it halted; null when it did not. It
 // may be moved about within the mile: it left when it last stood 30 minutes.
 // Gone from where it was not seen to rest, it is not known to have rested.
-function leftAt(chunks: readonly Chunk[], since: number): number | null {
+export function leftAt(chunks: readonly Chunk[], since: number): number | null {
   let rested: Box | null = null;
   let away: number | null = null;
   let spot: { from: number; box: Box } | null = null;
@@ -247,7 +247,7 @@ export function projectSeen(
     unseenSince = how === "unseen" ? (unseenSince ?? from) : null;
     for (const c of [clocks, worst]) c.work(from, to, how !== "standing");
   };
-  const ask = (from: number, to: number, here: boolean, counted: ParkedStay["counted"]) => {
+  const ask = (from: number, to: number, here: boolean, counted: ParkedStay["counted"], going: boolean) => {
     if (counted === "short" && (lost || (estimate.stay && estimate.stay.counted !== "short"))) return;
     const offDuty = clocks.copy();
     offDuty.rest(from, to);
@@ -255,10 +255,12 @@ export function projectSeen(
     onDuty.work(from, to, false);
     estimate.stay = {
       from,
-      to: to === now ? null : to,
+      to: going ? null : to,
       atStop: here,
       counted,
-      offDuty: clocked(offDuty, to, from),
+      // One that is over is entered as back on duty: nothing else would say when
+      // it ended, and a rest entered goes on until the truck is a mile away.
+      offDuty: clocked(offDuty, to, going ? from : null),
       onDuty: clocked(onDuty, to, null),
     };
   };
@@ -277,7 +279,7 @@ export function projectSeen(
     const sure = here ? [] : p.parts.filter((x) => x.seen && x.to - x.from >= DAILY_REST);
     if (!halt && !sure.length) {
       const long = p.to - p.from >= DAILY_REST;
-      ask(p.from, p.to, here, long ? "unconfirmed" : "short");
+      ask(p.from, p.to, here, long ? "unconfirmed" : "short", p.to === now);
       if (long) doubt = true;
     }
     for (const part of p.parts) {
@@ -285,7 +287,8 @@ export function projectSeen(
         work(part.from, part.to, !part.seen ? "unseen" : halt ? "driving" : "standing");
         continue;
       }
-      ask(part.from, part.to, here, "rest");
+      // Still there, though not heard from for a while.
+      ask(part.from, part.to, here, "rest", p.to === now);
       unseenSince = null;
       clocks.rest(part.from, part.to);
       if (!clocks.midSplit) clocks.splitting(false);

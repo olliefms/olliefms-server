@@ -15957,6 +15957,23 @@
         },
         "additionalProperties": false
       },
+      "HosHoursEntered": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HosHours"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "restBroken": {
+                "type": "boolean",
+                "description": "True when the entry goes on with a rest from an earlier entry (the same start), its clocks are not what that rest would have left, and the driver drove in between, by the truck's positions, a trip stop or an entry on duty. The rest then counts from asOf only"
+              }
+            },
+            "required": ["restBroken"]
+          }
+        ]
+      },
       "HosHours": {
         "type": "object",
         "properties": {
@@ -16187,9 +16204,13 @@
           },
           "estimate": {
             "$ref": "#/components/schemas/HosEstimate"
+          },
+          "restBroken": {
+            "type": "boolean",
+            "description": "Of the hours entered. True when the entry goes on with a rest from an earlier entry (the same start), its clocks are not what that rest would have left, and the driver drove in between, by the truck's positions, a trip stop or an entry on duty. The rest then counts from asOf only"
           }
         },
-        "required": ["driver", "entered", "now", "unusable", "estimate"]
+        "required": ["driver", "entered", "now", "unusable", "estimate", "restBroken"]
       },
       "HosHoursLeft": {
         "type": ["object", "null"],
@@ -16259,7 +16280,7 @@
               "counted": {
                 "type": "string",
                 "enum": ["rest", "unconfirmed", "short"],
-                "description": "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty"
+                "description": "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty; don't ask of these unprompted, since a driver who worked for part of it would confirm too long a rest"
               },
               "ifOffDuty": {
                 "$ref": "#/components/schemas/HosHoursReady"
@@ -16319,7 +16340,7 @@
           "restingSince",
           "recapMinutes"
         ],
-        "description": "Hours to enter as they are, with the driverId. ifOffDuty: when the driver was off duty all the time parked (and through the rests in `rests` before it). ifOnDuty: when they were on duty then (and through every one of `rests`)"
+        "description": "Hours to enter as they are, with the driverId. ifOffDuty: when the driver was off duty all the time parked (and through the rests in `rests` before it): at rest while still parked; back on duty once it is over, with the rest in its clocks. ifOnDuty: when they were on duty then (and through every one of `rests`)"
       },
       "HosPlan": {
         "type": "object",
@@ -87873,7 +87894,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HosHours"
+                  "$ref": "#/components/schemas/HosHoursEntered"
                 }
               }
             }

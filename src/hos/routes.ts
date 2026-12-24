@@ -90,8 +90,8 @@ const Entry = z
   .openapi("HosHoursReady", {
     description:
       "Hours to enter as they are, with the driverId. ifOffDuty: when the driver was off duty all the time parked " +
-      "(and through the rests in `rests` before it). ifOnDuty: when they were on duty then (and through every one " +
-      "of `rests`)",
+      "(and through the rests in `rests` before it): at rest while still parked; back on duty once it is over, with " +
+      "the rest in its clocks. ifOnDuty: when they were on duty then (and through every one of `rests`)",
   });
 
 const EstimateView = z
@@ -110,7 +110,8 @@ const EstimateView = z
         counted: z.enum(["rest", "unconfirmed", "short"]).openapi({
           description:
             "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the " +
-            "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty",
+            "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty; " +
+            "don't ask of these unprompted, since a driver who worked for part of it would confirm too long a rest",
         }),
         ifOffDuty: Entry,
         ifOnDuty: Entry,
@@ -124,6 +125,15 @@ const EstimateView = z
       }),
   })
   .openapi("HosEstimate");
+
+const REST_BROKEN =
+  "True when the entry goes on with a rest from an earlier entry (the same start), its clocks are not what that " +
+  "rest would have left, and the driver drove in between, by the truck's positions, a trip stop or an entry on duty. " +
+  "The rest then counts from asOf only";
+// Entered hours as answered to whoever entered them.
+const HoursEntered = Hours.extend({
+  restBroken: z.boolean().openapi({ description: REST_BROKEN }),
+}).openapi("HosHoursEntered");
 
 const Available = z
   .object({
@@ -151,6 +161,7 @@ const Available = z
         "What the truck's positions added since the hours were entered. Null when nothing: no positions since, a " +
         "driver still at rest as entered, two drivers aboard, or HOS_FROM_POSITIONS off",
     }),
+    restBroken: z.boolean().openapi({ description: `Of the hours entered. ${REST_BROKEN}` }),
   })
   .openapi("HosAvailable");
 
@@ -339,7 +350,7 @@ const enterRoute = classifyRoute(
     middleware: [requireScope(SCOPE.hosWrite, SCOPE.hosWriteSelf)],
     request: { body: { content: json(HoursCreate), required: true } },
     responses: {
-      201: { description: "The hours entered", content: json(Hours) },
+      201: { description: "The hours entered", content: json(HoursEntered) },
       400: problemResponse("An invalid field or time, or no driver to enter them for (validation)"),
       409: problemResponse(
         "An unknown or archived driver, or not one the caller enters hours for (driver-unavailable), or " +
@@ -568,12 +579,15 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         if (!driverId) throw bad("driverId: say whose hours these are");
         if (!mayEnterHours(current, driverId, own)) throw driverUnavailable("No driver has this id");
         const row = await recordHours(tx, current, driverId, { ...toInput(hours), notes: hours.notes });
-        return { status: 201, body: presentHours(current, row, own, true) };
+        const [read] = await hoursNow(tx, [driverId], Date.now());
+        // Not for hours that don't count, an entry with a later asOf standing.
+        const restBroken = read?.statement?.id === row.id && read.restBroken;
+        return { status: 201, body: { ...presentHours(current, row, own, true), restBroken } };
       },
       authority.config,
       authority.current,
     );
-    return c.json(body as HoursBody, 201);
+    return c.json(body as z.infer<typeof HoursEntered>, 201);
   });
 
   app.openapi(listRoute, async (c) => {
@@ -611,6 +625,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           now: h.projection.usable ? leftView(hoursLeft(h.projection.clocks, now)) : null,
           unusable: h.projection.usable ? null : h.projection.reason,
           estimate: h.estimate && estimateView(h.estimate, cycleLimit),
+          restBroken: h.restBroken,
         })),
         nextCursor,
       },

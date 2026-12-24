@@ -57,15 +57,30 @@ duty unless the carrier relieved the driver.
 - **PB12. One tap confirms or corrects.** The answer carries both versions of one
   time parked, off duty and on duty, ready to send back as an ordinary entry: the
   latest of 10 hours or more, else the latest of 30 minutes or more, so a lunch
-  does not hide the night. The same works before 10 hours are up, for a driver
-  who has just gone off duty. An answer never turns another guess into something
+  does not hide the night. "Off duty" for a time that is over is entered as back
+  on duty since, the rest already in its clocks; for one still going on, as at
+  rest. Apps ask only of 10 hours or more: a driver who unloaded for two hours and
+  then went off duty would confirm two hours too many. An answer never turns another guess into something
   said: "on duty" counts every estimated rest as worked, and "off duty" says so of
-  those before it too. A split somebody entered is kept with the answer.
+  those before it too. A split somebody
+  entered is kept with the answer, except by "off duty" for a time of 2 hours or
+  more that is over: that would be a rest of its own, so enter the hours instead.
 - **PB13. `HOS_FROM_POSITIONS`, on by default**, for each company to turn off.
   No new scope: whoever may see a driver's hours sees when the truck stood, and
   never where.
 - **PB14. Open core.** It uses the positions the core already has. Live clocks
   from an ELD stay a premium module, and win over an estimate as any entry does.
+- **PB15. A rest saved again after driving is not unbroken.** An app that fills in
+  the last entry sends its old start back with the one number a driver put right,
+  though they have driven since. Where the start is that of an earlier entry, the
+  clocks are not what that rest would have left, and the truck's positions, a
+  trip stop or an entry on duty show driving in between, the rest counts from the
+  new entry's `asOf` only, and `restBroken` says so. A driver who enters the
+  clocks of an unbroken rest, or a start of their own, is believed (PB1). The
+  entry is kept as sent, and the question is asked when it is read, so positions
+  sent late still count. `HOS_FROM_POSITIONS` stays on by default: with it off an
+  app could repeat an old start just as well, and then only a trip stop or an
+  entry shows it.
 
 **Better than what is sold today.** Samsara and Motive have the clocks from
 their own ELD; a dispatch system beside another maker's ELD needs a connection
@@ -73,9 +88,15 @@ to it or has none, and shows hours as old as the last call. Here one entry stays
 good for the week from the truck's location alone, says which part is an
 estimate, and is put right with one tap.
 
+**For apps.** Clocks saved are somebody's word, and the server cannot tell that a
+form was filled in from an estimate. So don't fill one in while `estimate.rests`
+is not empty: ask about the rest first.
+
 **Not done.** Personal conveyance looks like driving. A traffic jam of over 30
 minutes without moving a quarter mile looks like a break. The question is not
-asked by a push: the apps show it. Known limits: one position from the truck
+asked by a push: the apps show it. Known limits: a rest somebody
+entered at a stop is believed there too, so a driver who starts to load must
+enter that; one position from the truck
 itself since the entry leaves the phone unused for all of that time; a driver
 seated in no truck is not seen between trips; only dispatched trips give stops;
 a facility without coordinates is recognised only by a recorded arrival.

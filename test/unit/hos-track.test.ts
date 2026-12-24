@@ -51,6 +51,34 @@ describe("what positions say of a truck", () => {
     ).toEqual(["still 0-5", "moving 5-15", "still 15-20"]);
   });
 
+  it("bridges what it left out, when a parked tablet sends one every 30 minutes", () => {
+    for (const accuracy of [300, 900]) {
+      const night = [{ min: 0 }, { min: 30 }, { min: 60, miles: 2, accuracy }, { min: 90 }, { min: 120 }];
+      expect(chunks(night)).toEqual(["still 0-120"]);
+      // Not when it was heard from somewhere else after.
+      if (accuracy > 500) {
+        expect(chunks([...night.slice(0, 3), { min: 90, miles: 1 }])).toContain("silent 30-90");
+      }
+    }
+  });
+
+  it("believes an odometer that turned, though the truck is back where it was", () => {
+    expect(
+      chunks([
+        { min: 0, odometer: 1000 },
+        { min: 30, odometer: 1020 },
+        { min: 60, odometer: 1020 },
+      ]),
+    ).toEqual(["moving 0-30", "still 30-60"]);
+    expect(
+      chunks([
+        { min: 0, odometer: 1000 },
+        { min: 30, odometer: 1006, miles: 6, accuracy: 120 },
+        { min: 60, odometer: 1012 },
+      ]),
+    ).toEqual(["moving 0-60"]);
+  });
+
   it("keeps a slow crawl apart from the night before it", () => {
     const crawl = [1, 2, 3, 4].map((n) => ({ min: 600 + n, miles: n * 0.04 }));
     expect(chunks([{ min: 0 }, { min: 30 }, { min: 600, odometer: 1 }, ...crawl])[0]).toBe("still 0-30");

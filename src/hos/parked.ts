@@ -46,7 +46,15 @@ export type Box = { south: number; west: number; north: number; east: number };
 
 // What consecutive positions say of the time between them. still: no faster
 // than walking pace; moving: faster; silent: too long apart to say.
-export type Chunk = Box & { from: number; to: number; kind: "still" | "moving" | "silent" };
+export type Chunk = Box & {
+  from: number;
+  to: number;
+  kind: "still" | "moving" | "silent";
+  // What the odometer says it drove, wherever it ended up.
+  miles?: number;
+  // Begun before the time asked about: it may all have happened by then.
+  spans?: boolean;
+};
 
 // A pickup or delivery on one of the driver's trips. arrived null: not recorded.
 export type StopVisit = {
@@ -103,7 +111,7 @@ export function piecesOf(chunks: readonly Chunk[], since: number, now: number): 
     if (to <= from) continue;
     if (from > at) push("unseen", at, from, null);
     if (c.kind === "moving") push("moving", from, to, c);
-    else if (across(c) <= SAME_PLACE_MILES) stand(from, to, c, c.kind === "still");
+    else if (across(c) <= SAME_PLACE_MILES && !c.miles) stand(from, to, c, c.kind === "still");
     else push(c.kind === "still" ? "moving" : "unseen", from, to, c);
     at = to;
   }
@@ -134,18 +142,24 @@ function atStop(stay: { from: number; to: number; box: Box }, stops: readonly St
 // When a truck left where its driver was entered as at rest, going more than a
 // mile from there however slowly or often it halted; null when it did not. It
 // may be moved about within the mile: it left when it last stood 30 minutes.
+// Gone from where it was not seen to rest, it is not known to have rested.
 function leftAt(chunks: readonly Chunk[], since: number): number | null {
   let rested: Box | null = null;
   let away: number | null = null;
   let spot: { from: number; box: Box } | null = null;
+  const unseen = (chunks[0]?.from ?? since) - since > SEEN_EVERY;
   for (const c of chunks) {
+    // Parked, and entered as at rest between two positions.
+    if (c.spans && c.to - since <= SEEN_EVERY) continue;
     const whole: Box = rested ? around(rested, c) : c;
-    if (across(whole) > WENT_MILES) return Math.max(since, away ?? c.from);
+    if (across(whole) > WENT_MILES || (c.miles ?? 0) > WENT_MILES) {
+      return unseen ? since : Math.max(since, away ?? c.from);
+    }
     if (c.kind !== "still") spot = null;
     else if (spot && across(around(spot.box, c)) <= SAME_PLACE_MILES) spot.box = around(spot.box, c);
     else spot = { from: c.from, box: c };
     if (!rested) {
-      if (c.kind === "still") rested = c;
+      if (c.kind !== "moving") rested = c;
       continue;
     }
     const settled = spot !== null && c.to - spot.from >= SHORTEST_STAY;

@@ -20,6 +20,10 @@ const MOVING_METERS_PER_SECOND = 2.2;
 const SAME_PLACE_METERS = 400;
 // An odometer that did not turn says the truck stood however long it was silent.
 const ODOMETER_STOOD_MILES = 0.2;
+// One that did says it drove, though it is back where it was.
+const ODOMETER_DROVE_MILES = 0.5;
+// How long before an entry the truck's last position still tells where it was.
+const LOOK_BACK = "24 hours";
 const METERS_PER_DEGREE = 111_320;
 // 110 mph.
 const NO_TRUCK_METERS_PER_SECOND = 49;
@@ -140,19 +144,29 @@ const metersBetween = (p: Points, i: number, j: number) => {
   return METERS_PER_DEGREE * Math.hypot(lat - lat0, (lng - lng0) * Math.cos((lat * Math.PI) / 180));
 };
 
+// By the odometer; 0 where it did not turn, or one of the two does not say.
+const milesDriven = (p: Points, i: number, j: number) => {
+  const [before, after] = [p.odometer[i] ?? null, p.odometer[j] ?? null];
+  if (before === null || after === null) return 0;
+  return after - before > ODOMETER_DROVE_MILES ? after - before : 0;
+};
+
 // Without the lone positions that jump away and back, when a rough fix or a
-// speed no truck has says it was the GPS and not the truck.
+// speed no truck has says it was the GPS and not the truck, and those too rough
+// to say anything.
 function withoutStrays(p: Points): number[] {
-  const kept = p.at.length ? [0] : [];
-  for (let i = 1; i < p.at.length; i++) {
-    const last = kept.at(-1) as number;
-    if (i + 1 < p.at.length && metersBetween(p, last, i + 1) <= JITTER_METERS.most) {
+  const kept: number[] = [];
+  for (let i = 0; i < p.at.length; i++) {
+    if ((p.accuracy[i] ?? 0) > WORST_ACCURACY_METERS) continue;
+    const last = kept.at(-1);
+    if (last !== undefined && i + 1 < p.at.length && metersBetween(p, last, i + 1) <= JITTER_METERS.most) {
       const away = metersBetween(p, last, i);
       const [before, at, after] = [p.at[last], p.at[i], p.at[i + 1]] as [number, number, number];
       const fastest = away / Math.max(1, Math.min(at - before, after - at) / 1000);
       if (
         away > JITTER_METERS.most &&
-        ((p.accuracy[i] ?? 0) > JITTER_METERS.most || fastest > NO_TRUCK_METERS_PER_SECOND)
+        ((p.accuracy[i] ?? 0) > JITTER_METERS.most || fastest > NO_TRUCK_METERS_PER_SECOND) &&
+        !(milesDriven(p, last, i) || milesDriven(p, last, i + 1))
       ) {
         continue;
       }
@@ -164,8 +178,9 @@ function withoutStrays(p: Points): number[] {
 
 // What each position says of the time since the one before, those alike put
 // together: standing only while all of it is one spot, so that a slow crawl
-// out of a yard does not spoil the night before it.
-export function chunksFrom(p: Points): Chunk[] {
+// out of a yard does not spoil the night before it. The pair on both sides of
+// `since` is left by itself.
+export function chunksFrom(p: Points, since = Number.NEGATIVE_INFINITY): Chunk[] {
   const out: Chunk[] = [];
   const kept = withoutStrays(p);
   for (let n = 1; n < kept.length; n++) {
@@ -189,17 +204,20 @@ export function chunksFrom(p: Points): Chunk[] {
       odo0 !== null &&
       odo !== null &&
       Math.abs(odo - odo0) < ODOMETER_STOOD_MILES;
+    const miles = milesDriven(p, h, i);
+    // One left out in between was heard from all the same.
+    const heard = i - h > 1 && meters <= JITTER_METERS.most ? 2 * SEEN_EVERY : SEEN_EVERY;
     const kind: Chunk["kind"] = stood
       ? "still"
-      : to - from > SEEN_EVERY
+      : to - from > heard
         ? "silent"
-        : (meters - jitter) / ((to - from) / 1000) >= MOVING_METERS_PER_SECOND
+        : miles || (meters - jitter) / ((to - from) / 1000) >= MOVING_METERS_PER_SECOND
           ? "moving"
           : "still";
     const last = out.at(-1);
     const [south, north] = [Math.min(lat0, lat), Math.max(lat0, lat)];
     const [west, east] = [Math.min(lng0, lng), Math.max(lng0, lng)];
-    if (last && last.kind === kind && last.to === from && kind !== "silent") {
+    if (last && last.kind === kind && last.to === from && kind !== "silent" && last.from >= since) {
       const whole = {
         south: Math.min(last.south, south),
         north: Math.max(last.north, north),
@@ -211,22 +229,25 @@ export function chunksFrom(p: Points): Chunk[] {
         (whole.east - whole.west) * Math.cos((lat * Math.PI) / 180),
       );
       if (kind === "moving" || wide * METERS_PER_DEGREE <= JITTER_METERS.most) {
-        Object.assign(last, whole, { to });
+        Object.assign(last, whole, { to }, miles ? { miles: miles + (last.miles ?? 0) } : {});
         continue;
       }
     }
-    out.push({ from, to, kind, south, north, west, east });
+    out.push({ from, to, kind, south, north, west, east, ...(miles ? { miles } : {}) });
   }
   return out;
 }
 
 // What was made of a ride's positions up to an hour ago, so that a list asked
-// for all day does not read a week of them each time. Good while as many
-// positions lie there as did: one that came late, or was pruned, reads it anew.
-type Read = { until: number; count: number; own: boolean; chunks: Chunk[] };
+// for all day does not read a week of them each time. Good until one from before
+// then comes late, or the first of them is pruned.
+type Read = { at: number; first: number; until: number; own: boolean; chunks: Chunk[] };
 const read = new Map<string, Read>();
 const MAX_READ = 1_000;
 const SETTLED = 60 * MINUTE;
+const READ_KEPT = 2 * 60 * MINUTE;
+// A position's received_at is when its request began, not when it could be read.
+const RECEIVING = 5 * MINUTE;
 const RIDES_AT_ONCE = 10;
 export const forgetTracks = () => read.clear();
 
@@ -241,8 +262,9 @@ async function chunksOf(db: Pick<Tx, "execute">, rides: Ride[], now: number): Pr
       const own = out.get(ride.driverId) ?? [];
       out.set(ride.driverId, own);
       for (const c of chunks) {
-        // A pair from just before the ride tells of its first minutes.
-        if (c.to > ride.from) own.push({ ...c, from: Math.max(c.from, ride.from) });
+        // The pair from before the ride tells of its first minutes.
+        if (c.to <= ride.from) continue;
+        own.push(c.from < ride.from ? { ...c, from: ride.from, spans: true } : c);
       }
     }
   }
@@ -253,37 +275,52 @@ async function chunksOf(db: Pick<Tx, "execute">, rides: Ride[], now: number): Pr
 async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
   const iso = (ms: number) => new Date(ms).toISOString();
   const keyOf = (r: Ride) => `${currentTenantId()}:${r.driverId}:${r.truckId}:${r.from}`;
+  const at = Date.now();
   const before = rides.map((r) => {
     const had = read.get(keyOf(r));
-    return had && had.until <= r.to ? had : undefined;
+    return had && had.until <= r.to && at - had.at <= READ_KEPT ? had : undefined;
   });
   const asked = sql.join(
     rides.map((r, i) => {
       const had = before[i];
-      return sql`(${i}::int, ${r.driverId}::uuid, ${r.truckId}::uuid, ${iso(r.from - SEEN_EVERY)}::timestamptz,
-        ${iso(r.to)}::timestamptz, ${had ? iso(had.until) : null}::timestamptz, ${had?.count ?? null}::int,
-        ${had?.own ?? null}::boolean)`;
+      return sql`(${i}::int, ${r.driverId}::uuid, ${r.truckId}::uuid, ${iso(r.from)}::timestamptz,
+        ${iso(r.to)}::timestamptz, ${had ? iso(had.first) : null}::timestamptz,
+        ${had ? iso(had.until) : null}::timestamptz, ${had?.own ?? null}::boolean)`;
     }),
     sql`, `,
   );
   // As text, which JSON.parse reads far faster than the driver reads arrays.
   const column = (value: SQL) => sql`array_agg(${value} order by p.recorded_at, p.id)::text`;
-  const counts = sql`(p.accuracy_meters is null or p.accuracy_meters <= ${WORST_ACCURACY_METERS})
-      and case when s.own then p.source <> ${DRIVER_KIND}
-               else p.source = ${DRIVER_KIND} and p.driver_id = s.driver_id end`;
+  const whose = sql`case when s.own then p.source <> ${DRIVER_KIND}
+                         else p.source = ${DRIVER_KIND} and p.driver_id = s.driver_id end`;
+  const readSince = Math.min(at, ...before.map((had) => had?.at ?? at)) - RECEIVING;
   const result = await db.execute(sql`
-    with asked(ride, driver_id, truck_id, since, until, had_until, had_count, had_own) as (values ${asked}),
+    with asked(ride, driver_id, truck_id, since, until, had_first, had_until, had_own) as (values ${asked}),
+    late as materialized (
+      select p.truck_id, min(p.recorded_at) as recorded_at from ${position} p
+      where p.received_at > ${iso(readSince)}::timestamptz and p.truck_id is not null
+      group by p.truck_id
+    ),
     sourced as materialized (
       select a.*, exists (
         select 1 from ${position} p
-        where p.truck_id = a.truck_id and p.recorded_at between a.since and a.until
+        where p.truck_id = a.truck_id
+          and p.recorded_at between a.since - ${`${SEEN_EVERY} milliseconds`}::interval and a.until
           and p.source <> ${DRIVER_KIND}) as own
       from asked a
     ),
     known as materialized (
-      select s.*, coalesce(s.own = s.had_own and s.had_count = (
-        select count(*) from ${position} p
-        where p.truck_id = s.truck_id and p.recorded_at between s.since and s.had_until and ${counts}), false) as same
+      select s.*,
+        coalesce(s.own = s.had_own
+          and exists (select 1 from ${position} p where p.truck_id = s.truck_id and p.recorded_at = s.had_first)
+          and not exists (select 1 from late where late.truck_id = s.truck_id
+                          and late.recorded_at <= s.had_until), false) as same,
+        coalesce((
+          select max(p.recorded_at) from ${position} p
+          where p.truck_id = s.truck_id and p.recorded_at <= s.since
+            and p.recorded_at > s.since - ${LOOK_BACK}::interval
+            and (p.accuracy_meters is null or p.accuracy_meters <= ${WORST_ACCURACY_METERS})
+            and ${whose}), s.since) as start
       from sourced s
     )
     select s.ride, s.own, s.same, ${column(sql`(extract(epoch from p.recorded_at) * 1000)::bigint`)} as at,
@@ -291,7 +328,7 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
            ${column(sql`p.accuracy_meters`)} as accuracy, ${column(sql`p.odometer_miles`)} as odometer
     from known s
     join ${position} p on p.truck_id = s.truck_id and p.recorded_at <= s.until
-      and p.recorded_at >= case when s.same then s.had_until else s.since end and ${counts}
+      and p.recorded_at >= case when s.same then s.had_until else s.start end and ${whose}
     group by s.ride, s.own, s.same`);
   const list = (text: unknown) => JSON.parse(`[${String(text).slice(1, -1).replaceAll("NULL", "null")}]`);
   const out = new Map<number, Chunk[]>();
@@ -304,31 +341,38 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
       accuracy: list(r.accuracy),
       odometer: list(r.odometer),
     };
+    const ride = rides[n] as Ride;
     const had = r.same ? before[n] : undefined;
-    out.set(n, [...(had?.chunks ?? []), ...chunksFrom(points)]);
+    out.set(n, [...(had?.chunks ?? []), ...chunksFrom(points, ride.from)]);
     // Up to a position nothing later can make a stray of, or doubt.
     const settled = withoutStrays(points).filter(
       (i) => (points.at[i] as number) <= now - SETTLED && points.at[i + 1] !== points.at[i],
     );
     const upto = settled.at(-1);
-    if (!upto || upto + 1 >= points.at.length) continue;
-    const key = keyOf(rides[n] as Ride);
+    if (!upto || upto + 1 >= points.at.length) {
+      if (had) had.at = at;
+      continue;
+    }
+    const key = keyOf(ride);
     const slice = <T>(x: T[]) => x.slice(0, upto + 1);
     read.delete(key);
     read.set(key, {
+      at,
+      first: had?.first ?? (points.at[0] as number),
       until: points.at[upto] as number,
-      // Those of the moment read up to before are read again.
-      count: (had ? had.count - points.at.filter((at) => at === had.until).length : 0) + upto + 1,
       own: r.own as boolean,
       chunks: [
         ...(had?.chunks ?? []),
-        ...chunksFrom({
-          at: slice(points.at),
-          lat: slice(points.lat),
-          lng: slice(points.lng),
-          accuracy: slice(points.accuracy),
-          odometer: slice(points.odometer),
-        }),
+        ...chunksFrom(
+          {
+            at: slice(points.at),
+            lat: slice(points.lat),
+            lng: slice(points.lng),
+            accuracy: slice(points.accuracy),
+            odometer: slice(points.odometer),
+          },
+          ride.from,
+        ),
       ],
     });
     for (const oldest of read.keys()) {
@@ -342,6 +386,7 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
 async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]) {
   const out = new Map<string, StopVisit[]>();
   if (!tripIds.length) return out;
+  // Skipped ones too: what never got loaded may have been waited for all night.
   const rows = await db
     .select({
       tripId: tripStop.tripId,
@@ -354,7 +399,7 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]) {
     .from(tripStop)
     .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
     .innerJoin(facility, eq(facility.id, sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})`))
-    .where(and(inArray(tripStop.tripId, tripIds), isNull(tripStop.skippedAt)));
+    .where(inArray(tripStop.tripId, tripIds));
   for (const r of rows) {
     if (!SERVICE_STOP_KINDS.includes(r.kind)) continue;
     const list = out.get(r.tripId) ?? [];

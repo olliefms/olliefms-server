@@ -236,6 +236,44 @@ describe("hours carried on from what the truck did", () => {
     expect(left(seen(resting, far.chunks, h(5.5)), h(5.5))[0]).toBeLessThanOrEqual(1);
   });
 
+  it("does not take an entered rest on trust once the truck went unseen", () => {
+    const resting = entered({ status: "off_duty", drive: HOUR, window: HOUR });
+    // Silent through the night, then seen on the road, or parked, far away.
+    for (const t of [track().silent(11.5, 5).drive(0.5), track().silent(11.5, 5).park(0.5)]) {
+      (t.chunks[0] as Chunk).spans = true;
+      expect(seen(resting, t.chunks, h(12)).projection).toEqual({ usable: false, reason: "may_have_rested" });
+    }
+    // First seen at all when it drove.
+    const first = track().silent(11.5).drive(0.5);
+    expect(seen(resting, first.chunks.slice(1), h(12)).projection).toEqual({
+      usable: false,
+      reason: "may_have_rested",
+    });
+    // Silent, but where it was: the entry stands.
+    const there = track().silent(11).park(0.5).drive(0.5);
+    expect(left(seen(resting, there.chunks, h(12)), h(12))).toEqual([10.5, 13.5, 49.5, 7.5]);
+    // Back where it was, by an odometer that turned.
+    const round = track().park(9.9);
+    round.chunks.push({
+      ...(round.chunks.at(-1) as Chunk),
+      kind: "moving",
+      from: h(9.9),
+      to: h(10),
+      miles: 20,
+    });
+    expect(left(seen(resting, round.chunks, h(10)), h(10))[1]).toBe(0);
+  });
+
+  it("keeps a rest entered just after parking", () => {
+    const resting = entered({ status: "off_duty", drive: HOUR, window: HOUR });
+    const t = track().drive(0.05).park(9);
+    const at = t.chunks.at(-1)?.to as number;
+    (t.chunks[0] as Chunk).spans = true;
+    const e = seen(resting, t.chunks, at);
+    expect(e.estimate).toBeNull();
+    expect(left(e, at)[2]).toBe(50);
+  });
+
   it("knows a stop by its place, whatever times were recorded for it", () => {
     const t = track().drive(5).park(11);
     const there = { lat: 35, lng: -95 };

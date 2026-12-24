@@ -28,7 +28,8 @@ duty unless the carrier relieved the driver.
   night asleep at the receiver or ten hours of detention. The hours are then not
   used (`may_have_rested`) and the driver is asked. Standing within half a mile
   of the stop is enough, whatever arrival was recorded; its recorded times count
-  only within 3 miles of it, or where the facility has no coordinates.
+  only within 3 miles of it, or where the facility has no coordinates. A stop
+  skipped in the end counts too: it may have been waited at.
 - **PB6. Shorter time parked counts as on duty**, so it uses the 14 hours and the
   cycle. A split sleeper berth is never guessed, only entered.
 - **PB7. Driving is what the truck was seen to drive.** Before, a driver last
@@ -36,13 +37,16 @@ duty unless the carrier relieved the driver.
   count as driving: traffic and lights look the same.
 - **PB8. What was not seen counts as driving, the worst case.** Two positions in
   the same place at most 35 minutes apart say the truck stood there (a tablet off
-  its charger sends one every 30), and so does an odometer that did not turn.
+  its charger sends one every 30), and so does an odometer that did not turn. One
+  that did turn says it drove, though the truck is back where it was.
   10 hours or more not seen well enough leave the hours unused, not wrong.
 - **PB9. A small move starts the 10 hours again**, a yard move included: staying
   within a quarter of a mile, never faster than 5 mph, is parked. A rest somebody
   entered is firmer: it ends only when the truck goes more than a mile, however
   short or halting the way, and then from when it left. A lone position that jumps
-  away and back, with a rough fix or faster than 110 mph, is the GPS.
+  away and back, with a rough fix or faster than 110 mph, is the GPS. When the
+  truck went out of sight after the entry and is next seen elsewhere, the rest is
+  not taken on trust: those hours count as not seen (PB8).
 - **PB10. Only a driver alone in the truck.** With two aboard, nobody can tell
   from outside who drove or slept, so a team stays as entered. So does a driver
   whose seat and trip name different trucks, or whose truck is on somebody else's
@@ -77,4 +81,6 @@ a facility without coordinates is recognised only by a recorded arrival.
 
 **Speed.** A week of positions for a page of drivers is packed and read in one
 query for every ten, and what was made of positions over an hour old is kept in
-memory, checked each time by their number, so a late or pruned one is read anew.
+memory for two hours, unless one from before then arrives late or the first is
+pruned. 25 trucks with a week at one position every 30 seconds took about 2
+seconds the first time and 0.04 after (2026-12-24, 4 cores).

@@ -14,6 +14,7 @@ import {
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
 import { UNDER_WAY } from "../policy/positions.js";
+import { METERS_PER_MILE } from "../routing/router.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -287,6 +288,90 @@ const onTrip = (t: OnTrip & { truckId: string }) => {
     or(ne(position.source, DRIVER_KIND), drivers.length ? inArray(position.driverId, drivers) : undefined),
   );
 };
+
+// The latest few of them for each of many trips, by trip id, newest first: the
+// same rule as onTrip, asked once.
+export async function latestOnTrips(db: Pick<Tx, "execute">, tripIds: string[], count: number) {
+  const out = new Map<
+    string,
+    Array<{ lat: number; lng: number; accuracyMeters: number | null; recordedAt: Date }>
+  >();
+  if (!tripIds.length) return out;
+  const result = await db.execute(sql`
+    select t.id as trip_id, p.*
+    from ${trip} t
+    cross join lateral (
+      select id, lat, lng, accuracy_meters, recorded_at
+      from ${position}
+      where truck_id = t.truck_id and recorded_at >= t.crew_since
+        and (source <> ${DRIVER_KIND} or driver_id in (t.driver_id, t.co_driver_id))
+      order by recorded_at desc, id desc limit ${count}
+    ) p
+    where t.id in (${sql.join(
+      tripIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )})
+    order by t.id, p.recorded_at desc, p.id desc`);
+  for (const r of result.rows as Array<{
+    trip_id: string;
+    lat: number;
+    lng: number;
+    accuracy_meters: number | null;
+    recorded_at: Date | string;
+  }>) {
+    const own = out.get(r.trip_id) ?? [];
+    out.set(r.trip_id, own);
+    own.push({
+      lat: r.lat,
+      lng: r.lng,
+      accuracyMeters: r.accuracy_meters,
+      recordedAt: new Date(r.recorded_at),
+    });
+  }
+  return out;
+}
+
+// Of these stops, by id, those a trip's truck may have been to since a moment,
+// at up to so many miles an hour, going by the same positions: between two of them
+// there was time to go there and on. Each is taken with the one before the last,
+// so that a stray one doesn't hide a visit; before the first there may have been
+// one anywhere near enough.
+export async function perhapsVisited(
+  db: Pick<Tx, "execute">,
+  stops: ReadonlyArray<{ tripId: string; stopId: string; at: { lat: number; lng: number }; since: Date }>,
+  mph: number,
+): Promise<Set<string>> {
+  if (!stops.length) return new Set();
+  const result = await db.execute(sql`
+    select s.stop_id
+    from (values ${sql.join(
+      stops.map(
+        (s) =>
+          sql`(${s.tripId}::uuid, ${s.stopId}::uuid, ${s.at.lat}::float8, ${s.at.lng}::float8, ${s.since.toISOString()}::timestamptz)`,
+      ),
+      sql`, `,
+    )}) as s (trip_id, stop_id, lat, lng, since)
+    join ${trip} t on t.id = s.trip_id
+    where exists (
+      select 1 from (
+        select x.recorded_at, x.away, lag(x.recorded_at, 2) over w as before_at, lag(x.away, 2) over w as before_away
+        from (
+          select p.id, p.recorded_at,
+            greatest(0, 7917.6 * asin(sqrt(least(1,
+              power(sin(radians(p.lat - s.lat) / 2), 2) +
+              cos(radians(p.lat)) * cos(radians(s.lat)) * power(sin(radians(p.lng - s.lng) / 2), 2))))
+              - 1 - coalesce(p.accuracy_meters, 0) / ${METERS_PER_MILE}::float8) as away
+          from ${position} p
+          where p.truck_id = t.truck_id and p.recorded_at >= greatest(t.crew_since, s.since)
+            and (p.source <> ${DRIVER_KIND} or p.driver_id in (t.driver_id, t.co_driver_id))
+        ) x
+        window w as (order by x.recorded_at, x.id)
+      ) y
+      where y.away + coalesce(y.before_away, 0)
+        <= ${mph}::float8 * extract(epoch from y.recorded_at - coalesce(y.before_at, s.since)) / 3600
+    )`);
+  return new Set((result.rows as Array<{ stop_id: string }>).map((r) => r.stop_id));
+}
 
 // The first and the last of them since a moment.
 export async function endsOnTrip(db: Pick<Tx, "select">, t: OnTrip, since: Date) {

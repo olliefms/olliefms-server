@@ -344,6 +344,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
           required: false,
           matchEmail: true,
           recheckDays: 7,
+          appsScope: null,
         },
         draft(),
       ),

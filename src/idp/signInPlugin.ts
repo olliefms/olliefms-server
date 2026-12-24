@@ -20,7 +20,8 @@ import {
 } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
-import { connectUnknown, enterMatched, stillConnected } from "./companySignIn/attempts.js";
+import { keepApps } from "./companySignIn/apps.js";
+import { connectUnknown, enterMatched, type Sent, stillConnected } from "./companySignIn/attempts.js";
 import { ownSignInRefused } from "./companySignIn/rule.js";
 import { VISITOR_ROLES, visitorUsername } from "./demo.js";
 import { IDP_SESSION_ABSOLUTE_SECONDS, idpNow } from "./idpSession.js";
@@ -87,11 +88,13 @@ export function idpSignIn(settings: SignInPluginSettings) {
   const { db, rpId, expectedOrigin } = settings;
 
   // Signs a user in: an IdP session, its cookie, and nothing else. stands: asked
-  // once the session is there, and ends it on a no. The
+  // once the session is there, and ends it on a no. sent:
+  // what the company's own server said with it, kept with the session. The
   // oauth-provider after-hook then answers with the next step.
   const signIn = async (
     ctx: GenericEndpointContext,
     userId: string,
+    sent?: Sent | null,
     stands?: () => Promise<boolean>,
   ): Promise<{ signedIn: true }> => {
     const session = await ctx.context.internalAdapter.createSession(userId);
@@ -100,6 +103,7 @@ export function idpSignIn(settings: SignInPluginSettings) {
       await ctx.context.internalAdapter.deleteSession(session.token);
       throw invalidCredentials();
     }
+    if (sent) await keepApps(db, session.id, sent);
     const user = await ctx.context.internalAdapter.findUserById(userId);
     if (!user) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
     // The cookie lasts to the 90-day cap, so it outlives the idle extensions
@@ -112,14 +116,19 @@ export function idpSignIn(settings: SignInPluginSettings) {
   // What an account's own password or passkey, just checked, is good for: to
   // connect the person to the company's own server, or to come in where that
   // server is not the only way.
-  const admitOwn = async (userId: string, connecting: z.infer<typeof Holder> | undefined) => {
+  const admitOwn = async (
+    userId: string,
+    connecting: z.infer<typeof Holder> | undefined,
+  ): Promise<Sent | null> => {
     if (connecting) {
-      if (await connectUnknown(db, connecting, userId)) return;
+      const sent = await connectUnknown(db, connecting, userId);
+      if (sent) return sent;
       throw new APIError("CONFLICT", { code: COMPANY_CONNECT_FAILED, message: "Not connected" });
     }
     if (await ownSignInRefused(db, userId)) {
       throw new APIError("FORBIDDEN", { code: COMPANY_SIGN_IN_ONLY, message: "Not by a password" });
     }
+    return null;
   };
 
   return {
@@ -161,8 +170,8 @@ export function idpSignIn(settings: SignInPluginSettings) {
           if (!(await ctx.context.password.verify({ hash: row.hash, password }))) throw invalidCredentials();
           // After the verify, so a disabled account costs the same as a wrong password.
           if (!(await findActiveAccount(db, row.id))) throw invalidCredentials();
-          await admitOwn(row.id, ctx.body.connecting);
-          return ctx.json(await signIn(ctx, row.id));
+          const sent = await admitOwn(row.id, ctx.body.connecting);
+          return ctx.json(await signIn(ctx, row.id, sent));
         },
       ),
 
@@ -172,9 +181,10 @@ export function idpSignIn(settings: SignInPluginSettings) {
         SIGN_IN_COMPANY_PATH,
         { method: "POST", body: Holder.extend({ oauth_query: z.string().min(1) }) },
         async (ctx) => {
-          const userId = await enterMatched(db, ctx.body);
-          if (!userId) throw invalidCredentials();
-          return ctx.json(await signIn(ctx, userId, () => stillConnected(db, userId)));
+          const entered = await enterMatched(db, ctx.body);
+          if (!entered) throw invalidCredentials();
+          const { userId } = entered;
+          return ctx.json(await signIn(ctx, userId, entered, () => stillConnected(db, userId)));
         },
       ),
 
@@ -295,8 +305,8 @@ export function idpSignIn(settings: SignInPluginSettings) {
             .returning({ id: passkeyTable.id });
           if (moved.length !== 1) throw invalidCredentials();
           if (!(await findActiveAccount(db, stored.userId))) throw invalidCredentials();
-          await admitOwn(stored.userId, ctx.body.connecting);
-          return ctx.json(await signIn(ctx, stored.userId));
+          const sent = await admitOwn(stored.userId, ctx.body.connecting);
+          return ctx.json(await signIn(ctx, stored.userId, sent));
         },
       ),
     },

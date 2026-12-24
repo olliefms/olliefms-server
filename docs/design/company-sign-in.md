@@ -75,6 +75,39 @@ decided that it is **free, in the open core and in every plan**.
 - **CS18. An app that asks for a fresh sign-in gets one.** `max_age` and
   `prompt=login` go to the provider, and its `auth_time` is checked.
 
+## A person's apps
+
+Asked for by a company that wants a menu of its apps in its own top bar. Jim's
+rule of 24 December 2026: only for someone who came in through the company's
+server, and OllieFMS itself shows nothing. A company's own chrome module draws it.
+
+- **CS19. The provider may say which apps the person has**, in a claim `apps`: a
+  name, an https link and maybe an icon each. It is asked for with one more scope,
+  which the administrator names; none by default. The claim is read from the ID
+  token, else from userinfo, where there is room for icons.
+- **CS20. The list belongs to one sign-in.** It is stored by session, never
+  changes meanwhile, and goes with the session at sign-out, or within a day of it
+  running out. A sign-in with a password or passkey has none. So nothing has to be
+  kept fresh, and no token of the provider's is kept to ask again. What it costs:
+  a new app shows after the next sign-in, and an app that outlives the browser's
+  sign-in on its refresh token is without the list until then.
+- **CS21. A list never fails a sign-in.** Entries that can't be used are left out,
+  30 are kept, and a provider that answers `invalid_scope` is asked once more
+  without the scope, so a typing mistake locks nobody out. Its size can
+  still matter: an ID token over 32 KB fails the sign-in, and a userinfo answer
+  over 256 KB or 8 seconds is lost whole, with an address that was only there.
+- **CS22. Links only.** https, with no user name or password in them, in their
+  normal form, so that whoever opens one can compare it to the letter. Icons are
+  PNG or WebP inside the list, so showing it loads nothing from anywhere. A link
+  gives no access: each app checks for itself.
+
+[Okta](https://developer.okta.com/okta-sdk-java/17.0.0/apidocs/com/okta/sdk/resource/model/AppLink.html)
+lists a person's apps in a launcher of its own;
+[Microsoft 365](https://learn.microsoft.com/en-nz/microsoft-365/admin/manage/customize-the-app-launcher?view=o365-worldwide)
+has tiles an administrator types, up to a day before they show. Where we do
+better: any OpenID Connect provider that can send a claim will do, each person
+gets their own list, and it is there at the sign-in it came with.
+
 ## What others do
 
 | | [Motive](https://helpcenter.gomotive.com/hc/en-us/articles/6175453715869-Motive-Single-Sign-On-SSO) | [Samsara](https://kb.samsara.com/hc/en-us/articles/18709097464077-Single-Sign-On-SSO-Authentication) | [Fleetio](https://www.fleetio.com/pricing/plan-comparison) | OllieFMS |

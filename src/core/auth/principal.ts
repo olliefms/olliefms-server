@@ -43,6 +43,8 @@ export type TokenPrincipal = {
   driverProfileId?: string;
   // The token's iat; an external issuer may leave it out.
   issuedAt?: Date;
+  // Built-in mode: the sign-in the token came from, which may have ended since.
+  sessionId?: string;
   expiresAt: Date;
 };
 // An olldv_ bearer from a device unlock. principalId is the device's principal,
@@ -291,6 +293,7 @@ async function resolveBuiltinToken(
       scopes: scopesHere(token.scopes, inDefaultTenant()),
       ...(driverProfileId ? { driverProfileId } : {}),
       ...(token.issuedAt ? { issuedAt: token.issuedAt } : {}),
+      ...(token.sessionId ? { sessionId: token.sessionId } : {}),
       expiresAt: token.expiresAt,
     },
     caller: { username: row.username, expiresAt: token.expiresAt },

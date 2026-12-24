@@ -61,6 +61,9 @@ IDP_CIMD=on
 IDP_CIMD_HOSTS=claude.ai
 ```
 
+ChatGPT's programs are at `chatgpt.com`, and Cursor's, the Grok bot included, at
+`cursor.com`.
+
 **What people see.** The consent page, every time a program signs in: the host
 the program is published at in the heading, the name the program gives itself
 in quotation marks, the host the answer goes to when that is another, and what
@@ -155,8 +158,9 @@ computer can sign in under the address of another that runs there.
 
 ### When an agent cannot connect
 
-The person sees "This server could not check the application that sent you here"
-with a reference. The server's log has that reference and the reason:
+The person's page has a reference, and says which of three it is: the program is
+not on your list, this server cannot work with it, or it could not be checked
+just now. The server's log has the reference and the reason:
 
 | Reason | What to do |
 | --- | --- |

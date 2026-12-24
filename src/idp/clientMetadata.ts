@@ -10,6 +10,7 @@ import { DocumentFetchError, type DocumentFetcher, fetchPublicDocument } from ".
 import { ClientSpecProblem, checkRedirectUri, registerClient, specColumns } from "./clients.js";
 import { CLIENT_ID_RE } from "./clientsFile.js";
 import { impersonates, refusedInvisible } from "./dcr.js";
+import type { IdpErrorCode } from "./errors.js";
 import { OIDC_SCOPES } from "./grant.js";
 
 // Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document),
@@ -263,11 +264,19 @@ const specOf = (document: ClientDocument, scopes: string[] | null) => ({
 const sameList = (a: readonly string[] | null, b: readonly string[] | null) =>
   a === null || b === null ? a === b : a.length === b.length && a.every((v, i) => v === b[i]);
 
+export type MetadataRefusal = {
+  code: Extract<IdpErrorCode, "client_unchecked" | "client_not_listed" | "client_unsuitable">;
+  detail: string;
+};
+const unchecked = (detail: string): MetadataRefusal => ({ code: "client_unchecked", detail });
+const unsuitable = (detail: string): MetadataRefusal => ({ code: "client_unsuitable", detail });
+
 export type MetadataClients = {
   // Before the authorize route looks at the client a request names: makes or
   // refreshes its row. Null when the route may go on (which it then does for
-  // any client id, known or not), or why the client is refused, for the log.
-  prepare(clientId: string | null): Promise<string | null>;
+  // any client id, known or not), or the page that refuses it, with the reason
+  // for the log.
+  prepare(clientId: string | null): Promise<MetadataRefusal | null>;
   // Whether a grant of this client may still be used: false for a metadata
   // client the settings no longer let in.
   usable(clientId: string): boolean;
@@ -294,16 +303,19 @@ export function metadataClients(deps: {
     prepare: async (clientId) => {
       if (clientId === null || !looksLikeMetadataId(clientId)) return null;
       // Nothing is fetched for a stranger who made themselves a company.
-      if ((await demoNow(db)) === "visitor") return "metadata client: not in a visitor's demo";
+      if ((await demoNow(db)) === "visitor") return unsuitable("metadata client: not in a visitor's demo");
       if (!usable(clientId)) {
         const host = metadataUrl(clientId)?.hostname;
         return host
-          ? `metadata client: ${host} is not allowed by IDP_CIMD and IDP_CIMD_HOSTS`
-          : "metadata client: not a usable address";
+          ? {
+              code: "client_not_listed",
+              detail: `metadata client: ${host} is not allowed by IDP_CIMD and IDP_CIMD_HOSTS`,
+            }
+          : unsuitable("metadata client: not a usable address");
       }
       const own = [idp().issuer, config.apiResource, config.publicBaseUrl].map((u) => new URL(u));
       if (own.some((u) => u.hostname === new URL(clientId).hostname))
-        return "metadata client: this server's own host";
+        return unsuitable("metadata client: this server's own host");
       const [row] = await db
         .select({
           disabled: oauthClient.disabled,
@@ -318,17 +330,19 @@ export function metadataClients(deps: {
       const expiresAt = row?.expiresAt?.getTime() ?? null;
       if (expiresAt !== null && expiresAt > now()) return null;
       const full = row ? null : await noRoom(db);
-      if (full !== null) return full;
+      if (full !== null) return unchecked(full);
       let result: Fetched | { kind: "client"; document: ClientDocument; ttlS: number } = await fetched(
         clientId,
         row?.lastUsedAt ? "used" : "new",
       );
+      let refusal = unchecked;
       if (result.kind === "document") {
         const parsed = parseClientDocument(
           clientId,
           result.body,
           own.map((u) => u.origin),
         );
+        if (!parsed.ok) refusal = unsuitable;
         result = parsed.ok
           ? { kind: "client", document: parsed.document, ttlS: result.ttlS }
           : { kind: "refused", reason: parsed.reason };
@@ -343,11 +357,13 @@ export function metadataClients(deps: {
             .set({ metadataExpiresAt: new Date(0) })
             .where(eq(oauthClient.clientId, clientId));
         }
-        return `metadata client: ${clientId}: ${result.reason}`;
+        return refusal(`metadata client: ${clientId}: ${result.reason}`);
       }
       // The plugin seeds the API resource the client is linked to on first use.
       await deps.ensureResource();
-      return store(db, idp(), config.apiResource, clientId, result, new Date(now() + result.ttlS * 1000));
+      const expires = new Date(now() + result.ttlS * 1000);
+      const unstored = await store(db, idp(), config.apiResource, clientId, result, expires);
+      return unstored === null ? null : unchecked(unstored);
     },
   };
 }

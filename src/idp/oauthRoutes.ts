@@ -574,7 +574,7 @@ export function mountAuthorizationServer(
     params.delete("dpop_jkt");
     // A client known by the address of its document is made or refreshed first.
     const unusable = await documents.prepare(params.get("client_id"));
-    if (unusable !== null) return errorPage(branding, "client_unchecked", { detail: unusable });
+    if (unusable !== null) return errorPage(branding, unusable.code, { detail: unusable.detail });
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
     // Judged by the id, not by the row: the document may change between this
     // read and the plugin's own, so what is not trusted here never reaches it.

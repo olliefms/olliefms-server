@@ -101,6 +101,10 @@ function roadMiles(a: Lane, b: Lane): number {
   const x = (b[5] - a[5]) * RAD * Math.cos(((a[4] + b[4]) / 2) * RAD);
   return Math.round(Math.hypot(x, (b[4] - a[4]) * RAD) * EARTH_MILES * 1.18);
 }
+export const placeAt = (key: string) => {
+  const [, , , , lat, lng] = PLACES[key as PlaceKey];
+  return { lat, lng };
+};
 export const milesBetween = (from: string, to: string) =>
   roadMiles(PLACES[from as PlaceKey], PLACES[to as PlaceKey]);
 
@@ -287,7 +291,8 @@ async function company(tx: Tx, actor: SignedIn, driverPrincipalId: string, now: 
     });
     await setRoster(tx, actor, truck.id, [driver.id]);
     await setTrailers(tx, actor, truck.id, [trailer.id]);
-    await recordHours(tx, actor, driver.id, hoursLeft(i * 37), now);
+    // The others' are said as they are sent out (drive.ts).
+    if (i === 0) await recordHours(tx, actor, driver.id, hoursLeft(0), now);
     fleet.crews.push({ truckId: truck.id, driverId: driver.id, trailerId: trailer.id });
   }
   return fleet;

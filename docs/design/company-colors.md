@@ -53,7 +53,7 @@ color and have the rest worked out, or start from the logo. The admin guide is
   save like any other; which one was picked is not stored.
 - **CP9. The logo is read in the browser, by the office app.** Decoding uploaded
   images on the server would need an image library and its security record for
-  one button. The app takes the strongest color as main and the next one that
+  one button. The logo is public, so any address may read it (CORS `*`). The app takes the strongest color as main and the next one that
   differs enough as menu, and fills in the two fields; nothing is saved until
   the person saves.
 - **CP10. Email and the tracking page follow, in light only.** Mail apps don't

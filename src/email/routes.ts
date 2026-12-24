@@ -721,6 +721,8 @@ export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'",
       "cross-origin-resource-policy": "cross-origin",
+      // The office app, at whatever address, reads the logo's colors from its pixels.
+      "access-control-allow-origin": "*",
     });
   });
   return route;

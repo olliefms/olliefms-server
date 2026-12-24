@@ -69,6 +69,9 @@ export function createBuiltinAccounts(options: {
     get company() {
       return companyShown();
     },
+    get apps() {
+      return { office: config.officeAppUrl, driver: config.driverAppUrl };
+    },
   };
   const documents = metadataClients({
     db,
@@ -153,6 +156,13 @@ export function createBuiltinAccounts(options: {
         console.warn(
           "AUTH_LOCAL_SIGNIN is false and an active owner has no passkey: that owner cannot sign in " +
             "at the authorization server. Register a passkey, or turn password sign-in back on.",
+        );
+      }
+      // As written: one with {tenant} reads as none for the default company.
+      if (!options.config.officeAppUrl) {
+        console.log(
+          "OFFICE_APP_URL is unset: after someone sets a password, the page can't link to the office app. " +
+            "Set it to the app's address",
         );
       }
       if (idp.clientsFile) {

@@ -35,6 +35,7 @@ export { inDefaultTenant } from "../../tenancy/context.js";
 export {
   addressKeyOf,
   onTenantGone,
+  BASE_URL_PLACEHOLDER,
   TENANT_PLACEHOLDER,
   tenantAddressKey,
   tenantConfig,

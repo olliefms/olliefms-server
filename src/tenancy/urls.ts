@@ -67,6 +67,18 @@ export function tenantSlug(): string {
 // Where a setting shared by every tenant names the one it is read for: an app's
 // address in CORS_ORIGINS or IDP_TENANT_CLIENTS_FILE.
 export const TENANT_PLACEHOLDER = "{tenant}";
+export const BASE_URL_PLACEHOLDER = "{base_url}";
+
+// OFFICE_APP_URL or DRIVER_APP_URL as the current tenant's people open it. The
+// default tenant has no slug anyone chose, so an address that needs one is not its.
+function appHere(address: string | null, publicBaseUrl: string): string | null {
+  if (!address) return null;
+  const id = currentTenantId();
+  if (address.includes(TENANT_PLACEHOLDER) && (id === undefined || id === DEFAULT_TENANT_ID)) return null;
+  return address
+    .replace(BASE_URL_PLACEHOLDER, publicBaseUrl.replace(/\/$/, ""))
+    .replaceAll(TENANT_PLACEHOLDER, tenantSlug());
+}
 
 // The browser origins the current tenant's apps are on: an entry with
 // {tenant} is this tenant's address only, never another's.
@@ -108,8 +120,8 @@ function derived(config: Config, baseUrl: string): Derived {
 const RAW = Symbol("raw config");
 
 // The config as the current tenant sees it: the same object, except that
-// publicBaseUrl, apiResource, rpId and idp follow the tenant's base URL, and
-// corsOrigins its slug, read whenever they are read. Code that keeps one of them past a request (a mount
+// publicBaseUrl, apiResource, rpId and idp follow the tenant's base URL,
+// corsOrigins its slug, and the apps' addresses both, read whenever they are read. Code that keeps one of them past a request (a mount
 // that copies config.idp, say) keeps the tenant it was read in.
 export function tenantConfig<C extends Config>(config: C): C {
   if ((config as { [RAW]?: C })[RAW]) return config;
@@ -117,6 +129,8 @@ export function tenantConfig<C extends Config>(config: C): C {
     get(target, prop, receiver) {
       if (prop === RAW) return target;
       if (prop === "corsOrigins") return originsHere(target.corsOrigins);
+      if (prop === "officeAppUrl" || prop === "driverAppUrl")
+        return appHere(target[prop], tenantBaseUrl() ?? target.publicBaseUrl);
       if (typeof prop === "string" && TENANT_FIELDS.has(prop)) {
         const base = tenantBaseUrl();
         if (base !== null) return derived(target, base)[prop as keyof Derived];

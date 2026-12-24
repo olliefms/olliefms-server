@@ -5,9 +5,9 @@ import { ALL_SCOPES, hasScope, isScope, SCOPE, SCOPE_CATALOG } from "../../src/c
 const NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 describe("scope catalog", () => {
-  it("holds exactly 91 names, each declared once", () => {
-    expect(ALL_SCOPES).toHaveLength(91);
-    expect(new Set(ALL_SCOPES).size).toBe(91);
+  it("holds exactly 92 names, each declared once", () => {
+    expect(ALL_SCOPES).toHaveLength(92);
+    expect(new Set(ALL_SCOPES).size).toBe(92);
     expect(Object.values(SCOPE).sort()).toEqual([...ALL_SCOPES].sort());
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });

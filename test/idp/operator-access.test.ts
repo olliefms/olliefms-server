@@ -347,7 +347,7 @@ describe("the tenant list", () => {
       cursor = res.body.nextCursor as string | null;
     } while (cursor);
     // The last is whichever won the race above: a tenant's row is never deleted.
-    expect(seen).toEqual(["default", "elsewhere", "acme", expect.stringMatching(/^(one|two)$/)]);
+    expect(seen).toEqual(["default", "elsewhere", "newco", "acme", expect.stringMatching(/^(one|two)$/)]);
     for (const body of [
       { slug: "Bad Slug", name: "X" },
       { slug: "ok", name: " " },

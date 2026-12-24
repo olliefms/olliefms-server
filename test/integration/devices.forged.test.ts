@@ -11,7 +11,13 @@ import { accessTokenFor } from "../helpers/tokens.js";
 vi.mock("../../src/core/auth/deviceScopes.js", async (original) => {
   const real = await original<typeof import("../../src/core/auth/deviceScopes.js")>();
   const extra = ["devices:read", "devices:write", "users:read", "users:write", "assets:write"] as const;
-  return { ...real, tabletScopes: (s: never) => [...real.tabletScopes(s), ...extra] };
+  return {
+    ...real,
+    scopesOfTablet: (...given: Parameters<typeof real.scopesOfTablet>) => [
+      ...real.scopesOfTablet(...given),
+      ...extra,
+    ],
+  };
 });
 
 type H = Record<string, string>;

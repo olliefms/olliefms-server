@@ -10,6 +10,7 @@ import { accountLink, passkey, user as userTable } from "../../src/db/schema/aut
 import { oauthClient } from "../../src/db/schema/idp.js";
 import { adminAudit, facility, principal, trip, tripStop, truck } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
+import { featuresOff } from "../../src/features/store.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
@@ -520,6 +521,31 @@ describe("IDP_TENANT_CLIENTS_FILE", () => {
     writeClients(["https://app.fleet.test/{tenant}/callback", "{base_url}/{tenant}"]);
     expect(() => startServer()).not.toThrow();
     writeClients();
+  });
+});
+
+describe("a company set up with features off", () => {
+  it("has them off from its first request, or is not made at all", async () => {
+    const make = (slug: string, features: unknown) =>
+      call("POST", "/v1/instance/tenants", {
+        slug,
+        name: `Fleet ${slug}`,
+        baseUrl: `https://${slug}.fleet.test`,
+        features,
+      });
+    const bad = await make("lease", { expenses: false });
+    expect([bad.status, slugOf(bad)]).toEqual([409, "feature-needed"]);
+    expect((await make("lease", { teleport: false })).status).toBe(400);
+    expect(await findTenantBySlug(t.db, "lease")).toBeFalsy();
+    const made = await make("lease", { ifta: false, tracking: false });
+    expect(made.status).toBe(201);
+    const off = await runInTenant(String(made.body.id), () => featuresOff(t.db));
+    expect([...off.keys()]).toEqual(["ifta", "tracking"]);
+    expect((await runInTenant(DEFAULT_TENANT_ID, () => featuresOff(t.db))).size).toBe(0);
+    const rows = await runInTenant(DEFAULT_TENANT_ID, () =>
+      t.db.select().from(adminAudit).where(eq(adminAudit.command, "tenant create")),
+    );
+    expect(rows.map((r) => (r.detail as Json).featuresOff)).toContainEqual(["ifta", "tracking"]);
   });
 });
 

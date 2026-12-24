@@ -58,6 +58,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Site } from "../facilities/hours.js";
 import { centreOf } from "../facilities/polygon.js";
+import { featureOn, featuresOff } from "../features/store.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -811,11 +812,13 @@ async function assertDispatchable(tx: Tx, row: TripRow) {
       (c) => c.expiresOn < today,
     ),
     // Permits, filings and policies that block (PI8).
-    ...(await lapsedRecords(
-      tx,
-      { tripId: row.id, truckId: row.truckId, trailerIds, driverIds: ownersOf(row).driverIds },
-      today,
-    )),
+    ...((await featureOn(tx, "compliance"))
+      ? await lapsedRecords(
+          tx,
+          { tripId: row.id, truckId: row.truckId, trailerIds, driverIds: ownersOf(row).driverIds },
+          today,
+        )
+      : []),
   ];
   if (expired.length) {
     throw complianceExpired(
@@ -930,11 +933,15 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
     .filter((c) => c.expiresOn <= lastDay)
     .map((c) => `${c.subject}: ${c.item} runs out on ${c.expiresOn}, before the last appointment`);
   // Overdue preventive maintenance warns; only out of service blocks (MA5).
-  const overdue = await overdueWarnings(
-    tx,
-    row.truckId,
-    row.trailers.map((t) => t.id),
-  );
+  const off = await featuresOff(tx);
+  const overdue = off.has("maintenance")
+    ? []
+    : await overdueWarnings(
+        tx,
+        row.truckId,
+        row.trailers.map((t) => t.id),
+      );
+  if (off.has("compliance")) return [...expiring, ...overdue];
   // Permits, filings and policies (PI9).
   const live = row.stops.filter((s) => s.skippedAt === null);
   const first = live.find((s) => s.plannedStart ?? s.plannedEnd);

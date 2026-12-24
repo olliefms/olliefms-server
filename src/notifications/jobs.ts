@@ -13,6 +13,8 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { scanFactoring } from "../factoring/scan.js";
+import type { Feature } from "../features/catalog.js";
+import { featureOn } from "../features/store.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { scanIftaDue } from "../ifta/due.js";
 import { queueIftaDistanceIfOn } from "../ifta/job.js";
@@ -154,7 +156,8 @@ export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
   const zones = new Map(
     (await db.select({ id: terminal.id, tz: terminal.timezone }).from(terminal)).map((r) => [r.id, r.tz]),
   );
-  for (const r of await recordsToScan(db)) {
+  const records = (await featureOn(db, "compliance")) ? await recordsToScan(db) : [];
+  for (const r of records) {
     out.push({
       kind: COMPLIANCE_KIND,
       id: r.id,
@@ -228,27 +231,32 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
       // Each check stands alone: one that fails (one tenant's bad data, say)
       // holds back neither the tenant's others nor the next tenant. A check
       // marks its day done only at the end, so the next hour tries it again.
-      const checks: Array<[string, () => Promise<number>]> = [
+      // One of a feature that is off is left out, and its day not marked done: once
+      // on again, the next hour says what is due then.
+      const checks: Array<[string, () => Promise<number>, Feature?]> = [
         ["compliance", () => scanCompliance(db, config, now)],
         // Preventive maintenance due (MA5).
-        ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR)],
+        ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR), "maintenance"],
         // Settlement pay due and escrow notices (ST13, ST14).
-        ["settlements", () => scanSettlements(db, now, SCAN_HOUR)],
+        ["settlements", () => scanSettlements(db, now, SCAN_HOUR), "driver_pay"],
         // Collections follow-ups (RC11).
-        ["receivables", () => scanReceivables(db, now, SCAN_HOUR)],
+        ["receivables", () => scanReceivables(db, now, SCAN_HOUR), "receivables"],
         // Factoring recourse notices (FC6).
-        ["factoring", () => scanFactoring(db, now, SCAN_HOUR)],
+        ["factoring", () => scanFactoring(db, now, SCAN_HOUR), "factoring"],
         // IFTA returns coming due (IF15).
-        ["ifta due", () => scanIftaDue(db, now, SCAN_HOUR)],
+        ["ifta due", () => scanIftaDue(db, now, SCAN_HOUR), "ifta"],
         // Tablets gone quiet in trucks at work, at any hour.
         ["tablets", () => scanTablets(db, now)],
-        // The hourly IFTA distance run (IF4) for a fleet that reports IFTA.
+        // The hourly IFTA distance run (IF4) for a fleet that reports IFTA. It goes
+        // on while ifta is off: positions are not kept for ever, and a quarter
+        // with days missing could not be filed once it is on again.
         ["ifta distance", () => queueIftaDistanceIfOn(db).then(() => 0)],
       ];
       // An instance-level job: each tenant's fleet is scanned as that tenant.
       await forEachTenant(db, async (t) => {
-        for (const [name, check] of checks) {
+        for (const [name, check, feature] of checks) {
           try {
+            if (feature && !(await featureOn(db, feature))) continue;
             raised += await check();
           } catch (err) {
             console.error(`${COMPLIANCE_JOB}: ${name} for tenant ${t.id} failed:`, err);

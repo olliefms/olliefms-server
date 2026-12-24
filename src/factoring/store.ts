@@ -19,6 +19,7 @@ import { getBrand, logoBytes } from "../email/brand.js";
 import { renderEmail } from "../email/render.js";
 import { queueEmail } from "../email/store.js";
 import { writeEvent } from "../events/journal.js";
+import { holdFeature } from "../features/store.js";
 import { notFound, Problem } from "../http/problems.js";
 import { renderInvoice, type SendContext, sendInvoice } from "../invoices/delivery.js";
 import { findInvoice, type InvoiceRecord, invoiceUpdated } from "../invoices/store.js";
@@ -285,6 +286,7 @@ export async function setCustomerFactoring(
   customerId: string,
   input: { mode: CustomerFactoringMode; factorId?: string | null | undefined },
 ) {
+  if (input.mode === "factored") await holdFeature(tx, "factoring");
   const [c] = await tx
     .select({ id: customer.id })
     .from(customer)
@@ -433,6 +435,7 @@ export async function setInvoiceFactor(
   invoiceId: string,
   factorId: string | null,
 ): Promise<InvoiceRecord | undefined> {
+  if (factorId) await holdFeature(tx, "factoring");
   const locked = await lockInvoices(tx, [invoiceId]);
   const entry = locked.get(invoiceId);
   if (!entry) return undefined;

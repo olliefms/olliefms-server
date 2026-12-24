@@ -3,6 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { tabletChoseInspections } from "../core/auth/tabletStore.js";
 import type { AppDeps } from "../core/http/deps.js";
 import {
   DEFECT_RESOLUTIONS,
@@ -13,11 +14,12 @@ import {
   trailer,
   truck,
 } from "../db/schema/index.js";
+import { featuresOff } from "../features/store.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { featureOff, notFound, tabletFeatureOff } from "../http/problems.js";
 import { Defect, mayAttachFor } from "../maintenance/defectRoutes.js";
 import { openDefectsOn, ownEquipment } from "../maintenance/defects.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -554,6 +556,18 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     assertTabletFeature(p, "inspections");
     return p;
   };
+  // Whoever signs a report or a review now, or did at signedAt. One signed while
+  // the company still used inspections is kept, however late it comes: from a
+  // tablet too, if it was chosen to make them.
+  const signer = async (c: Context<PrincipalEnv>, signedAt: Date) => {
+    const since = (await featuresOff(deps.db)).get("inspections");
+    if (!since) return crew(c);
+    const p = caller(c);
+    if (signedAt >= since) throw featureOff("inspections");
+    if (p.kind === "device" && !(await tabletChoseInspections(deps.db, p.truckId)))
+      throw tabletFeatureOff(["inspections"]);
+    return p;
+  };
   const ownOne = async (p: SignedIn, given: string) => {
     const id = idOf(given);
     const row = id ? await findReport(deps.db, id) : undefined;
@@ -615,13 +629,13 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   });
 
   app.openapi(submitRoute, async (c) => {
-    const p = crew(c);
     const { startedAt, inspectedAt, ...rest } = c.req.valid("json");
     const input: ReportInput = {
       ...rest,
       inspectedAt: new Date(inspectedAt),
       ...(startedAt === undefined ? {} : { startedAt: new Date(startedAt) }),
     };
+    const p = await signer(c, input.inspectedAt);
     const authority = authorityFor(deps, c, p, SCOPE.maintenanceWriteSelf);
     const { status, body } = await replayOrRun(
       deps.db,
@@ -671,7 +685,6 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   });
 
   app.openapi(reviewRoute, async (c) => {
-    const p = crew(c);
     const id = idOf(c.req.valid("param").id);
     const { reviewedAt, readAt, ...rest } = c.req.valid("json");
     const input = {
@@ -679,6 +692,7 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
       ...(reviewedAt === undefined ? {} : { reviewedAt: new Date(reviewedAt) }),
       ...(readAt === undefined ? {} : { readAt: new Date(readAt) }),
     };
+    const p = await signer(c, input.reviewedAt ?? new Date());
     const authority = authorityFor(deps, c, p, SCOPE.maintenanceWriteSelf);
     const { body } = await replayOrRun(
       deps.db,

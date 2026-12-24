@@ -57,7 +57,7 @@ fleet is, and soon after that.
 ### Late even if fully rested
 
 A trip is listed as `trip_late`, with `basis` `best_case`, when no driver could
-get there on time, whether or not anybody entered hours. It is free in the open core
+get there on time, whether or not anybody entered hours, and also with hours of service switched off. It is free in the open core
 and needs no setting. Only what is certain is listed, so every doubt goes in
 the trip's favour:
 

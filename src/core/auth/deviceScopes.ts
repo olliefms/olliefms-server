@@ -1,3 +1,4 @@
+import type { Feature, FeaturesOff } from "../../features/catalog.js";
 import { SCOPE, type Scope } from "./scopes.js";
 
 // What a truck's tablet may do, decided by the company: a default for every
@@ -115,12 +116,42 @@ export function ownTabletSettings(stored: unknown): OwnTabletSettings {
   );
 }
 
+// The company feature (src/features/catalog.ts) each of these is part of. The
+// permit book is not here: it shows papers and changes none, and it has its own
+// switch above.
+const PART_OF: Partial<Record<TabletFeature, Feature>> = {
+  hours: "hours_of_service",
+  defects: "maintenance",
+  inspections: "inspections",
+  scaleTickets: "scale_tickets",
+};
+
 // The settings in use: the truck's own, else the company's, else the default.
-export const tabletSettings = (company: unknown, truck?: unknown): TabletSettings => ({
-  ...DEFAULT_TABLET_SETTINGS,
-  ...ownTabletSettings(company),
-  ...ownTabletSettings(truck),
-});
+// What the whole company switched off is off on its tablets, whatever they say.
+export function tabletSettings(off: FeaturesOff, company: unknown, truck?: unknown): TabletSettings {
+  const settings = {
+    ...DEFAULT_TABLET_SETTINGS,
+    ...ownTabletSettings(company),
+    ...ownTabletSettings(truck),
+  };
+  for (const f of TABLET_FEATURES) {
+    const part = PART_OF[f];
+    if (part && off.has(part)) settings[f] = false;
+  }
+  return settings;
+}
 
 export const tabletScopes = (settings: TabletSettings): Scope[] =>
   scopesOf(TABLET_FEATURES.filter((f) => settings[f]));
+
+// The scopes a truck's tablet holds. A company that switched inspections off
+// still wants a report signed before that and sent after, so a tablet that was
+// chosen to make them keeps their scopes; the routes judge the rest by its
+// settings and by when it was signed (src/inspections/routes.ts).
+export const scopesOfTablet = (off: FeaturesOff, company: unknown, truck?: unknown): Scope[] =>
+  tabletScopes({
+    ...tabletSettings(off, company, truck),
+    inspections: choseInspections(company, truck),
+  });
+export const choseInspections = (company: unknown, truck?: unknown): boolean =>
+  tabletSettings(new Map(), company, truck).inspections;

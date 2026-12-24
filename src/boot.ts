@@ -36,7 +36,14 @@ import {
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
-import { fillHandler, queueRouteTick, routeHandler, routeTickHandler } from "./routing/job.js";
+import { highwayRouter } from "./routing/highways.js";
+import {
+  fillHandler,
+  queueRouteTick,
+  routeHandler,
+  routeTickHandler,
+  standInHandler,
+} from "./routing/job.js";
 import { truckRouter } from "./routing/provider.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
 import { deletionNoticesHandler, queueDeletionNotices } from "./tenancy/deletionNotices.js";
@@ -67,11 +74,14 @@ export function jobHandlers(
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
   if (config.routing) {
     const router = truckRouter(config.routing, `olliefms-server/${version}`);
+    const standIn =
+      config.routing.provider !== "highways" && config.routing.standIn ? highwayRouter() : undefined;
     handlers.push(
-      routeHandler(db, router),
-      fillHandler(db),
-      routeTickHandler(db, router.provider, opts.wake),
+      routeHandler(db, router, { standIn }),
+      fillHandler(db, router.provider),
+      routeTickHandler(db, router.provider, { wake: opts.wake, standIn: standIn !== undefined }),
     );
+    if (standIn) handlers.push(standInHandler(db, router.provider, standIn));
   }
   const n = config.notifications;
   const builtin = opts.builtin;
@@ -223,7 +233,7 @@ export async function boot(
     console.log(
       config.routing.provider === "highways"
         ? "routing: by the built-in highway map; stops' coordinates are sent nowhere"
-        : `routing: stops' coordinates are sent to ${config.routing.provider} at ${new URL(config.routing.url).host}`,
+        : `routing: coordinates of stops, and roughly of where a first trip sets off, are sent to ${config.routing.provider} at ${new URL(config.routing.url).host}`,
     );
     await queueRouteTick(db);
   }

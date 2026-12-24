@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { job } from "../db/schema/index.js";
 import { enqueue } from "../jobs/queue.js";
@@ -8,7 +8,7 @@ import { forEachTenant } from "../tenancy/store.js";
 import { anyStaleMiles, fillMiles } from "./fill.js";
 import { believable } from "./legs.js";
 import { type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
-import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
+import { keepLeg, keepStandIn, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
 
 // Asks the routing service for the legs of open trips and loads. A write that
 // leaves a leg unanswered queues miles.route for its tenant at once; the
@@ -16,10 +16,14 @@ import { keepLeg, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js
 // moved, a trip's load changed, answers grown old or from another service, records from before routing
 // was turned on. miles.fill then fills in the miles nobody entered (fill.ts),
 // queued by either; in this lane too, so a big backlog keeps no other work waiting.
+// While the service is down or its allowance is used up, miles.standin has the
+// built-in map answer for legs nothing is known of; the service is asked for them
+// first once it is back.
 
 export const ROUTE_JOB = "miles.route";
 export const ROUTE_TICK_JOB = "miles.tick";
 export const FILL_JOB = "miles.fill";
+export const STAND_IN_JOB = "miles.standin";
 const TICK_MS = 60_000;
 // One run asks for this long at most, inside its lease of five minutes, and
 // then queues the next.
@@ -36,14 +40,28 @@ const HOLD_CAP_MS = 15 * 60_000;
 const queueRouting = (tx: Tx | Db) =>
   enqueue(tx, { kind: ROUTE_JOB, dedupeKey: ROUTE_JOB, maxAttempts: ATTEMPTS });
 
-const waitingJob = async (db: Pick<Tx, "select">, statuses: Array<"queued" | "running">) =>
+const waitingJob = async (db: Pick<Tx, "select">, statuses: Array<"queued" | "running">, kind = ROUTE_JOB) =>
   (
     await db
       .select({ id: job.id })
       .from(job)
-      .where(and(eq(job.kind, ROUTE_JOB), inArray(job.status, statuses)))
+      .where(and(eq(job.kind, kind), inArray(job.status, statuses)))
       .limit(1)
   ).length > 0;
+
+// The built-in map's road for a leg, kept unless a service answered meanwhile.
+// Where the map has none (no_road) the leg goes on waiting: the service may know
+// better. missed: nothing was kept this time.
+async function standInFor(db: Db, map: TruckRouter, leg: Wanted): Promise<"kept" | "no_road" | "missed"> {
+  try {
+    const route = await map.route(leg.from, leg.to, leg.hazmat);
+    if (!route || !believable(route.miles, leg.from, leg.to)) return "no_road";
+    return (await keepStandIn(db, leg, route)) ? "kept" : "missed";
+  } catch (err) {
+    if (err instanceof RouterUnavailable) return "missed";
+    throw err;
+  }
+}
 
 // For a write that left a leg unanswered. One already queued will see it, and
 // keeps the wait a busy service asked for. One running may have looked already.
@@ -54,7 +72,8 @@ export async function askSoon(tx: Tx): Promise<void> {
 export function routeHandler(
   db: Db,
   router: TruckRouter,
-  opts: { runMs?: number; random?: () => number; now?: () => number } = {},
+  // standIn: the built-in map, for a leg the service fails.
+  opts: { runMs?: number; random?: () => number; now?: () => number; standIn?: TruckRouter | undefined } = {},
 ): JobHandler {
   const random = opts.random ?? Math.random;
   const now = opts.now ?? Date.now;
@@ -70,12 +89,13 @@ export function routeHandler(
       const until = now() + (opts.runMs ?? RUN_MS);
       const keyOf = (leg: Wanted) => `${tenantId}:${legKey(leg)}`;
       for (const [key, h] of held) if (h.until < now() - HOLD_CAP_MS) held.delete(key);
-      // Legs nothing is known of first, then trips'; in no order otherwise, so instances meet less.
+      // Legs nothing is known of first, then those the map stood in for, then trips'; in no order otherwise, so instances meet less.
       const legs = (await legsToAsk(db, router.provider))
         .filter((leg) => (held.get(keyOf(leg))?.until ?? 0) <= now())
         .map((leg) => ({ leg, at: random() }))
         .sort(
           (a, b) =>
+            Number(b.leg.unknown) - Number(a.leg.unknown) ||
             Number(b.leg.fresh) - Number(a.leg.fresh) ||
             Number(b.leg.forTrip) - Number(a.leg.forTrip) ||
             a.at - b.at,
@@ -109,6 +129,8 @@ export function routeHandler(
             times,
             until: now() + Math.min(HOLD_CAP_MS, HOLD_MS * 2 ** (times - 1)),
           });
+          if (opts.standIn && leg.unknown && (await standInFor(db, opts.standIn, leg)) === "kept")
+            answered = true;
           inARow += 1;
           if (inARow >= DOWN_AFTER || err.retryAfterMs !== undefined) {
             await fill();
@@ -133,21 +155,71 @@ export async function routeIfNeeded(db: Db, provider: RouteProvider): Promise<bo
   return true;
 }
 
+// Whether the current tenant's routing waits its turn again after the service
+// failed, and legs nothing is known of wait with it.
+async function heldUp(db: Db): Promise<boolean> {
+  const [row] = await db
+    .select({ id: job.id })
+    .from(job)
+    .where(and(eq(job.kind, ROUTE_JOB), eq(job.status, "queued"), gt(job.attempts, 0)))
+    .limit(1);
+  return row !== undefined;
+}
+
+const queueStandIn = (db: Db) => enqueue(db, { kind: STAND_IN_JOB, dedupeKey: STAND_IN_JOB, maxAttempts: 5 });
+
+export function standInHandler(
+  db: Db,
+  provider: RouteProvider,
+  map: TruckRouter,
+  opts: { runMs?: number } = {},
+): JobHandler {
+  // Legs the map has no road for, not to be looked for again every minute.
+  const none = new Set<string>();
+  return {
+    kind: STAND_IN_JOB,
+    lane: "routing",
+    maxAttempts: 5,
+    backoff: { baseMs: 10_000, capMs: 300_000 },
+    async run() {
+      if (!(await heldUp(db))) return;
+      const until = Date.now() + (opts.runMs ?? FILL_MS);
+      const legs = (await legsToAsk(db, provider)).filter((l) => l.unknown && !none.has(legKey(l)));
+      let answered = false;
+      for (const leg of legs.sort((a, b) => Number(b.forTrip) - Number(a.forTrip))) {
+        if (Date.now() >= until) {
+          await queueStandIn(db);
+          break;
+        }
+        const found = await standInFor(db, map, leg);
+        if (found === "kept") answered = true;
+        else if (found === "no_road" && none.size < 10_000) none.add(legKey(leg));
+      }
+      if (answered) await queueFill(db);
+    },
+  };
+}
+
 const queueFill = (db: Db) => enqueue(db, { kind: FILL_JOB, dedupeKey: FILL_JOB, maxAttempts: 5 });
 
-export function fillHandler(db: Db): JobHandler {
+export function fillHandler(db: Db, provider: RouteProvider): JobHandler {
   return {
     kind: FILL_JOB,
     lane: "routing",
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
     async run() {
-      if (!(await fillMiles(db, Date.now() + FILL_MS))) await queueFill(db);
+      if (!(await fillMiles(db, provider, Date.now() + FILL_MS))) await queueFill(db);
     },
   };
 }
 
-export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => void): JobHandler {
+// standIn: the built-in map answers while the service can't.
+export function routeTickHandler(
+  db: Db,
+  provider: RouteProvider,
+  opts: { wake?: (() => void) | undefined; standIn?: boolean } = {},
+): JobHandler {
   return {
     kind: ROUTE_TICK_JOB,
     lane: "default",
@@ -161,7 +233,12 @@ export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => v
         await forEachTenant(db, async () => {
           try {
             if (await routeIfNeeded(db, provider)) queued = true;
-            if (await anyStaleMiles(db)) {
+            // One already queued keeps its place in the lane.
+            if (opts.standIn && (await heldUp(db)) && !(await waitingJob(db, ["queued"], STAND_IN_JOB))) {
+              await queueStandIn(db);
+              queued = true;
+            }
+            if (await anyStaleMiles(db, provider)) {
               await queueFill(db);
               queued = true;
             }
@@ -172,7 +249,7 @@ export function routeTickHandler(db: Db, provider: RouteProvider, wake?: () => v
       } finally {
         await queueRouteTick(db, new Date(Math.max(Date.now(), started + TICK_MS)));
       }
-      if (queued) wake?.();
+      if (queued) opts.wake?.();
     },
   };
 }

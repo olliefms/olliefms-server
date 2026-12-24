@@ -27,7 +27,7 @@ import { SAMPLE_COMPANY, seedFleet } from "./fleet.js";
 // A demo company for each visitor (docs/design/demo-company.md, DM11 to DM19):
 // made when somebody presses a button on the demo's sign-in page, seen by them
 // and whoever they give its address to, and deleted whole a day after it was
-// last used.
+// last used, or sooner when others wait for its place.
 //
 // What tells one from every other company is tenant.demo_ends_at. It is set in
 // one place, below, on a row that is being inserted; a trigger refuses to change
@@ -39,10 +39,10 @@ export const VISIT_IDLE_MS = 24 * HOUR;
 export const VISIT_MAX_MS = 7 * 24 * HOUR;
 // When no more fit, the one unused for longest makes room, but not one somebody
 // may only have looked away from.
-const MAY_GIVE_WAY_MS = 2 * HOUR;
+const MAY_GIVE_WAY_MS = 30 * 60_000;
 // One that was opened and left at once is not waited for as long.
 const LOOKED_IN_MS = 5 * 60_000;
-const LOOKED_IN_GIVES_WAY_MS = 20 * 60_000;
+const LOOKED_IN_GIVES_WAY_MS = 10 * 60_000;
 // How many stand ready, for how long, and how long making one may take.
 export const SPARES = 3;
 const SPARE_FOR_MS = 48 * HOUR;

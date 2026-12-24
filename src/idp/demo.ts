@@ -87,7 +87,7 @@ export const roleButtons = (name: "role" = "role"): Html =>
 
 const NONE = {
   making: { say: "Your demo is being got ready. Please press again in half a minute.", status: 503 },
-  full: { say: "Every demo is in use at the moment. Please try again in half an hour.", status: 503 },
+  full: { say: "Every demo is in use at the moment. Please try again in ten minutes.", status: 503 },
   theirs: {
     say: "People on your network have started several demos already. Please use one of those, or try again in half an hour.",
     status: 429,
@@ -122,13 +122,15 @@ export function demoDoor({ db, config }: Pick<DemoPagesDeps, "db" | "config">): 
     kind: async () => (config.demoVisitors ? demoKind(db) : null),
     async frontDoor(headers, csrfToken) {
       const secure = (config.idp as IdpConfig).issuer.startsWith("https://");
-      const begun = await visitAt(db, readCookie(headers, visitCookie(secure)));
+      const slug = readCookie(headers, visitCookie(secure));
+      const begun = await visitAt(db, slug);
       const token = html`<input type="hidden" name="csrf" value="${csrfToken}">`;
       const rules = html`<p class="reference">Everything in it is made up, and nothing is sent to anyone: no
-email, no messages. Please don't put real names or papers in it. It is deleted a day after you last used it.</p>
+email, no messages. Please don't put real names or papers in it. It is deleted a day after you last used it.
+When all demos are taken, one left unused may end early to make room: after 30 minutes, or 10 if you only looked in.</p>
 ${demoPrivacy(config)}`;
       if (!begun)
-        return html`<p>Look around a sample trucking company, with trucks on the road. You get one of your own, to
+        return html`${slug ? html`<p>The demo you started before has ended. You can start a new one.</p>\n` : ""}<p>Look around a sample trucking company, with trucks on the road. You get one of your own, to
 change as you like. Who do you want to be?</p>
 <form method="post" action="${DEMO_START_PATH}" class="roles">
 ${token}

@@ -99,6 +99,11 @@ const LOOKING_MS = 10 * 60_000;
 // What one run may take; those it did not reach come first in the next, more or
 // less, as each run takes them in another order.
 const DRIVE_AT_MOST_MS = 20_000;
+// The pause after a run is at least this many times as long as the run, so that
+// however many demos are in use, moving their trucks takes at most a quarter of
+// the time and leaves the database to real companies.
+const PAUSE_TIMES = 3;
+export const pauseAfter = (tookMs: number) => Math.max(DRIVE_EVERY_MS, PAUSE_TIMES * tookMs);
 
 const queueFor = (kind: string) => (db: Db, runAfter?: Date) =>
   asSystem(() => enqueue(db, { kind, dedupeKey: kind, maxAttempts: 5, ...(runAfter ? { runAfter } : {}) }));
@@ -153,8 +158,9 @@ export function demoHandlers(
       maxAttempts: 5,
       backoff,
       async run() {
+        const began = Date.now();
         await driveVisits(db);
-        await queueDemoDrive(db, new Date(Date.now() + DRIVE_EVERY_MS));
+        await queueDemoDrive(db, new Date(Date.now() + pauseAfter(Date.now() - began)));
       },
     },
     {

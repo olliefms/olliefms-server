@@ -23,7 +23,7 @@ import {
 } from "../../src/db/schema/index.js";
 import { driveFleet } from "../../src/demo/drive.js";
 import { fleetOf } from "../../src/demo/fleet.js";
-import { driveVisits } from "../../src/demo/jobs.js";
+import { driveVisits, pauseAfter } from "../../src/demo/jobs.js";
 import {
   keepSpares,
   startVisit,
@@ -261,6 +261,21 @@ describe("a demo of the visitor's own", () => {
       expect((await t.db.select().from(invoice)).length).toBeGreaterThan(10);
       expect((await t.db.select().from(position)).length).toBeGreaterThan(5);
     });
+  });
+
+  it("starts with a company that runs well: a truck or two late, the rest on time", async () => {
+    const owner = await as(first, "owner");
+    type Item = { kind: string; title?: string; subject: { type: string } };
+    const list = async () =>
+      ((await owner("GET", "/v1/attention?section=trips&limit=100")).body.items as Item[]).filter((x) =>
+        /late|hours|appointment/.test(x.kind),
+      );
+    // The first answer may leave out plans still being made.
+    await list();
+    await new Promise((done) => setTimeout(done, 3_000));
+    const late = await list();
+    expect(late.length).toBeGreaterThanOrEqual(1);
+    expect(late.length).toBeLessThanOrEqual(3);
   });
 
   it("lets each role in without a password, to the app it uses", async () => {
@@ -526,6 +541,7 @@ describe("the reset", () => {
     // Its cookie leads nowhere now: the page offers a new one.
     const page = await (await get("https://demo.fleet.test/idp/demo", first.jar)).text();
     expect(page).not.toContain("/idp/demo/return");
+    expect(page).toContain("The demo you started before has ended");
   });
 });
 
@@ -558,9 +574,9 @@ describe("room for visitors", () => {
     expect(full.res.status).toBe(503);
     expect(await full.res.text()).toContain("Every demo is in use");
 
-    // One left alone for hours makes room, but only when somebody asks.
+    // One left alone for half an hour makes room, but only when somebody asks.
     const [a, b, c] = given as [Visitor, Visitor, Visitor];
-    await usedAgo(b.id, 3 * 3_600_000);
+    await usedAgo(b.id, 31 * 60_000);
     expect(await makeSpare()).toBe(false);
     expect((await live()).map((x) => x.id).sort()).toEqual([a.id, b.id, c.id].sort());
     expect((await press()).res.status).toBe(503);
@@ -609,7 +625,7 @@ describe("room for visitors", () => {
     for (const d of await live()) await endVisitorDemo(t.db, d.id);
     const crowd: string[] = [];
     for (let i = 0; i < 4; i += 1) crowd.push(await given("198.51.100.7", 4 - i));
-    const alone = await given("203.0.113.9", 60, 90, 90);
+    const alone = await given("203.0.113.9", 25, 90, 90);
     // Four at most from one network on a small server.
     expect(await from("198.51.100.7", 5)).toEqual({ none: "theirs" });
     // Full: the visitor alone keeps theirs, though unused for longer.
@@ -625,11 +641,16 @@ describe("room for visitors", () => {
     expect(row?.demoNetwork).not.toContain("203.0.113.9");
   });
 
-  it("waits only 20 minutes for one that was opened and left, however long it had stood ready", async () => {
+  it("waits only 10 minutes for one that was opened and left, however long it had stood ready", async () => {
     for (const d of await live()) await endVisitorDemo(t.db, d.id);
-    const looked = await given(null, 25, 600);
+    const looked = await given(null, 12, 600);
     expect(await from("192.0.2.1", 1)).toEqual({ none: "making" });
     expect(await alive(looked)).toBe(false);
+  });
+
+  it("rests longer after a long run, so many demos in use don't take the database from real companies", () => {
+    expect(pauseAfter(200)).toBe(30_000);
+    expect(pauseAfter(20_000)).toBe(60_000);
   });
 
   it("holds only so many files, of a size that is said, two at a time", async () => {

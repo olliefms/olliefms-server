@@ -13,7 +13,16 @@ import { askSoon } from "../routing/job.js";
 import type { Point } from "../routing/legs.js";
 import { completeTrip, createTrip, dispatchTrip, findTrip, updateTripStop } from "../trips/store.js";
 import { demoActor, endTrip } from "./data.js";
-import { type Fleet, fleetOf, hoursLeft, milesBetween, PLACE_KEYS, sampleLoad, YARD } from "./fleet.js";
+import {
+  type Fleet,
+  fleetOf,
+  hoursLeft,
+  milesBetween,
+  PLACE_KEYS,
+  placeAt,
+  sampleLoad,
+  YARD,
+} from "./fleet.js";
 
 // Drives the trucks of a visitor's demo and gives them work, at real speed, over
 // the server's own map of main roads (docs/design/demo-company.md, DM16).
@@ -30,6 +39,14 @@ import { type Fleet, fleetOf, hoursLeft, milesBetween, PLACE_KEYS, sampleLoad, Y
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
 const MPH = 54;
+// Slower than they drive, for what the office plans by.
+const PLANNED_MPH = 48;
+// A lane fits a day's driving, so that most trucks are on time.
+const SHORTEST_LANE = 120;
+const LONGEST_LANE = 480;
+const NEARBY_METERS = 320_000;
+// Of the trucks at the start, those that run late, for the office to see.
+const LATE_AT_THE_START = [4, 8];
 // Two stops, an arrival and a departure each, with room for stops added.
 const STEPS = 12;
 // How far back work is made up for a truck that has been idle.
@@ -99,8 +116,13 @@ async function advance(tx: Tx, actor: SignedIn, tripId: string, now: Date): Prom
       const leaves = new Date(stop.actualArrival.getTime() + (25 + pick(stop.id, 30)) * MINUTE);
       if (leaves > now) return here ? { ...here, speedMph: 0 } : undefined;
       await updateTripStop(tx, actor, tripId, stop.id, { actualDeparture: leaves.toISOString() }, now);
-      if (row.driverId && stops[at + 1])
-        await recordHours(tx, actor, row.driverId, { ...hoursLeft(pick(stop.id, 500)), asOf: leaves }, now);
+      const next = stops[at + 1]?.directions.at;
+      if (row.driverId && here && next) {
+        // Enough left for the road ahead.
+        const ahead = (((await roadBetween(here, next))?.miles ?? 0) / PLANNED_MPH) * 60;
+        const driven = Math.max(0, Math.min(pick(stop.id, 500), 570 - Math.ceil(ahead)));
+        await recordHours(tx, actor, row.driverId, { ...hoursLeft(driven), asOf: leaves }, now);
+      }
       continue;
     }
     if (!here) return undefined;
@@ -156,7 +178,8 @@ async function calledSince(tx: Tx, tripId: string, since: Date): Promise<boolean
   return rows.length > 0;
 }
 
-// Where a truck was when it was sent: its last known place by then, else the yard.
+// Where a truck was when it was sent: its last known place by then, else where its
+// last trip ended, else the yard.
 async function cameFrom(tx: Tx, truckId: string, by: Date): Promise<Point> {
   const [last] = await tx
     .select({ lat: position.lat, lng: position.lng })
@@ -164,7 +187,7 @@ async function cameFrom(tx: Tx, truckId: string, by: Date): Promise<Point> {
     .where(and(eq(position.truckId, truckId), lte(position.recordedAt, by)))
     .orderBy(desc(position.recordedAt))
     .limit(1);
-  return last ?? YARD;
+  return last ?? (await lastStop(tx, truckId))?.stop?.directions.at ?? YARD;
 }
 
 const openTrips = (tx: Tx, truckId: string) =>
@@ -179,8 +202,7 @@ const openTrips = (tx: Tx, truckId: string) =>
     )
     .orderBy(asc(trip.createdAt));
 
-// The key of the place a truck's last trip ended at, and when it did.
-async function lastEnd(tx: Tx, fleet: Fleet, truckId: string) {
+async function lastStop(tx: Tx, truckId: string) {
   const [last] = await tx
     .select({ id: trip.id, completedAt: trip.completedAt })
     .from(trip)
@@ -189,8 +211,16 @@ async function lastEnd(tx: Tx, fleet: Fleet, truckId: string) {
     .limit(1);
   if (!last) return undefined;
   const stop = (await findTrip(tx, last.id))?.stops.filter((s) => s.skippedAt === null).at(-1);
+  return { stop, completedAt: last.completedAt as Date };
+}
+
+// The key of the place a truck's last trip ended at, and when it did.
+async function lastEnd(tx: Tx, fleet: Fleet, truckId: string) {
+  const last = await lastStop(tx, truckId);
+  if (!last) return undefined;
+  const { stop } = last;
   const key = Object.entries(fleet.places).find(([, id]) => id === stop?.place.id)?.[0];
-  return { key, at: stop?.actualDeparture ?? (last.completedAt as Date) };
+  return { key, at: stop?.actualDeparture ?? last.completedAt };
 }
 
 // A load for a truck, and the trip that hauls it, as if planned at that moment.
@@ -202,11 +232,25 @@ async function giveWork(
   start: string | undefined,
   at: Date,
   customers: number[],
+  // Driven by the server, which then says what hours the driver has.
+  driven: boolean,
+  late = false,
 ): Promise<void> {
-  const from = start ?? (PLACE_KEYS[pick(crew.truckId, PLACE_KEYS.length)] as string);
-  const lane = laneFrom(from, 120, customers);
-  const pickup = new Date(Math.ceil((at.getTime() + HOUR) / (30 * MINUTE)) * 30 * MINUTE);
-  const delivery = new Date(pickup.getTime() + (lane.miles / 48 + 2) * HOUR);
+  const here = await cameFrom(tx, crew.truckId, at);
+  const near = PLACE_KEYS.filter((k) => {
+    const p = placeAt(k);
+    return distanceMeters(here.lat, here.lng, p.lat, p.lng) < NEARBY_METERS;
+  });
+  const from = start ?? pickOf(near.length ? near : PLACE_KEYS, crew.truckId);
+  const lane = laneFrom(from, customers);
+  // The way to the pickup, and a night's rest when both legs are more than a day.
+  const empty = ((await roadBetween(here, placeAt(from)))?.miles ?? 0) / MPH;
+  const loaded = lane.miles / PLANNED_MPH;
+  const rest = empty + loaded > 9.5 ? 10.5 : 0;
+  const pickup = halfHour(at.getTime() + Math.max(1, empty + 0.75) * HOUR);
+  const delivery = late
+    ? halfHour(at.getTime() + (empty + loaded - 1) * HOUR)
+    : halfHour(pickup.getTime() + (loaded + 3 + rest) * HOUR);
   const made = await sampleLoad(tx, actor, fleet, lane, pickup, delivery, at);
   const planned = await createTrip(
     tx,
@@ -220,10 +264,17 @@ async function giveWork(
     at,
   );
   await dispatchTrip(tx, actor, planned.id, at);
+  if (driven) await recordHours(tx, actor, crew.driverId, { ...hoursLeft(0), asOf: at }, at);
 }
 
-function laneFrom(from: string, atLeast: number, customers: number[]) {
-  const ends = PLACE_KEYS.filter((k) => k !== from && milesBetween(from, k) >= atLeast);
+const halfHour = (ms: number) => new Date(Math.ceil(ms / (30 * MINUTE)) * 30 * MINUTE);
+const pickOf = (keys: readonly string[], id: string) => keys[pick(id, keys.length)] as string;
+
+function laneFrom(from: string, customers: number[]) {
+  const ends = PLACE_KEYS.filter((k) => {
+    const miles = milesBetween(from, k);
+    return miles >= SHORTEST_LANE && miles <= LONGEST_LANE;
+  });
   const to = ends[Math.floor(Math.random() * ends.length)] as string;
   return {
     from,
@@ -362,7 +413,8 @@ async function work(
             ),
           );
     if (at > now) return undefined;
-    await giveWork(tx, actor, fleet, crew, end?.key, at, customers);
+    const late = fresh && round === 0 && LATE_AT_THE_START.includes(index);
+    await giveWork(tx, actor, fleet, crew, end?.key, at, customers, true, late);
   }
   return undefined;
 }
@@ -396,7 +448,7 @@ async function lookAfter(
   const customers = await customersFor(tx, fleet);
   if (!customers.length || !(await atWork(tx, crew))) return;
   const end = await lastEnd(tx, fleet, crew.truckId);
-  await giveWork(tx, actor, fleet, crew, end?.key, now, customers);
+  await giveWork(tx, actor, fleet, crew, end?.key, now, customers, false);
 }
 
 // Whether the truck still has its driver and may be sent out.
@@ -425,9 +477,9 @@ async function fillBoard(tx: Tx, actor: SignedIn, fleet: Fleet, now: Date): Prom
     .limit(BOARD);
   for (let i = waiting.length; i < BOARD; i += 1) {
     const from = PLACE_KEYS[Math.floor(Math.random() * PLACE_KEYS.length)] as string;
-    const lane = laneFrom(from, 120, customers);
+    const lane = laneFrom(from, customers);
     const pickup = new Date(Math.ceil(now.getTime() / HOUR) * HOUR + (4 + i * 9) * HOUR);
-    const delivery = new Date(pickup.getTime() + (lane.miles / 48 + 2) * HOUR);
+    const delivery = new Date(pickup.getTime() + (lane.miles / PLANNED_MPH + 3) * HOUR);
     await sampleLoad(tx, actor, fleet, lane, pickup, delivery, now);
   }
 }

@@ -188,6 +188,43 @@ describe("an owner cannot take over the operator's account", () => {
   });
 });
 
+describe("a sign-up service's account", () => {
+  it("adds a company and invites its owner, and can't lock any company out", async () => {
+    const made = await cli(
+      t,
+      createArgs(
+        ...["--name", "Sign-up", "--scope", "instance:read", "--scope", "instance:provision"],
+        "--allow-privileged",
+      ),
+    );
+    expect(made.code, made.stderr).toBe(0);
+    const account = made.json() as { clientId: string; clientSecret: string };
+    const signUp = await serviceToken(account.clientId, account.clientSecret);
+    const path = "/v1/instance/tenants/newco";
+    const added = await call("POST", "/v1/instance/tenants", signUp, {
+      slug: "newco",
+      name: "Newco",
+      baseUrl: "https://newco.fleet.test",
+    });
+    expect(added.status).toBe(201);
+    expect((await call("POST", `${path}/owner-invitation`, signUp, { username: "nora" })).status).toBe(201);
+    expect((await call("GET", path, signUp)).body.status).toBe("active");
+    for (const [method, what, body] of [
+      ["PUT", "suspension", undefined],
+      ["DELETE", "suspension", undefined],
+      ["PUT", "closure", { reason: "unpaid" }],
+      ["DELETE", "closure", undefined],
+      ["PUT", "deletion", { reason: "requested" }],
+      ["DELETE", "deletion", undefined],
+    ] as const) {
+      const res = await call(method, `${path}/${what}`, signUp, body);
+      expect(res.status, `${method} ${what}`).toBe(403);
+      expect(res.body.requiredScope).toBe("olliefms:instance:write");
+    }
+    expect((await call("GET", path, signUp)).body).toMatchObject({ status: "active", closing: null });
+  });
+});
+
 describe("the tenant list", () => {
   it("is closed to a company's own people, owners included", async () => {
     for (const headers of [owner, fleet]) {

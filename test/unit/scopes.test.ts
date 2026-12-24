@@ -60,7 +60,7 @@ describe("scope catalog", () => {
       ALL_SCOPES.filter((s) => SCOPE_CATALOG[s][flag]);
     expect(flagged("backlog")).toEqual([]);
     expect(flagged("serviceAccountsOnly")).toEqual(["positions:write"]);
-    expect(flagged("operatorOnly")).toEqual(["instance:read", "instance:write"]);
+    expect(flagged("operatorOnly")).toEqual(["instance:read", "instance:provision", "instance:write"]);
     expect(flagged("heldByNone")).toEqual([]);
     expect(flagged("retired")).toEqual([]);
     for (const scope of flagged("backlog")) expect(SCOPE_CATALOG[scope].reserved).toBeUndefined();

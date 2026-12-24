@@ -305,7 +305,7 @@ how many trucks arrived at or left a trip's stop then; at most 400 days) need `i
 features?}` (`features` as in PATCH /v1/settings/features, such as `{"ifta": false}`; 201; 409 `tenant-exists`), POST /v1/instance/tenants/{slug}/owner-invitation `{username, displayName?, email?, ttlSeconds?}`
 (201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
 set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no
-`Idempotency-Key`), PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
+`Idempotency-Key`) need `instance:provision` or `instance:write`. PUT /v1/instance/tenants/{slug}/suspension (409 `default-tenant`) and DELETE to resume need
 `instance:write`. PUT /v1/instance/tenants/{slug}/closure `{reason:
 canceled|paused|unpaid, from?, recordsKeptUntil?}` closes a company now or from a time to come, and DELETE reopens it
 (`instance:write`; repeatable). PUT /v1/instance/tenants/{slug}/deletion `{reason: requested|year-over, after?}` says from

@@ -6,7 +6,7 @@ it. Two different jobs, kept apart since issue #78:
 | | Company administrator | Server operator |
 | --- | --- | --- |
 | Who | A person in the company with the `owner` role | Whoever runs the server |
-| Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read` and `instance:write` |
+| Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read`, `instance:provision` or `instance:write` |
 | Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list, and how many of its trucks ran; no company's records |
 | Works through | The API and any app built on it | The environment, `olliefms ...` on the host, and `/v1/instance/tenants` |
 
@@ -36,6 +36,10 @@ changes:
   consents and an external provider's grants work as before. It has reached
   only the caller's own company since tenancy (migration 0046); its description
   and `docs/scopes.md` now say so.
+- `instance:provision` (2026-12-24) is new, and a sign-up service that has
+  `instance:write` keeps working. To narrow it, make it a new service account
+  with `instance:read` and `instance:provision`, give it the new id and secret,
+  and then disable the old account.
 - `instance:read` and `instance:write` are new, and nobody holds them after the
   upgrade: not the owner role, not an account with `system:admin`, and not a
   token issued earlier. Discovery (`scopes_supported`) leaves them out, so no
@@ -66,7 +70,18 @@ olliefms idp service-account create --name "Control plane" \
   --scope instance:read --scope instance:write --allow-privileged
 ```
 
-Give a monitor `instance:read` alone; `instance:write` does not include reading.
+Give each program the least it needs, and an account of its own:
+
+- a monitor, or billing's truck count: `instance:read`;
+- a sign-up service: `instance:read` and `instance:provision`. It can add companies and
+  invite the first owner of one nobody has set up. It can't suspend, close or
+  delete, so whoever breaks into the page that faces strangers can't lock your
+  customers out;
+- what your own staff manage companies with: `instance:read` and
+  `instance:write`. Keep it away from the public.
+
+`instance:write` does everything `instance:provision` does, and neither includes
+reading.
 Get a token as for any [service account](../../README.md#service-accounts), at
 the default tenant's address, and call:
 
@@ -74,8 +89,8 @@ the default tenant's address, and call:
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleting`, `deleted`), closing, base URL, and whether it is a [demo](demo-company.md), which nobody should be charged for |
 | `GET /v1/instance/tenants/{slug}/truck-activity?from=&to=` | `instance:read` | How many of the company's trucks ran in a period of up to 400 days, for charging by the truck ([below](#counting-trucks)) |
-| `POST /v1/instance/tenants` `{slug, name, baseUrl?, features?}` | `instance:write` | As `olliefms tenant create`. `features` such as `{"ifta": false}` switches [features](feature-switches.md) off from the start. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
-| `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up, `demo-tenant` for a demo |
+| `POST /v1/instance/tenants` `{slug, name, baseUrl?, features?}` | `instance:provision` or `instance:write` | As `olliefms tenant create`. `features` such as `{"ifta": false}` switches [features](feature-switches.md) off from the start. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
+| `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:provision` or `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up, `demo-tenant` for a demo |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
 | `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |
 | `PUT /v1/instance/tenants/{slug}/closure` `{reason, from?, recordsKeptUntil?}` | `instance:write` | As `olliefms tenant close`: from then on its people can only sign in and export ([how](tenancy.md#closing-a-company)). Never the default tenant |
@@ -95,8 +110,8 @@ What the server enforces:
   carrying it is treated as if it did not.
 - An owner of the default tenant sees the operator's service account in
   `/v1/idp/clients` but can't rotate its secret, disable, enable or delete it
-  (403 naming `instance:read` or `instance:write`). Use the CLI.
-- With `instance:write` it can make a new company's first owner, and holds that
+  (403 naming one of its scopes). Use the CLI.
+- With `instance:provision` or `instance:write` it can make a new company's first owner, and holds that
   person's link until they use it. It can't make a second owner or reach an
   account that has been set up, nor the default tenant's.
 - It opens no company's records: `system:admin`, loads, users and the rest are
@@ -120,7 +135,7 @@ or departed from a stop of a trip at a time from `from` up to, not including,
 - It says how many, never which: the operator still sees no company's records.
 - It works for a suspended company too, and changes nothing.
 
-External identity provider: register the two scopes there and grant them to the
+External identity provider: register the three scopes there and grant them to the
 control plane's machine client only. The server can't tell who holds a scope at
 an outside provider, so there a `users:write` holder of the default tenant can
 disable the operator's principal (`olliefms principal enable` undoes it), and can

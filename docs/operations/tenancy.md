@@ -135,7 +135,7 @@ its users hold.
 ## Setting a company up from outside
 
 What a sign-up service, or a script, does for a new company. It needs a service
-account with `instance:write` ([operator access](operator-access.md)) and no
+account with `instance:provision` ([operator access](operator-access.md)) and no
 shell on the host.
 
 1. `POST /v1/instance/tenants` with the slug, name and base URL. The base URL
@@ -252,7 +252,7 @@ Managing tenants themselves:
 The operator can also list, add, suspend, resume, close and reopen tenants, schedule a
 deletion or call it off, and invite a
 tenant's first owner, over the API, with
-the `instance:read` and `instance:write` scopes
+the `instance:read`, `instance:provision` and `instance:write` scopes
 ([operator access](operator-access.md)).
 
 Each command writes one `admin_audit` row with no tenant. The server

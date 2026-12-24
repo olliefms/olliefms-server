@@ -12,6 +12,7 @@ export type Role = (typeof ROLES)[number];
 const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.systemAdmin,
   SCOPE.companyExport,
+  SCOPE.companyImport,
   SCOPE.usersRead,
   SCOPE.usersWrite,
   SCOPE.meRead,
@@ -100,7 +101,7 @@ const OWNER_SCOPES: readonly Scope[] = [
 ];
 
 const FLEET_MANAGER_SCOPES: readonly Scope[] = OWNER_SCOPES.filter(
-  (s) => s !== SCOPE.systemAdmin && s !== SCOPE.companyExport,
+  (s) => s !== SCOPE.systemAdmin && s !== SCOPE.companyExport && s !== SCOPE.companyImport,
 );
 
 const DISPATCHER_SCOPES: readonly Scope[] = [

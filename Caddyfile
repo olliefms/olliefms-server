@@ -7,10 +7,17 @@
 
 # The API. An address in proxy/*.caddy uses it with `import api`.
 (api) {
-	# The API holds a document upload to DOCUMENT_MAX_MB itself.
-	@notUpload not {
-		method POST
-		path /v1/documents
+	# The API holds these to limits of its own: a document upload to
+	# DOCUMENT_MAX_MB, the parts of an export from v2 to 25 MB.
+	@notUpload {
+		not {
+			method POST
+			path /v1/documents
+		}
+		not {
+			method PUT
+			path /v1/imports/v2/*
+		}
 	}
 	request_body @notUpload {
 		max_size 1MiB

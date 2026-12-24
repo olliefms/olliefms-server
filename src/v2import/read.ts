@@ -26,22 +26,24 @@ export type V2Export = {
   tables: Record<V2Table, Raw[]>;
   unknownTables: string[];
   exportedAt: string;
-  // The folder holding v2's files, when the export carries them.
-  files: string | null;
 };
 
-type ManifestTable = { file: string; rows: number; sha256: string };
+export type ManifestTable = { rows: number; sha256: string };
+export type Manifest<T extends ManifestTable> = {
+  exportedAt?: string;
+  tables?: Partial<Record<V2Table, T>>;
+  unknownTables?: string[];
+};
 
 const broken = (why: string) =>
   refused("bad_export", `${why}; run olliefms-v2-export again and import what it writes`);
 
-export async function readExport(dir: string): Promise<V2Export> {
-  let manifest: {
+// An export in a folder, and the folder in it that holds v2's files, when it
+// carries them.
+export async function readExport(dir: string): Promise<V2Export & { files: string | null }> {
+  let manifest: Manifest<ManifestTable & { file: string }> & {
     format?: string;
     version?: number;
-    exportedAt?: string;
-    tables?: Record<string, ManifestTable>;
-    unknownTables?: string[];
     files?: unknown;
   };
   try {
@@ -52,11 +54,23 @@ export async function readExport(dir: string): Promise<V2Export> {
   if (manifest.format !== "olliefms-v2-export" || manifest.version !== 1) {
     throw usage("this folder is not a v2 export this version can read");
   }
+  const files = manifest.files ? join(dir, "files") : null;
+  return {
+    ...(await parseExport(manifest, (t) => readFile(join(dir, basename(t.file))).catch(() => null))),
+    files: files && (await stat(files).catch(() => null))?.isDirectory() ? files : null,
+  };
+}
+
+// The tables themselves, each checked against its hash and count.
+export async function parseExport<T extends ManifestTable>(
+  manifest: Manifest<T>,
+  bytesOf: (table: T) => Promise<Buffer | null>,
+): Promise<V2Export> {
   const tables = Object.fromEntries(V2_TABLES.map((t) => [t, [] as Raw[]])) as Record<V2Table, Raw[]>;
   for (const name of V2_TABLES) {
     const entry = manifest.tables?.[name];
     if (!entry) continue;
-    const bytes = await readFile(join(dir, basename(entry.file))).catch(() => null);
+    const bytes = await bytesOf(entry);
     if (!bytes) throw broken(`the export's ${name} file is missing`);
     if (createHash("sha256").update(bytes).digest("hex") !== entry.sha256) {
       throw broken(`the export's ${name} file is not as it was written`);
@@ -83,12 +97,10 @@ export async function readExport(dir: string): Promise<V2Export> {
     }
     tables[name] = rows;
   }
-  const files = manifest.files ? join(dir, "files") : null;
   return {
     tables,
     unknownTables: manifest.unknownTables ?? [],
     exportedAt: manifest.exportedAt ?? "",
-    files: files && (await stat(files).catch(() => null))?.isDirectory() ? files : null,
   };
 }
 

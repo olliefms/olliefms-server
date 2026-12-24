@@ -176,14 +176,18 @@ describe("role bundles", () => {
     // The server operator's are no company role's (docs/operations/operator-access.md).
     const withheld: Scope[] = ["positions:write", "instance:read", "instance:write"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(87);
+    expect(roleScopes("owner")).toHaveLength(88);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
-  it("fleet_manager is owner without system:admin and company:export", () => {
+  it("fleet_manager is owner without system:admin, company:export and company:import", () => {
     expect(roleScopes("fleet_manager")).toHaveLength(85);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
-      sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin && s !== SCOPE.companyExport)),
+      sorted(
+        roleScopes("owner").filter(
+          (s) => s !== SCOPE.systemAdmin && s !== SCOPE.companyExport && s !== SCOPE.companyImport,
+        ),
+      ),
     );
   });
 

@@ -26,7 +26,8 @@ server {
 	listen [::]:80;
 
 	# DOCUMENT_MAX_MB (25 unless set) and a little more, or uploads are refused
-	# here. The API holds every other route to 1 MiB itself.
+	# here; the parts of an export from v2 need 25. The API holds every other
+	# route to 1 MiB itself.
 	client_max_body_size 26m;
 
 	# The authorization server's sign-in page, the only password form.

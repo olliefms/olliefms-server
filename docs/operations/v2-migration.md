@@ -1,15 +1,18 @@
 # Moving from OllieFMS v2
 
-For whoever runs the server and is moving a company from OllieFMS v2 (the
-`ollie` server) to v3. What is moved to where, and why:
+For whoever is moving a company from OllieFMS v2 (the `ollie` server) to v3:
+its owner, an agent working for them, or whoever runs the v3 server. What is moved to where, and why:
 [design/v2-migration.md](../design/v2-migration.md).
 
 The move has two steps. `olliefms-v2-export` reads v2's data folder and writes
-an export folder. `olliefms v2 import` loads that folder into v3. v2 is only
-ever read, so it stays as it was and you can go back to it.
+an export folder. Then that folder is loaded into v3, in one of two ways:
 
-Upgrading the server to the version with this command adds one table,
-`v2_import_record`. There are no new settings.
+- **Through the API**, from any computer. Use this when someone else runs the
+  server, as on olliefms.com. See [below](#through-the-api).
+- **With `olliefms v2 import`**, on the v3 server's own machine (steps 2 and 3).
+
+Both do the same import and give the same report. v2 is only ever read, so it
+stays as it was and you can go back to it. There are no settings.
 
 ## Before you start
 
@@ -56,6 +59,101 @@ On a Mac without Docker, use the Node way.
 
 The export holds the company's records and files. Keep it private and delete it
 when the move is done. It holds no passwords or keys.
+
+## Through the API
+
+For a company's owner, or a program they allow. It replaces steps 2 and 3; read
+"Decide first" and "After it" as well.
+
+1. **An account for it.** The import needs the `company:import` permission,
+   which the `owner` role holds and no other. For a program, an owner makes a
+   service account with that permission alone, in a tool that talks to the API:
+
+   ```bash
+   curl -fsS -X POST https://acme.example.com/v1/idp/clients \
+     -H "authorization: Bearer $OWNER_TOKEN" -H "content-type: application/json" \
+     -d '{"kind": "service", "name": "Move from v2", "scopes": ["company:import"], "allowPrivileged": true}'
+   ```
+
+   Whoever runs the server can make one with `olliefms idp service-account
+   create --name "Move from v2" --scope company:import --allow-privileged`. The
+   answer holds a client id and a secret, shown once. With an external identity
+   provider, make the client there, or, if it wants more than a client id and a
+   secret (some ask for an audience or a scope), get an access token from it
+   yourself and set `OLLIEFMS_TOKEN` instead. Delete the account after the
+   move: it can replace the company's records.
+2. **Send the export and try it.** In `packages/v2-export`, where step 1 was
+   done:
+
+   ```bash
+   export OLLIEFMS_CLIENT_ID=... OLLIEFMS_CLIENT_SECRET=...
+   npm start -- send ~/v2-export --to https://acme.example.com \
+     --pay-from 2026-12-13 --report v2-report.txt
+   ```
+
+   It sends what the server does not have yet, so run it again after a break.
+   Then it runs the trial, which saves nothing, writes the report and prints
+   the trial run's id. The options are those of the table below, without
+   `--files` and `--no-files`. Leave `--pay-from` out the first time to see what
+   it is about.
+3. **Read the report**, decide, fix v2 or change the options, and send again as
+   often as needed. Only what changed is sent. A file that is damaged in v2 is
+   left out and named, and the report lists it as missing.
+4. **Import** exactly what a trial run showed:
+
+   ```bash
+   npm start -- import --to https://acme.example.com --trial TRIAL_ID --report v2-report.txt
+   ```
+
+5. **Delete the export from the server**, once the import is checked:
+   `npm start -- discard --to https://acme.example.com`. The imported documents
+   stay. The files are gone within minutes. An export left there is deleted 30
+   days after it was last used, also when the company has closed its account.
+
+The container image does the same: `docker run --rm -e OLLIEFMS_CLIENT_ID -e
+OLLIEFMS_CLIENT_SECRET -v ~/v2:/out olliefms-v2-export send /out/v2-export --to
+https://acme.example.com`.
+
+A program can make the calls itself:
+
+| Call | What it does |
+| --- | --- |
+| `PUT /v1/imports/v2/export` | Says what the export holds: `manifest.json`'s tables, each cut into parts, and the files, all by SHA-256. Answers which parts are missing |
+| `PUT /v1/imports/v2/parts/{sha256}` | One part, as raw bytes, 25 MB at most |
+| `GET /v1/imports/v2` | What has arrived, and the last 20 runs |
+| `POST /v1/imports/v2/trials` | A trial run, with `payFrom`, `termsDays`, `customerMap`, `replace`, `discardChanges` |
+| `POST /v1/imports/v2/trials/{id}/import` | The import of that trial run |
+| `GET /v1/imports/v2/runs/{id}`, `.../report` | How a run went; its report as text and as data |
+| `DELETE /v1/imports/v2/export` | Deletes the export from the server |
+
+An agent should show the company's owner the report and let them make the four
+choices. The import refuses to start while v2 has unsettled pay and `payFrom`
+was not given.
+
+Limits: 100 MB of records and 20 GB of files. A file over 25 MB is left out, and
+the report names it. A run may take 30 minutes. A larger company needs whoever
+runs the server.
+
+### For whoever runs the server
+
+- Trial runs and imports run in the background, one at a time on each instance,
+  on a thread of its own, so other requests go on meanwhile. An instance with
+  `JOBS=off` runs none.
+- A run may use a quarter of the memory the container has, 512 MB at most. With
+  1 GB, a made-up company of 5,600 loads, 3,500 trips and 55,000 history entries
+  (30 MB of records) fit. An export that does not fit fails with a message that
+  says so, and the server goes on.
+- A server restarted in the middle of a run starts it over within about five
+  minutes. Nothing is imported twice.
+- The proxy in front must let bodies of 25 MB through on `PUT /v1/imports/v2/*`.
+  The shipped `Caddyfile` and `nginx.conf.example` do. The tool sends records in
+  parts of 8 MB, and each file whole.
+- Exports are in the document store until they are deleted, up to 20 GB for each
+  company. `document purge` leaves them alone. The background job `v2.sweep`
+  deletes the files afterwards and tries again when the store refuses; the
+  daily `v2.prune` starts it too. Both need an instance that runs jobs.
+- Each import is in the admin audit log with who asked for it.
+- Migration 0099 adds three empty tables and is quick.
 
 ## 2. Trial run
 
@@ -131,7 +229,9 @@ notification or webhook goes out for the import, and one entry is added to the
 admin audit log. 10,000 loads take well under a minute.
 
 If it ends with an error after files were stored, the stored files stay in the
-document store, and the next import uses them again.
+document store, and the next import uses them again. `document purge` deletes
+them once they are a day old. If one runs during an import and takes a file it
+needs, the import stops without saving anything: run it again.
 
 ### Importing again
 
@@ -145,7 +245,10 @@ step. Records keep their ids. It refuses if:
   to a table can look like a change to every row of it.
 
 Opening an invoice's PDF or a document does not count. Sending an invoice does.
-While it runs, the server's writes to these tables wait.
+Nobody in the company should work in v3 while it runs. A change to an imported
+record waits and can then be refused or lost, since the record was taken out and
+put back, and with `--discard-changes` everything changed up to that moment goes,
+also after the trial run. Other companies on the server are not held up.
 
 ## 4. After it
 
@@ -188,4 +291,8 @@ originals stay in `v2_import_record`, which only this command reads.
 | v2 changed a table during the export | Stop v2 and export again. |
 | Both `dispatchers` and `fleet_users` exist | v2 stopped part way through an upgrade. Start v2 once, stop it, export again. |
 | The server has several companies and its role ignores row-level security | Use an ordinary database role, or a server of its own. |
+| Parts of the export are missing (`upload-incomplete`) | Run `send` again. |
+| A run is under way (`import-running`) | Wait for it: one at a time for each company. |
+| Records were imported since that trial run | Run another trial, then import that one. |
+| The export is too large for this server | Whoever runs the server can import it with `olliefms v2 import`. |
 | The totals differ | Nothing was imported. Please report it with the lines shown. |

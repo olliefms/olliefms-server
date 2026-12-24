@@ -152,7 +152,7 @@ describe("who may still change credentials", () => {
     const ops = await owner();
     await changesEverything(
       ops,
-      await person("root", ["fleet_manager"], [SCOPE.systemAdmin, SCOPE.companyExport]),
+      await person("root", ["fleet_manager"], [SCOPE.systemAdmin, SCOPE.companyExport, SCOPE.companyImport]),
     );
   });
 

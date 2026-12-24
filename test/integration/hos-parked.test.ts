@@ -418,7 +418,12 @@ describe("hours carried on by where the truck was", () => {
     await ok(send("PUT", `/v1/trips/${trip.id}/dispatch`));
     await t.db
       .update(tripStop)
-      .set({ actualDeparture: new Date(ago(2)) })
+      .set({
+        actualArrival: new Date(ago(12.2)),
+        arrivalSource: "manual",
+        actualDeparture: new Date(ago(2)),
+        departureSource: "manual",
+      })
       .where(eq(tripStop.id, ((trip.stops as Rec[])[0] as Rec).id));
     const before = await available(driver.id);
     expect(before.estimate).toBeNull();

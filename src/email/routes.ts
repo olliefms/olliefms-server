@@ -19,6 +19,7 @@ import { shownTheme } from "../themes/store.js";
 import {
   brandPalette,
   clearLogo,
+  forgetShown,
   getBrand,
   LogoRefused,
   lockMainColor,
@@ -418,7 +419,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     draft.detail.credentialKind = p.kind;
     const actor = apiActor(p);
     try {
-      return await deps.db.transaction(
+      const done = await deps.db.transaction(
         async (tx) => {
           const current = await currentAuthority(tx, deps.builtin, p);
           assertStillHolds(current, SCOPE.systemAdmin, c.get("scopePrefix"));
@@ -428,6 +429,8 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         },
         { isolationLevel: "read committed" },
       );
+      forgetShown();
+      return done;
     } catch (err) {
       if (err instanceof Problem) await recordRefusal(deps.db, command, draft, err.slug, actor);
       throw err;

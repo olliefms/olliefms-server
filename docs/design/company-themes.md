@@ -5,7 +5,7 @@ add, in the open core and in every plan. Anything that needs code is a chrome mo
 guide is [../operations/email-and-branding.md](../operations/email-and-branding.md#the-companys-own-theme).
 
 - **TH1. A theme is data, in the office app's format** (version 1, its `docs/themes.md`), so a self-hoster's theme
-  folder can be uploaded as it is. Nothing in it is run, or read as markup or a style sheet, and a field the format
+  folder can be uploaded: the upload page leaves out what is only for an install, its colors and manifest. Nothing in it is run, or read as markup or a style sheet, and a field the format
   doesn't have is refused. That keeps one company's theme from touching anybody else, and keeps it under the app's
   license exception.
 - **TH2. The server keeps it and serves it**, beside the logo, so a change needs no deployment and works the same on

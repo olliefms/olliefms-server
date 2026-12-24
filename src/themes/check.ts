@@ -103,9 +103,9 @@ function checked(name: string, kind: "image" | "font", bytes: Buffer): ThemeFile
 
 const tidy = (value: string, at: string): string => {
   const text = value.trim();
-  if (!text) throw new ThemeRefused(`${at} is empty`);
-  // Line breaks, and marks that turn the direction of the words after them.
-  if (/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(text))
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(text)) throw new ThemeRefused(`${at} is empty`);
+  // Line breaks, half characters, which the database refuses, and marks that turn the direction of the words after them.
+  if (/[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(text))
     throw new ThemeRefused(`${at} must not contain control characters`);
   return text;
 };
@@ -158,6 +158,6 @@ export function checkTheme(
   if (given.navigation !== undefined) theme.navigation = given.navigation;
 
   const spare = Object.keys(contents).find((name) => !used.has(name));
-  if (spare !== undefined) throw new ThemeRefused(`files: ${spare} is not used by the theme`);
+  if (spare !== undefined) throw new ThemeRefused(`files: ${spare.slice(0, 100)} is not used by the theme`);
   return { theme, files: [...bySha.values()] };
 }

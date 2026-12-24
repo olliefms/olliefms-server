@@ -255,7 +255,8 @@ export async function publicBrand(db: Pick<Db, "select">): Promise<PublicBrand |
 
 // The same for pages anyone may load as often as they like (src/shownCache.ts).
 const shown = shownCache<PublicBrand | null, Pick<Db, "select">>(publicBrand);
-const forgetShown = shown.forget;
+// Also called once a change is committed: before that, a page would keep the old one again.
+export const forgetShown = shown.forget;
 export const shownBrand = shown.get;
 export const lastShownBrand = (): PublicBrand | null => shown.last() ?? null;
 

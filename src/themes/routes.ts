@@ -11,7 +11,7 @@ import { Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { checkTheme, type ThemeGiven, ThemeRefused } from "./check.js";
 import { THEME_PATH } from "./paths.js";
-import { clearTheme, getTheme, setTheme, themeFile } from "./store.js";
+import { clearTheme, forgetTheme, getTheme, setTheme, themeFile } from "./store.js";
 
 // A company's own theme over HTTP (docs/design/company-themes.md). Every route
 // under /v1 needs system:admin; the theme's files are public on the company's
@@ -157,7 +157,7 @@ export function mountThemeRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     draft.detail.credentialKind = p.kind;
     const actor = apiActor(p);
     try {
-      return await deps.db.transaction(
+      const done = await deps.db.transaction(
         async (tx) => {
           const current = await currentAuthority(tx, deps.builtin, p);
           assertStillHolds(current, SCOPE.systemAdmin, c.get("scopePrefix"));
@@ -167,6 +167,8 @@ export function mountThemeRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         },
         { isolationLevel: "read committed" },
       );
+      forgetTheme();
+      return done;
     } catch (err) {
       if (err instanceof Problem) await recordRefusal(deps.db, command, draft, err.slug, actor);
       throw err;

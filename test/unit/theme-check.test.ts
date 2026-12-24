@@ -72,6 +72,8 @@ describe("checking a theme", () => {
   it("refuses names with line breaks or marks that turn text around", () => {
     expect(() => checkTheme({ format: 1, name: "a\nb" }, {})).toThrow("control characters");
     expect(() => checkTheme({ format: 1, name: "T", brand: { name: "a\u202eb" } }, {})).toThrow("control");
+    expect(() => checkTheme({ format: 1, name: "a\ud800" }, {})).toThrow("control");
+    expect(() => checkTheme({ format: 1, name: "\u200b" }, {})).toThrow("empty");
     expect(() => checkTheme({ format: 1, name: "  " }, {})).toThrow("empty");
   });
 });

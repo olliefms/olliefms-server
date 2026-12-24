@@ -96,6 +96,26 @@ describe("a company's theme", () => {
     ]);
   });
 
+  it("shows a change at once, however often the page is asked for meanwhile", async () => {
+    let saving = true;
+    const asking = (async () => {
+      while (saving) {
+        await shown();
+        // What is kept answers at once, and would never let anything else run.
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    try {
+      for (const name of ["One", "Two", "Three", "Four"]) {
+        await put({ theme: { format: 1, name }, files: {} });
+        expect((await shown()).theme).toEqual({ format: 1, name });
+      }
+    } finally {
+      saving = false;
+      await asking;
+    }
+  });
+
   it("is refused whole when anything in it is wrong, and what was there stays", async () => {
     expect((await put(whole)).status).toBe(200);
     const kept = (await shown()).theme;

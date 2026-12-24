@@ -1,5 +1,6 @@
-import { eq, notInArray } from "drizzle-orm";
-import type { Db } from "../db/client.js";
+import { eq, notInArray, sql } from "drizzle-orm";
+import type { Db, Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import { tenantTheme, tenantThemeFile } from "../db/schema/index.js";
 import { shownCache } from "../shownCache.js";
 import type { ThemeFile, ThemeMediaType, ThemeShown } from "./check.js";
@@ -21,14 +22,16 @@ const shown = shownCache<ThemeShown | null, Pick<Db, "select">>(
   async (db) => (await getTheme(db))?.theme ?? null,
 );
 export const shownTheme = shown.get;
+// Called once a change is committed: before that, a page would keep the old one again.
+export const forgetTheme = shown.forget;
 
-export async function setTheme(
-  tx: Pick<Db, "insert" | "delete">,
-  theme: ThemeShown,
-  files: readonly ThemeFile[],
-): Promise<void> {
+// Two changes at once happen one after the other, files and all.
+const lockTheme = (tx: Tx) =>
+  tx.execute(sql`select pg_advisory_xact_lock(${tenantLockPart("company_theme")})`);
+
+export async function setTheme(tx: Tx, theme: ThemeShown, files: readonly ThemeFile[]): Promise<void> {
   const updatedAt = new Date();
-  // First, so that two at once are saved one after the other, files and all.
+  await lockTheme(tx);
   await tx
     .insert(tenantTheme)
     .values({ theme, updatedAt })
@@ -40,13 +43,12 @@ export async function setTheme(
       .insert(tenantThemeFile)
       .values([...files])
       .onConflictDoNothing();
-  shown.forget();
 }
 
-export async function clearTheme(tx: Pick<Db, "delete">): Promise<boolean> {
+export async function clearTheme(tx: Tx): Promise<boolean> {
+  await lockTheme(tx);
   const rows = await tx.delete(tenantTheme).returning({ at: tenantTheme.updatedAt });
   await tx.delete(tenantThemeFile);
-  shown.forget();
   return rows.length > 0;
 }
 

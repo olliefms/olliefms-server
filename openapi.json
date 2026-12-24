@@ -3,7 +3,7 @@
   "info": {
     "title": "olliefms",
     "version": "3.0.0-alpha.1",
-    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. An operation can refuse a caller for other reasons too, such as a device on a route about people."
+    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. An operation can refuse a caller for other reasons too, such as a device on a route about people.\n\n`x-feature` on an operation names the feature it belongs to. A company can switch features off (`/v1/settings/features`); `features` in `GET /v1/me` lists those that are on. While one is off its writes answer 403 `feature-off`, but for those with `x-taken-while-off`, which take something back, and its reads still answer."
   },
   "components": {
     "schemas": {
@@ -2188,10 +2188,76 @@
             "type": ["string", "null"],
             "maxLength": 2000,
             "description": "An https URL with no credentials, query or fragment, on a host name no other tenant uses. Never changes"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FeaturesPatch"
           }
         },
         "required": ["slug", "name"],
         "additionalProperties": false
+      },
+      "FeaturesPatch": {
+        "type": "object",
+        "properties": {
+          "invoicing": {
+            "type": "boolean",
+            "description": "Invoices to customers: issuing, sending and marking them paid. false switches it off"
+          },
+          "receivables": {
+            "type": "boolean",
+            "description": "Customer payments, adjustments, collection notes, aging and account statements. false switches it off"
+          },
+          "factoring": {
+            "type": "boolean",
+            "description": "Selling invoices to a factoring company: factors, schedules and what they hold. false switches it off"
+          },
+          "expenses": {
+            "type": "boolean",
+            "description": "Fuel, tolls, repairs and other costs, and their approval. false switches it off"
+          },
+          "driver_pay": {
+            "type": "boolean",
+            "description": "Driver pay statements, pay adjustments, recurring deductions and escrow. false switches it off"
+          },
+          "accounting": {
+            "type": "boolean",
+            "description": "The books: ledger, bills, bank accounts and financial reports. Its income is the invoices. false switches it off"
+          },
+          "ifta": {
+            "type": "boolean",
+            "description": "Quarterly fuel tax (IFTA) returns. Its fuel purchases are expenses. false switches it off"
+          },
+          "maintenance": {
+            "type": "boolean",
+            "description": "Maintenance records, service programs and defects. false switches it off"
+          },
+          "inspections": {
+            "type": "boolean",
+            "description": "Drivers' signed inspection reports (DVIR). What they find is repaired in maintenance. false switches it off"
+          },
+          "compliance": {
+            "type": "boolean",
+            "description": "Permits, filings and insurance records. Driver licences, medical cards, registrations and annual inspections are always watched. false switches it off"
+          },
+          "hours_of_service": {
+            "type": "boolean",
+            "description": "Drivers' available hours and trip plans that keep to them. false switches it off"
+          },
+          "scale_tickets": {
+            "type": "boolean",
+            "description": "Scale tickets and axle weight checks. false switches it off"
+          },
+          "tracking": {
+            "type": "boolean",
+            "description": "Tracking links and updates for brokers and customers. false switches it off"
+          },
+          "driver_tips": {
+            "type": "boolean",
+            "description": "Tips drivers leave each other about stops. false switches it off"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Features to switch off from the start, such as {\"ifta\": false}; the rest are on. Its administrators change them later (settings.features.update)"
       },
       "InstanceOwnerInvited": {
         "type": "object",
@@ -2287,6 +2353,56 @@
         },
         "required": ["reason"],
         "additionalProperties": false
+      },
+      "FeatureSetting": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "offSince": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Features that must be on while this one is"
+          },
+          "neededBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Features that must be off while this one is"
+          },
+          "unfinished": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "what": {
+                  "type": "string",
+                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, loads_shared"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": ["what", "count"]
+            },
+            "description": "What is still to be done, or kept, in this feature: worth saying before switching it off, when nobody is reminded of it any more. Empty: nothing of the kinds listed"
+          }
+        },
+        "required": ["name", "summary", "on", "offSince", "needs", "neededBy", "unfinished"]
       },
       "ShownBrand": {
         "type": "object",
@@ -22970,12 +23086,12 @@
           },
           "basis": {
             "type": "string",
-            "enum": ["passed", "eta", "plan"],
-            "description": "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past it; plan: driving from now, by the hours entered, gets there late"
+            "enum": ["passed", "eta", "plan", "best_case"],
+            "description": "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, driving straight there from where the truck was last known to be, can't make it"
           },
           "minutesLate": {
             "type": "integer",
-            "description": "Past the appointment's end: so far, or as expected, whichever is more"
+            "description": "Past the appointment's end: so far, or as expected, whichever is more. With basis best_case, at the very least"
           },
           "rest": {
             "type": "string",
@@ -31691,6 +31807,13 @@
                       "required": ["status", "closing", "accountUrl"],
                       "description": "Whether the company's account is open"
                     },
+                    "features": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The features the company has switched on, out of those it can switch off (GET /v1/settings/features). Show nothing of one that is not here. x-feature on an operation names the one it belongs to; an operation without it is always on."
+                    },
                     "preferences": {
                       "$ref": "#/components/schemas/Preferences"
                     }
@@ -31706,6 +31829,7 @@
                     "issuer",
                     "brand",
                     "company",
+                    "features",
                     "preferences"
                   ]
                 }
@@ -40048,7 +40172,7 @@
             }
           },
           "409": {
-            "description": "A tenant has that slug (tenant-exists), or the server or a tenant uses that host name (base-url-taken)",
+            "description": "A tenant has that slug (tenant-exists), the server or a tenant uses that host name (base-url-taken), or a feature would be on without one it needs (feature-needed)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41605,6 +41729,290 @@
         "x-required-scopes": ["olliefms:instance:write"]
       }
     },
+    "/v1/settings/features": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.features.get",
+        "summary": "The features the company can switch off, and which are on",
+        "description": "What everyone else may know, which are on, is `features` in GET /v1/me.",
+        "responses": {
+          "200": {
+            "description": "Every feature",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "features": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FeatureSetting"
+                      }
+                    }
+                  },
+                  "required": ["features"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      },
+      "patch": {
+        "tags": ["settings"],
+        "operationId": "settings.features.update",
+        "summary": "Switch features off, or on again",
+        "description": "Changes the features named, all or none; repeating it changes nothing more. A feature that is off takes no writes (403 feature-off) but those that take something back (x-taken-while-off), sends no reminders and puts nothing on the needs-attention list. Its records are kept, can still be read and exported, and are all there when it is switched on again. Counts at once. Audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeaturesPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every feature, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "features": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FeatureSetting"
+                      }
+                    }
+                  },
+                  "required": ["features"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown feature, or a value that is not true or false (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A feature would be on without one it needs: name both (feature-needed). Or factoring is to go off while customers or open invoices still go to a factor (feature-in-use)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
     "/v1/brand": {
       "get": {
         "tags": ["email"],
@@ -41760,7 +42168,8 @@
             "oidc": ["olliefms:loads:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read"],
+        "x-feature": "tracking"
       },
       "patch": {
         "tags": ["tracking"],
@@ -41970,6 +42379,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -42207,6 +42617,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -42354,7 +42765,9 @@
             "oidc": ["olliefms:loads:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:write"]
+        "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       },
       "patch": {
         "tags": ["tracking"],
@@ -42597,6 +43010,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -42845,6 +43259,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -42983,7 +43398,8 @@
             "oidc": ["olliefms:customers:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:read"]
+        "x-required-scopes": ["olliefms:customers:read"],
+        "x-feature": "tracking"
       },
       "patch": {
         "tags": ["tracking"],
@@ -43193,6 +43609,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -43430,6 +43847,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking",
         "x-idempotent": true
       }
     },
@@ -43570,7 +43988,9 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/customers/{id}/tracking/webhooks": {
@@ -43717,7 +44137,8 @@
             "oidc": ["olliefms:customers:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:read"]
+        "x-required-scopes": ["olliefms:customers:read"],
+        "x-feature": "tracking"
       },
       "post": {
         "tags": ["tracking"],
@@ -43914,7 +44335,8 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking"
       }
     },
     "/v1/customers/{id}/tracking/webhooks/{webhookId}": {
@@ -44095,7 +44517,8 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking"
       },
       "delete": {
         "tags": ["tracking"],
@@ -44233,7 +44656,9 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/customers/{id}/tracking/webhooks/{webhookId}/rotate-secret": {
@@ -44380,7 +44805,8 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "tracking"
       }
     },
     "/v1/customers/{id}/tracking/webhooks/{webhookId}/deliveries": {
@@ -44557,7 +44983,8 @@
             "oidc": ["olliefms:customers:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:read"]
+        "x-required-scopes": ["olliefms:customers:read"],
+        "x-feature": "tracking"
       }
     },
     "/v1/tracking/{token}": {
@@ -44662,7 +45089,8 @@
               }
             }
           }
-        }
+        },
+        "x-feature": "tracking"
       }
     },
     "/v1/loads/{id}/tracking/webhooks/{webhookId}": {
@@ -44802,7 +45230,9 @@
             "oidc": ["olliefms:loads:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:write"]
+        "x-required-scopes": ["olliefms:loads:write"],
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/tracking/{token}/subscriptions": {
@@ -44999,7 +45429,8 @@
               }
             }
           }
-        }
+        },
+        "x-feature": "tracking"
       }
     },
     "/v1/tracking/{token}/webhooks": {
@@ -45189,7 +45620,8 @@
               }
             }
           }
-        }
+        },
+        "x-feature": "tracking"
       }
     },
     "/v1/terminals": {
@@ -55512,7 +55944,8 @@
             "oidc": ["olliefms:loads:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read"],
+        "x-feature": "invoicing"
       },
       "post": {
         "tags": ["invoices"],
@@ -55752,6 +56185,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
         "x-idempotent": true,
         "parameters": [
           {
@@ -55902,7 +56336,8 @@
             "oidc": ["olliefms:loads:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read"],
+        "x-feature": "invoicing"
       },
       "patch": {
         "tags": ["invoices"],
@@ -56162,6 +56597,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
         "x-idempotent": true
       }
     },
@@ -56424,6 +56860,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -56686,6 +57124,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
         "x-idempotent": true
       },
       "delete": {
@@ -56911,6 +57350,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -57054,7 +57495,8 @@
             "oidc": ["olliefms:loads:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read"],
+        "x-feature": "invoicing"
       }
     },
     "/v1/invoices/{id}/send": {
@@ -57316,6 +57758,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-feature": "invoicing",
         "x-idempotent": true
       }
     },
@@ -57463,7 +57906,8 @@
             "oidc": ["olliefms:loads:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read"],
+        "x-feature": "invoicing"
       }
     },
     "/v1/payments": {
@@ -57687,7 +58131,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       },
       "post": {
         "operationId": "payments.create",
@@ -57927,6 +58372,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true,
         "parameters": [
           {
@@ -58077,7 +58523,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/payments/{id}/applications": {
@@ -58339,6 +58786,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true
       }
     },
@@ -58567,6 +59015,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -58812,6 +59262,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -59049,6 +59501,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true
       }
     },
@@ -59259,6 +59712,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -59474,7 +59929,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/invoices/{id}/payments": {
@@ -59612,7 +60068,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/invoices/{id}/adjustments": {
@@ -59874,6 +60331,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true
       }
     },
@@ -60102,6 +60560,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -60249,7 +60709,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       },
       "post": {
         "operationId": "invoices.addCollectionNote",
@@ -60484,6 +60945,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true
       }
     },
@@ -60631,7 +61093,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/receivables/short-pays": {
@@ -60767,7 +61230,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/customers/{id}/account": {
@@ -60905,7 +61369,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/customers/{id}/statements": {
@@ -61142,6 +61607,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "receivables",
         "x-idempotent": true
       },
       "get": {
@@ -61287,7 +61753,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/customers/{id}/statements/{statementId}/pdf": {
@@ -61434,7 +61901,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "receivables"
       }
     },
     "/v1/factors": {
@@ -61559,7 +62027,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       },
       "post": {
         "operationId": "factors.create",
@@ -61774,6 +62243,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true,
         "parameters": [
           {
@@ -61924,7 +62394,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       },
       "patch": {
         "operationId": "factors.update",
@@ -62184,6 +62655,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -62411,6 +62883,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -62567,7 +63040,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       }
     },
     "/v1/factors/{id}/entries": {
@@ -62829,6 +63303,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -63087,6 +63562,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -63247,7 +63724,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       }
     },
     "/v1/customers/{id}/factoring": {
@@ -63385,7 +63863,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       },
       "put": {
         "operationId": "customers.setFactoring",
@@ -63645,6 +64124,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -63890,6 +64371,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -64028,7 +64510,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       },
       "put": {
         "operationId": "invoices.setFactoring",
@@ -64296,6 +64779,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -64428,7 +64913,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       },
       "post": {
         "operationId": "factoringSchedules.create",
@@ -64668,6 +65154,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true,
         "parameters": [
           {
@@ -64818,7 +65305,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       }
     },
     "/v1/factoring/schedules/{id}/invoices": {
@@ -65093,6 +65581,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -65328,6 +65817,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -65590,6 +66081,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -65844,6 +66336,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -66106,6 +66600,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "factoring",
         "x-idempotent": true
       }
     },
@@ -66245,7 +66740,8 @@
             "oidc": ["olliefms:revenue-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:read"]
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "factoring"
       }
     },
     "/v1/expenses": {
@@ -66547,7 +67043,8 @@
             "oidc": ["olliefms:expenses:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"],
+        "x-feature": "expenses"
       },
       "post": {
         "tags": ["expenses"],
@@ -66748,6 +67245,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"],
+        "x-feature": "expenses",
         "x-idempotent": true,
         "parameters": [
           {
@@ -66926,7 +67424,8 @@
             "oidc": ["olliefms:expenses:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"],
+        "x-feature": "expenses"
       }
     },
     "/v1/expenses/{id}": {
@@ -67067,7 +67566,8 @@
             "oidc": ["olliefms:expenses:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"],
+        "x-feature": "expenses"
       },
       "patch": {
         "tags": ["expenses"],
@@ -67313,6 +67813,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"],
+        "x-feature": "expenses",
         "x-idempotent": true
       },
       "delete": {
@@ -67461,7 +67962,8 @@
           "olliefms:expenses:delete",
           "olliefms:expenses:write",
           "olliefms:expenses:write:self"
-        ]
+        ],
+        "x-feature": "expenses"
       }
     },
     "/v1/expenses/{id}/review": {
@@ -67723,6 +68225,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:review"],
+        "x-feature": "expenses",
         "x-idempotent": true
       }
     },
@@ -67988,6 +68491,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"],
+        "x-feature": "expenses",
         "x-idempotent": true
       }
     },
@@ -68250,6 +68754,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:review"],
+        "x-feature": "expenses",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -68433,7 +68939,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       },
       "post": {
         "tags": ["settlements"],
@@ -68648,6 +69155,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -68801,7 +69309,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       },
       "patch": {
         "tags": ["settlements"],
@@ -69061,6 +69570,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       },
       "delete": {
@@ -69216,7 +69726,9 @@
             "oidc": ["olliefms:driver-settlements:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:write"]
+        "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true
       }
     },
     "/v1/settlements/{id}/pdf": {
@@ -69351,7 +69863,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       }
     },
     "/v1/settlements/run": {
@@ -69568,6 +70081,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -69842,6 +70356,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -70104,6 +70619,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -70331,6 +70847,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -70593,6 +71111,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -70774,7 +71293,8 @@
             "oidc": ["olliefms:driver-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read"]
+        "x-required-scopes": ["olliefms:driver-settlements:read"],
+        "x-feature": "driver_pay"
       },
       "post": {
         "tags": ["settlements"],
@@ -70989,6 +71509,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -71139,7 +71660,8 @@
             "oidc": ["olliefms:driver-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read"]
+        "x-required-scopes": ["olliefms:driver-settlements:read"],
+        "x-feature": "driver_pay"
       },
       "patch": {
         "tags": ["settlements"],
@@ -71399,6 +71921,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -71661,6 +72184,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -71812,7 +72337,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       }
     },
     "/v1/pay-deductions": {
@@ -72004,6 +72530,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -72253,6 +72780,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -72404,7 +72932,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       }
     },
     "/v1/escrow-accounts/{id}": {
@@ -72546,7 +73075,8 @@
             "oidc": ["olliefms:driver-settlements:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"]
+        "x-required-scopes": ["olliefms:driver-settlements:read", "olliefms:driver-settlements:read:self"],
+        "x-feature": "driver_pay"
       },
       "patch": {
         "tags": ["settlements"],
@@ -72806,6 +73336,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -73023,6 +73554,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -73297,6 +73829,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       }
     },
@@ -73401,7 +73934,8 @@
             "oidc": ["olliefms:driver-settlements:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:driver-settlements:read"]
+        "x-required-scopes": ["olliefms:driver-settlements:read"],
+        "x-feature": "driver_pay"
       },
       "put": {
         "tags": ["settlements"],
@@ -73591,6 +74125,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -73855,7 +74390,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       },
       "post": {
         "tags": ["maintenance"],
@@ -74070,6 +74606,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true,
         "parameters": [
           {
@@ -74241,7 +74778,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/maintenance/costs": {
@@ -74405,7 +74943,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/maintenance/{id}": {
@@ -74667,6 +75206,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       },
       "delete": {
@@ -74822,7 +75362,8 @@
             "oidc": ["olliefms:maintenance:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:delete"]
+        "x-required-scopes": ["olliefms:maintenance:delete"],
+        "x-feature": "maintenance"
       },
       "get": {
         "tags": ["maintenance"],
@@ -74958,7 +75499,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/maintenance/{id}/complete": {
@@ -75220,6 +75762,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -75482,6 +76025,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -75709,6 +76254,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -75889,7 +76435,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       },
       "post": {
         "tags": ["maintenance"],
@@ -76104,6 +76651,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true,
         "parameters": [
           {
@@ -76254,7 +76802,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       },
       "patch": {
         "tags": ["maintenance"],
@@ -76514,6 +77063,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -76776,6 +77326,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -77046,6 +77597,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       },
       "delete": {
@@ -77183,7 +77735,8 @@
             "oidc": ["olliefms:maintenance:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:write"]
+        "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/me/defects": {
@@ -77408,6 +77961,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-feature": "maintenance",
         "x-idempotent": true,
         "parameters": [
           {
@@ -77558,7 +78112,8 @@
             "oidc": ["olliefms:maintenance:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read:self"]
+        "x-required-scopes": ["olliefms:maintenance:read:self"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/me/defects/{id}/acknowledge": {
@@ -77785,6 +78340,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -78002,7 +78558,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/maintenance/defects/{id}": {
@@ -78140,7 +78697,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "maintenance"
       }
     },
     "/v1/maintenance/defects/{id}/close": {
@@ -78386,6 +78944,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "maintenance",
         "x-idempotent": true
       }
     },
@@ -78473,7 +79032,8 @@
             "oidc": ["olliefms:maintenance:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read:self"]
+        "x-required-scopes": ["olliefms:maintenance:read:self"],
+        "x-feature": "inspections"
       }
     },
     "/v1/me/inspections": {
@@ -78708,6 +79268,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-feature": "inspections",
+        "x-taken-while-off": true,
         "x-idempotent": true,
         "parameters": [
           {
@@ -78863,7 +79425,8 @@
             "oidc": ["olliefms:maintenance:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read:self"]
+        "x-required-scopes": ["olliefms:maintenance:read:self"],
+        "x-feature": "inspections"
       }
     },
     "/v1/me/inspections/{id}/pdf": {
@@ -78985,7 +79548,8 @@
             "oidc": ["olliefms:maintenance:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read:self"]
+        "x-required-scopes": ["olliefms:maintenance:read:self"],
+        "x-feature": "inspections"
       }
     },
     "/v1/me/inspections/{id}": {
@@ -79106,7 +79670,8 @@
             "oidc": ["olliefms:maintenance:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read:self"]
+        "x-required-scopes": ["olliefms:maintenance:read:self"],
+        "x-feature": "inspections"
       }
     },
     "/v1/me/inspections/{id}/review": {
@@ -79351,6 +79916,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
+        "x-feature": "inspections",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -79598,7 +80165,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "inspections"
       }
     },
     "/v1/maintenance/inspections/checklist": {
@@ -79701,7 +80269,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "inspections"
       },
       "patch": {
         "tags": ["maintenance"],
@@ -79916,6 +80485,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
+        "x-feature": "inspections",
         "x-idempotent": true,
         "parameters": [
           {
@@ -80067,7 +80637,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "inspections"
       }
     },
     "/v1/maintenance/inspections/{id}": {
@@ -80205,7 +80776,8 @@
             "oidc": ["olliefms:maintenance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:maintenance:read"]
+        "x-required-scopes": ["olliefms:maintenance:read"],
+        "x-feature": "inspections"
       }
     },
     "/v1/compliance/types": {
@@ -80317,7 +80889,8 @@
             "oidc": ["olliefms:compliance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:compliance:read"]
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
       }
     },
     "/v1/compliance/records": {
@@ -80604,7 +81177,8 @@
             "oidc": ["olliefms:compliance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:compliance:read"]
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
       },
       "post": {
         "tags": ["compliance"],
@@ -80819,6 +81393,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true,
         "parameters": [
           {
@@ -80969,7 +81544,8 @@
             "oidc": ["olliefms:compliance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:compliance:read"]
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
       },
       "patch": {
         "tags": ["compliance"],
@@ -81229,6 +81805,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -81491,6 +82068,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -81649,7 +82227,8 @@
             "oidc": ["olliefms:compliance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:compliance:read"]
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
       },
       "post": {
         "tags": ["compliance"],
@@ -81909,6 +82488,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -82187,6 +82767,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -82464,6 +83045,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -82738,6 +83320,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -82885,7 +83468,8 @@
             "oidc": ["olliefms:customers:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:read"]
+        "x-required-scopes": ["olliefms:customers:read"],
+        "x-feature": "compliance"
       },
       "put": {
         "tags": ["customers"],
@@ -83195,6 +83779,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:customers:write"],
+        "x-feature": "compliance",
         "x-idempotent": true
       }
     },
@@ -83397,7 +83982,8 @@
             "oidc": ["olliefms:compliance:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:compliance:read"]
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
       }
     },
     "/v1/ifta/profile": {
@@ -83525,7 +84111,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       },
       "put": {
         "tags": ["ifta"],
@@ -83758,6 +84345,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true,
         "parameters": [
           {
@@ -83941,7 +84529,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/trucks/{id}/days": {
@@ -84110,7 +84699,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/distance/recompute": {
@@ -84379,6 +84969,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true,
         "parameters": [
           {
@@ -84593,7 +85184,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       },
       "post": {
         "tags": ["ifta"],
@@ -84808,6 +85400,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true,
         "parameters": [
           {
@@ -84958,7 +85551,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       },
       "patch": {
         "tags": ["ifta"],
@@ -85218,6 +85812,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true
       }
     },
@@ -85390,7 +85985,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/returns/{quarter}": {
@@ -85529,7 +86125,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/returns/{quarter}/filings": {
@@ -85789,6 +86386,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true
       }
     },
@@ -85963,7 +86561,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       },
       "patch": {
         "tags": ["ifta"],
@@ -86234,6 +86833,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"],
+        "x-feature": "ifta",
         "x-idempotent": true
       }
     },
@@ -86436,7 +87036,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/returns/{quarter}/csv": {
@@ -86612,7 +87213,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/returns/{quarter}/pdf": {
@@ -86788,7 +87390,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/returns/{quarter}/audit": {
@@ -86965,7 +87568,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/ifta/trucks/{id}/positions.csv": {
@@ -87122,7 +87726,8 @@
             "oidc": ["olliefms:ifta:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:ifta:read"]
+        "x-required-scopes": ["olliefms:ifta:read"],
+        "x-feature": "ifta"
       }
     },
     "/v1/hos/hours": {
@@ -87342,6 +87947,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:hos:write", "olliefms:hos:write:self"],
+        "x-feature": "hours_of_service",
         "x-idempotent": true,
         "parameters": [
           {
@@ -87525,7 +88131,8 @@
             "oidc": ["olliefms:hos:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"],
+        "x-feature": "hours_of_service"
       }
     },
     "/v1/hos/available": {
@@ -87690,7 +88297,8 @@
             "oidc": ["olliefms:hos:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"],
+        "x-feature": "hours_of_service"
       }
     },
     "/v1/hos/plan": {
@@ -87840,7 +88448,8 @@
             "oidc": ["olliefms:hos:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"],
+        "x-feature": "hours_of_service"
       }
     },
     "/v1/trips/{id}/hours-plan": {
@@ -88047,7 +88656,8 @@
             "oidc": ["olliefms:hos:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"],
+        "x-feature": "hours_of_service"
       }
     },
     "/v1/scale-tickets": {
@@ -88275,6 +88885,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"],
+        "x-feature": "scale_tickets",
         "x-idempotent": true,
         "parameters": [
           {
@@ -88538,7 +89149,8 @@
             "oidc": ["olliefms:scale-tickets:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"]
+        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"],
+        "x-feature": "scale_tickets"
       }
     },
     "/v1/scale-tickets/{id}": {
@@ -88679,7 +89291,8 @@
             "oidc": ["olliefms:scale-tickets:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"]
+        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"],
+        "x-feature": "scale_tickets"
       },
       "patch": {
         "tags": ["scale tickets"],
@@ -88925,6 +89538,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"],
+        "x-feature": "scale_tickets",
         "x-idempotent": true
       }
     },
@@ -89173,6 +89787,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"],
+        "x-feature": "scale_tickets",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -89315,7 +89931,8 @@
             "oidc": ["olliefms:stops:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"]
+        "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"],
+        "x-feature": "driver_tips"
       }
     },
     "/v1/trips/{id}/stops/{stopId}/tips": {
@@ -89606,6 +90223,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"],
+        "x-feature": "driver_tips",
         "x-idempotent": true
       }
     },
@@ -89895,6 +90513,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"],
+        "x-feature": "driver_tips",
         "x-idempotent": true
       }
     },
@@ -90108,7 +90727,8 @@
             "oidc": ["olliefms:facilities:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:read"]
+        "x-required-scopes": ["olliefms:facilities:read"],
+        "x-feature": "driver_tips"
       },
       "post": {
         "tags": ["facility tips"],
@@ -90358,6 +90978,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:facilities:write"],
+        "x-feature": "driver_tips",
         "x-idempotent": true,
         "parameters": [
           {
@@ -90508,7 +91129,8 @@
             "oidc": ["olliefms:facilities:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:read"]
+        "x-required-scopes": ["olliefms:facilities:read"],
+        "x-feature": "driver_tips"
       },
       "patch": {
         "tags": ["facility tips"],
@@ -90754,6 +91376,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:facilities:write", "olliefms:stops:write:self"],
+        "x-feature": "driver_tips",
         "x-idempotent": true
       }
     },
@@ -90882,7 +91505,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -91097,6 +91721,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -91324,6 +91949,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -91487,7 +92113,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -91702,6 +92329,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -91976,6 +92604,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -92217,7 +92846,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/rules": {
@@ -92354,7 +92984,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/rules/{key}": {
@@ -92655,6 +93286,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -92930,7 +93562,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -93145,6 +93778,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -93295,7 +93929,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/entries/{id}/reverse": {
@@ -93557,6 +94192,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -93723,7 +94359,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -93938,6 +94575,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -94167,6 +94805,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -94316,7 +94955,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/reports/trial-balance": {
@@ -94494,7 +95134,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/reports/balance-sheet": {
@@ -94671,7 +95312,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/reports/profit-and-loss": {
@@ -94870,7 +95512,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/checks": {
@@ -95053,7 +95696,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/exports": {
@@ -95270,6 +95914,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -95441,7 +96086,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/exports/{id}/csv": {
@@ -95580,7 +96226,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/vendors": {
@@ -95765,7 +96412,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -95980,6 +96628,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -96130,7 +96779,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "patch": {
         "tags": ["accounting"],
@@ -96390,6 +97040,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -96612,7 +97263,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -96827,6 +97479,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -96977,7 +97630,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "patch": {
         "tags": ["accounting"],
@@ -97237,6 +97891,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -97499,6 +98154,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -97729,7 +98385,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bill-payments": {
@@ -97919,7 +98576,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -98134,6 +98792,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -98284,7 +98943,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bill-payments/{id}/void": {
@@ -98546,6 +99206,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -98745,7 +99406,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/reports/1099": {
@@ -98911,7 +99573,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-accounts": {
@@ -99062,7 +99725,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -99277,6 +99941,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true,
         "parameters": [
           {
@@ -99427,7 +100092,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "patch": {
         "tags": ["accounting"],
@@ -99687,6 +100353,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -99881,7 +100548,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -100141,6 +100809,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -100314,7 +100983,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-imports/{id}/undo": {
@@ -100541,6 +101211,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -100774,7 +101445,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-lines/{id}": {
@@ -101036,6 +101708,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -101265,7 +101938,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-accounts/{id}/matches": {
@@ -101536,6 +102210,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       },
       "get": {
@@ -101748,7 +102423,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-accounts/{id}/clear": {
@@ -102010,6 +102686,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -102237,6 +102914,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -102445,7 +103123,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-accounts/{id}/reconciliations": {
@@ -102592,7 +103271,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       },
       "post": {
         "tags": ["accounting"],
@@ -102852,6 +103532,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },
@@ -103015,7 +103696,8 @@
             "oidc": ["olliefms:accounting:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:accounting:read"]
+        "x-required-scopes": ["olliefms:accounting:read"],
+        "x-feature": "accounting"
       }
     },
     "/v1/accounting/bank-reconciliations/{id}/reopen": {
@@ -103277,6 +103959,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:accounting:write"],
+        "x-feature": "accounting",
         "x-idempotent": true
       }
     },

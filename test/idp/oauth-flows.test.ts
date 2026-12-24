@@ -590,7 +590,7 @@ describe("consent", () => {
       return { location, page: await t.app.request(location, { headers: { cookie: as } }) };
     };
     const first = await ask(wide);
-    expect(await first.page.text()).toContain("Allow access?");
+    expect(await first.page.text()).toContain("to act as you?");
     await consentVia(first.location, cookie, "accept");
     // Allowed before for more than this request: that stays as it was given.
     await t.db
@@ -624,7 +624,7 @@ describe("consent", () => {
       await ask("openid olliefms:trips:read:self olliefms:users:read", {}, other),
     ]) {
       expect(asked.page.headers.get("location")).toBeNull();
-      expect(await asked.page.text()).toContain("Allow access?");
+      expect(await asked.page.text()).toContain("to act as you?");
     }
   });
 });

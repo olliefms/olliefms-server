@@ -42,6 +42,11 @@ uses its own value where it has one, else the company's, else the default.
 Send only what changes; null goes back to following the level above. A change
 counts from the tablet's next request.
 
+What the whole company has [switched off](feature-switches.md) is off on every tablet
+too, whatever these say: `hours` with `hours_of_service`, `defects` with
+`maintenance`, `inspections` and `scaleTickets` with theirs. The choices here are kept,
+and count again when the feature is back on. `permitBook` has only its own switch.
+
 | Setting | Default | What it lets the tablet do |
 | --- | --- | --- |
 | `trip` | on | See the truck's loads, trips and stops, and mark arrivals and departures |

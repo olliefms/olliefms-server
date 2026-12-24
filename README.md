@@ -405,6 +405,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
 | `POST /v1/devices/pairing-codes` | `devices:write` | A one-time code that pairs a tablet within 15 minutes: `{truckId, name}` for a new device, `{deviceId}` for a new secret on one that exists. `GET` (`devices:read`) and `DELETE` `/v1/devices/pairing-codes/{id}` watch and cancel it. |
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
+| `GET`, `PATCH /v1/settings/features` | `system:admin` | Which features the company uses ([guide](docs/operations/feature-switches.md)). |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
 | `GET /v1/me/changes`, `/v1/me/changes/stream`; `PUT /v1/me/health` | the device itself | What has changed of what it shows; and its battery, power, app version and unsent items, shown to the office on the device. |
@@ -1184,8 +1185,8 @@ empty columns. An external identity provider needs the
 ## What needs attention
 
 `GET /v1/attention` lists the work that needs the caller now, most urgent
-first: late, silent, held or uncrewed trips and those the drivers' hours can't
-make; loads with no trip near pickup, missing papers or never priced; loads
+first: late, silent, held or uncrewed trips and those the drivers' hours, or
+even a fully rested driver, can't make; loads with no trip near pickup, missing papers or never priced; loads
 ready to invoice, invoices overdue or paid short; service due and open defects;
 papers and fuel tax returns running out; truck tablets gone quiet. `GET /v1/attention/counts` gives the
 numbers per section for a menu.
@@ -1324,8 +1325,8 @@ The address of a user who has none is never in a token or in userinfo.
 A browser signs in at `/idp/sign-in` with a username and password, or with a
 passkey (a discoverable credential, user verification required, for `RP_ID`
 from the issuer's origin). A client not marked first party then gets a consent
-page listing what it asked for and the user holds, with each scope's
-description; a first-party client skips it. Allow stores exactly what the page
+page saying in plain words what it asked for and the user holds, with every
+scope and its description under **Show details**; a first-party client skips it. Allow stores exactly what the page
 listed that the user still holds at that moment, never more: a scope the client
 asked for that the user does not hold is not consented to. The page is not shown
 again while everything it would list has been allowed; more scopes, such as
@@ -1361,7 +1362,7 @@ itself gets that only when a session was ended.
 | --- | --- | --- |
 | `IDP_INSTANCE_NAME` | `OllieFMS` | The name the pages show, at most 64 characters. Once the company has a name of its own, that heads the pages and this goes below them ([The brand](docs/operations/email-and-branding.md#the-brand)) |
 | `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot); unset, OllieFMS's mark. A company with a name of its own shows its own logo or none. A client's logo is never fetched or shown |
-| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/`, or `{base_url}/` when it is at the server's own address. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages have no button. Used in built-in mode only |
+| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/sign-in`, or `{base_url}/sign-in` when it is at the server's own address. OllieFMS's own app starts the sign-in at `/sign-in`; an older one shows its Sign in page there. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages have no button. Used in built-in mode only |
 | `DRIVER_APP_URL` | unset | The same for the driver app. An account whose only role is `driver` goes there; without it, to the office app. A page that can't tell whose it is shows both |
 
 With several companies, both may hold `{tenant}` and `{base_url}`
@@ -2229,6 +2230,12 @@ several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
 list|create|suspend|resume|close|reopen` manages tenants.
+
+A company can switch off the features it has no use for, such as fuel tax or
+factoring (`PATCH /v1/settings/features`, or `olliefms tenant features set
+ifta=off`). Nothing is deleted. No migration and no environment variable;
+after an upgrade everything is on:
+[docs/operations/feature-switches.md](docs/operations/feature-switches.md).
 
 Since the split of administration (#78) `system:admin` is documented as what it
 is, one company's administrator, and `instance:read` and `instance:write` are

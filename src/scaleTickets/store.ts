@@ -27,6 +27,7 @@ import { holdInvoiceEvidence } from "../documents/evidence.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { createExpense, type ExpenseWriter, seatedNear, truckAt } from "../expenses/store.js";
+import { assertFeature } from "../features/gate.js";
 import { fleetZone } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem, scaleTicketExists, scaleTicketState } from "../http/problems.js";
@@ -541,6 +542,8 @@ export async function createScaleTicket(
   if (input.expenseId) await checkExpense(tx, w, input.expenseId);
   let expenseId = input.expenseId ?? null;
   if (input.fee) {
+    // The fee would be an expense nobody looks at.
+    await assertFeature(tx, "expenses");
     const writer = w.expenseWriter();
     const paid = await createExpense(
       tx,

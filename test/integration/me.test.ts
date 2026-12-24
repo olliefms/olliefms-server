@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_TABLET_SETTINGS } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import { principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
+import { FEATURE_NAMES } from "../../src/features/catalog.js";
 import { roleScopes } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { DEFAULT_DEVICE_SCOPES, enrol, seedTruck, unlock } from "../helpers/devices.js";
@@ -74,6 +75,7 @@ describe.each([
       expiresAt: expiryOf(token),
       issuer: ISSUER,
       brand: NO_BRAND,
+      features: FEATURE_NAMES,
       company: OPEN,
       preferences: NO_PREFERENCES,
     });
@@ -101,6 +103,7 @@ describe.each([
       expiresAt: expiryOf(narrowed.token),
       issuer: ISSUER,
       brand: NO_BRAND,
+      features: FEATURE_NAMES,
       company: OPEN,
       preferences: NO_PREFERENCES,
     });
@@ -228,6 +231,7 @@ describe("/v1/me details", () => {
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
       brand: NO_BRAND,
+      features: FEATURE_NAMES,
       company: OPEN,
       preferences: NO_PREFERENCES,
     });

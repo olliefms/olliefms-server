@@ -10,6 +10,7 @@ import { createDb } from "../../src/db/client.js";
 import { events, idempotencyKeys, principal as principalTable } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
+import { FEATURE_NAMES } from "../../src/features/catalog.js";
 import { uuidv7 } from "../../src/ids.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
@@ -131,6 +132,7 @@ describe("a real provider's tokens", () => {
         effectiveTimeZoneSource: "default",
       },
       brand: { name: "Default", mainColor: null, menuColor: null, palette: null, logoUrl: null },
+      features: FEATURE_NAMES,
       company: { status: "active", closing: null, accountUrl: null },
     });
     expect((await ext.request("/v1/events", { headers: bearer(token) })).status).toBe(200);

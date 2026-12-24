@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { PrincipalEnv, SignedIn } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
+import { featuresOff } from "../features/store.js";
 import { caller } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { problemResponse } from "../http/fields.js";
@@ -23,6 +24,7 @@ import {
   FIXES,
   LATE_BASES,
   SUBJECT_TYPES,
+  sectionOn,
   URGENCIES,
 } from "./kinds.js";
 import { needsAttention } from "./store.js";
@@ -69,10 +71,12 @@ const FactsBody = z
       .openapi({
         description:
           "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past " +
-          "it; plan: driving from now, by the hours entered, gets there late",
+          "it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, " +
+          "driving straight there from where the truck was last known to be, can't make it",
       }),
     minutesLate: count.optional().openapi({
-      description: "Past the appointment's end: so far, or as expected, whichever is more",
+      description:
+        "Past the appointment's end: so far, or as expected, whichever is more. With basis best_case, at the very least",
     }),
     rest: z
       .enum(["break", "split_rest", "rest", "recap", "restart"])
@@ -297,11 +301,15 @@ function afterPlace(cursor: string): Place {
 }
 
 async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | undefined, now: Date) {
-  const sections = ATTENTION_SECTIONS.filter((s) => (!only || s === only) && mayHaveSection(p, s));
+  const off = await featuresOff(deps.db);
+  const sections = ATTENTION_SECTIONS.filter(
+    (s) => (!only || s === only) && mayHaveSection(p, s) && sectionOn(s, off),
+  );
   const found = await needsAttention(deps.db, sections, {
     now,
     planHours: mayPlanHours(p),
     trips: tripsInReach(p),
+    off,
   });
   // Loads and billing are read together: keep only the sections asked for.
   const mine = found.flatMap((c) => {

@@ -54,12 +54,15 @@ const LITTLE_LEFT = 0.25;
 
 function allowanceWatch(warn: (message: string) => void): (res: Response) => void {
   let warnedUntil = 0;
+  // Two answers in a row: a single wrong count has been seen from the service.
+  let low = 0;
   const count = (res: Response, name: string) => Number(res.headers.get(`x-ratelimit-${name}`) ?? Number.NaN);
   return (res) => {
     const limit = count(res, "limit");
     const left = count(res, "remaining");
     const reset = count(res, "reset") * 1000;
-    if (!(left <= limit * LITTLE_LEFT) || !(reset > Date.now()) || Date.now() < warnedUntil) return;
+    low = left <= limit * LITTLE_LEFT && reset > Date.now() ? low + 1 : 0;
+    if (low < 2 || Date.now() < warnedUntil) return;
     // A clock set wrong there must not silence this for good.
     warnedUntil = Math.min(reset, Date.now() + 86_400_000);
     warn(

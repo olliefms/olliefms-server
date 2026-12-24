@@ -497,11 +497,12 @@ describe("the openrouteservice client", () => {
         });
       const hosted = asks(1);
       await hosted.route(A, B, false);
+      await hosted.route(A, B, false);
       expect(said).toEqual([]);
       await hosted.route(A, B, false);
       await hosted.route(A, B, false);
       expect(said).toHaveLength(1);
-      expect(said[0]).toContain("500 of 2000 requests left");
+      expect(said[0]).toContain("499 of 2000 requests left");
 
       vi.setSystemTime(Date.now() + 3_601_000);
       reset = inSeconds(86_400);

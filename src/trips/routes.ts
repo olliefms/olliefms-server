@@ -66,8 +66,8 @@ import {
   MILES_REVIEWS,
   type ReviewedSuggestion,
   type RoutedLeg,
-  reviewOf,
   suggestionOf,
+  whileStoodIn,
 } from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
 import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
@@ -1188,7 +1188,10 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const suggestedFrom = (p: SignedIn, row: TripRecord, legs: RoutedLeg[] = []): ReviewedSuggestion | null => {
     const s = hasScope(p.scopes, SCOPE.tripsRead) ? suggestionOf(legs) : null;
     if (!s || (s.status === "pending" && !stillAsked(row))) return null;
-    return { ...s, review: reviewOf(s.status, reviewed(row, legs)) };
+    return whileStoodIn(s, legs, reviewed(row, legs), {
+      provider: deps.config.routing?.provider ?? null,
+      asked: stillAsked(row),
+    });
   };
   const suggestions = async (
     p: SignedIn,
@@ -1203,7 +1206,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const fillNow = async (tx: Tx, row: TripRow): Promise<TripRecord | undefined> => {
     const calculated = [row.loadedMilesSource, row.deadheadMilesSource].includes("calculated");
     if (!deps.config.routing && !calculated) return undefined;
-    return fillTripMiles(tx, row.id, await fillsMiles(tx, deps.config.routing !== null));
+    return fillTripMiles(tx, row.id, await fillsMiles(tx, deps.config.routing?.provider ?? null));
   };
   // After a write to a trip: its answer, with its miles filled in. A leg
   // nobody has asked about yet is asked for as soon as this commits.
@@ -1316,7 +1319,9 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const id = idOf(c.req.valid("param").id);
     const row = id ? await findTrip(deps.db, id) : undefined;
     if (!row || !canReadTripRoute(p, ownersOfTrip(row))) throw noSuchTrip();
-    const legs = (await routesOf(deps.db, [row], { lines: true })).get(row.id) ?? [];
+    // A first leg that starts where the truck was seen shows where it was.
+    const seen = canReadTruckOnTrip(p, row) ? [row] : [];
+    const legs = (await routesOf(deps.db, [row], { lines: true, seen })).get(row.id) ?? [];
     const stops = row.stops
       .filter((s) => s.skippedAt === null)
       .map((s) => ({ id: s.id, arrivedAt: s.actualArrival, departedAt: s.actualDeparture }));

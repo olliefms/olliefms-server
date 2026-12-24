@@ -79,7 +79,7 @@ Create one with the admin CLI or `/v1/idp/clients` (see the README's
 | `GEOFENCE` | `on` | `on` records arrivals and departures from positions; `arrival` records arrivals only (drivers depart by hand, for example after paperwork); `off` records neither. |
 | `GEOFENCE_RADIUS_METERS` | `400` | The radius, 50 to 5000 metres, for a facility that sets none. Set one per facility with `geofenceRadiusMeters` (50 to 5000; `null` goes back to this default). |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long a truck must stay inside before it has arrived, and outside before it has left, 0 to 3600. |
-| `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. A tenant with an IFTA profile keeps the positions of its trucks with `iftaCoverage` `own` for 52 months whatever this says: IFTA audits ask for the GPS records for 4 years after a return is due (docs/operations/ifta.md). |
+| `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily, and with them the kept roads that start where a truck set off (docs/operations/routing.md). `0` keeps them for ever. A tenant with an IFTA profile keeps the positions of its trucks with `iftaCoverage` `own` for 52 months whatever this says: IFTA audits ask for the GPS records for 4 years after a return is due (docs/operations/ifta.md). |
 | `POSITION_MIN_INTERVAL_SECONDS` | `5` | Of one sender's points for one truck or driver closer together than this, one is kept and the rest count as `duplicates` in the answer. 0 to 60; `0` keeps every point. |
 | `POSITION_HOURLY_LIMIT` | `20000` | How many points one truck device or driver's app may have stored in an hour. Past it a batch gets 429 with `Retry-After`, and the app sends it again later. Counted by arrival, so a tablet that was offline for days catches up over a few hours. `0` sets no limit. Telematics service accounts are not limited. |
 
@@ -143,7 +143,8 @@ service, [routing.md](routing.md)). A co-driver on the trip sees the same.
   driver sees none.
 - Never the phone of a driver who is not on the trip, even one still seated in
   the truck.
-- Never history (`GET /v1/positions` still needs `positions:read`), other
+- Never history (`GET /v1/positions` still needs `positions:read`), but for where
+  the truck set off from on a trip that names none before it; never other
   trucks, or the planned miles of the trip.
 
 This came with the scope `positions:read:self` and migration 0086, which adds

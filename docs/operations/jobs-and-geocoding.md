@@ -13,7 +13,7 @@ so a slow job in one lane never holds up another:
 | Lane | Kinds | Jobs at once per instance |
 | --- | --- | --- |
 | `geocode` | `facility.geocode` | 1, which keeps the public Nominatim's one request a second |
-| `routing` | `miles.route` and `miles.fill` ([computed-miles.md](computed-miles.md), [routing.md](routing.md)) | 1 |
+| `routing` | `miles.route`, `miles.standin` and `miles.fill` ([computed-miles.md](computed-miles.md), [routing.md](routing.md)) | 1 |
 | `delivery` | outbound delivery (push, webhooks, email). At most two at once per webhook and three per owner (or per customer, for tracking webhooks; all tracking page sign-ups count as one customer, and those of one load as one webhook), on all instances together, so one slow receiver never takes every place | `JOBS_DELIVERY_CONCURRENCY`, default 8 |
 | `import` | `v2.import`: a trial run or import from OllieFMS v2 asked for through the API ([v2-migration.md](v2-migration.md)). On a thread of its own, with a memory limit | 1 |
 | `default` | everything else: `trip.geofence`, `trip.plan`, `positions.prune`, `documents.access-prune`, `miles.tick`, `v2.prune` | 1 |

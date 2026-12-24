@@ -850,7 +850,7 @@ export async function planTrip(
   const coords: Coords = new Map([...places].flatMap(([id, p]) => (p.at ? [[id, p.at] as const] : [])));
   // The first of them alone may have a truck on its way: its lines, to place it.
   const routes = new Map([
-    ...(await routesOf(db, all.slice(0, 1), { lines: !!all[0]?.dispatchedAt })),
+    ...(await routesOf(db, all.slice(0, 1), { lines: !!all[0]?.dispatchedAt, seen: all.slice(0, 1) })),
     ...(await routesOf(db, all.slice(1))),
   ]);
   const mph = options.mph ?? tunables.hosAverageSpeedMph;

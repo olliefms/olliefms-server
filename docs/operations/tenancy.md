@@ -399,7 +399,7 @@ preferences, and a tenant may set its own value, which wins for that tenant:
 | `ATTENTION_SILENT_MINUTES` | time without word from a trip under way, or the tablet of a truck at work, before it [needs attention](attention.md) |
 | `ATTENTION_FREE_MINUTES` | time at a stop before a truck counts as held |
 | `ATTENTION_PICKUP_HOURS` | how long before a pickup a load or trip still missing something is listed |
-| `MILES_FILL` | `auto` fills in the miles nobody entered from a routing service, `all` from the built-in map too, `suggest` [only shows them](computed-miles.md) |
+| `MILES_FILL` | `auto` fills in the miles nobody entered from a routing service, `all` from the built-in map too where no service is named, `suggest` [only shows them](computed-miles.md) |
 
 ```bash
 olliefms --tenant acme tenant settings list            # its value and the instance's

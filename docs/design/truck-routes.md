@@ -80,10 +80,15 @@ It is a paid navigation product on Samsara's own hardware and maps.
   of state files and writes the map, joining roads the data broke (I-94 in North
   Dakota and US 2 in Michigan lack several stretches). Natural Earth's roads were tried first and were
   too coarse: Denver to Salt Lake City came out 80% long, or short once snapped.
-- **TR18. It never stands in for a named service.** One route by two makers would change
-  its miles from one hour to the next. A leg waits, straight, for the service named.
-  Nor does it replace a service's answers when the service is taken away: they are
-  better than its own.
+- **TR18. It stands in for a named service only where there is nothing else.** At first it
+  never did, as one route by two makers changes its miles from one hour to the next. But
+  then a driver has a straight line and no arrival time for as long as a day's
+  allowance is used up. Miles that change matter where they are paid by, and there a stand-in
+  fills nothing in, whatever the company set, nor asks a person to. So while the service can't answer, a leg nobody has answered for has the map's
+  road, marked `highways`; the service is asked for it first once it is back.
+  The map never replaces a service's answer, even an old one or one of a service since
+  taken away: they are better than its own. *Better than* a planner whose
+  route is missing when its maps provider is down.
 - **TR19. In the US only.** A stop abroad has no route, rather than one along the wrong
   side of the border.
 
@@ -102,6 +107,18 @@ It is a paid navigation product on Samsara's own hardware and maps.
   speed, which would also send trucks round the interstates. OSRM's are its profile's. The built-in map knows no
   speeds, and goes by the kind of road: 58 mph on a freeway, 48 and 40 on
   highways, 20 on streets. None of this has been compared with a fleet's real drives.
+
+- **TR23. A trip with none before it starts where its truck does.** Its first leg had no
+  start, so on a truck's first trip the driver was shown no road and no time. It
+  starts where the truck was first seen after dispatch. Not from where the truck is now: that
+  would ask the routing service again with every position. The first position to
+  arrive counts, so older ones sent late don't move the start, and none from after the first
+  stop was reached. Another truck or driver starts it again. Drivers
+  often set off from home, so what is sent to the service and kept is rounded to
+  about a kilometer, off by half a mile at most on hundreds of miles. That also has one yard asked about once. The kept road is deleted when positions
+  that old are. A trip before whose last stop has no coordinates still says
+  `no_coordinates`: that is the office's to fix. It
+  gives no deadhead miles, which are paid by, and is shown only to who may see the truck.
 
 *Where we do better*: the ETA a client makes of it counts the driver's own breaks
 and rests, which a navigator's does not. And the route says what it does not know. Each leg says whether

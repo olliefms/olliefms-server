@@ -630,10 +630,13 @@ attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop, minut
 road|straight|null, provider, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
 waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
 ([lng, lat]) or null. `off`: the server has no routing service and every line is straight. A leg's
-`provider` `highways` is the built-in map of US main roads: no truck restriction is checked. `truck` and the split of the
+`provider` `highways` is the built-in map of US main roads: no truck restriction is checked. It also stands in, leg by leg,
+while the server's routing service can't answer. `truck` and the split of the
 current leg need `positions:read`, or on a trip dispatched or in transit `positions:read:self` for its drivers (for its truck's
 device, `positions:write:self`); a leg's `miles` need `trips:read`. `minutesToNextStop` is what `milesToNextStop` takes to drive, from `recordedAt`:
-no breaks, rests or traffic, so add them for an arrival time; null when the routing service gave no time. GET /v1/loads/{id}/route (`loads:read`) is the
+no breaks, rests or traffic, so add them for an arrival time; null when the routing service gave no time. The first leg starts where the trip's
+`previousTripId` ended; without one, while dispatched or in transit, where the truck was first seen after dispatch or a change of truck or driver (to about
+a kilometer, for a caller shown `truck`; else `no_previous_trip`, also until it sends a position). Deadhead is never filled in from the latter. GET /v1/loads/{id}/route (`loads:read`) is the
 same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`

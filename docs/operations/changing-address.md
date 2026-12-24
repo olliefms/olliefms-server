@@ -35,6 +35,7 @@ command to change it ([tenancy](tenancy.md#addresses-and-sign-in)).
 | What | What happens | What to do |
 | --- | --- | --- |
 | People in the app | Their sign-in ends | Sign in again |
+| The Sign in button after setting a password | It goes to the old address | Set `OFFICE_APP_URL` and `DRIVER_APP_URL` to where the apps are now, unless they start with `{base_url}` |
 | The web app, if it moved too | Sign-in refuses its new address | Change its redirect and post-logout URIs in `IDP_CLIENTS_FILE`, or register it again (`olliefms idp client add`) and give the app the new client id. Add its origin to `CORS_ORIGINS` |
 | Service accounts | Same id and secret | Point the integration at the new address: the API, the token endpoint (`<address>/idp/oauth2/token`) and the `resource` it asks for |
 | Agents such as Claude | The connection is to the old address | Add the new `<address>/mcp` and sign in, then remove the old connection |

@@ -158,17 +158,21 @@ computer can sign in under the address of another that runs there.
 
 ### When an agent cannot connect
 
-The person's page has a reference, and says which of three it is: the program is
-not on your list, this server cannot work with it, or it could not be checked
-just now. The server's log has the reference and the reason:
+The person's page has a reference, and says which of three it is: this server
+does not accept the program, cannot work with it, or could not check it. It does
+not say why a check failed, since anyone may name an address and would learn what
+this server can reach. The server's log has the reference and the reason:
 
 | Reason | What to do |
 | --- | --- |
-| `… is not allowed by IDP_CIMD and IDP_CIMD_HOSTS` | Add the host to the list, if you trust it |
+| `… is not allowed by IDP_CIMD and IDP_CIMD_HOSTS` | If you trust the host, set `IDP_CIMD=on` and add it to `IDP_CIMD_HOSTS` when that lists any |
 | `did not resolve`, `no answer within 5s`, a connection error | The server cannot reach the host: DNS or a filter on egress |
 | `answered 404`, `not served as JSON`, `client_id is not the document's address`, … | The program's own document is wrong; its publisher has to fix it |
 | `no supported token_endpoint_auth_method` | The program signs in with a key, which this server does not support |
 | `too many new ones this hour` | Wait, or list the hosts you trust |
+| `1000 exist` | Remove some you do not use (`olliefms idp client remove`) |
+| `too many documents being fetched` | Try again; list the hosts you trust if it keeps happening |
+| `this server's own host`, `not a usable address`, `not in a visitor's demo` | Never accepted |
 
 ## What to route where
 

@@ -346,12 +346,13 @@ describe("a sign-in by a program nobody registered", () => {
 
 describe("the document", () => {
   it("refuses a sign-in it does not support", async () => {
-    // What a host answers is told apart only once it is a document: the rest
-    // stays in the log.
+    // Only a document that names itself is said to be unsuitable: of the rest the
+    // page tells nothing, or it would say what this server gets from an address.
     const cases: Array<() => Promise<PublicDocument>> = [
-      json(agent({ client_id: "https://agent.example.com/other.json" })),
       json(agent({ token_endpoint_auth_method: "private_key_jwt" })),
+      json(agent({ client_id: "https://agent.example.com/other.json" })),
       json(agent(), { body: "nope" }),
+      json(agent(), { body: '{"ok":true}' }),
       json(agent(), { status: 404 }),
       json(agent(), { status: 302 }),
       json(agent(), { contentType: "text/html" }),
@@ -359,8 +360,12 @@ describe("the document", () => {
     for (const [i, answer] of cases.entries()) {
       // Each at an address of its own: one that failed is not tried again at once.
       const clientId = `https://agent.example.com/${i}.json`;
-      documents.set(clientId, answer);
-      await refused(await authorize({ clientId }), i < 3 ? UNSUITABLE : undefined);
+      const own =
+        i === 0
+          ? json(agent({ client_id: clientId, token_endpoint_auth_method: "private_key_jwt" }))
+          : answer;
+      documents.set(clientId, own);
+      await refused(await authorize({ clientId }), i === 0 ? UNSUITABLE : undefined);
       expect(await row(clientId)).toBeUndefined();
     }
   });
@@ -450,6 +455,26 @@ describe("the document", () => {
     clock += 60_000;
     answer = json(agent());
     expect(await clients.prepare(AGENT)).toBeNull();
+  });
+
+  it("is never this server's own, listed or not", async () => {
+    const base = t.config;
+    const config = {
+      ...base,
+      publicBaseUrl: "https://fleet.example.com",
+      idp: base.idp && { ...base.idp, cimd: { hosts: ["claude.ai"], scopes: null } },
+    };
+    const clients = metadataClients({
+      db: t.db,
+      config,
+      ensureResource: async () => undefined,
+      fetcher: () => Promise.reject(new Error("fetched")),
+    });
+    expect(await clients.prepare("https://fleet.example.com/client.json")).toEqual({
+      code: "client_unsuitable",
+      detail: "metadata client: this server's own host",
+    });
+    expect((await clients.prepare(AGENT))?.code).toBe("client_not_listed");
   });
 
   it("may not send answers to this server's own address", async () => {
@@ -576,7 +601,7 @@ describe("limits and administration", () => {
     const was = idp.cimd;
     try {
       idp.cimd = { hosts: ["claude.ai"], scopes: null };
-      await refused(await authorize(), "accepts applications from a list");
+      await refused(await authorize(), "does not accept the application");
       const refresh = await kit.refresh(tokens.body.refresh_token as string, AGENT);
       expect(refresh.res.status).toBe(400);
       expect(refresh.body.error).toBe("invalid_grant");

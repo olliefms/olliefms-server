@@ -124,8 +124,10 @@ export function parseClientDocument(
   // This server's origins: an answer to one of them would borrow its name on
   // the consent page.
   own: readonly string[] = [],
-): { ok: true; document: ClientDocument } | { ok: false; reason: string } {
-  const bad = (reason: string) => ({ ok: false, reason }) as const;
+): { ok: true; document: ClientDocument } | { ok: false; reason: string; meant: boolean } {
+  // meant: whether it is a client document at all, published as one by its host.
+  let meant = false;
+  const bad = (reason: string) => ({ ok: false, reason, meant }) as const;
   let json: unknown;
   try {
     json = JSON.parse(body);
@@ -135,6 +137,7 @@ export function parseClientDocument(
   if (json === null || typeof json !== "object" || Array.isArray(json)) return bad("not a JSON object");
   const m = json as Record<string, unknown>;
   if (m.client_id !== clientId) return bad("client_id is not the document's address");
+  meant = true;
   if (m.client_secret !== undefined || m.client_secret_expires_at !== undefined) {
     return bad("holds a client secret");
   }
@@ -304,6 +307,9 @@ export function metadataClients(deps: {
       if (clientId === null || !looksLikeMetadataId(clientId)) return null;
       // Nothing is fetched for a stranger who made themselves a company.
       if ((await demoNow(db)) === "visitor") return unsuitable("metadata client: not in a visitor's demo");
+      const own = [idp().issuer, config.apiResource, config.publicBaseUrl].map((u) => new URL(u));
+      if (own.some((u) => u.hostname === metadataUrl(clientId)?.hostname))
+        return unsuitable("metadata client: this server's own host");
       if (!usable(clientId)) {
         const host = metadataUrl(clientId)?.hostname;
         return host
@@ -313,9 +319,6 @@ export function metadataClients(deps: {
             }
           : unsuitable("metadata client: not a usable address");
       }
-      const own = [idp().issuer, config.apiResource, config.publicBaseUrl].map((u) => new URL(u));
-      if (own.some((u) => u.hostname === new URL(clientId).hostname))
-        return unsuitable("metadata client: this server's own host");
       const [row] = await db
         .select({
           disabled: oauthClient.disabled,
@@ -342,7 +345,8 @@ export function metadataClients(deps: {
           result.body,
           own.map((u) => u.origin),
         );
-        if (!parsed.ok) refusal = unsuitable;
+        // Of anything else an address answers, the page tells nothing.
+        if (!parsed.ok && parsed.meant) refusal = unsuitable;
         result = parsed.ok
           ? { kind: "client", document: parsed.document, ttlS: result.ttlS }
           : { kind: "refused", reason: parsed.reason };
@@ -357,7 +361,7 @@ export function metadataClients(deps: {
             .set({ metadataExpiresAt: new Date(0) })
             .where(eq(oauthClient.clientId, clientId));
         }
-        return refusal(`metadata client: ${clientId}: ${result.reason}`);
+        return refusal(`metadata client: ${result.reason}: ${clientId}`);
       }
       // The plugin seeds the API resource the client is linked to on first use.
       await deps.ensureResource();

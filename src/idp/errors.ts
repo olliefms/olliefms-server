@@ -18,8 +18,8 @@ export const IDP_ERRORS = {
     "This server could not check the application that sent you here. Try again in a few minutes. If it keeps " +
     "happening, give your administrator the reference below.",
   client_not_listed:
-    "This server accepts applications from a list, and the one that sent you here is not on it. Whoever runs " +
-    "this server can add it: give them the reference below.",
+    "This server does not accept the application that sent you here. Trying again will not help. Whoever runs " +
+    "this server may be able to allow it: give them the reference below.",
   client_unsuitable:
     "This server cannot work with the application that sent you here. Trying again will not help. Whoever " +
     "runs this server can find the reason with the reference below.",

@@ -48,7 +48,8 @@ duty unless the carrier relieved the driver.
   counts as driving, the worst case.** A company may have its tablets send
   nothing off their charger, and would else never have a night counted. An
   odometer that turned says it drove though it is back, and so does a stop more
-  than 3 miles away with a time recorded in between. A truck that has not been
+  than 3 miles away with a time recorded in between, a rough position far off, or an
+  entry as driving in the middle of it. A truck that has not been
   heard from since, or is next seen elsewhere, counts as driving from when it
   was last seen (35 minutes are allowed: a tablet off its charger may send one
   position every 30). After 10 hours of that the hours are not used (`too_old`)

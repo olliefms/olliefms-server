@@ -51,6 +51,40 @@ describe("what positions say of a truck", () => {
     ).toEqual(["still 0-5", "moving 5-15", "still 15-20"]);
   });
 
+  it("does not call a silence parked when something shows the truck was away", () => {
+    const gone = (points: P[]) =>
+      chunksFrom({
+        at: points.map((p) => p.min * MIN),
+        lat: points.map((p) => 35 + (p.miles ?? 0) / 69.17),
+        lng: points.map(() => -100),
+        accuracy: points.map((p) => p.accuracy ?? null),
+        odometer: points.map((p) => p.odometer ?? null),
+      }).find((c) => c.kind === "silent")?.miles;
+    const back = { min: 660 };
+    expect(gone([{ min: 0 }, { min: 30 }, back])).toBeUndefined();
+    // Fixes too rough to stand on, or one alone, but far down the road.
+    expect(
+      gone([{ min: 0 }, { min: 30, accuracy: 600, miles: 0 }, { min: 300, miles: 200, accuracy: 600 }, back]),
+    ).toBe(3);
+    expect(gone([{ min: 0 }, { min: 300, miles: 200, accuracy: 150 }, back])).toBe(3);
+    // Rough and near, or farther than it could have gone, says nothing.
+    expect(gone([{ min: 0 }, { min: 300, miles: 2, accuracy: 900 }, back])).toBeUndefined();
+    expect(gone([{ min: 0 }, { min: 300, miles: 2000, accuracy: 150 }, back])).toBeUndefined();
+    // The odometer told by another device in the same place.
+    const odo = (after: number) => [
+      { min: 0, odometer: 1000 },
+      { min: 5 },
+      back,
+      { min: 665, odometer: after },
+    ];
+    expect(gone(odo(1500))).toBe(500);
+    expect(gone(odo(1000.1))).toBeUndefined();
+    // Read before it drove there: nothing about the silence.
+    expect(
+      gone([{ min: 0, miles: 50, odometer: 1000 }, { min: 30 }, back, { min: 665, odometer: 1050 }]),
+    ).toBeUndefined();
+  });
+
   it("bridges what it left out, when a parked tablet sends one every 30 minutes", () => {
     for (const accuracy of [300, 900]) {
       const night = [{ min: 0 }, { min: 30 }, { min: 60, miles: 2, accuracy }, { min: 90 }, { min: 120 }];

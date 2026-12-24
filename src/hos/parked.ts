@@ -40,7 +40,7 @@ const WENT_MILES = 1;
 const STOP_OVERLAP = 10 * MINUTE;
 // How near a stop's coordinates is beside it, and how far a large site reaches.
 const BESIDE_MILES = 0.5;
-const SITE_MILES = 3;
+export const SITE_MILES = 3;
 
 export type Box = { south: number; west: number; north: number; east: number };
 
@@ -52,8 +52,8 @@ export type Chunk = Box & {
   kind: "still" | "moving" | "silent";
   // What the odometer says it drove, wherever it ended up.
   miles?: number;
-  // Begun before the time asked about: it may all have happened by then.
-  spans?: boolean;
+  // Begun before the time asked about, and when: it may all have happened by then.
+  spans?: number;
 };
 
 // A pickup or delivery on one of the driver's trips. arrived null: not recorded.
@@ -140,7 +140,9 @@ function atStop(stay: { from: number; to: number; box: Box }, stops: readonly St
 }
 
 // Seen in one place before and after a silence, but at a stop far from there in
-// between, by the times recorded for it: it went out and came back.
+// between, by the times recorded for it: it went out and came back. One arrived
+// at before the silence was left before it too, whenever that was written down.
+const between = (at: number | null, from: number, to: number) => at !== null && at > from && at < to;
 const wentOut = (c: Chunk, stops: readonly StopVisit[]) =>
   c.kind === "silent" &&
   stops.some(
@@ -148,7 +150,7 @@ const wentOut = (c: Chunk, stops: readonly StopVisit[]) =>
       s.lat !== null &&
       s.lng !== null &&
       haversineMiles((c.south + c.north) / 2, (c.west + c.east) / 2, s.lat, s.lng) > SITE_MILES &&
-      [s.arrived, s.departed].some((at) => at !== null && at > c.from && at < c.to),
+      between(s.arrived ?? s.departed, c.spans ?? c.from, c.to),
   );
 
 // When a truck left where its driver was entered as at rest, going more than a
@@ -167,7 +169,9 @@ export function leftAt(chunks: readonly Chunk[], since: number): number | null {
     if (across(whole) > WENT_MILES || (c.miles ?? 0) > WENT_MILES) {
       return unseen ? since : Math.max(since, away ?? c.from);
     }
-    if (c.kind !== "still") spot = null;
+    // Silent, and still there: it stood.
+    const stood = c.kind === "still" || (c.kind === "silent" && across(c) <= SAME_PLACE_MILES && !c.miles);
+    if (!stood) spot = null;
     else if (spot && across(around(spot.box, c)) <= SAME_PLACE_MILES) spot.box = around(spot.box, c);
     else spot = { from: c.from, box: c };
     if (!rested) {
@@ -244,7 +248,11 @@ export function projectSeen(
     since = left;
   }
   const pieces = piecesOf(
-    seen.map((c) => (wentOut(c, track.stops) ? { ...c, miles: SITE_MILES } : c)),
+    seen.map((c) => {
+      // Entered as driving in the middle of a silence: not parked through it.
+      const drove = c.kind === "silent" && c.spans !== undefined && s.status === "driving";
+      return drove || wentOut(c, track.stops) ? { ...c, miles: SITE_MILES } : c;
+    }),
     since,
     now,
   );

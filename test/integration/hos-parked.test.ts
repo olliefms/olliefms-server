@@ -243,6 +243,47 @@ describe("hours carried on by where the truck was", () => {
     near(worked.now?.driveMinutes, 660 - 60);
   });
 
+  it("counts a night a tablet sent nothing, once it is heard from in the same place", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 14);
+    const road = drive(14, 11);
+    const there = road.at(-1) as P;
+    await post(truck.id, [...road, ...park(11, 10.8, there)]);
+    expect(await available(driver.id)).toMatchObject({ now: null, unusable: "too_old" });
+    await post(truck.id, [{ ...there, at: 0.02 }]);
+    const woke = await available(driver.id);
+    expect(woke.now).toMatchObject({ driveMinutes: 660, windowMinutes: 840 });
+    expect(woke.estimate?.rests).toHaveLength(1);
+  });
+
+  it("sees by the odometer that a truck back in its place had been out, read at once or not", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 14);
+    const road = drive(14, 13);
+    const there = road.at(-1) as P;
+    await post(truck.id, [...road, ...park(13, 12.8, there)]);
+    const at = (hoursAgo: number, odometerMiles: number) =>
+      t.db
+        .update(position)
+        .set({ odometerMiles: String(odometerMiles) })
+        .where(and(eq(position.truckId, truck.id), eq(position.recordedAt, new Date(hoursAgo))));
+    const rows = await t.db.select().from(position).where(eq(position.truckId, truck.id));
+    const last = rows.map((r) => r.recordedAt.getTime()).sort((a, b) => b - a);
+    await at(last[1] as number, 1000);
+    // Kept in memory up to the last position, which has no reading of its own.
+    await available(driver.id);
+    await post(truck.id, [
+      { ...there, at: 0.05 },
+      { ...there, at: 0.02 },
+    ]);
+    const all = await t.db.select().from(position).where(eq(position.truckId, truck.id));
+    await at(Math.max(...all.map((r) => r.recordedAt.getTime())), 1500);
+    for (let i = 0; i < 2; i++) {
+      expect(await available(driver.id)).toMatchObject({ now: null, unusable: "too_old" });
+      forgetTracks();
+    }
+  });
+
   it("plans on a rest nobody confirmed, and says it is an estimate", async () => {
     const { truck, driver } = await seated();
     await enter(driver.id, 14);

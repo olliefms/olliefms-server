@@ -148,8 +148,9 @@ describe("hours carried on from what the truck did", () => {
       expect(e.projection).toEqual({ usable: false, reason: "too_old" });
       expect(e.estimate?.rests).toEqual([]);
     }
-    // Here, or at some other time, says nothing against it.
+    // Here, at some other time, or left late on paper, says nothing against it.
     for (const stop of [
+      { arrived: h(-3), departed: h(6), ...far },
       { arrived: h(5), departed: h(6), lat: 35, lng: -98 },
       { arrived: h(1), departed: h(1.5), ...far },
     ]) {
@@ -158,6 +159,26 @@ describe("hours carried on from what the truck did", () => {
     // An odometer that turned.
     (night.chunks[1] as Chunk).miles = 80;
     expect(seen(entered(), night.chunks, h(13.25)).projection.usable).toBe(false);
+  });
+
+  it("does not take a silence begun before the entry on trust when it is known to have driven", () => {
+    const t = track().silent(10.2).park(0.1);
+    (t.chunks[0] as Chunk).spans = h(-2);
+    const at = h(10.3);
+    const onDuty = entered({ status: "on_duty" });
+    expect(seen(onDuty, t.chunks, at).estimate?.rests).toHaveLength(1);
+    // Entered as driving in the middle of it.
+    expect(seen(entered(), t.chunks, at).projection).toEqual({ usable: false, reason: "too_old" });
+    // At a stop far away shortly before the entry.
+    const far = { lat: 35, lng: -95, arrived: null, departed: h(-0.1) };
+    expect(seen(onDuty, t.chunks, at, [far]).projection.usable).toBe(false);
+  });
+
+  it("keeps an entered rest through a move across the yard and a silent night", () => {
+    const resting = entered({ status: "off_duty", drive: HOUR, window: HOUR });
+    const t = track().park(0.5).nudge(0.35).silent(9.7).drive(0.5);
+    const now = t.chunks.at(-1)?.to as number;
+    expect(left(seen(resting, t.chunks, now), now)[1]).toBe(13.5);
   });
 
   it("counts being out of sight as driving, and knows nothing after 10 hours of it", () => {
@@ -268,7 +289,7 @@ describe("hours carried on from what the truck did", () => {
     const resting = entered({ status: "off_duty", drive: HOUR, window: HOUR });
     // Silent through the night, then seen on the road, or parked, far away.
     for (const t of [track().silent(11.5, 5).drive(0.5), track().silent(11.5, 5).park(0.5)]) {
-      (t.chunks[0] as Chunk).spans = true;
+      (t.chunks[0] as Chunk).spans = h(-0.5);
       expect(seen(resting, t.chunks, h(12)).projection).toEqual({ usable: false, reason: "too_old" });
     }
     // First seen at all when it drove.
@@ -296,7 +317,7 @@ describe("hours carried on from what the truck did", () => {
     const resting = entered({ status: "off_duty", drive: HOUR, window: HOUR });
     const t = track().drive(0.05).park(9);
     const at = t.chunks.at(-1)?.to as number;
-    (t.chunks[0] as Chunk).spans = true;
+    (t.chunks[0] as Chunk).spans = h(-0.5);
     const e = seen(resting, t.chunks, at);
     expect(e.estimate).toBeNull();
     expect(left(e, at)[2]).toBe(50);

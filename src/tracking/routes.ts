@@ -21,6 +21,7 @@ import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/paginati
 import { notFound, Problem } from "../http/problems.js";
 import { findLoad, lockLoad } from "../loads/store.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { demoNow } from "../tenancy/service.js";
 import { resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
 import {
   checkEmailPage,
@@ -1262,7 +1263,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   }
   const offers = async () => ({
     email: await emailAvailable(deps.db, deps.config),
-    webhook: deps.config.notifications.webhooks,
+    // A demo sends none (src/demo/gate.ts).
+    webhook: deps.config.notifications.webhooks && !(await demoNow(deps.db)),
   });
   const presentSignupHook = (h: TrackingWebhookRow) => ({
     id: h.id,

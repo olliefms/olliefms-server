@@ -1,6 +1,7 @@
 import { and, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config, IdpConfig } from "../config.js";
+import { demoNow } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
@@ -292,6 +293,8 @@ export function metadataClients(deps: {
     usable,
     prepare: async (clientId) => {
       if (clientId === null || !looksLikeMetadataId(clientId)) return null;
+      // Nothing is fetched for a stranger who made themselves a company.
+      if ((await demoNow(db)) === "visitor") return "metadata client: not in a visitor's demo";
       if (!usable(clientId)) {
         const host = metadataUrl(clientId)?.hostname;
         return host

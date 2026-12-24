@@ -46,6 +46,7 @@ import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
 import { canReadPositions } from "../policy/positions.js";
 import { showsListedStops, tripReach } from "../policy/trips.js";
+import { routesBy } from "../routing/demo.js";
 import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
@@ -58,6 +59,7 @@ import {
   whileStoodIn,
 } from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
+import type { RouteProvider } from "../routing/router.js";
 import { loadFieldOf, loadRoutesOf, loadStillAsked, ownersOfTripId } from "../routing/store.js";
 import { loadOwners } from "../trips/coverage.js";
 import {
@@ -824,13 +826,14 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const suggestedFrom = (
     p: SignedIn,
     row: LoadRecord,
+    by: RouteProvider | null,
     legs: RoutedLeg[] = [],
   ): ReviewedLoadSuggestion | null => {
     const s = showsWholeLoad(p) ? loadSuggestionOf(legs, row.stops.at(-1)?.type === "delivery") : null;
     if (!s || (s.status === "pending" && !loadStillAsked(row))) return null;
     const field = loadFieldOf(row, legs, row.stops.at(-1)?.type === "delivery");
     return whileStoodIn(s, legs, row.status === "open" ? [field] : [], {
-      provider: deps.config.routing?.provider ?? null,
+      provider: by,
       asked: loadStillAsked(row),
     });
   };
@@ -839,23 +842,24 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     rows: LoadRecord[],
   ): Promise<Map<string, ReviewedLoadSuggestion | null>> => {
     if (!deps.config.routing || !showsWholeLoad(p)) return new Map();
+    const by = await routesBy(deps);
     const routes = await loadRoutesOf(
       deps.db,
       rows.map((row) => row.id),
     );
-    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, by, routes.get(row.id))]));
   };
   // After a write to a load: its answer, with its miles filled in or kept in
   // step (without a routing service, only a number filled in before). A leg nobody
   // has asked about yet is queued with this write (a trip's legs go first).
   const afterWrite = async (tx: Tx, p: SignedIn, written: LoadRecord) => {
     if (!deps.config.routing && written.milesSource !== "calculated") return presentLoad(p, written);
-    const fills = await fillsMiles(tx, deps.config.routing?.provider ?? null);
+    const fills = await fillsMiles(tx, await routesBy(deps));
     const row = (await fillLoadMiles(tx, written.id, fills)) ?? written;
     if (!deps.config.routing) return presentLoad(p, row);
     const legs = (await loadRoutesOf(tx, [row.id])).get(row.id);
     if (loadStillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return presentLoad(p, row, suggestedFrom(p, row, legs));
+    return presentLoad(p, row, suggestedFrom(p, row, await routesBy(deps), legs));
   };
   const loadPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/loads/${id}${suffix}`;
@@ -939,7 +943,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         : null;
     return c.json(
       routeView({
-        provider: deps.config.routing?.provider ?? null,
+        provider: await routesBy(deps),
         legs,
         stops,
         current,

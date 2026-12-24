@@ -27,7 +27,8 @@ export type DeleteReason = (typeof DELETE_REASONS)[number];
 // tenant_id and a row-level security policy that shows a connection only its
 // own tenant's rows; this table and `settings` are the instance's own and have
 // neither. Written only by src/tenancy/store.ts. Never deleted: a tenant no
-// longer served is suspended.
+// longer served is suspended. The one exception is a visitor's demo, whose slug
+// is random (src/demo/visitors.ts).
 export const tenant = pgTable(
   "tenant",
   {
@@ -48,6 +49,18 @@ export const tenant = pgTable(
     // (src/demo). Said when it is made and never changed: a trigger refuses it
     // (migration 0100), so a real company cannot become one.
     demo: boolean("demo").notNull().default(false),
+    // Set only on a demo made for one visitor (src/demo/visitors.ts): the last
+    // moment it can exist. Its people sign in with no password, and it is deleted
+    // by itself, so like demo it is said once and never changes (migration 0101).
+    demoEndsAt: timestamp("demo_ends_at", { withTimezone: true }),
+    // When all that is in it was there. Null: still being made.
+    demoReadyAt: timestamp("demo_ready_at", { withTimezone: true }),
+    // When somebody last used a visitor's demo. Null: nobody was given it yet.
+    demoUsedAt: timestamp("demo_used_at", { withTimezone: true }),
+    // When it was given to somebody, and a keyed hash of the network they came
+    // from, so that one network can't take every place.
+    demoGivenAt: timestamp("demo_given_at", { withTimezone: true }),
+    demoNetwork: text("demo_network"),
     // The tenant's own public URL, where a multi-tenant provider serves it.
     // Null: PUBLIC_BASE_URL.
     baseUrl: text("base_url"),
@@ -100,6 +113,13 @@ export const tenant = pgTable(
         and (${t.deletedAt} is not null or ${t.deletionFinishedAt} is null)`,
     ),
     check("tenant_default_real", sql`not ${t.demo} or ${t.slug} <> 'default'`),
+    check(
+      "tenant_visitor_demo",
+      sql`(${t.demoEndsAt} is null or ${t.demo}) and (${t.demoReadyAt} is null or ${t.demoEndsAt} is not null)
+        and (${t.demoUsedAt} is null or ${t.demoReadyAt} is not null)
+        and (${t.demoGivenAt} is null) = (${t.demoUsedAt} is null)
+        and (${t.demoNetwork} is null or ${t.demoGivenAt} is not null)`,
+    ),
     check("tenant_default_open", sql`${t.closedFrom} is null or ${t.slug} <> 'default'`),
     check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),
     check("tenant_status", sql`${t.status} in ('active', 'suspended')`),

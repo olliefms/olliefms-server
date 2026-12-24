@@ -1,5 +1,5 @@
 {
-  "id": "a913dd11-f225-4062-b915-d1a11e4e33f6",
+  "id": "bbaef15f-bb0e-4a4a-89eb-e5797704ad2a",
   "prevId": "24463fab-f416-4eb1-b6f6-9da75d149e02",
   "version": "7",
   "dialect": "postgresql",
@@ -8295,12 +8295,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "menu_color": {
-          "name": "menu_color",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "logo": {
           "name": "logo",
           "type": "bytea",
@@ -8366,10 +8360,6 @@
         "tenant_brand_main_color": {
           "name": "tenant_brand_main_color",
           "value": "\"tenant_brand\".\"main_color\" ~ '^#[0-9a-f]{6}$'"
-        },
-        "tenant_brand_menu_color": {
-          "name": "tenant_brand_menu_color",
-          "value": "\"tenant_brand\".\"menu_color\" ~ '^#[0-9a-f]{6}$'"
         },
         "tenant_brand_logo_size": {
           "name": "tenant_brand_logo_size",
@@ -24136,6 +24126,36 @@
           "notNull": true,
           "default": false
         },
+        "demo_ends_at": {
+          "name": "demo_ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_ready_at": {
+          "name": "demo_ready_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_used_at": {
+          "name": "demo_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_given_at": {
+          "name": "demo_given_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_network": {
+          "name": "demo_network",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "base_url": {
           "name": "base_url",
           "type": "text",
@@ -24262,6 +24282,10 @@
         "tenant_default_real": {
           "name": "tenant_default_real",
           "value": "not \"tenant\".\"demo\" or \"tenant\".\"slug\" <> 'default'"
+        },
+        "tenant_visitor_demo": {
+          "name": "tenant_visitor_demo",
+          "value": "(\"tenant\".\"demo_ends_at\" is null or \"tenant\".\"demo\") and (\"tenant\".\"demo_ready_at\" is null or \"tenant\".\"demo_ends_at\" is not null)\n        and (\"tenant\".\"demo_used_at\" is null or \"tenant\".\"demo_ready_at\" is not null)\n        and (\"tenant\".\"demo_given_at\" is null) = (\"tenant\".\"demo_used_at\" is null)\n        and (\"tenant\".\"demo_network\" is null or \"tenant\".\"demo_given_at\" is not null)"
         },
         "tenant_default_open": {
           "name": "tenant_default_open",

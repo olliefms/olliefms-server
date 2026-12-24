@@ -10,6 +10,7 @@ import { APIError, createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { and, eq, gt, inArray, like, lt, sql } from "drizzle-orm";
 import { z } from "zod";
+import { demoKind } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import {
   account as accountTable,
@@ -19,11 +20,12 @@ import {
 } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
+import { VISITOR_ROLES, visitorUsername } from "./demo.js";
 import { IDP_SESSION_ABSOLUTE_SECONDS, idpNow } from "./idpSession.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 
 // The authorization server's own sign-in: a better-auth plugin on the IdP
-// instance with three endpoints. Each that signs in creates an IdP session
+// instance with four endpoints. Each that signs in creates an IdP session
 // (kind "idp"), sets the IdP session cookie and carries the signed oauth_query
 // it was given; the oauth-provider plugin's hooks see the cookie being set and
 // resume the authorization it names, answering with where the browser goes
@@ -37,10 +39,12 @@ import { waitForPasswordWork } from "./passwordWork.js";
 export const SIGN_IN_PASSWORD_PATH = "/sign-in/password";
 export const SIGN_IN_PASSKEY_OPTIONS_PATH = "/sign-in/passkey/options";
 export const SIGN_IN_PASSKEY_PATH = "/sign-in/passkey";
+export const SIGN_IN_DEMO_PATH = "/sign-in/demo";
 export const IDP_SIGN_IN_PATHS = [
   SIGN_IN_PASSWORD_PATH,
   SIGN_IN_PASSKEY_OPTIONS_PATH,
   SIGN_IN_PASSKEY_PATH,
+  SIGN_IN_DEMO_PATH,
 ] as const;
 
 const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
@@ -122,6 +126,28 @@ export function idpSignIn(settings: SignInPluginSettings) {
           if (!(await ctx.context.password.verify({ hash: row.hash, password }))) throw invalidCredentials();
           // After the verify, so a disabled account costs the same as a wrong password.
           if (!(await findActiveAccount(db, row.id))) throw invalidCredentials();
+          return ctx.json(await signIn(ctx, row.id));
+        },
+      ),
+
+      // No password: only in a demo made for a visitor, whose row says so and is
+      // read here whatever the page believed, and only for its three accounts
+      // (docs/design/demo-company.md, DM12). Without oauth_query it signs in and
+      // resumes nothing.
+      idpSignInDemo: createAuthEndpoint(
+        SIGN_IN_DEMO_PATH,
+        {
+          method: "POST",
+          body: z.object({ role: z.enum(VISITOR_ROLES), oauth_query: z.string().min(1).optional() }),
+        },
+        async (ctx) => {
+          if ((await demoKind(db)) !== "visitor") throw invalidCredentials();
+          const [row] = await db
+            .select({ id: userTable.id })
+            .from(userTable)
+            .where(eq(userTable.username, visitorUsername(ctx.body.role)))
+            .limit(1);
+          if (!row || !(await findActiveAccount(db, row.id))) throw invalidCredentials();
           return ctx.json(await signIn(ctx, row.id));
         },
       ),

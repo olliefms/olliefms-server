@@ -205,6 +205,7 @@ export function pushHandler(
 ): JobHandler {
   return {
     kind: PUSH_JOB,
+    outside: { inDemo: "skip" },
     lane: "delivery",
     maxAttempts: PUSH_MAX_ATTEMPTS,
     // 5 tries over about an hour.

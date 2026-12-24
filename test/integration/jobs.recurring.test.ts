@@ -5,6 +5,7 @@ import { jobHandlers } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
 import { createDb, surviveDrops } from "../../src/db/client.js";
 import { driver, iftaProfile, job, principal, terminal } from "../../src/db/schema/index.js";
+import { queueDemoDrive, queueDemoSweep } from "../../src/demo/jobs.js";
 import { queueAccessPrune } from "../../src/documents/prune.js";
 import { queueEmailPrune } from "../../src/email/send.js";
 import { createJobRunner } from "../../src/jobs/runner.js";
@@ -48,6 +49,8 @@ const due = () => asSystem(() => t.db.update(job).set({ runAfter: new Date(Date.
 const RECURRING = {
   "accounting.tick": queueAccountingTick,
   "compliance.scan": queueComplianceScan,
+  "demo.drive": queueDemoDrive,
+  "demo.sweep": queueDemoSweep,
   "documents.access-prune": queueAccessPrune,
   "email.prune": queueEmailPrune,
   "miles.tick": queueRouteTick,
@@ -62,8 +65,11 @@ describe("a job that repeats", () => {
   it("is marked recurring, and no other is", () => {
     const marked = jobHandlers(t.db, config, "test").filter((h) => h.recurring);
     // demo.refresh runs in a demo company only, and ends with its code
-    // (test/integration/demo-company.test.ts).
-    expect(marked.map((h) => h.kind).sort()).toEqual([...Object.keys(RECURRING), "demo.refresh"].sort());
+    // (test/integration/demo-company.test.ts). demo.spares runs with
+    // DEMO_VISITOR_URL only (test/integration/demo-visitors.test.ts).
+    expect(marked.map((h) => h.kind).sort()).toEqual(
+      [...Object.keys(RECURRING), "demo.refresh", "demo.spares"].sort(),
+    );
   });
 
   it.each(Object.entries(RECURRING))("%s runs again after an error, however many", async (kind, queue) => {

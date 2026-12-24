@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
-import { declareRoute, type PrincipalEnv, publicBrand } from "../core/auth/public.js";
+import { declareRoute, demoNow, type PrincipalEnv, publicBrand } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
@@ -368,6 +368,7 @@ export function mountRegistration(
       onError: () => refusal(bad(`the body exceeds ${DCR_BODY_MAX / 1024} KiB`)),
     }),
     async (c: Context) => {
+      if ((await demoNow(db)) === "visitor") return refusal(bad("programs can't be registered in a demo"));
       // The Cookie and Authorization headers are never read: registration is anonymous.
       const type = (c.req.header("content-type") ?? "").toLowerCase();
       if (!/^application\/json\s*(;|$)/.test(type)) return refusal(bad("the body must be application/json"));

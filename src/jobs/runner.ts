@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
-import { asSystem, runInTenant } from "../tenancy/context.js";
+import { asSystem, DEFAULT_TENANT_ID, runInTenant } from "../tenancy/context.js";
+import { tenantNow } from "../tenancy/service.js";
 import { learnTenantAddress } from "../tenancy/urls.js";
 import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, superseded } from "./queue.js";
 
@@ -17,7 +18,7 @@ import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, s
 // receiver never holds up the rest; `import` runs one, because it holds a whole
 // company in memory; `default` runs one. A slow job in one lane
 // never waits on, or holds up, another lane.
-export const JOB_LANES = ["default", "geocode", "routing", "delivery", "import"] as const;
+export const JOB_LANES = ["default", "geocode", "routing", "delivery", "import", "demo"] as const;
 export type JobLane = (typeof JOB_LANES)[number];
 export type LaneConcurrency = Record<JobLane, number>;
 export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = {
@@ -26,6 +27,7 @@ export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = {
   routing: 1,
   delivery: 8,
   import: 1,
+  demo: 2,
 };
 
 // The longest a service's own Retry-After may put a job off.
@@ -68,6 +70,12 @@ export type JobHandler = {
   // Waits while its company is closed: it goes on for as long as the company
   // does, or calls on a module. Any other queued job is finished (claim).
   heldWhenClosed?: true;
+  // What the job sends to anyone or asks of another service, which a demo
+  // company never does, as strangers use it (docs/design/demo-company.md, DM14):
+  // inDemo runs in its place there, and "skip" does nothing. "never": it does
+  // neither. Every handler outside the default lane says which
+  // (test/unit/job-outside.test.ts).
+  outside?: "never" | { inDemo: "skip" | JobHandler["run"] };
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
   // maxAttempts; any other error is a bug or bad data, and gives up at once
   // (but see recurring).
@@ -91,6 +99,12 @@ export type JobRunner = {
 };
 
 type Log = Pick<Console, "log" | "warn" | "error">;
+
+// A tenant that can't be found counts as a demo: nothing is sent for it.
+async function inDemo(db: Db, job: JobRow): Promise<boolean> {
+  if (!job.tenantId || job.tenantId === DEFAULT_TENANT_ID) return false;
+  return (await tenantNow(db, job.tenantId))?.demo !== false;
+}
 
 export function createJobRunner(opts: {
   db: Db;
@@ -197,7 +211,9 @@ export function createJobRunner(opts: {
       return true;
     }
     try {
-      await handler.run(job.payload, job);
+      if (!handler.outside || handler.outside === "never" || !(await inDemo(db, job)))
+        await handler.run(job.payload, job);
+      else if (handler.outside.inDemo !== "skip") await handler.outside.inDemo(job.payload, job);
     } catch (err) {
       await settle(job, handler, err);
       return true;

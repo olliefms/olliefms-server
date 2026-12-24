@@ -60,6 +60,7 @@ export function runHandler(db: Db, config: Config, store: BlobStore): JobHandler
   return {
     kind: RUN_JOB,
     lane: "import",
+    outside: "never",
     maxAttempts: 2,
     backoff: { baseMs: 5_000, capMs: 5_000 },
     async run(payload) {
@@ -138,6 +139,7 @@ export function sweepHandler(db: Db, store: BlobStore): JobHandler {
   return {
     kind: SWEEP_JOB,
     lane: "import",
+    outside: "never",
     maxAttempts: 8,
     backoff: { baseMs: 30_000, capMs: 3_600_000 },
     async run() {

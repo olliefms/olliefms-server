@@ -382,6 +382,7 @@ export function createModuleHost(opts: {
 
   const eventsHandler: JobHandler = {
     kind: EVENTS_JOB,
+    outside: { inDemo: "skip" },
     heldWhenClosed: true,
     lane: "delivery",
     maxAttempts: 25,
@@ -409,6 +410,7 @@ export function createModuleHost(opts: {
       (m.def.jobs ?? []).map(
         (j): JobHandler => ({
           kind: `${m.def.name}.${j.kind}`,
+          outside: { inDemo: "skip" },
           lane: j.lane,
           heldWhenClosed: true,
           maxAttempts: j.maxAttempts ?? DEFAULT_ATTEMPTS,

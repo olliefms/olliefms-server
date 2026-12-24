@@ -8,6 +8,7 @@ import {
   type JWTVerifyGetKey,
   jwtVerify,
 } from "jose";
+import { addressKeyOf, onTenantGone } from "../../tenancy/urls.js";
 import { type IssuerAlgorithm, type IssuerConfig, jwksUrlProblem } from "./issuerConfig.js";
 import { fromWire } from "./prefix.js";
 import { allScopes, type Scope } from "./scopes.js";
@@ -682,6 +683,7 @@ export function tenantBuiltinVerifier(
   options: { now?: () => number } = {},
 ): TokenVerifier {
   const byAddress = new Map<string, IssuerVerifier>();
+  onTenantGone((t) => byAddress.delete(addressKeyOf(t)));
   const current = () => {
     const key = addressKey();
     let v = byAddress.get(key);

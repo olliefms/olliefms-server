@@ -51,6 +51,16 @@ export const LIMITS = {
   "write-demo": { tokens: 30, windowMs: MINUTE, burst: 60 },
   // And its reads, which no other company's callers are limited in.
   "read-demo": { tokens: 120, windowMs: MINUTE, burst: 120 },
+  // A demo made for one visitor (src/demo/visitors.ts): what a person clicking
+  // about needs, each caller, and all its callers' writes together, so that one
+  // left to a script fills no database.
+  "write-visitor": { tokens: 60, windowMs: MINUTE, burst: 60 },
+  "read-visitor": { tokens: 600, windowMs: MINUTE, burst: 600 },
+  // All its callers' reads, since each tablet they pair is another caller.
+  "read-visitor-company": { tokens: 1500, windowMs: MINUTE, burst: 1500 },
+  "write-visitor-company": { tokens: 1200, windowMs: HOUR, burst: 600 },
+  // Starting one, per network.
+  "demo-start": { tokens: 12, windowMs: HOUR, burst: 8 },
   "write-service": { tokens: 1200, windowMs: MINUTE, burst: 600 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;
 

@@ -273,7 +273,6 @@ describe("the tenant list", () => {
       ),
     );
     expect(race.map((r) => r.status).sort()).toEqual([201, 409]);
-    await t.pool.query("delete from tenant where slug in ('one', 'two')");
 
     expect((await call("GET", "/v1/instance/tenants/acme", operator)).body).toEqual(made.body);
     for (const path of ["/v1/instance/tenants/nope", "/v1/instance/tenants/NOPE"])
@@ -310,7 +309,8 @@ describe("the tenant list", () => {
       for (const item of res.body.items as Array<{ slug: string }>) seen.push(item.slug);
       cursor = res.body.nextCursor as string | null;
     } while (cursor);
-    expect(seen).toEqual(["default", "elsewhere", "acme"]);
+    // The last is whichever won the race above: a tenant's row is never deleted.
+    expect(seen).toEqual(["default", "elsewhere", "acme", expect.stringMatching(/^(one|two)$/)]);
     for (const body of [
       { slug: "Bad Slug", name: "X" },
       { slug: "ok", name: " " },

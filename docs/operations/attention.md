@@ -87,8 +87,9 @@ hours, belong to the premium modules
 gives a closer answer: where they make the trip late, that item stands instead,
 for everyone who may read hours.
 
-To put one right, change the appointment, or give the trip another truck or a
-second driver. If the truck did get further than the list knows, record the
+To put one right, change the appointment, or give the trip a truck that is
+nearer. A second driver only saves the 10-hour rests: that helps on a run too
+long for one shift, and not where the driving alone takes too long. If the truck did get further than the list knows, record the
 stop's times. The rests are those of the federal rules for general freight:
 emergency declarations and the farm exemptions are not known here, though 75 mph
 in a straight line leaves more room than the farm ones give. An item that rests on where the truck was seen goes only to those

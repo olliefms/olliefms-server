@@ -41,11 +41,12 @@ type Format = "csv" | "jsonl";
 
 // The query of one table. The tenant is named besides row-level security,
 // which a database role that skips it would not apply.
-function queryOf(table: string, columns: readonly Column[], format: Format): string {
+function queryOf(table: string, columns: readonly Column[], format: Format, only?: string): string {
   const def = EXPORTED[table];
+  const where = [def?.where, only].map((w) => (w ? ` and (${w})` : "")).join("");
   const values = columns.map((c) => c.value ?? `t.${ident(c.name)}`);
   const keys = columns.filter((c) => c.key).map((c) => `t.${ident(c.name)}`);
-  const from = `from public.${ident(table)} t where t.tenant_id = ollie_current_tenant()${def?.where ? ` and (${def.where})` : ""}`;
+  const from = `from public.${ident(table)} t where t.tenant_id = ollie_current_tenant()${where}`;
   const order = keys.length ? `order by ${keys.join(", ")}` : "";
   return format === "csv"
     ? `select ${values.map((v) => `(${v})::text`).join(", ")} ${from} ${order}`
@@ -61,8 +62,9 @@ async function* tableFiles(
   format: Format,
   limits: RecordsLimits,
   counted: (rows: number) => void,
+  only?: string,
 ): AsyncGenerator<StreamEntry> {
-  await client.query(`declare export_rows no scroll cursor for ${queryOf(table, columns, format)}`);
+  await client.query(`declare export_rows no scroll cursor for ${queryOf(table, columns, format, only)}`);
   const fetch = async () =>
     (
       await client.query<(string | null)[]>({
@@ -95,7 +97,14 @@ async function* one(text: string): AsyncGenerator<string> {
   yield text;
 }
 
-export type RecordsInfo = { company: string; version: string; at: Date; modules: readonly string[] };
+export type RecordsInfo = {
+  company: string;
+  version: string;
+  at: Date;
+  modules: readonly string[];
+  // Modules the company isn't told of (modulesHere, src/modules/host.ts): their rows are left out.
+  hidden?: readonly string[];
+};
 
 const readme = (
   info: RecordsInfo,
@@ -134,13 +143,17 @@ export async function* recordFiles(
 ): AsyncGenerator<StreamEntry> {
   yield { name: "README.txt", text: one(readme(info).replaceAll("\n", "\r\n")) };
   const records: Record<string, number> = {};
+  // A module's name is lowercase letters, digits and _ (src/modules/manifest.ts).
+  const shown = info.hidden?.map((name) => `t.name <> '${name}'`).join(" and ");
   for (const [table, def] of Object.entries(EXPORTED)) {
     const columns = await columnsOf(client, table, def);
+    const only = table === "module_state" ? shown : undefined;
     records[table] = 0;
-    yield* tableFiles(client, table, columns, "csv", limits, (n) => {
+    const count = (n: number) => {
       records[table] = (records[table] ?? 0) + n;
-    });
-    if (records[table]) yield* tableFiles(client, table, columns, "jsonl", limits, () => {});
+    };
+    yield* tableFiles(client, table, columns, "csv", limits, count, only);
+    if (records[table]) yield* tableFiles(client, table, columns, "jsonl", limits, () => {}, only);
   }
   // Changes the books don't have yet: see src/export/routes.ts.
   const { rows: books } = await client.query<{ waiting: number; failed: number }>(

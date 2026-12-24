@@ -21,6 +21,7 @@ import { contentDisposition } from "../documents/routes.js";
 import { getBrand } from "../email/brand.js";
 import { problemResponse } from "../http/fields.js";
 import { forbidden, notFound, Problem } from "../http/problems.js";
+import { modulesHere } from "../modules/host.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { EXPORT_PATHS } from "../tenancy/closed.js";
 import { DEFAULT_TENANT_ID, requireTenantId, runInTenant } from "../tenancy/context.js";
@@ -322,11 +323,13 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       await drain(db, 25);
       client = await snapshot(db);
       const held = client;
+      const here = modulesHere(deps.modules);
       const entries = recordFiles(held, {
         company: name,
         version: deps.version,
         at,
-        modules: (deps.modules?.modules ?? []).map((m) => m.def.name),
+        modules: here.map((m) => m.def.name),
+        hidden: (deps.modules?.modules ?? []).filter((m) => !here.includes(m)).map((m) => m.def.name),
       });
       const body = bodyOf(zipStream(entries, at), {
         run: (fn) => runInTenant(tenantId, fn),

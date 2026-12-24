@@ -19,7 +19,7 @@ import type {
 } from "../module-api/index.js";
 import type { NotificationTypeName } from "../notifications/catalog.js";
 import { raiseNotification } from "../notifications/raise.js";
-import { currentTenantId, requireTenantId, runInTenant } from "../tenancy/context.js";
+import { currentTenantId, inDefaultTenant, requireTenantId, runInTenant } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { registerModuleCatalogs } from "./catalogs.js";
 import { type LoadedModule, ModuleError, needsSecretKey, subscribes } from "./manifest.js";
@@ -69,6 +69,12 @@ export type ModuleHost = {
   // Wakes a module's delivery when an event it wants is written.
   watch(bus: RowBus<EventRow>): () => void;
 };
+
+// The modules the current tenant has a say in. One that provides tenancy serves
+// the whole server, so only the operator's own tenant, the default one, is told
+// of it; to every other company it is no more than a module that isn't loaded.
+export const modulesHere = (host: ModuleHost | undefined): readonly LoadedModule[] =>
+  (host?.modules ?? []).filter((m) => !m.def.tenancy || inDefaultTenant());
 
 const deliveryKey = (name: string) => `${EVENTS_JOB}:${name}`;
 

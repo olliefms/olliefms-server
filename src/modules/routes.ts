@@ -18,7 +18,7 @@ import { type IdempotentResult, refuseIdempotencyKey, replayOrRun } from "../htt
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { insufficientScope, notFound, Problem, principalDisabled } from "../http/problems.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
-import type { ModuleHost } from "./host.js";
+import { type ModuleHost, modulesHere } from "./host.js";
 import type { LoadedModule } from "./manifest.js";
 import {
   disableModule,
@@ -150,6 +150,9 @@ const listRoute = classifyRoute(
     tags: ["modules"],
     operationId: "modules.list",
     summary: "List the modules this server has loaded (OLLIE_MODULES)",
+    description:
+      "A module that serves the whole server, such as the one that gives each company its address, is listed " +
+      "only to the server's operator, in the default tenant. To every other company it is not found.",
     middleware: [requireScope(SCOPE.systemAdmin)],
     responses: {
       200: {
@@ -429,7 +432,7 @@ function allowedReturn(deps: AppDeps, returnTo: string | undefined): string | nu
 
 export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const host = deps.modules;
-  const loaded = (name: string) => host?.find(name);
+  const loaded = (name: string) => modulesHere(host).find((m) => m.def.name === name);
   const need = (name: string) => {
     const m = loaded(name);
     if (!m || !host) throw noSuchModule();
@@ -503,7 +506,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
 
   app.openapi(listRoute, async (c) => {
     caller(c);
-    const modules = host?.modules ?? [];
+    const modules = modulesHere(host);
     const rows = await statesOf(
       deps.db,
       modules.map((m) => m.def.name),

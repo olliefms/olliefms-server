@@ -36795,6 +36795,7 @@
         "tags": ["modules"],
         "operationId": "modules.list",
         "summary": "List the modules this server has loaded (OLLIE_MODULES)",
+        "description": "A module that serves the whole server, such as the one that gives each company its address, is listed only to the server's operator, in the default tenant. To every other company it is not found.",
         "responses": {
           "200": {
             "description": "Loaded modules, in OLLIE_MODULES order",

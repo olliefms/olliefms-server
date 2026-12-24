@@ -1212,7 +1212,8 @@ client needs nothing module-specific. /v1/system/version lists the loaded module
 version). An administrator (`system:admin`) manages them through GET /v1/modules, GET and PATCH
 /v1/modules/{name} (`{"enabled": true}`), GET and PUT /v1/modules/{name}/settings (JSON Schema plus values; secrets
 are write-only: left out keeps, null clears), POST /v1/modules/{name}/connect (answers the outside system's URL for
-the browser) and DELETE /v1/modules/{name}/connect.
+the browser) and DELETE /v1/modules/{name}/connect. A module that serves the whole server (tenancy) is the operator's:
+every company but the default tenant gets 404 for it.
 
 
 Defects: POST /v1/me/defects (`maintenance:write:self`) `{truckId | trailerId, category, description, unsafe?, odometer?,

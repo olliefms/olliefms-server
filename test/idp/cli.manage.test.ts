@@ -641,6 +641,8 @@ describe("--json output", () => {
       ["user", "disable", "bob"],
       ["user", "enable", "bob"],
       ["idp", "key", "rotate"],
+      ["idp", "company-sign-in", "show"],
+      ["idp", "company-sign-in", "off"],
     ];
     const covered = new Set<string>();
     for (const argv of argvs) {

@@ -32,6 +32,11 @@ export const BUILTIN_ROUTES: readonly BuiltinRoute[] = [
   // A user's own sign-out everywhere (src/me/routes.ts, decision ME5): only
   // the built-in identity provider keeps sessions to end.
   { method: "POST", path: "/v1/me/sign-out-everywhere", auth: { kind: "scoped", scopes: [SCOPE.meWrite] } },
+  { method: "DELETE", path: "/v1/idp/users/{id}/company-sign-in", auth: USERS_WRITE },
+  // The company's own sign-in server (src/idp/admin/companySignIn.ts).
+  { method: "GET", path: "/v1/idp/company-sign-in", auth: SYSTEM_ADMIN },
+  { method: "PUT", path: "/v1/idp/company-sign-in", auth: SYSTEM_ADMIN },
+  { method: "DELETE", path: "/v1/idp/company-sign-in", auth: SYSTEM_ADMIN },
   // The admin API's clients (src/idp/admin/clients.ts).
   { method: "GET", path: "/v1/idp/clients", auth: SYSTEM_ADMIN },
   { method: "GET", path: "/v1/idp/clients/{clientId}", auth: SYSTEM_ADMIN },

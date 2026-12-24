@@ -8,6 +8,7 @@ import { createEventBus } from "../../src/events/bus.js";
 import { liveEventReader } from "../../src/events/names.js";
 import type { DocumentFetcher } from "../../src/http/publicDocument.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
+import type { ProviderFetch } from "../../src/idp/companySignIn/oidc.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createModuleHost, type ModuleHost } from "../../src/modules/host.js";
 import { type LoadedModule, migrationsOf } from "../../src/modules/manifest.js";
@@ -39,6 +40,8 @@ export async function testApp(
     limiter?: RateLimiter;
     // How client metadata documents are fetched (IDP_CIMD).
     fetchDocument?: DocumentFetcher;
+    // How companies' own sign-in servers are asked.
+    fetchProvider?: ProviderFetch;
     // Loaded modules: their migrations run and the app gets a module host.
     modules?: readonly LoadedModule[];
   } = {},
@@ -68,6 +71,7 @@ export async function testApp(
         config,
         authServer,
         ...(options.fetchDocument ? { fetchDocument: options.fetchDocument } : {}),
+        ...(options.fetchProvider ? { fetchProvider: options.fetchProvider } : {}),
       })
     : undefined;
   const eventBus = await createEventBus(t.db, t.pool, liveEventReader({ db: t.db, builtin }));

@@ -8,7 +8,13 @@ import { DEMO_ENTER_PATH, DEMO_PAGE, DEMO_RETURN_PATH, DEMO_START_PATH } from ".
 import { errorPage } from "./errors.js";
 import type { Branding } from "./html.js";
 import { ENROL_OPTIONS_PATH, ENROL_PAGE, RESET_ACCOUNT_PATH, RESET_PAGE } from "./links.js";
-import { AUTHORIZE_PATH, PASSKEY_OPTIONS_PAGE, REVOKE_PATH, TOKEN_PATH } from "./oauthRoutes.js";
+import {
+  AUTHORIZE_PATH,
+  COMPANY_RETURN_PAGE,
+  PASSKEY_OPTIONS_PAGE,
+  REVOKE_PATH,
+  TOKEN_PATH,
+} from "./oauthRoutes.js";
 
 // The module's routes the core's per-network limiter guards
 // (docs/design/rate-limiter.md), applied by the app before any body is read.
@@ -78,6 +84,15 @@ export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRou
     {
       method: "GET",
       path: LOGIN_PAGE,
+      limitClass: "authorize",
+      spends: navigable,
+      refusal: page("authorize"),
+    },
+    // Back from a company's own sign-in server: checking the answer asks that
+    // server two things or three.
+    {
+      method: "GET",
+      path: COMPANY_RETURN_PAGE,
       limitClass: "authorize",
       spends: navigable,
       refusal: page("authorize"),

@@ -8,12 +8,14 @@ import { setBrandText } from "../../src/email/brand.js";
 import { paletteOf } from "../../src/email/palette.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { perTenantAuthServer } from "../../src/idp/authServer.js";
+import { clientOf, getCompanySignIn, putCompanySignIn } from "../../src/idp/companySignIn/store.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { createTenant } from "../../src/tenancy/store.js";
 import { noteTenant, tenantAddressKey, tenantConfig } from "../../src/tenancy/urls.js";
+import { companyProvider } from "../helpers/companyProvider.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 // Decision T18: on a multi-tenant server each tenant's built-in identity
@@ -44,6 +46,8 @@ beforeAll(async () => {
   ).id;
   hosts.set("localhost", DEFAULT_TENANT_ID);
   hosts.set("b.test", tenantB);
+  const id = { issuer: "https://id.fleet-b.test", clientId: "ollie", clientSecret: "s" };
+  const provider = await companyProvider(id);
   config = loadConfig({
     DATABASE_URL: t.url,
     AUTH_SECRET: "t".repeat(40),
@@ -51,6 +55,7 @@ beforeAll(async () => {
     RP_ID: "localhost",
     RATE_LIMIT: "off",
     IDP_CIMD: "on",
+    MODULES_SECRET_KEY: Buffer.alloc(32, 7).toString("base64"),
   });
   bus = await createEventBus(t.db, t.pool);
   authServer = perTenantAuthServer(t.db, tenantConfig(config));
@@ -58,6 +63,7 @@ beforeAll(async () => {
     db: t.db,
     config,
     authServer,
+    fetchProvider: provider.fetch,
     fetchDocument: async (url) => ({
       status: 200,
       contentType: "application/json",
@@ -207,6 +213,81 @@ describe("the built-in identity provider per tenant", () => {
     // Another tenant's issuer: refused before any key is read.
     expect((await me("localhost", tokenB)).status).toBe(401);
     expect((await me("b.test", tokenA)).status).toBe(401);
+  });
+
+  it("offers a company's own sign-in server to that company only", async () => {
+    noteTenant({ id: tenantB, slug: "b", baseUrl: "https://b.test" });
+    const key = config.modules.secretKey;
+    await runInTenant(tenantB, () =>
+      t.db.transaction((tx) =>
+        putCompanySignIn(
+          tx,
+          { key, tenantId: tenantB, localSignIn: true },
+          {
+            name: "Fleet B's own",
+            issuer: "https://id.fleet-b.test",
+            clientId: "ollie",
+            clientSecret: "s",
+            enabled: true,
+            required: false,
+            matchEmail: true,
+            recheckDays: 7,
+          },
+          { target: null, detail: {} },
+        ),
+      ),
+    );
+    expect(await runInTenant(DEFAULT_TENANT_ID, () => getCompanySignIn(t.db))).toBeNull();
+    // Another company's row under this one's name opens nothing.
+    const row = await runInTenant(tenantB, () => getCompanySignIn(t.db));
+    if (!row) throw new Error("not stored");
+    expect(clientOf(key, row).clientSecret).toBe("s");
+    expect(() => clientOf(key, { ...row, tenantId: DEFAULT_TENANT_ID })).toThrow();
+    expect(() => clientOf(key, { ...row, issuer: "https://elsewhere.test" })).toThrow();
+
+    // The way to it starts at B's address, comes back there, and is good nowhere else.
+    const clientId = "https://agent.test/client.json";
+    const agent = "https://agent2.test/client.json";
+    const open = async (base: string) => {
+      const res = await app.request(
+        `${base}/idp/oauth2/authorize?${new URLSearchParams({
+          response_type: "code",
+          client_id: base.includes("b.test") ? agent : clientId,
+          redirect_uri: "https://agent.test/cb",
+          scope: "openid olliefms:trips:read",
+          code_challenge: "x".repeat(43),
+          code_challenge_method: "S256",
+          resource: `${new URL(base).origin}/mcp`,
+        })}`,
+        { headers: { accept: "text/html" } },
+      );
+      const page = await app.request(new URL(res.headers.get("location") ?? "", base).href);
+      const cookie = page.headers
+        .getSetCookie()
+        .map((line) => line.split(";")[0])
+        .join("; ");
+      return { text: await page.text(), cookie };
+    };
+    expect((await open("http://localhost:3000")).text).not.toContain("own</button>");
+    const { text, cookie } = await open("https://b.test");
+    expect(text).toContain("Sign in with Fleet B&#39;s own</button>");
+    const value = (name: string) =>
+      (new RegExp(`name="${name}" value="([^"]*)"`).exec(text)?.[1] ?? "").replaceAll("&amp;", "&");
+    const left = await app.request("https://b.test/idp/sign-in", {
+      method: "POST",
+      headers: { origin: "https://b.test", cookie, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        oauth_query: value("oauth_query"),
+        csrf: value("csrf"),
+        method: "company",
+      }).toString(),
+    });
+    const to = new URL(left.headers.get("location") ?? "");
+    expect(to.origin).toBe("https://id.fleet-b.test");
+    expect(to.searchParams.get("redirect_uri")).toBe("https://b.test/idp/sign-in/company/callback");
+    const answer = `/idp/sign-in/company/callback?code=x&state=${to.searchParams.get("state")}`;
+    const elsewhere = await app.request(`http://localhost:3000${answer}`, { headers: { cookie } });
+    expect(elsewhere.status).toBe(400);
   });
 
   it("shows each company its own name before sign-in, and never another's", async () => {

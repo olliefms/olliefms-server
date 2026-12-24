@@ -821,6 +821,24 @@ A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page t
 - **I2.** No IdP session lives past 90 days from its sign-in, however often it is used.
 - **I3.** A sign-in never adopts a session cookie the browser already carried (no fixation): it always makes a new session, and leaves the old one as it was.
 
+### Sign-in at the company's own server
+
+A `company_sign_in_attempt` row, one browser's way to the company's OpenID Connect provider and back. Explicit: `stage`. Implicit: gone after ten minutes (`expires_at`). Code: `src/idp/companySignIn/attempts.ts`, `src/idp/pages.ts`; decisions in [design/company-sign-in.md](design/company-sign-in.md).
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | the button on the sign-in page [the company has a provider, on and answering] | `sent` | a page leads to the provider, with a state, a nonce and a PKCE challenge |
+| `sent` | `GET /idp/sign-in/company/callback` with its state, in the browser that left | `spent` | before anything is asked of the provider; every refusal after this starts over |
+| `spent` | the ID token is good, and its subject is connected, or its checked address is one unconnected account's that is no administrator's | `matched` | connected first in the second case, audited `user company sign-in connect` |
+| `matched` | at once, in process | (none) | an IdP session; `last_sign_in_at` moves |
+| `spent` | the ID token is good, and nobody is matched | `unknown` | the connecting page |
+| `unknown` | a password or passkey sign-in on that page [neither side connected yet] | (none) | connected, and an IdP session |
+| any | another issuer or client id, or the provider turned off | same | of no use: `config_id` no longer matches |
+
+- **C1.** Every step names the state and the browser's CSRF cookie, both stored as SHA-256, so an answer opened in another browser does nothing.
+- **C2.** While `company_sign_in.required`, an account without `system:admin` is refused its own password or passkey (403, said only once it proved right), and its IdP sessions, codes and refresh tokens stop working `recheck_days` after `company_identity.last_sign_in_at`. They work again after the next sign-in there. Access tokens already issued run out.
+- **C3.** Whoever connects a person holds a share lock on `company_sign_in`; a change of it holds an update lock.
+
 ### Sign-out
 
 RP-initiated logout (`src/idp/pages.ts`). Nothing is ended without the browser's own IdP session.

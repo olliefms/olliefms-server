@@ -150,6 +150,18 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     summary: "Give a confidential client a new secret, printed once. The old secret stops working at once.",
   },
   {
+    name: "idp company-sign-in show",
+    synopsis: "",
+    summary: "Show the company's own sign-in server, never its secret, and how many people are connected.",
+  },
+  {
+    name: "idp company-sign-in off",
+    synopsis: "",
+    summary:
+      "Turn the company's own sign-in server off: no longer offered or required. Who is connected is kept, " +
+      "so an administrator can turn it on again.",
+  },
+  {
     name: "idp service-account create",
     synopsis:
       "--name N --scope S... [--allow-privileged] [--description T] " +

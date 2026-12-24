@@ -12,6 +12,7 @@ import {
   classifyRoute,
   isReservedEmail,
   isScope,
+  NOTHING_REVOKED,
   type PrincipalEnv,
   presentAccount,
   requireScope,
@@ -42,6 +43,7 @@ import {
   signOutAccount,
 } from "../accountOps.js";
 import { findUser, lockUser, passwordLimits, revocation, USER_COLUMNS } from "../cli/accounts.js";
+import { disconnectUser, identityOf } from "../companySignIn/store.js";
 import type { IdpDeps } from "../deps.js";
 import { liveSignIns } from "../idpSession.js";
 import {
@@ -117,6 +119,23 @@ const Account = z
           "Live sign-ins: sessions, and each app sign-in that can still renew its access though the session it " +
           "was made in is over. 0: signed in nowhere, except that an access token already issued works until it " +
           "expires (15 minutes by default). idp.users.get only",
+      }),
+    companySignIn: z
+      .object({
+        linkedBy: z.enum(["email", "sign-in"]).openapi({
+          description:
+            "email: the company's sign-in server said the account's address is theirs; sign-in: they also " +
+            "signed in here, once",
+        }),
+        linkedAt: z.string().datetime(),
+        lastSignInAt: z.string().datetime(),
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The person the account is connected to at the company's own sign-in server; null for none. " +
+          "idp.users.get only",
       }),
   })
   .openapi("IdpUser");
@@ -329,6 +348,29 @@ const signOutRoute = classifyRoute(
       "device's passkey, then sign out. An access token already " +
       "issued works until it expires (15 minutes by default); to cut the user off at once, disable the " +
       `account. Truck devices are not affected. ${RULE}${KEYED}`,
+    middleware: [requireScope(SCOPE.usersWrite)],
+    request: { params: UserId },
+    responses: {
+      200: ok("The user, and what was signed out", WithRevoked),
+      ...refusals,
+      409: problemResponse("idempotency-in-progress"),
+      422: problemResponse("idempotency-mismatch"),
+    },
+  }),
+  write,
+);
+
+const disconnectRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/idp/users/{id}/company-sign-in",
+    tags: ["idp"],
+    operationId: "idp.users.disconnectCompanySignIn",
+    summary: "Disconnect a user from the company's own sign-in server",
+    description:
+      "For an account connected to the wrong person. Signs the user out everywhere. Whoever next comes from " +
+      "the company's sign-in server is matched afresh: while matchEmail is on, somebody with the account's " +
+      `address there is connected again. Nothing happens to an account that is not connected. ${RULE}${KEYED}`,
     middleware: [requireScope(SCOPE.usersWrite)],
     request: { params: UserId },
     responses: {
@@ -588,11 +630,17 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
         ),
       )
       .limit(1);
+    const connected = await identityOf(deps.db, user.id);
     const view: AccountView = {
       ...viewOf(user, prefix),
       hasPassword: password !== undefined,
       passkeys: await deps.db.$count(passkeyTable, eq(passkeyTable.userId, user.id)),
       ...(await liveSignIns(deps.db, user.id)),
+      companySignIn: connected && {
+        linkedBy: connected.linkedBy,
+        linkedAt: connected.linkedAt.toISOString(),
+        lastSignInAt: connected.lastSignInAt.toISOString(),
+      },
     };
     return respond(c, { status: 200, body: presentAccount(p, view) });
   });
@@ -732,6 +780,35 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
         return {
           status: 200,
           body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },
+        };
+      },
+    );
+    return respond(c, result);
+  });
+
+  app.openapi(disconnectRoute, async (c) => {
+    const p = adminCaller(c, "user accounts");
+    const result = await onUser(
+      c,
+      p,
+      c.req.valid("param").id,
+      { command: "user company sign-in disconnect", suffix: "/company-sign-in" },
+      {},
+      async (tx, id, draft, current) => {
+        const user = await lockUser(tx, id, draft);
+        guardFor(current)({ user, after: { roles: user.roles, extraScopes: user.extraScopes ?? [] } });
+        const was = await disconnectUser(tx, user.id);
+        // An account that was not connected is left alone, sign-ins and all.
+        const removed = was
+          ? revocation(await revokeUserCredentials(tx, user.id))
+          : revocation(NOTHING_REVOKED);
+        Object.assign(draft.detail, { issuer: was?.issuer, ...removed });
+        return {
+          status: 200,
+          body: {
+            user: presentAccount(current, viewOf(user, prefix)),
+            ...removed,
+          },
         };
       },
     );

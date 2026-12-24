@@ -347,6 +347,7 @@ const IDP_SETTINGS = [
   "IDP_CIMD",
   "IDP_CIMD_HOSTS",
   "IDP_CIMD_SCOPES",
+  "IDP_COMPANY_SIGN_IN_CIDRS",
 ] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
@@ -384,6 +385,9 @@ export type IdpConfig = {
   // scopes: the API scopes it may ask for (IDP_CIMD_SCOPES), prefixed, null
   // for whatever its person may do. Null: off.
   cimd: { hosts: string[] | null; scopes: string[] | null } | null;
+  // Private networks a company's own sign-in server may be on
+  // (IDP_COMPANY_SIGN_IN_CIDRS). Empty: public addresses only.
+  companySignInCidrs: string[];
 };
 
 export const DEFAULT_IDP_INSTANCE_NAME = "OllieFMS";
@@ -596,6 +600,10 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
   }
   const dcr = dcrConfig(env, prefix);
   const cimd = cimdConfig(env, prefix);
+  const companySignInCidrs = listOf(env.IDP_COMPANY_SIGN_IN_CIDRS);
+  for (const c of companySignInCidrs) {
+    if (!CIDR.test(c)) fail("IDP_COMPANY_SIGN_IN_CIDRS", `${c} is not a network in CIDR form`);
+  }
   return {
     issuer,
     signingAlg,
@@ -607,6 +615,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     bootstrapOwner,
     dcr,
     cimd,
+    companySignInCidrs,
   };
 }
 

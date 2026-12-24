@@ -1280,7 +1280,7 @@ process, so install only modules you trust. None ships with the server;
 | Setting | Default | |
 |---|---|---|
 | `OLLIE_MODULES` | empty | Comma list of package names or absolute paths to load. A module that does not load fails boot. |
-| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`), the same on every instance. Encrypts secret settings and connect credentials; required when a loaded module has either. |
+| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`), the same on every instance. Encrypts secret settings and connect credentials; required when a loaded module has either. Also tenants' SMTP passwords and the secret of a [company's own sign-in server](docs/operations/company-sign-in.md). |
 
 Migration 0045 adds the `module_state` and `module_connect_state` tables and
 changes nothing without modules. Installing, connecting, event delivery and
@@ -1392,6 +1392,7 @@ page.
 | `IDP_CIMD` | `off` | `on` lets a program sign people in with an https address as its client id, as Claude does ([Programs known by an address](#programs-known-by-an-address)) |
 | `IDP_CIMD_HOSTS` | any | The hosts such an address may be on (`claude.ai`), comma- or space-separated; `*` for any |
 | `IDP_CIMD_SCOPES` | any | The most such a program may be given; unset or `*` is what its person holds |
+| `IDP_COMPANY_SIGN_IN_CIDRS` | empty | Private networks a company's own sign-in server may be on, comma-separated CIDRs; otherwise public addresses only ([A company's own sign-in server](docs/operations/company-sign-in.md)) |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.

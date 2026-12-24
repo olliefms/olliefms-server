@@ -97,6 +97,7 @@ export type AccountView = {
   passkeys?: number;
   sessions?: number;
   signIns?: number;
+  companySignIn?: { linkedBy: "email" | "sign-in"; linkedAt: string; lastSignInAt: string } | null;
 };
 
 const SHOWN = fields<AccountView>()(
@@ -119,6 +120,7 @@ const SHOWN = fields<AccountView>()(
   "passkeys",
   "sessions",
   "signIns",
+  "companySignIn",
 );
 const NOTHING = fields<AccountView>()();
 

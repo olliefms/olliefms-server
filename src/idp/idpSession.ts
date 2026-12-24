@@ -3,6 +3,8 @@ import type { Db } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
 import { oauthRefreshToken } from "../db/schema/idp.js";
 import { findActiveAccount } from "./account.js";
+import { companySignInOwed } from "./companySignIn/rule.js";
+import { idpNow, setIdpSessionClock } from "./idpClock.js";
 
 // The IdP session: the browser's sign-in at the authorization server, made only
 // by its own sign-in (src/idp/signInPlugin.ts) with kind "idp". It is the only
@@ -18,12 +20,7 @@ export const IDP_SESSION_IDLE_SECONDS = 30 * 24 * 60 * 60;
 export const IDP_SESSION_UPDATE_AGE_SECONDS = 24 * 60 * 60;
 export const IDP_SESSION_ABSOLUTE_SECONDS = 90 * 24 * 60 * 60;
 
-let clock: (() => Date) | undefined;
-// Tests move time. Production leaves this unset.
-export function setIdpSessionClock(next: (() => Date) | undefined): void {
-  clock = next;
-}
-export const idpNow = (): Date => clock?.() ?? new Date();
+export { idpNow, setIdpSessionClock };
 
 // The IdP's cookies. On HTTPS each name has the __Host- prefix: Secure, Path=/
 // and no Domain, so no other host or path can set or read it. Plain http
@@ -87,7 +84,7 @@ export type IdpSessionRow = {
 };
 
 export type IdpSessionState =
-  // No IdP session cookie, or one naming no live session.
+  // No IdP session cookie, or one naming no session that lets anyone in now.
   | { state: "none" }
   // A cookie naming a session that may not stand as an IdP session: one whose
   // kind is not "idp" (the database admits none since migration 0029).
@@ -186,6 +183,8 @@ export async function resolveIdpSession(
     expiresAt: row.expiresAt,
   };
   if (!(await findActiveAccount(db, row.userId))) return { state: "inactive", session: live };
+  // Kept, but no sign-in until its person was at the company's own server again.
+  if (await companySignInOwed(db, row.userId)) return { state: "none" };
   let expiresAt = row.expiresAt;
   // Extended at most once a day, never past the cap.
   if (now.getTime() - row.updatedAt.getTime() >= IDP_SESSION_UPDATE_AGE_SECONDS * 1000) {

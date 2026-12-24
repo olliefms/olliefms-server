@@ -112,7 +112,7 @@ describe("who can hold an operator scope", () => {
   });
 
   it("is refused to a service account made over the API, whatever the caller holds", async () => {
-    for (const scope of ["instance:read", "olliefms:instance:write"]) {
+    for (const scope of ["instance:read", "instance:provision", "olliefms:instance:write"]) {
       const res = await call("POST", "/v1/idp/clients", owner, {
         kind: "service",
         name: "Sneaky",
@@ -154,7 +154,7 @@ describe("who can hold an operator scope", () => {
     const tokens = await kit.codeFlow({
       cookie: kit.idpCookie(await kit.issueSession(olive?.id as string)),
       clientId,
-      scope: "olliefms:trips:read olliefms:instance:read olliefms:instance:write",
+      scope: "olliefms:trips:read olliefms:instance:read olliefms:instance:provision olliefms:instance:write",
     });
     const me = await call("GET", "/v1/me", { authorization: `Bearer ${tokens.access_token}` });
     expect(me.body.scopes).toEqual(["olliefms:trips:read"]);
@@ -188,6 +188,43 @@ describe("an owner cannot take over the operator's account", () => {
   });
 });
 
+describe("a sign-up service's account", () => {
+  it("adds a company and invites its owner, and can't lock any company out", async () => {
+    const made = await cli(
+      t,
+      createArgs(
+        ...["--name", "Sign-up", "--scope", "instance:read", "--scope", "instance:provision"],
+        "--allow-privileged",
+      ),
+    );
+    expect(made.code, made.stderr).toBe(0);
+    const account = made.json() as { clientId: string; clientSecret: string };
+    const signUp = await serviceToken(account.clientId, account.clientSecret);
+    const path = "/v1/instance/tenants/newco";
+    const added = await call("POST", "/v1/instance/tenants", signUp, {
+      slug: "newco",
+      name: "Newco",
+      baseUrl: "https://newco.fleet.test",
+    });
+    expect(added.status).toBe(201);
+    expect((await call("POST", `${path}/owner-invitation`, signUp, { username: "nora" })).status).toBe(201);
+    expect((await call("GET", path, signUp)).body.status).toBe("active");
+    for (const [method, what, body] of [
+      ["PUT", "suspension", undefined],
+      ["DELETE", "suspension", undefined],
+      ["PUT", "closure", { reason: "unpaid" }],
+      ["DELETE", "closure", undefined],
+      ["PUT", "deletion", { reason: "requested" }],
+      ["DELETE", "deletion", undefined],
+    ] as const) {
+      const res = await call(method, `${path}/${what}`, signUp, body);
+      expect(res.status, `${method} ${what}`).toBe(403);
+      expect(res.body.requiredScope).toBe("olliefms:instance:write");
+    }
+    expect((await call("GET", path, signUp)).body).toMatchObject({ status: "active", closing: null });
+  });
+});
+
 describe("the tenant list", () => {
   it("is closed to a company's own people, owners included", async () => {
     for (const headers of [owner, fleet]) {
@@ -201,7 +238,9 @@ describe("the tenant list", () => {
       ] as const) {
         const res = await call(method, path, headers, body);
         expect(res.status, path).toBe(403);
-        expect(res.body.requiredScope).toBe("olliefms:instance:write");
+        expect(res.body.requiredScope, path).toBe(
+          method === "POST" ? "olliefms:instance:provision" : "olliefms:instance:write",
+        );
       }
     }
     expect((await call("GET", "/v1/instance/tenants", {})).status).toBe(401);
@@ -310,7 +349,7 @@ describe("the tenant list", () => {
       cursor = res.body.nextCursor as string | null;
     } while (cursor);
     // The last is whichever won the race above: a tenant's row is never deleted.
-    expect(seen).toEqual(["default", "elsewhere", "acme", expect.stringMatching(/^(one|two)$/)]);
+    expect(seen).toEqual(["default", "elsewhere", "newco", "acme", expect.stringMatching(/^(one|two)$/)]);
     for (const body of [
       { slug: "Bad Slug", name: "X" },
       { slug: "ok", name: " " },

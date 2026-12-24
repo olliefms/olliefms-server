@@ -1,9 +1,10 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { AuditDraft } from "../cli/audit.js";
 import { refused } from "../cli/errors.js";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { CLOSED_REASONS, DELETE_REASONS } from "../db/schema/tenant.js";
 import { FEATURE_NAMES } from "../features/catalog.js";
@@ -49,7 +50,7 @@ import { inTenantOf } from "./within.js";
 // - a company's own fleet settings, /v1/settings/fleet, for its administrator
 //   (system:admin), who reaches that tenant only;
 // - the list of tenants, /v1/instance/tenants, for the server's operator
-//   (instance:read and instance:write), who reaches every tenant's entry here
+//   (instance:read, instance:provision and instance:write), who reaches every tenant's entry here
 //   and no tenant's records.
 //
 // The operator's scopes count only in the default tenant (scopesHere), so these
@@ -246,7 +247,11 @@ const TruckActivity = z
   })
   .openapi("InstanceTruckActivity");
 
-const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
+const scoped = (...scopes: [Scope, ...Scope[]]) => ({ kind: "scoped", scopes }) as const;
+// Adding a tenant and inviting its first owner: a sign-up service needs these
+// two and must not be able to lock a company out. A 403 names the first scope,
+// so the narrow one leads.
+const PROVISION = [SCOPE.instanceProvision, SCOPE.instanceWrite] as const;
 const json = (schema: z.ZodTypeAny, description: string) => ({
   description,
   content: { "application/json": { schema } },
@@ -351,7 +356,7 @@ const createTenantRoute = classifyRoute(
       "An empty fleet with no users: its first owner is made with instance.tenants.inviteOwner, or on " +
       "the server's host with olliefms --tenant <slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same " +
       "slug is 409. Audited.",
-    middleware: [requireScope(SCOPE.instanceWrite)],
+    middleware: [requireScope(...PROVISION)],
     request: body(TenantCreate),
     responses: {
       201: json(Tenant, "Added"),
@@ -362,7 +367,7 @@ const createTenantRoute = classifyRoute(
       ),
     },
   }),
-  scoped(SCOPE.instanceWrite),
+  scoped(...PROVISION),
 );
 const inviteOwnerRoute = classifyRoute(
   createRoute({
@@ -378,7 +383,7 @@ const inviteOwnerRoute = classifyRoute(
       "the credential is removed later, or with another username, it is 409 owner-exists: it never opens an account a company already uses. Built-in accounts " +
       "only. The response is a secret: Idempotency-Key is refused (400). Audited.",
     middleware: [
-      requireScope(SCOPE.instanceWrite),
+      requireScope(...PROVISION),
       refuseIdempotencyKey("This response holds a one-time link, which is never stored for replay"),
     ],
     request: { params: slugParam, ...body(OwnerInvitation) },
@@ -395,7 +400,7 @@ const inviteOwnerRoute = classifyRoute(
       ),
     },
   }),
-  scoped(SCOPE.instanceWrite),
+  scoped(...PROVISION),
 );
 const suspension = (method: "put" | "delete") =>
   classifyRoute(
@@ -488,6 +493,9 @@ const scheduleDeletionRoute = classifyRoute(deletion("put"), scoped(SCOPE.instan
 const cancelDeletionRoute = classifyRoute(deletion("delete"), scoped(SCOPE.instanceWrite));
 
 const caller = administrator;
+// The one of the two scopes the caller came with, which adminWrite judges again.
+const provisionScope = (c: Context<PrincipalEnv>): Scope =>
+  covers(caller(c).scopes, SCOPE.instanceWrite) ? SCOPE.instanceWrite : SCOPE.instanceProvision;
 const badInput = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
 
 const present = (t: TenantRow) => ({
@@ -602,17 +610,12 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       target: slug,
       detail: { slug, name, baseUrl, ...(featuresOff.length ? { featuresOff } : {}) },
     };
-    const row = await adminWrite(
-      c,
-      SCOPE.instanceWrite,
-      [{ command: "tenant create", draft }],
-      async (tx) => {
-        const made = await addTenant(tx, deps.config, { slug, name, baseUrl });
-        draft.detail.tenantId = made.id;
-        if (input.features) await inTenantOf(tx, made.id, () => setFeatures(tx, features));
-        return made;
-      },
-    );
+    const row = await adminWrite(c, provisionScope(c), [{ command: "tenant create", draft }], async (tx) => {
+      const made = await addTenant(tx, deps.config, { slug, name, baseUrl });
+      draft.detail.tenantId = made.id;
+      if (input.features) await inTenantOf(tx, made.id, () => setFeatures(tx, features));
+      return made;
+    });
     return c.json(present(row), 201);
   });
 
@@ -625,7 +628,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const draft: AuditDraft = { target: slug, detail: { slug, username } };
     const invited = await adminWrite(
       c,
-      SCOPE.instanceWrite,
+      provisionScope(c),
       [{ command: "tenant owner invite", draft }],
       async (tx) => {
         if (!builtin)

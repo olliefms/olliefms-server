@@ -213,7 +213,8 @@ there and map their scopes as `docs/identity-providers.md` shows.
 `system:admin` administers one company: its settings, email, brand, modules,
 clients and owners. What reaches the whole server (adding or suspending
 tenants) is the operator's: the CLI on the host, or the separate
-`instance:read` and `instance:write` scopes, which no role holds.
+`instance:read`, `instance:provision` and `instance:write` scopes, which no
+role holds.
 [docs/operations/operator-access.md](docs/operations/operator-access.md) lists
 who controls what.
 
@@ -1466,8 +1467,8 @@ olliefms idp service-account delete <client>
 
 `--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
 no OpenID Connect scope, and no deferred (backlog) or retired scope.
-`system:admin`, `users:write` and the operator's `instance:read` and
-`instance:write` ([operator access](docs/operations/operator-access.md)) need
+`system:admin`, `users:write` and the operator's `instance:read`,
+`instance:provision` and `instance:write` ([operator access](docs/operations/operator-access.md)) need
 `--allow-privileged`. The secret is
 printed once and only its hash is stored; the audit row holds neither the
 secret nor the description. The account gets a token with

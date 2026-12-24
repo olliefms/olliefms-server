@@ -77,7 +77,7 @@ paste. With an `OIDC_SCOPE_PREFIX` other than `olliefms:`, replace the prefix.
 
 The truck-device bundle (`T` in `docs/scopes.md`) is not provider
 configuration: devices get it from the server when they are enrolled. No bundle
-holds the operator's `instance:read` and `instance:write`: grant them to a
+holds the operator's `instance:read`, `instance:provision` and `instance:write`: grant them to a
 control plane's machine client only, if at all
 ([operator access](operations/operator-access.md)). A
 service account holds no role; give each integration's client an explicit

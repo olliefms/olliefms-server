@@ -22,7 +22,8 @@ give it, to a service account (docs/operations/operator-access.md).
 | `company:export` | `olliefms:company:export` | all | O | in use | Download all of the company's records and documents at once, pay, licences and medical cards included |
 | `company:import` | `olliefms:company:import` | all | O | in use | Bring all of a company's records in from OllieFMS v2, or replace an earlier import |
 | `instance:read` | `olliefms:instance:read` | instance | - | in use; operator only | List and read the tenants this server serves and how many trucks each ran, never a tenant's own records |
-| `instance:write` | `olliefms:instance:write` | instance | - | in use; operator only | Add, suspend and resume tenants of this server |
+| `instance:provision` | `olliefms:instance:provision` | instance | - | in use; operator only | Add tenants to this server and invite the first owner of one nobody has set up, and nothing else |
+| `instance:write` | `olliefms:instance:write` | instance | - | in use; operator only | Add, suspend, resume, close and reopen tenants of this server, and say when one may be deleted |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
 | `me:read` | `olliefms:me:read` | own | O F D B S V T | in use | Own principal details and driver profile, or a truck device's truck and roster |

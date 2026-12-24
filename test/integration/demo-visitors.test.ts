@@ -23,7 +23,7 @@ import {
 } from "../../src/db/schema/index.js";
 import { driveFleet } from "../../src/demo/drive.js";
 import { fleetOf } from "../../src/demo/fleet.js";
-import { driveVisits } from "../../src/demo/jobs.js";
+import { driveVisits, pauseAfter } from "../../src/demo/jobs.js";
 import {
   keepSpares,
   startVisit,
@@ -263,6 +263,21 @@ describe("a demo of the visitor's own", () => {
     });
   });
 
+  it("starts with a company that runs well: a truck or two late, the rest on time", async () => {
+    const owner = await as(first, "owner");
+    type Item = { kind: string; title?: string; subject: { type: string } };
+    const list = async () =>
+      ((await owner("GET", "/v1/attention?section=trips&limit=100")).body.items as Item[]).filter((x) =>
+        /late|hours|appointment/.test(x.kind),
+      );
+    // The first answer may leave out plans still being made.
+    await list();
+    await new Promise((done) => setTimeout(done, 3_000));
+    const late = await list();
+    expect(late.length).toBeGreaterThanOrEqual(1);
+    expect(late.length).toBeLessThanOrEqual(3);
+  });
+
   it("lets each role in without a password, to the app it uses", async () => {
     const home = `https://${first.slug}.fleet.test`;
     expect(await enter(first, "owner")).toMatchObject({ status: 303, to: `${home}/sign-in` });
@@ -482,6 +497,51 @@ describe("its trucks", () => {
   });
 });
 
+describe("a demo that waited for its visitor", () => {
+  it("is given with a new trip for the driver, and a truck that sat still starts where it stopped", async () => {
+    expect((await press()).res.status).toBe(503);
+    await makeSpare();
+    const [spare] = (await live()).filter((d) => !d.demoUsedAt);
+    const id = spare?.id as string;
+    const trips = () => runInTenant(id, () => t.db.select().from(trip));
+    const fleet = await runInTenant(id, () => fleetOf(t.db));
+    const crew = fleet?.crews[0];
+    const own = async () =>
+      (await trips()).filter((x) => x.truckId === crew?.truckId && x.status === "dispatched");
+    const [old] = await own();
+    await runInTenant(id, () =>
+      t.db.execute(sql`update trip set updated_at = now() - interval '2 hours' where id = ${old?.id}`),
+    );
+    // While it waits, nothing is changed for nobody.
+    await runInTenant(id, () => driveFleet(t.db));
+    expect((await own()).map((x) => x.id)).toEqual([old?.id]);
+
+    const d = await start("driver");
+    expect(d.id).toBe(id);
+    await enter(d, "driver");
+    const [now, ...more] = await own();
+    expect(more).toEqual([]);
+    expect(now?.id).not.toBe(old?.id);
+    // Not again when they come back in.
+    await runInTenant(id, () => driveFleet(t.db));
+    expect((await own()).map((x) => x.id)).toEqual([now?.id]);
+
+    // Nobody looked for hours: trips end and begin at one place, and no truck
+    // goes back to where it was last seen to start the next.
+    await runInTenant(id, async () => {
+      await driveFleet(t.db, new Date(Date.now() + 9 * 3_600_000));
+      const { rows } = await t.db.execute<{ hours: number }>(sql`
+        select extract(epoch from s.actual_arrival - x.dispatched_at)::float / 3600 as hours
+        from trip x join trip_stop s on s.trip_id = x.id and s.position = 1
+        where x.dispatched_at > now() + interval '1 minute' and s.actual_arrival is not null
+          and x.truck_id <> ${crew?.truckId}`);
+      expect(rows.length).toBeGreaterThan(2);
+      expect(Math.max(...rows.map((r) => Number(r.hours)))).toBeLessThan(0.5);
+    });
+    await endVisitorDemo(t.db, id);
+  }, 60_000);
+});
+
 describe("the reset", () => {
   it("leaves a demo in use alone, and takes away an unused one whole, and nothing of anyone else's", async () => {
     const real = await idOf("real");
@@ -526,6 +586,7 @@ describe("the reset", () => {
     // Its cookie leads nowhere now: the page offers a new one.
     const page = await (await get("https://demo.fleet.test/idp/demo", first.jar)).text();
     expect(page).not.toContain("/idp/demo/return");
+    expect(page).toContain("The demo you started before has ended");
   });
 });
 
@@ -558,9 +619,9 @@ describe("room for visitors", () => {
     expect(full.res.status).toBe(503);
     expect(await full.res.text()).toContain("Every demo is in use");
 
-    // One left alone for hours makes room, but only when somebody asks.
+    // One left alone for half an hour makes room, but only when somebody asks.
     const [a, b, c] = given as [Visitor, Visitor, Visitor];
-    await usedAgo(b.id, 3 * 3_600_000);
+    await usedAgo(b.id, 31 * 60_000);
     expect(await makeSpare()).toBe(false);
     expect((await live()).map((x) => x.id).sort()).toEqual([a.id, b.id, c.id].sort());
     expect((await press()).res.status).toBe(503);
@@ -609,7 +670,7 @@ describe("room for visitors", () => {
     for (const d of await live()) await endVisitorDemo(t.db, d.id);
     const crowd: string[] = [];
     for (let i = 0; i < 4; i += 1) crowd.push(await given("198.51.100.7", 4 - i));
-    const alone = await given("203.0.113.9", 60, 90, 90);
+    const alone = await given("203.0.113.9", 25, 90, 90);
     // Four at most from one network on a small server.
     expect(await from("198.51.100.7", 5)).toEqual({ none: "theirs" });
     // Full: the visitor alone keeps theirs, though unused for longer.
@@ -625,11 +686,16 @@ describe("room for visitors", () => {
     expect(row?.demoNetwork).not.toContain("203.0.113.9");
   });
 
-  it("waits only 20 minutes for one that was opened and left, however long it had stood ready", async () => {
+  it("waits only 10 minutes for one that was opened and left, however long it had stood ready", async () => {
     for (const d of await live()) await endVisitorDemo(t.db, d.id);
-    const looked = await given(null, 25, 600);
+    const looked = await given(null, 12, 600);
     expect(await from("192.0.2.1", 1)).toEqual({ none: "making" });
     expect(await alive(looked)).toBe(false);
+  });
+
+  it("rests longer after a long run, so many demos in use don't take the database from real companies", () => {
+    expect(pauseAfter(200)).toBe(30_000);
+    expect(pauseAfter(20_000)).toBe(60_000);
   });
 
   it("holds only so many files, of a size that is said, two at a time", async () => {

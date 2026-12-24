@@ -116,10 +116,11 @@ async function signIn(ask: Ask = {}) {
   });
   return { text, tokens };
 }
-const refused = async (res: Response) => {
+const UNSUITABLE = "cannot work with the application";
+const refused = async (res: Response, why = "could not check the application") => {
   expect(res.status).toBe(400);
   expect(res.headers.get("location")).toBeNull();
-  expect(await res.text()).toContain("could not check the application");
+  expect(await res.text()).toContain(why);
 };
 
 beforeAll(async () => {
@@ -345,19 +346,26 @@ describe("a sign-in by a program nobody registered", () => {
 
 describe("the document", () => {
   it("refuses a sign-in it does not support", async () => {
+    // Only a document that names itself is said to be unsuitable: of the rest the
+    // page tells nothing, or it would say what this server gets from an address.
     const cases: Array<() => Promise<PublicDocument>> = [
-      json(agent({ client_id: "https://agent.example.com/other.json" })),
       json(agent({ token_endpoint_auth_method: "private_key_jwt" })),
+      json(agent({ client_id: "https://agent.example.com/other.json" })),
+      json(agent(), { body: "nope" }),
+      json(agent(), { body: '{"ok":true}' }),
       json(agent(), { status: 404 }),
       json(agent(), { status: 302 }),
       json(agent(), { contentType: "text/html" }),
-      json(agent(), { body: "nope" }),
     ];
     for (const [i, answer] of cases.entries()) {
       // Each at an address of its own: one that failed is not tried again at once.
       const clientId = `https://agent.example.com/${i}.json`;
-      documents.set(clientId, answer);
-      await refused(await authorize({ clientId }));
+      const own =
+        i === 0
+          ? json(agent({ client_id: clientId, token_endpoint_auth_method: "private_key_jwt" }))
+          : answer;
+      documents.set(clientId, own);
+      await refused(await authorize({ clientId }), i === 0 ? UNSUITABLE : undefined);
       expect(await row(clientId)).toBeUndefined();
     }
   });
@@ -368,7 +376,7 @@ describe("the document", () => {
       "https://127.0.0.1/c",
       "https://agent.example.com/",
     ]) {
-      await refused(await authorize({ clientId }));
+      await refused(await authorize({ clientId }), UNSUITABLE);
     }
     await authorize({ clientId: "some-client" });
     expect(fetches).toEqual([]);
@@ -440,19 +448,39 @@ describe("the document", () => {
     expect(await clients.prepare(AGENT)).toBeNull();
     clock += 2 * 3600_000;
     answer = json(agent(), { status: 404 });
-    expect(await clients.prepare(AGENT)).toContain("404");
+    expect((await clients.prepare(AGENT))?.detail).toContain("404");
     clock += 60_000;
     answer = json(agent(), { status: 503 });
-    expect(await clients.prepare(AGENT)).toContain("503");
+    expect((await clients.prepare(AGENT))?.detail).toContain("503");
     clock += 60_000;
     answer = json(agent());
     expect(await clients.prepare(AGENT)).toBeNull();
   });
 
+  it("is never this server's own, listed or not", async () => {
+    const base = t.config;
+    const config = {
+      ...base,
+      publicBaseUrl: "https://fleet.example.com",
+      idp: base.idp && { ...base.idp, cimd: { hosts: ["claude.ai"], scopes: null } },
+    };
+    const clients = metadataClients({
+      db: t.db,
+      config,
+      ensureResource: async () => undefined,
+      fetcher: () => Promise.reject(new Error("fetched")),
+    });
+    expect(await clients.prepare("https://fleet.example.com/client.json")).toEqual({
+      code: "client_unsuitable",
+      detail: "metadata client: this server's own host",
+    });
+    expect((await clients.prepare(AGENT))?.code).toBe("client_not_listed");
+  });
+
   it("may not send answers to this server's own address", async () => {
     const clientId = "https://agent.example.com/own.json";
     documents.set(clientId, json(agent({ client_id: clientId, redirect_uris: [`${ORIGIN}/cb`] })));
-    await refused(await authorize({ clientId, redirectUri: `${ORIGIN}/cb` }));
+    await refused(await authorize({ clientId, redirectUri: `${ORIGIN}/cb` }), UNSUITABLE);
   });
 
   it("is fetched for a program in use while hosts that never answer hold every other fetch", async () => {
@@ -473,7 +501,7 @@ describe("the document", () => {
     });
     for (let i = 0; i < 10; i++) void clients.prepare(`https://hang.example.com/${i}`);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await clients.prepare("https://hang.example.com/more")).toContain("too many documents");
+    expect((await clients.prepare("https://hang.example.com/more"))?.detail).toContain("too many documents");
     expect(await clients.prepare(AGENT)).toBeNull();
   });
 
@@ -502,8 +530,8 @@ describe("the document", () => {
       },
     });
     const id = "https://agent.example.com/backoff.json";
-    expect(await clients.prepare(id)).toContain("no answer");
-    expect(await clients.prepare(id)).toContain("no answer");
+    expect((await clients.prepare(id))?.detail).toContain("no answer");
+    expect((await clients.prepare(id))?.detail).toContain("no answer");
     expect(calls).toBe(1);
     clock += 11_000;
     await clients.prepare(id);
@@ -573,7 +601,7 @@ describe("limits and administration", () => {
     const was = idp.cimd;
     try {
       idp.cimd = { hosts: ["claude.ai"], scopes: null };
-      await refused(await authorize());
+      await refused(await authorize(), "does not accept the application");
       const refresh = await kit.refresh(tokens.body.refresh_token as string, AGENT);
       expect(refresh.res.status).toBe(400);
       expect(refresh.body.error).toBe("invalid_grant");

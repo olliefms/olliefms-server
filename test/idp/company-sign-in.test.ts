@@ -1,12 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { SignJWT, UnsecuredJWT } from "jose";
 import Provider from "oidc-provider";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { session as sessionTable, user as userTable } from "../../src/db/schema/auth.js";
+import {
+  account as accountTable,
+  session as sessionTable,
+  user as userTable,
+} from "../../src/db/schema/auth.js";
 import { companyIdentity, companySignIn, companySignInAttempt } from "../../src/db/schema/companySignIn.js";
 import { principal } from "../../src/db/schema/index.js";
 import { DocumentFetchError } from "../../src/http/publicDocument.js";
@@ -586,6 +590,33 @@ describe("signing in at the company's own server", () => {
     expect((await call("DELETE", `/v1/idp/users/${ids.olive}/company-sign-in`, undefined, mona)).status).toBe(
       403,
     );
+  });
+
+  it("disconnects no administrator while none has a way in of their own", async () => {
+    const mine = and(eq(accountTable.userId, ids.olive as string), eq(accountTable.providerId, "credential"));
+    const [kept] = await t.db.select().from(accountTable).where(mine);
+    const path = `/v1/idp/users/${ids.olive}/company-sign-in`;
+    await t.db.insert(companyIdentity).values({
+      userId: ids.olive as string,
+      issuer: ISSUER,
+      subject: "u-olive",
+      linkedBy: "sign-in",
+      linkedAt: new Date(),
+      lastSignInAt: new Date(),
+    });
+    await t.db.update(accountTable).set({ password: null }).where(mine);
+    try {
+      const refused = await call("DELETE", path);
+      expect(refused.status, refused.text).toBe(409);
+      expect(slugOf(refused)).toBe("administrator-needs-own-sign-in");
+      expect(await t.db.$count(companyIdentity)).toBe(1);
+    } finally {
+      await t.db.update(accountTable).set({ password: kept?.password }).where(mine);
+    }
+    const other = (await accessTokenFor(t, "olive")).headers;
+    expect((await call("DELETE", path, undefined, other)).status).toBe(200);
+    // Signed out with it: a fresh token for what follows.
+    owner = (await accessTokenFor(t, "olive")).headers;
   });
 });
 

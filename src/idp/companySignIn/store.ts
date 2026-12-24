@@ -231,7 +231,12 @@ export async function identityOf(store: Store, userId: string) {
   return row ?? null;
 }
 
-export async function disconnectUser(tx: Tx, userId: string) {
+// The caller holds the owner lock. Refused for an administrator when nobody who
+// administers would have a way in left: only a password or passkey connects one.
+export async function disconnectUser(tx: Tx, userId: string, localSignIn: boolean) {
+  if ((await identityOf(tx, userId)) && (await administers(tx, userId))) {
+    await assertWayBack(tx, localSignIn);
+  }
   const [row] = await tx
     .delete(companyIdentity)
     .where(eq(companyIdentity.userId, userId))

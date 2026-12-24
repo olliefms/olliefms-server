@@ -52,7 +52,7 @@ import {
   LINK_TTL_MAX_SECONDS,
   LINK_TTL_MIN_SECONDS,
 } from "../links.js";
-import { holdsOwnerRole } from "../ownerProtection.js";
+import { holdsOwnerRole, lockOwners } from "../ownerProtection.js";
 import { entitledScopes, ROLES } from "../roles.js";
 import { USERNAME_RE } from "../users.js";
 import {
@@ -277,7 +277,10 @@ const createUserRoute = classifyRoute(
     summary: "Create a user",
     description:
       `${RULE} The roles and extra scopes are judged as the account's after side. A password is refused ` +
-      "while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link." +
+      "while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link. Where the " +
+      "company has its own sign-in server with matchEmail on (idp.companySignIn.get), no link is needed: " +
+      "whoever that server says has verified the account's email address gets in at once, unless the account " +
+      "is an administrator's. So check the address." +
       KEYED,
     middleware: [requireScope(SCOPE.usersWrite)],
     request: { body: json(CreateBody) },
@@ -370,13 +373,16 @@ const disconnectRoute = classifyRoute(
     description:
       "For an account connected to the wrong person. Signs the user out everywhere. Whoever next comes from " +
       "the company's sign-in server is matched afresh: while matchEmail is on, somebody with the account's " +
-      `address there is connected again. Nothing happens to an account that is not connected. ${RULE}${KEYED}`,
+      "address there is connected again. Somebody with no password or passkey here (hasPassword, passkeys) who " +
+      "can't be matched, as an administrator never is, is locked out until they get a link to set one " +
+      "(idp.users.issueLink). Refused for an administrator while none has a password or passkey here. " +
+      `Nothing happens to an account that is not connected. ${RULE}${KEYED}`,
     middleware: [requireScope(SCOPE.usersWrite)],
     request: { params: UserId },
     responses: {
       200: ok("The user, and what was signed out", WithRevoked),
       ...refusals,
-      409: problemResponse("idempotency-in-progress"),
+      409: problemResponse("administrator-needs-own-sign-in or idempotency-in-progress"),
       422: problemResponse("idempotency-mismatch"),
     },
   }),
@@ -795,9 +801,11 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       { command: "user company sign-in disconnect", suffix: "/company-sign-in" },
       {},
       async (tx, id, draft, current) => {
+        // Whether an administrator keeps a way in is judged here.
+        await lockOwners(tx);
         const user = await lockUser(tx, id, draft);
         guardFor(current)({ user, after: { roles: user.roles, extraScopes: user.extraScopes ?? [] } });
-        const was = await disconnectUser(tx, user.id);
+        const was = await disconnectUser(tx, user.id, config.authLocalSignIn);
         // An account that was not connected is left alone, sign-ins and all.
         const removed = was
           ? revocation(await revokeUserCredentials(tx, user.id))

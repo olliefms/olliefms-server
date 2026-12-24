@@ -40,7 +40,8 @@ decided that it is **free, in the open core and in every plan**.
   never locks a company out. It can't be required before somebody has got in
   through it, nor while no administrator has a way of their own. That is looked at
   when it is turned on, not at every later change of roles, so the guide asks for
-  two administrators with a password or passkey.
+  two administrators with a password or passkey. Disconnecting an administrator
+  by hand is refused while none has one.
 - **CS9. When required, everyone goes by the provider again every few days**
   (7 unless changed, 1 to 90). Sessions and connected programs stop working until
   they do, and nothing is pushed to their phones or posted to their webhooks. So

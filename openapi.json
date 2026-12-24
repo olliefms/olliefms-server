@@ -26141,7 +26141,7 @@
         "tags": ["idp"],
         "operationId": "idp.users.create",
         "summary": "Create a user",
-        "description": "Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. The roles and extra scopes are judged as the account's after side. A password is refused while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link. Accepts Idempotency-Key.",
+        "description": "Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. The roles and extra scopes are judged as the account's after side. A password is refused while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link. Where the company has its own sign-in server with matchEmail on (idp.companySignIn.get), no link is needed: whoever that server says has verified the account's email address gets in at once, unless the account is an administrator's. So check the address. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27248,7 +27248,7 @@
         "tags": ["idp"],
         "operationId": "idp.users.disconnectCompanySignIn",
         "summary": "Disconnect a user from the company's own sign-in server",
-        "description": "For an account connected to the wrong person. Signs the user out everywhere. Whoever next comes from the company's sign-in server is matched afresh: while matchEmail is on, somebody with the account's address there is connected again. Nothing happens to an account that is not connected. Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. Accepts Idempotency-Key.",
+        "description": "For an account connected to the wrong person. Signs the user out everywhere. Whoever next comes from the company's sign-in server is matched afresh: while matchEmail is on, somebody with the account's address there is connected again. Somebody with no password or passkey here (hasPassword, passkeys) who can't be matched, as an administrator never is, is locked out until they get a link to set one (idp.users.issueLink). Refused for an administrator while none has a password or passkey here. Nothing happens to an account that is not connected. Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -27385,7 +27385,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "administrator-needs-own-sign-in or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

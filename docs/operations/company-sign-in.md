@@ -75,11 +75,16 @@ You need the owner role, and an administrator's account on the provider.
 - Otherwise, and for every administrator, the page asks them to sign in once with
   their OllieFMS password or passkey. That connects the two.
 - Nobody gets an account by signing in. Make it first (`POST /v1/idp/users`) with
-  their email address; it needs no password if the address will match.
+  their email address; it needs no password if the address will match. Check
+  the address: whoever has it at your provider can come in at once, with no link.
 
 `"matchEmail": false` turns off matching by address. `GET /v1/idp/users/{id}`
 says whether an account is connected, how, and when it was last used.
 `DELETE /v1/idp/users/{id}/company-sign-in` disconnects one and signs it out.
+Someone with no password or passkey here whose address doesn't match can't get
+back in until you send them a link to set one (`POST /v1/idp/users/{id}/links`).
+An administrator is not disconnected while no administrator has a password or
+passkey (`409 administrator-needs-own-sign-in`).
 
 ### When someone leaves
 

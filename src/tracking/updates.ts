@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { pruneLinks } from "../agentLinks/store.js";
 import type { Config } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
 import { tenantLockPart } from "../db/locks.js";
@@ -308,6 +309,8 @@ export async function tickTenant(db: Db, deps: TickDeps, now = new Date()): Prom
   // The delivery log keeps the R25 webhook log's retention.
   const days = deps.config.notifications.webhookLogRetentionDays;
   await pruneUnconfirmed(db, now);
+  // Nothing of tracking's: this is what runs every minute for each company.
+  await pruneLinks(db, now);
   await pruneTrackingDeliveries(db, new Date(now.getTime() - days * 86_400_000));
 }
 

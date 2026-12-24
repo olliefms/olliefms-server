@@ -36,6 +36,7 @@ const ops = await operations();
 // The groups of operations that are never switched off. A new group is put
 // here or in the catalog: this test fails until someone decides.
 const CORE = new Set([
+  "agentLinks",
   "accounts",
   "attention",
   "brand",

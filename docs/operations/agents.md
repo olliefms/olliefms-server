@@ -174,6 +174,24 @@ this server can reach. The server's log has the reference and the reason:
 | `too many documents being fetched` | Try again; list the hosts you trust if it keeps happening |
 | `this server's own host`, `not a usable address`, `not in a visitor's demo` | Never accepted |
 
+
+## Links to files
+
+A file too big for a conversation, or one the person is to add, goes by a link the
+MCP server makes. What the link stands for (which file or upload, and the
+sign-in it was made with) is kept here for it, so that every copy of the MCP server
+can open it and none loses it by restarting: at `PUT`, `GET` and
+`DELETE /v1/agent-links/{name}`, for that server only.
+
+- **Sealed.** The MCP server encrypts it with a key that is only in the link. This
+  database, its backups and its administrators hold a text they can't read,
+  under a name that doesn't lead back to the link.
+- **Short.** It ends with the access token it was made with, after 15 minutes at most, and is
+  deleted within about a minute or two of that. A person has 200 at a time, 64 KB each.
+- **Nothing to set.** It isn't in the history, the company export or the audit log. What
+  a link does is recorded as always, as done by the person it was made for.
+- **Whoever has the link can use it** until it ends, as before.
+
 ## What to route where
 
 The MCP server answers `/mcp` on the API's own origin. Send that path to it and

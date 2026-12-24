@@ -21,6 +21,8 @@ const PUBLIC_OPERATIONS = [
   "POST /v1/devices/pair",
   "POST /v1/devices/{id}/unlock",
   "GET /v1/document-links/{id}/{page}",
+  // Only the link behind the name opens the answer (src/agentLinks/routes.ts).
+  "GET /v1/agent-links/{name}",
   // The single-use state is the credential (src/modules/routes.ts).
   "GET /v1/modules/{name}/connect/callback",
   // The link's token is the credential (src/tracking/routes.ts).
@@ -30,6 +32,8 @@ const PUBLIC_OPERATIONS = [
 ];
 
 const AUTHENTICATED_OPERATIONS = [
+  "PUT /v1/agent-links/{name}",
+  "DELETE /v1/agent-links/{name}",
   "GET /v1/attention",
   "GET /v1/attention/counts",
   "GET /v1/me",

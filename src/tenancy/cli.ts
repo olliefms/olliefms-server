@@ -4,6 +4,8 @@ import { table } from "../cli/output.js";
 import type { Command } from "../cli/runner.js";
 import { CLOSED_REASONS, type ClosedReason, DELETE_REASONS, type DeleteReason } from "../db/schema/tenant.js";
 import { blobStoreFor } from "../documents/blobStore.js";
+import { FEATURE_NAMES, type Feature, isFeature } from "../features/catalog.js";
+import { describeFeatures, featuresOn, setFeatures } from "../features/store.js";
 import { asSystem, DEFAULT_TENANT_ID } from "./context.js";
 import {
   beginDeletion,
@@ -440,7 +442,67 @@ const settingsUnset: Command = {
   },
 };
 
+// Which features the tenant uses (src/features/). Like the settings, inside the
+// tenant --tenant names.
+const featuresList: Command = {
+  name: "tenant features list",
+  synopsis: "",
+  summary: "Show the features a tenant can switch off: whether each is on, and what is unfinished in it.",
+  prepare() {
+    return async ({ db }) => {
+      const rows = await describeFeatures(db);
+      return {
+        data: { features: rows },
+        text: table([
+          ["FEATURE", "ON", "NEEDS", "UNFINISHED"],
+          ...rows.map((r) => [
+            r.name,
+            r.on ? "on" : "off",
+            r.needs.join(", "),
+            r.unfinished.map((u) => `${u.what} ${u.count}`).join(", "),
+          ]),
+        ]),
+      };
+    };
+  },
+};
+
+const featuresSet: Command = {
+  name: "tenant features set",
+  synopsis: "<feature>=on|off ...",
+  summary:
+    "Switch features of a tenant off, or on again, all or none. Nothing is deleted. " +
+    `Features: ${FEATURE_NAMES.join(", ")}.`,
+  args: [1, FEATURE_NAMES.length],
+  prepare(input) {
+    const patch: Partial<Record<Feature, boolean>> = {};
+    for (const given of input.positionals) {
+      const [name = "", value, ...more] = given.split("=");
+      if (!isFeature(name)) throw usage(`unknown feature; one of ${FEATURE_NAMES.join(", ")}`);
+      if (more.length || (value !== "on" && value !== "off"))
+        throw usage(`${name}: give ${name}=on or ${name}=off`);
+      if (patch[name] !== undefined) throw usage(`${name} is given twice`);
+      patch[name] = value === "on";
+    }
+    const named = FEATURE_NAMES.filter((f) => patch[f] !== undefined);
+    return async ({ db }) => {
+      // One audit row for the command: the features it names.
+      const draft: AuditDraft = {
+        target: named.join(" "),
+        detail: { features: Object.fromEntries(named.map((f) => [f, patch[f]])) },
+      };
+      const off = await audited(db, "tenant features set", draft, (tx) => setFeatures(tx, patch));
+      return {
+        data: { on: featuresOn(off), off: [...off.keys()] },
+        text: named.map((f) => `${f} is ${off.has(f) ? "off" : "on"}`),
+      };
+    };
+  },
+};
+
 export const tenantCommands: readonly Command[] = [
+  featuresList,
+  featuresSet,
   settingsList,
   settingsSet,
   settingsUnset,

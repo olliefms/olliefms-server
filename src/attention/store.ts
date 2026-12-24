@@ -27,6 +27,8 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { documentsOfLoads, lacking } from "../documents/evidence.js";
+import type { FeaturesOff } from "../features/catalog.js";
+import { featuresOff } from "../features/store.js";
 import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { midnights } from "../hos/rules.js";
@@ -42,7 +44,15 @@ import { waitingTrips } from "../trips/plans.js";
 import { closedAtEta } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { type HoursTrip, hoursShortfalls } from "./hours.js";
-import type { AttentionSection, Candidate, Facts, Ref, Urgency } from "./kinds.js";
+import {
+  type AttentionSection,
+  type Candidate,
+  type Facts,
+  FIX_FEATURES,
+  kindOn,
+  type Ref,
+  type Urgency,
+} from "./kinds.js";
 import { latestOf, pairedTablets, quietSince, type Tablet } from "./tablets.js";
 
 // What needs attention, worked out from the records now (docs/STATE_MACHINES.md
@@ -66,6 +76,7 @@ type Ctx = {
   planHours: boolean;
   // Whose trips to read: no need to go through the whole fleet's for a driver.
   trips: Reach;
+  off: FeaturesOff;
 };
 
 const minutesSince = (from: Date | number, now: Date) => Math.floor((now.getTime() - Number(from)) / MINUTE);
@@ -778,14 +789,18 @@ async function invoiceItems(ctx: Ctx): Promise<Candidate[]> {
     }
   }
   const out: Candidate[] = [];
+  // Without receivables an invoice is paid or it is not: nobody notes who was
+  // called, and a day once noted holds nothing back.
+  const chased = !ctx.off.has("receivables");
   for (const r of rows) {
+    if (!chased && r.dueOn >= today) continue;
     // Being chased already: nothing to do until the day set to look again, or
     // the day after the one it was promised for.
     const wait = r.followUpOn ? r.followUpOn > today : r.promisedOn !== null && r.promisedOn >= today;
-    if (wait) continue;
+    if (wait && chased) continue;
     const daysOver = daysBetween(r.dueOn, today);
-    const short = Number(r.paid ?? 0) > 0;
-    const chase = r.followUpOn !== null || r.promisedOn !== null;
+    const short = chased && Number(r.paid ?? 0) > 0;
+    const chase = chased && (r.followUpOn !== null || r.promisedOn !== null);
     out.push({
       kind: short ? "invoice_short_paid" : "invoice_overdue",
       key: `${short ? "invoice_short_paid" : "invoice_overdue"}:${r.id}`,
@@ -1024,11 +1039,12 @@ async function unconfirmedItems(ctx: Ctx): Promise<Candidate[]> {
 export async function needsAttention(
   db: Db,
   sections: readonly AttentionSection[],
-  options: { now?: Date; planHours?: boolean; trips?: Reach } = {},
+  options: { now?: Date; planHours?: boolean; trips?: Reach; off?: FeaturesOff } = {},
 ): Promise<Candidate[]> {
   const want = new Set(sections);
   if (!want.size) return [];
   const now = options.now ?? new Date();
+  const off = options.off ?? (await featuresOff(db));
   const zone = await fleetZone(db);
   const today = formatInZone(now, zone).slice(0, 10);
   const ctx: Ctx = {
@@ -1038,14 +1054,23 @@ export async function needsAttention(
     today,
     dayEnds: dayOver(today, zone).getTime(),
     tunables: await tenantTunables(db),
-    planHours: options.planHours ?? true,
+    planHours: (options.planHours ?? true) && !off.has("hours_of_service"),
     trips: options.trips ?? { kind: "all" },
+    off,
   };
   const out: Candidate[] = [];
   if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
   if (want.has("billing")) out.push(...(await invoiceItems(ctx)));
-  if (want.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
+  if (want.has("maintenance") && !off.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
   if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
-  return out;
+  if (!off.size) return out;
+  // Nothing of a feature that is off, nor a way to put things right in one.
+  return out.flatMap((c) => {
+    const fixes = c.fixes.filter((f) => {
+      const feature = FIX_FEATURES[f];
+      return feature === undefined || !off.has(feature);
+    });
+    return kindOn(c.kind, off) && fixes.length ? [{ ...c, fixes }] : [];
+  });
 }

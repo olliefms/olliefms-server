@@ -9,12 +9,14 @@ import {
   loadTracking,
   setTenantSetting,
   type TrackingUpdateType,
+  trackingLink,
   trackingSnapshot,
   trackingUpdate,
   trip,
   tripStop,
 } from "../db/schema/index.js";
 import { getBrand } from "../email/brand.js";
+import { featureOn } from "../features/store.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
@@ -205,7 +207,14 @@ const FOLLOWED = ["trip.updated", "check_call.created", "load.updated"];
 // One pass over the journal past the cursor, in one transaction with the
 // cursor's move, so a pass that fails is done again whole. Returns whether
 // there may be more.
-export async function followJournal(db: Db, deps: TickDeps, now = new Date()): Promise<boolean> {
+// While the company has tracking off it only keeps up: what happens meanwhile
+// is told to nobody, then or once it is on again.
+export async function followJournal(
+  db: Db,
+  deps: TickDeps,
+  now = new Date(),
+  telling = true,
+): Promise<boolean> {
   return db.transaction(async (tx) => {
     // One follower per tenant at a time, on any instance.
     const [got] = (
@@ -252,6 +261,10 @@ export async function followJournal(db: Db, deps: TickDeps, now = new Date()): P
       const v = await trackingView(tx, loadId, brand, false, now);
       if (!v) continue;
       const { updates, next } = changesBetween(await priorSnapshot(tx, loadId), v, now);
+      if (!telling) {
+        await saveSnapshot(tx, loadId, next);
+        continue;
+      }
       for (const c of calls)
         if (c.loadIds.includes(loadId))
           updates.push({
@@ -277,9 +290,18 @@ export type TickDeps = {
 
 // One tenant's minute: the journal, webhook positions, email.
 export async function tickTenant(db: Db, deps: TickDeps, now = new Date()): Promise<void> {
-  for (let i = 0; i < 20 && (await followJournal(db, deps, now)); i++) {}
-  await queueWebhookPositions(db, deps, now);
-  await sendEmailUpdates(db, deps, now);
+  const telling = await featureOn(db, "tracking");
+  for (let i = 0; i < 20 && (await followJournal(db, deps, now, telling)); i++) {}
+  if (telling) {
+    await queueWebhookPositions(db, deps, now);
+    await sendEmailUpdates(db, deps, now);
+  } else {
+    // What was written before the switch and not yet emailed is old news by the
+    // time tracking is on again.
+    await db.execute(sql`update ${trackingLink} l set updates_through = u.newest
+      from (select load_id, max(id) as newest from ${trackingUpdate} group by load_id) u
+      where u.load_id = l.load_id and coalesce(l.updates_through, 0) < u.newest`);
+  }
   await db
     .delete(trackingUpdate)
     .where(lte(trackingUpdate.createdAt, new Date(now.getTime() - UPDATE_RETENTION_MS)));

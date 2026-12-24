@@ -13,6 +13,7 @@ import {
   principal as principalTable,
 } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
+import { FEATURE_NAMES } from "../../src/features/catalog.js";
 import type { Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { fields, internal } from "../../src/policy/present.js";
@@ -371,6 +372,7 @@ describe("unlocking a device", () => {
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
       brand: { name: expect.any(String), mainColor: null, logoUrl: null },
+      features: FEATURE_NAMES,
       company: { status: "active", closing: null, accountUrl: null },
       preferences: {
         timeZone: null,

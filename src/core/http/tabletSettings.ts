@@ -1,5 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Db } from "../../db/client.js";
+import { featuresOff } from "../../features/store.js";
 import { problemResponse } from "../../http/fields.js";
 import { notFound } from "../../http/problems.js";
 import { UUID_RE } from "../../ids.js";
@@ -181,7 +182,7 @@ function assertMaySet(p: SignedIn, patch: TabletSettingsPatch, prefix: string): 
 }
 
 const companyView = async (db: Pick<Db, "select">, own: Partial<TabletSettings>) => ({
-  settings: tabletSettings(own),
+  settings: tabletSettings(await featuresOff(db), own),
   own,
   defaults: DEFAULT_TABLET_SETTINGS,
   trucks: await trucksWithOwnSettings(db),

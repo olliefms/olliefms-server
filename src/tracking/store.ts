@@ -11,6 +11,7 @@ import {
   trackingLink,
   trackingWebhook,
 } from "../db/schema/index.js";
+import { featureOn } from "../features/store.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { loadDeliveredAt } from "../trips/coverage.js";
 import { takeSnapshot } from "./updates.js";
@@ -346,7 +347,8 @@ export async function loadFacts(db: Pick<Db, "select">, loadId: string): Promise
   const switches = await loadSwitches(db, loadId);
   return {
     cancelled: row.cancelledAt !== null,
-    enabled: switches.enabled,
+    // Paused, not gone, while the whole company has tracking off.
+    enabled: switches.enabled && (await featureOn(db, "tracking")),
     deliveredAt: await loadDeliveredAt(db, loadId),
   };
 }

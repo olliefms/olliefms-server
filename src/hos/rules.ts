@@ -441,7 +441,7 @@ export type Activity = { at: number; departed: boolean };
 
 export type Projection =
   | { usable: true; clocks: Clocks; assumedWorkedSince: number | null }
-  | { usable: false; reason: "none" | "too_old" | "moved_since" | "may_have_rested" };
+  | { usable: false; reason: "none" | "too_old" | "moved_since" };
 
 // Whole minutes only, as hours are entered: a few seconds must not make a
 // driver who just has the time for a run stop for a break short of its end.

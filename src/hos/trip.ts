@@ -97,7 +97,6 @@ export type PlanWarning = { code: (typeof PLAN_WARNINGS)[number]; message: strin
 const UNSURE: ReadonlySet<PlanWarning["code"]> = new Set([
   "no_driver",
   "no_hours",
-  "rest_estimated",
   "miles_unknown",
   "progress_estimated",
   "unscheduled",
@@ -148,10 +147,8 @@ type Truck = Point & { at: number };
 
 const REASON = {
   none: "no hours have been entered",
-  too_old: "the hours entered are too old to use",
+  too_old: "the hours entered are too old to use, or the truck was out of sight for too long since",
   moved_since: "a trip stop was reached since the hours were entered",
-  may_have_rested:
-    "the truck was parked, or not seen, for 10 hours or more, and nobody said whether the driver was off duty",
 } as const;
 
 // The moment up to which a driver's hours tell what they did: the entry, or the
@@ -177,7 +174,7 @@ export function memberFrom(
       code: "rest_estimated",
       message:
         `${h.driver.name}: the truck was parked from ${dayAndTime(parked.from, h.zone)} to ` +
-        `${dayAndTime(parked.to, h.zone)}, counted as a rest nobody has confirmed`,
+        `${dayAndTime(parked.to, h.zone)}, counted as a rest: an estimate`,
     });
   }
   if (p.assumedWorkedSince !== null && now - p.assumedWorkedSince > HOUR) {

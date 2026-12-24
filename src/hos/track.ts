@@ -3,9 +3,10 @@ import type { Tx } from "../db/client.js";
 import { facility, loadStop, position, trip, tripStop, truckSeat } from "../db/schema/index.js";
 import { SERVICE_STOP_KINDS } from "../db/schema/trip.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { METERS_PER_MILE } from "../routing/router.js";
 import { currentTenantId } from "../tenancy/context.js";
-import { type Chunk, SEEN_EVERY, type StopVisit, type Track } from "./parked.js";
-import { MINUTE } from "./rules.js";
+import { type Chunk, SEEN_EVERY, SITE_MILES, type StopVisit, type Track } from "./parked.js";
+import { HOUR, MINUTE } from "./rules.js";
 
 // What the trucks of drivers did since their hours were entered, read from
 // their positions for src/hos/parked.ts. Only a driver alone in a truck: with
@@ -23,7 +24,7 @@ const ODOMETER_STOOD_MILES = 0.2;
 // One that did says it drove, though it is back where it was.
 const ODOMETER_DROVE_MILES = 0.5;
 // How long before an entry the truck's last position still tells where it was.
-const LOOK_BACK = "24 hours";
+const LOOK_BACK = 24 * HOUR;
 const METERS_PER_DEGREE = 111_320;
 // 110 mph.
 const NO_TRUCK_METERS_PER_SECOND = 49;
@@ -51,7 +52,7 @@ async function ridesOf(db: Pick<Tx, "select">, asked: Asked[], now: number) {
   const live = and(
     isNotNull(trip.dispatchedAt),
     isNotNull(trip.truckId),
-    or(sql`${ended} is null`, sql`${ended} > ${oldest.toISOString()}`),
+    or(sql`${ended} is null`, sql`${ended} > ${new Date(oldest.getTime() - LOOK_BACK).toISOString()}`),
   );
   const tripColumns = {
     id: trip.id,
@@ -125,7 +126,8 @@ async function ridesOf(db: Pick<Tx, "select">, asked: Asked[], now: number) {
     rides.push(...at);
     tripsOf.set(
       driverId,
-      mine.map((t) => t.id),
+      // One that ended just before tells what a silence begun by then was.
+      trips.filter((t) => t.crew.includes(driverId) && t.to > since.getTime() - LOOK_BACK).map((t) => t.id),
     );
   }
   return { rides, tripsOf };
@@ -178,6 +180,32 @@ function withoutStrays(p: Points): number[] {
   return kept;
 }
 
+// The odometer at a position, else by the nearest one before (step -1) or after
+// it (1) sent from the same place: the tablet has none, telematics may.
+function odometerBy(p: Points, i: number, step: -1 | 1): number | null {
+  for (let n = i; n >= 0 && n < p.at.length && metersBetween(p, i, n) <= SAME_PLACE_METERS; n += step) {
+    const miles = p.odometer[n] ?? null;
+    if (miles !== null) return miles;
+  }
+  return null;
+}
+
+// Whether a position left out between two in one place, too rough to tell where
+// the truck stood, still shows it far off, and not faster than a truck gets there.
+function wasAway(p: Points, h: number, i: number): boolean {
+  for (let n = h + 1; n < i; n++) {
+    const meters = metersBetween(p, h, n) - (p.accuracy[n] ?? 0);
+    const [before, at, after] = [p.at[h], p.at[n], p.at[i]] as [number, number, number];
+    if (
+      meters > SITE_MILES * METERS_PER_MILE &&
+      meters / Math.max(1, Math.min(at - before, after - at) / 1000) <= NO_TRUCK_METERS_PER_SECOND
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // What each position says of the time since the one before, those alike put
 // together: standing only while all of it is one spot, so that a slow crawl
 // out of a yard does not spoil the night before it. The pair on both sides of
@@ -206,7 +234,7 @@ export function chunksFrom(p: Points, since = Number.NEGATIVE_INFINITY): Chunk[]
       odo0 !== null &&
       odo !== null &&
       Math.abs(odo - odo0) < ODOMETER_STOOD_MILES;
-    const miles = milesDriven(p, h, i);
+    let miles = milesDriven(p, h, i);
     // One left out in between was heard from all the same.
     const heard = i - h > 1 && meters <= JITTER_METERS.most ? 2 * SEEN_EVERY : SEEN_EVERY;
     const kind: Chunk["kind"] = stood
@@ -216,6 +244,11 @@ export function chunksFrom(p: Points, since = Number.NEGATIVE_INFINITY): Chunk[]
         : miles || (meters - jitter) / ((to - from) / 1000) >= MOVING_METERS_PER_SECOND
           ? "moving"
           : "still";
+    if (kind === "silent" && !miles) {
+      const [before, after] = [odometerBy(p, h, -1), odometerBy(p, i, 1)];
+      if (before !== null && after !== null && after - before > ODOMETER_DROVE_MILES) miles = after - before;
+      else if (wasAway(p, h, i)) miles = SITE_MILES;
+    }
     const last = out.at(-1);
     const [south, north] = [Math.min(lat0, lat), Math.max(lat0, lat)];
     const [west, east] = [Math.min(lng0, lng), Math.max(lng0, lng)];
@@ -243,7 +276,15 @@ export function chunksFrom(p: Points, since = Number.NEGATIVE_INFINITY): Chunk[]
 // What was made of a ride's positions up to an hour ago, so that a list asked
 // for all day does not read a week of them each time. Good until one from before
 // then comes late, or the first of them is pruned.
-type Read = { at: number; first: number; until: number; own: boolean; chunks: Chunk[] };
+type Read = {
+  at: number;
+  first: number;
+  until: number;
+  own: boolean;
+  // The odometer where it ends, which the positions read next may not tell.
+  odometer: number | null;
+  chunks: Chunk[];
+};
 const read = new Map<string, Read>();
 const MAX_READ = 1_000;
 const SETTLED = 60 * MINUTE;
@@ -266,7 +307,7 @@ async function chunksOf(db: Pick<Tx, "execute">, rides: Ride[], now: number): Pr
       for (const c of chunks) {
         // The pair from before the ride tells of its first minutes.
         if (c.to <= ride.from) continue;
-        own.push(c.from < ride.from ? { ...c, from: ride.from, spans: true } : c);
+        own.push(c.from < ride.from ? { ...c, from: ride.from, spans: c.from } : c);
       }
     }
   }
@@ -320,7 +361,7 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
         coalesce((
           select max(p.recorded_at) from ${position} p
           where p.truck_id = s.truck_id and p.recorded_at <= s.since
-            and p.recorded_at > s.since - ${LOOK_BACK}::interval
+            and p.recorded_at > s.since - ${`${LOOK_BACK} milliseconds`}::interval
             and (p.accuracy_meters is null or p.accuracy_meters <= ${WORST_ACCURACY_METERS})
             and ${whose}), s.since) as start
       from sourced s
@@ -345,6 +386,7 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
     };
     const ride = rides[n] as Ride;
     const had = r.same ? before[n] : undefined;
+    if (had) points.odometer[0] ??= had.odometer;
     out.set(n, [...(had?.chunks ?? []), ...chunksFrom(points, ride.from)]);
     // Up to a position nothing later can make a stray of, or doubt.
     const settled = withoutStrays(points).filter(
@@ -363,6 +405,7 @@ async function readRides(db: Pick<Tx, "execute">, rides: Ride[], now: number) {
       first: had?.first ?? (points.at[0] as number),
       until: points.at[upto] as number,
       own: r.own as boolean,
+      odometer: odometerBy(points, upto, -1),
       chunks: [
         ...(had?.chunks ?? []),
         ...chunksFrom(

@@ -1324,8 +1324,8 @@ The address of a user who has none is never in a token or in userinfo.
 A browser signs in at `/idp/sign-in` with a username and password, or with a
 passkey (a discoverable credential, user verification required, for `RP_ID`
 from the issuer's origin). A client not marked first party then gets a consent
-page listing what it asked for and the user holds, with each scope's
-description; a first-party client skips it. Allow stores exactly what the page
+page saying in plain words what it asked for and the user holds, with every
+scope and its description under **Show details**; a first-party client skips it. Allow stores exactly what the page
 listed that the user still holds at that moment, never more: a scope the client
 asked for that the user does not hold is not consented to. The page is not shown
 again while everything it would list has been allowed; more scopes, such as

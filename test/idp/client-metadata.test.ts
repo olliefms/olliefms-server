@@ -166,8 +166,8 @@ describe("a sign-in by a program nobody registered", () => {
       scope: "openid offline_access olliefms:trips:read olliefms:system:admin",
     };
     const { text, tokens } = await signIn(ask);
-    expect(text).toContain("<strong>Claude</strong> from <strong>claude.ai</strong> asks to act for you");
-    expect(text).toContain("The answer goes to <strong>claude.ai</strong>");
+    expect(text).toContain("Allow Claude from claude.ai to act as you?</h1>");
+    expect(text).toContain("The address <strong>claude.ai</strong> is checked, the name is not.");
     expect(tokens.res.status, JSON.stringify(tokens.body)).toBe(200);
     const claims = decodeJwt(tokens.body.access_token as string);
     expect(claims.client_id).toBe(CLAUDE_WEB.client_id);
@@ -314,11 +314,17 @@ describe("a sign-in by a program nobody registered", () => {
       await authorize({ scope: ["offline_access", ...doc.scopes_supported].join(" ") }),
     );
     const [view, folded] = text.split("<details>");
-    expect(view).toContain("olliefms:system:admin");
-    expect(view).toContain("olliefms:users:write");
-    expect(view).toContain("offline_access");
-    expect(view).toContain("olliefms:pay:write");
-    expect(view).not.toContain("olliefms:trips:read</code>");
+    for (const line of [
+      "Change company settings and owners",
+      "Manage people and their sign-ins",
+      "Download or replace all records",
+      "Change money records and driver pay",
+    ])
+      expect(view).toContain(`<li>${line}</li>`);
+    expect(view).toContain("It can also change or delete trips, loads, ");
+    expect(view).toContain("It stays connected.");
+    expect(view).not.toContain("<code>olliefms:");
+    expect(folded).toContain("olliefms:system:admin</code>");
     expect(folded).toContain("olliefms:trips:read</code>");
   });
 });
@@ -392,7 +398,7 @@ describe("the document", () => {
     expect(old.headers.get("location") ?? "").not.toContain("consent");
     const { text } = await consentPage(await authorize({ redirectUri: "https://new.example.com/cb" }));
     expect(text).toContain("The answer goes to <strong>new.example.com</strong>");
-    expect(text).toContain("<strong>Agent 2</strong> from <strong>agent.example.com</strong>");
+    expect(text).toContain("Allow Agent 2 from agent.example.com to act as you?");
   });
 
   it("is used for a day more while its host cannot be reached, and no longer", async () => {
@@ -463,7 +469,7 @@ describe("the document", () => {
       const clientId = `https://agent.example.com/name-${i}.json`;
       documents.set(clientId, json(agent({ client_id: clientId, client_name })));
       const { text } = await consentPage(await authorize({ clientId }));
-      expect(text).toContain("A program from <strong>agent.example.com</strong> asks to act for you");
+      expect(text).toContain("Allow a program from agent.example.com to act as you?</h1>");
       expect(text).not.toContain(`<strong>${client_name}</strong>`);
     }
   });

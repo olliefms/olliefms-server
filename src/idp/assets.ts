@@ -133,8 +133,22 @@ form + #passkey-form button { margin-top: 0.75rem; }
 .error { color: var(--danger); background: var(--danger-soft); }
 .notice { color: var(--warning); background: var(--warning-soft); }
 .reference { font-size: 0.85rem; color: var(--muted); }
-ul.scopes { padding-left: 1.2rem; }
-ul.scopes code { font-size: 0.85rem; color: var(--muted); }
+ul { margin: 0 0 0.75rem; padding-left: 1.2rem; }
+details { margin-bottom: 0.75rem; }
+summary { padding: 0.25rem 0; color: var(--muted); cursor: pointer; }
+.scopes { max-height: 40vh; margin-top: 0.5rem; padding: 0.75rem; overflow-y: auto; font-size: 0.9rem; border: 1px solid var(--border); border-radius: 7px; }
+.scopes li { margin-bottom: 0.4rem; }
+.scopes code { font-size: 0.8rem; color: var(--muted); }
+ul.far { font-weight: 600; }
+p:has(+ ul.far) { margin-bottom: 0.25rem; }
+/* The consent page: Allow and Deny in view on a phone. */
+.consent button { margin-top: 0.5rem; }
+@media (max-width: 30rem) {
+  body:has(.consent) { padding-top: 1rem; }
+  main:has(.consent) { padding: 1.25rem; }
+  main:has(.consent) header { flex-direction: row; justify-content: center; margin-bottom: 1rem; }
+  main:has(.consent) :is(.mark, .logo) { width: auto; height: 2.5rem; }
+}
 .actions { display: flex; gap: 0.75rem; }
 footer { font-size: 0.85rem; color: var(--muted); }
 /* Logos are made for white, as the tracking page and email show them. */

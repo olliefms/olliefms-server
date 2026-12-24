@@ -1,9 +1,11 @@
-import { and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { RecordOwners } from "../core/auth/reach.js";
 import type { Db, Tx } from "../db/client.js";
 import { facility, load, loadStop, routeLeg, trip, tripStop } from "../db/schema/index.js";
 import type { MilesSource } from "../db/schema/miles.js";
 import { centreOf } from "../facilities/polygon.js";
+import { haversineMiles } from "../ifta/distance.js";
+import { setOffFrom } from "../positions/store.js";
 import { deliveredAtOf } from "../trips/coverage.js";
 import {
   isRough,
@@ -37,6 +39,8 @@ type MilesColumns = Pick<
   | "cancelledAt"
 >;
 type TripRef = { id: string; previousTripId: string | null };
+// What tells where a trip under way set off from (setOffFrom).
+type SeenTrip = TripRef & Parameters<typeof setOffFrom>[1];
 
 // How long an answer is used before the service is asked again (roads and map
 // data change), and how long "no route" is, which better data may change.
@@ -80,19 +84,25 @@ export const tripFieldsOf = (
   legs: readonly RoutedLeg[],
 ): { loadedMiles: MilesField; deadheadMiles: MilesField } => {
   const s = suggestionOf(legs);
-  const shared = { rough: isRough(legs), closed: row.completedAt !== null || row.cancelledAt !== null };
+  const closed = row.completedAt !== null || row.cancelledAt !== null;
+  // Each by its own legs: the map's on the way there says nothing of the loaded
+  // miles. That there are none is as the whole trip has it.
+  const shared = (loaded: boolean) => {
+    const own = legs.filter((l) => l.loaded === loaded);
+    return { rough: isRough(own.length ? own : legs), closed };
+  };
   return {
     loadedMiles: {
       miles: row.loadedMiles,
       source: row.loadedMilesSource,
       known: s?.loaded ?? null,
-      ...shared,
+      ...shared(true),
     },
     deadheadMiles: {
       miles: row.deadheadMiles,
       source: row.deadheadMilesSource,
       known: s?.deadhead ?? null,
-      ...shared,
+      ...shared(false),
     },
   };
 };
@@ -121,16 +131,17 @@ function pointOf(site: Pick<typeof facility.$inferSelect, "lat" | "lng" | "geofe
   return at && roundPoint(at);
 }
 
-async function pathsOf(
-  db: Pick<Tx, "select">,
-  ids: string[],
-): Promise<Map<string, { cancelled: boolean; stops: PathStop[] }>> {
+// arrivedAt: the first arrival at any of its stops.
+type Path = { cancelled: boolean; arrivedAt: Date | null; stops: PathStop[] };
+
+async function pathsOf(db: Pick<Tx, "select">, ids: string[]): Promise<Map<string, Path>> {
   const rows = await db
     .select({
       tripId: tripStop.tripId,
       cancelledAt: trip.cancelledAt,
       id: tripStop.id,
       kind: tripStop.kind,
+      arrivedAt: tripStop.actualArrival,
       loadType: loadStop.type,
       loadId: loadStop.loadId,
       hazmat: load.hazmat,
@@ -145,10 +156,11 @@ async function pathsOf(
     .innerJoin(facility, eq(facility.id, sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})`))
     .where(and(inArray(tripStop.tripId, ids), isNull(tripStop.skippedAt)))
     .orderBy(asc(tripStop.tripId), asc(tripStop.position));
-  const out = new Map<string, { cancelled: boolean; stops: PathStop[] }>();
+  const out = new Map<string, Path>();
   for (const r of rows) {
-    const path = out.get(r.tripId) ?? { cancelled: r.cancelledAt !== null, stops: [] };
+    const path = out.get(r.tripId) ?? { cancelled: r.cancelledAt !== null, arrivedAt: null, stops: [] };
     out.set(r.tripId, path);
+    if (r.arrivedAt && (!path.arrivedAt || r.arrivedAt < path.arrivedAt)) path.arrivedAt = r.arrivedAt;
     path.stops.push({
       id: r.id,
       type: (r.loadType ?? r.kind) as string,
@@ -160,23 +172,60 @@ async function pathsOf(
   return out;
 }
 
+// A truck's position as a leg is asked for and kept by it: to about a kilometer,
+// as it may be where a driver lives, and so trucks leaving one yard share an answer. pruneSeenStarts knows these legs by it. One
+// already at its first stop starts there, with nothing to ask.
+const AT_STOP_MILES = 0.5;
+const nearby = (p: Point, stop: Point | null | undefined): Point =>
+  stop && haversineMiles(p.lat, p.lng, stop.lat, stop.lng) < AT_STOP_MILES
+    ? stop
+    : { lat: Math.round(p.lat * 100) / 100 + 0, lng: Math.round(p.lng * 100) / 100 + 0 };
+
+// Where a truck set off from is a position too, so it is kept no longer than
+// those are. A facility that happens to lie on two decimals loses its answers
+// with them, and is asked about again if a trip still needs it.
+export async function pruneSeenStarts(db: Pick<Db, "delete">, before: Date): Promise<void> {
+  await db
+    .delete(routeLeg)
+    .where(
+      and(
+        lt(routeLeg.answeredAt, before),
+        sql`round(${routeLeg.fromLat}::numeric, 2) = ${routeLeg.fromLat}::numeric`,
+        sql`round(${routeLeg.fromLng}::numeric, 2) = ${routeLeg.fromLng}::numeric`,
+      ),
+    );
+}
+
 // Each trip's legs, skipped stops left out. The first starts where the trip
-// before ends, unless that one was cancelled: then nobody knows.
+// before ends, unless that one was cancelled: then nobody knows, but for where
+// the truck was seen setting off (seen), when asked for.
 async function legsOfTrips(
   db: Pick<Tx, "select">,
   trips: TripRef[],
+  seen: readonly SeenTrip[] = [],
 ): Promise<Array<{ trip: TripRef; legs: Leg[]; follows: boolean }>> {
   if (!trips.length) return [];
   const paths = await pathsOf(db, [
     ...new Set(trips.flatMap((t) => (t.previousTripId === null ? [t.id] : [t.id, t.previousTripId]))),
   ]);
-  return trips.map((t) => {
+  const endOf = (t: TripRef) => {
     const before = t.previousTripId === null ? undefined : paths.get(t.previousTripId);
-    const last = before && !before.cancelled ? before.stops.at(-1) : undefined;
+    return before && !before.cancelled ? before.stops.at(-1) : undefined;
+  };
+  const starts = new Map<string, Point>();
+  for (const t of seen) {
+    const path = paths.get(t.id);
+    if (!path || endOf(t)) continue;
+    const at = await setOffFrom(db, t, path.arrivedAt);
+    if (at) starts.set(t.id, nearby(at, path.stops[0]?.at));
+  }
+  return trips.map((t) => {
+    const last = endOf(t);
+    const start = last ? last.at : (starts.get(t.id) ?? null);
     return {
       trip: t,
-      legs: legsOf(paths.get(t.id)?.stops ?? [], last?.at ?? null),
-      follows: last !== undefined,
+      legs: legsOf(paths.get(t.id)?.stops ?? [], start),
+      follows: last !== undefined || start !== null,
     };
   });
 }
@@ -261,13 +310,15 @@ function routed(l: Leg, kept: Map<string, Kept>): RoutedLeg {
 }
 
 // The legs of these trips with the miles known for each, by trip id, and with
-// lines the way there.
+// lines the way there. seen: those of them whose first leg may start where their
+// truck was seen, for a map or a plan shown to who may see the truck. Never for a
+// trip's miles: deadhead is paid, and is a person's to say without a trip before.
 export async function routesOf(
   db: Pick<Tx, "select" | "execute">,
   trips: TripRef[],
-  opts: { lines?: boolean } = {},
+  opts: { lines?: boolean; seen?: readonly SeenTrip[] } = {},
 ): Promise<Map<string, RoutedLeg[]>> {
-  const found = await legsOfTrips(db, trips);
+  const found = await legsOfTrips(db, trips, opts.seen);
   const kept = await keptFor(db, wantedOf(found.flatMap((f) => f.legs)), opts);
   return new Map(
     found.map(({ trip: t, legs, follows }) => [
@@ -320,7 +371,8 @@ export async function loadRoutesOf(
 
 // The legs of the current tenant's open trips and loads the service has yet to
 // answer for, or should be asked about again. Each once, however many drive it.
-// fresh: nothing is known of it yet, so it is asked for first. forTrip: a trip
+// unknown: nothing is kept for it. fresh: nor by a service, so it is asked for
+// first, also when the built-in map stood in. forTrip: a trip
 // drives it, and plans wait for it, so it comes before the rest.
 export async function legsToAsk(
   db: Pick<Db, "select" | "execute">,
@@ -332,7 +384,7 @@ export async function legsToAsk(
   return [...out.values()];
 }
 
-type Asked = Wanted & { fresh: boolean; forTrip: boolean };
+type Asked = Wanted & { unknown: boolean; fresh: boolean; forTrip: boolean };
 type ToAsk = Map<string, Asked>;
 
 // Adds the legs of these not answered, or answered long ago or by another
@@ -348,7 +400,10 @@ async function addUnanswered(
   const kept = await keptFor(db, wanted, { asking: provider });
   for (const [key, w] of wanted) {
     const answer = kept.get(key);
-    if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, fresh: !answer, forTrip });
+    if (!out.has(key) && (!answer || answer.stale)) {
+      const fresh = !answer || answer.provider === "highways";
+      out.set(key, { ...w, unknown: !answer, fresh, forTrip });
+    }
   }
 }
 
@@ -360,7 +415,7 @@ async function loadsToAsk(db: Pick<Db, "select" | "execute">, provider: RoutePro
 
 async function tripsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
   for await (const trips of openTrips(db)) {
-    const legs = (await legsOfTrips(db, trips)).flatMap((f) => f.legs);
+    const legs = (await legsOfTrips(db, trips, trips)).flatMap((f) => f.legs);
     await addUnanswered(db, provider, legs, true, out);
   }
 }
@@ -412,7 +467,7 @@ export async function* openLoads(db: Pick<Db, "select">): AsyncGenerator<string[
   }
 }
 
-export type OpenTrip = TripRef & MilesColumns;
+export type OpenTrip = SeenTrip & MilesColumns;
 
 // The trips whose miles are still followed (stillAsked), a page at a time.
 export async function* openTrips(db: Pick<Db, "select">): AsyncGenerator<OpenTrip[]> {
@@ -422,6 +477,12 @@ export async function* openTrips(db: Pick<Db, "select">): AsyncGenerator<OpenTri
       .select({
         id: trip.id,
         previousTripId: trip.previousTripId,
+        status: trip.status,
+        truckId: trip.truckId,
+        driverId: trip.driverId,
+        coDriverId: trip.coDriverId,
+        crewSince: trip.crewSince,
+        dispatchedAt: trip.dispatchedAt,
         loadedMiles: trip.loadedMiles,
         loadedMilesSource: trip.loadedMilesSource,
         deadheadMiles: trip.deadheadMiles,
@@ -466,29 +527,43 @@ export async function stillWanted(
 
 export const legKey = (w: Wanted) => keyOf(w.from, w.to, w.hazmat);
 
+// The built-in map's road for a leg nobody has answered for. Says whether it was
+// kept: an answer that came meanwhile is better.
+export async function keepStandIn(db: Pick<Tx, "insert">, w: Wanted, route: RoadRoute): Promise<boolean> {
+  const kept = await db
+    .insert(routeLeg)
+    .values(rowOf(w, route, "highways"))
+    .onConflictDoNothing()
+    .returning({ provider: routeLeg.provider });
+  return kept.length > 0;
+}
+
+const answerOf = (route: RoadRoute | null, provider: RouteProvider) => ({
+  miles: route ? route.miles.toFixed(2) : null,
+  line: route ? encodeLine(route.line) : null,
+  pace: route ? route.pace : null,
+  provider,
+  answeredAt: new Date(),
+});
+
+const rowOf = (w: Wanted, route: RoadRoute | null, provider: RouteProvider) => ({
+  fromLat: w.from.lat,
+  fromLng: w.from.lng,
+  toLat: w.to.lat,
+  toLng: w.to.lng,
+  hazmat: w.hazmat,
+  ...answerOf(route, provider),
+});
+
 export async function keepLeg(
   db: Pick<Tx, "insert">,
   w: Wanted,
   route: RoadRoute | null,
   provider: RouteProvider,
 ): Promise<void> {
-  const answer = {
-    miles: route ? route.miles.toFixed(2) : null,
-    line: route ? encodeLine(route.line) : null,
-    pace: route ? route.pace : null,
-    provider,
-    answeredAt: new Date(),
-  };
   await db
     .insert(routeLeg)
-    .values({
-      fromLat: w.from.lat,
-      fromLng: w.from.lng,
-      toLat: w.to.lat,
-      toLng: w.to.lng,
-      hazmat: w.hazmat,
-      ...answer,
-    })
+    .values(rowOf(w, route, provider))
     .onConflictDoUpdate({
       target: [
         routeLeg.tenantId,
@@ -498,6 +573,6 @@ export async function keepLeg(
         routeLeg.toLng,
         routeLeg.hazmat,
       ],
-      set: answer,
+      set: answerOf(route, provider),
     });
 }

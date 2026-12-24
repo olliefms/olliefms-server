@@ -4,19 +4,18 @@ import { load, loadStop } from "../db/schema/index.js";
 import { fillLoadMiles } from "../loads/store.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { fillTripMiles } from "../trips/store.js";
-import { type Fills, refill } from "./legs.js";
+import { type Fills, fillsBy, refill } from "./legs.js";
+import type { RouteProvider } from "./router.js";
 import { loadFieldOf, loadRoutesOf, openLoads, openTrips, routesOf, tripFieldsOf } from "./store.js";
 
 // Fills in the miles nobody entered, and keeps them in step: what a write to
 // the record itself doesn't see (an answer from the routing service, a facility
 // moved, the trip before changed, a load's stops moved under its trip).
 
-// What fills in the current tenant's empty miles; routing: the server has a
-// routing service, or its own map.
-export async function fillsMiles(db: Pick<Tx, "select">, routing: boolean): Promise<Fills> {
-  if (!routing) return "none";
-  const { milesFill } = await tenantTunables(db);
-  return milesFill === "suggest" ? "none" : milesFill;
+// What fills in the current tenant's empty miles on a server that asks this
+// service (null: no routing).
+export async function fillsMiles(db: Pick<Tx, "select">, provider: RouteProvider | null): Promise<Fills> {
+  return provider === null ? "none" : fillsBy(provider, (await tenantTunables(db)).milesFill);
 }
 
 type Stale = { what: string; id: string; fill: (tx: Tx, id: string, fills: Fills) => Promise<unknown> };
@@ -51,15 +50,15 @@ async function* staleMiles(db: Db, fills: Fills): AsyncGenerator<Stale> {
   }
 }
 
-export async function anyStaleMiles(db: Db): Promise<boolean> {
-  for await (const _ of staleMiles(db, await fillsMiles(db, true))) return true;
+export async function anyStaleMiles(db: Db, provider: RouteProvider): Promise<boolean> {
+  for await (const _ of staleMiles(db, await fillsMiles(db, provider))) return true;
   return false;
 }
 
 // Each in a transaction of its own, judged again under its locks. Stops at
 // until, and says whether it got to the end.
-export async function fillMiles(db: Db, until: number): Promise<boolean> {
-  const fills = await fillsMiles(db, true);
+export async function fillMiles(db: Db, provider: RouteProvider, until: number): Promise<boolean> {
+  const fills = await fillsMiles(db, provider);
   for await (const { what, id, fill } of staleMiles(db, fills)) {
     if (Date.now() >= until) return false;
     try {

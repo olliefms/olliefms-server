@@ -21,7 +21,9 @@ the rules are CM-7 and CM-8 in `docs/STATE_MACHINES.md`.
   truck sends points that name it. Only the truck's device, a telematics
   integration and the trip's own drivers count here, as for the geofence.
 - **LP4. Now, never history.** The latest point and the place along the route.
-  Where the truck has been stays with `positions:read`.
+  Where the truck has been stays with `positions:read`. One exception since TR23
+  (truck-routes.md): on a trip with none named before it, the road to the first stop
+  starts where the truck set off, never from before this truck and these drivers.
 - **LP5. The miles to the next stop, not the legs' miles.** What is left to
   drive is what a driver asks. The routed miles of each leg stay hidden, because
   drivers are paid by the miles entered (CM12) and two figures invite a dispute. Just

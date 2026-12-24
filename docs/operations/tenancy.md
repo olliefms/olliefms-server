@@ -218,7 +218,7 @@ placeholders follow the rules above, and hold for `default` too, except that it
 has no `{tenant}`, so an address with one gives it no button:
 
 ```bash
-OFFICE_APP_URL={base_url}/
+OFFICE_APP_URL={base_url}/sign-in
 DRIVER_APP_URL=https://{tenant}.driver.example.com/
 ```
 

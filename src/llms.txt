@@ -322,7 +322,7 @@ them.
 
 A company that cancelled, paused or did not pay is closed: every request but the ones here answers 403
 `company-closed`. Nothing was deleted, so keep what is queued to send and try again after it reopens; don't drop it
-and don't retry in a loop. Still served: signing in, GET /v1/brand, GET /v1/me, the export, and reading, disabling, signing out and
+and don't retry in a loop. Still served: signing in, GET /v1/brand, GET /v1/me, GET /v1/settings/support-access, the export, and reading, disabling, signing out and
 resetting accounts and apps. GET /v1/me `company` is `{status: active|closed, closing, accountUrl}`: `closing` (`{from,
 reason, recordsKeptUntil, deletion}`, `from` perhaps still to come, `deletion` `{after, reason}` when its records are to be
 deleted for good from that time unless it is switched back on) only with `company:export` or `system:admin`, `accountUrl` (where

@@ -10,7 +10,7 @@ import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { metadataClients, syncMetadataScopes } from "./clientMetadata.js";
-import { clientNames } from "./clientNames.js";
+import { clientNames, connectedPrograms } from "./clientNames.js";
 import { linkClients } from "./clients.js";
 import {
   applyClientsFile,
@@ -133,6 +133,7 @@ export function createBuiltinAccounts(options: {
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
     ownerAddresses,
     clientNames: (clientIds) => clientNames(db, clientIds),
+    connectedPrograms,
     issuer: {
       get issuer() {
         return builtinIssuer(config);

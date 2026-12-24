@@ -228,12 +228,18 @@ const OwnerInvited = z
   })
   .openapi("InstanceOwnerInvited");
 
+// The company reads both, so there must be something to read. The history masks
+// addresses, and a masked name would say nobody looked.
+const seen = (max: number) =>
+  singleLine(max)
+    .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls")
+    .refine((v) => /[\p{L}\p{N}]/u.test(v), "must have a letter or a digit");
 const LookInput = z
   .object({
-    reason: singleLine(300).openapi({ description: "Why. The company's administrators read it" }),
-    by: singleLine(100).openapi({
-      description: "The name of whoever is looking. An email address is masked",
-    }),
+    reason: seen(300).openapi({ description: "Why. The company's administrators read it" }),
+    by: seen(100)
+      .refine((v) => !v.includes("@"), "must be a name, not an email address")
+      .openapi({ description: "The name of whoever is looking, not an email address" }),
   })
   .strict()
   .openapi("InstanceSupportLook");
@@ -241,8 +247,8 @@ const when = z.string().datetime().nullable();
 const SupportView = z
   .object({
     people: z.object({
-      office: z.number().int().openapi({ description: "Active accounts that are no driver's" }),
-      officeLastSeenAt: when,
+      accounts: z.number().int().openapi({ description: "Active accounts, drivers' own included" }),
+      lastSeenAt: when.openapi({ description: "When any of them last used it" }),
       drivers: z.number().int(),
     }),
     equipment: z.object({ trucks: z.number().int(), trailers: z.number().int() }),
@@ -258,7 +264,9 @@ const SupportView = z
         .openapi({
           description:
             "Since the last message that was sent. sign-in: the mail server refuses the password. unreachable: no " +
-            "answer from it. refused: it answered no. null: none",
+            "answer from it. refused: it answered no, perhaps to one recipient. settings: the company's mail server " +
+            "can't be used as entered. attachment: a document couldn't be attached. off: this server sends no email. " +
+            "other: something else, see the server's log. null: none",
         }),
     }),
     tablets: z.object({
@@ -267,10 +275,26 @@ const SupportView = z
       quietest: z.array(z.object({ unitNumber: z.string(), lastSeenAt: when })),
     }),
     jobsFailed: z.number().int().openapi({ description: "Background jobs given up on" }),
-    webhooks: z.object({ active: z.number().int(), failing: z.number().int() }),
+    webhooks: z
+      .object({
+        active: z.number().int(),
+        failing: z.number().int(),
+        givenUp: z.number().int().openapi({ description: "Switched off by the server after failing" }),
+      })
+      .openapi({ description: "People's own webhooks, not those of customers' tracking pages" }),
     programs: z
-      .array(z.object({ name: z.string(), lastUsedAt: when }))
-      .openapi({ description: "Connected programs, the last used first, at most 20" }),
+      .array(
+        z.object({
+          kind: z.enum(["interactive", "service", "dynamic", "metadata"]),
+          site: z.string().nullable(),
+          lastUsedAt: z.string().datetime(),
+        }),
+      )
+      .openapi({
+        description:
+          "Programs that have been used, the last used first, at most 20. Their names are free text, so not given: " +
+          "site is the host a program is known by, if it has one. Always empty with an outside identity provider",
+      }),
     modules: z.array(
       z.object({ name: z.string(), connection: z.enum(["not_connected", "connected", "error"]) }),
     ),
@@ -417,7 +441,7 @@ const supportLookRoute = classifyRoute(
     summary: "See how a tenant is set up, to help it",
     description:
       "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or " +
-      "people's names. A POST because each call is recorded, with who and why, in the tenant's own history " +
+      "people's names; the only text the company wrote is the unit numbers of trucks whose tablet is quiet. A POST because each call is recorded, with who and why, in the tenant's own history " +
       "(settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
     middleware: [requireScope(SCOPE.instanceSupport)],
     request: { params: slugParam, ...body(LookInput) },
@@ -437,9 +461,10 @@ const supportAccessRoute = classifyRoute(
     tags: ["settings"],
     operationId: "settings.supportAccess.list",
     summary: "When the server's operator looked at how the company is set up, and why",
-    description: "The latest 100, newest first. They see settings and usage, never loads, pay or documents.",
+    description:
+      "The latest 100, newest first; the export has them all. They see settings and usage, never loads, pay or documents.",
     middleware: [requireScope(SCOPE.systemAdmin)],
-    responses: { 200: json(SupportLooks, "Every look") },
+    responses: { 200: json(SupportLooks, "The latest looks") },
   }),
   scoped(SCOPE.systemAdmin),
 );
@@ -716,7 +741,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       draft.detail.tenantId = row.id;
       return inTenantOf(tx, row.id, async () => {
         await recordAudit(tx, command, { target: null, detail: { by, reason } }, { result: "ok" }, actor);
-        return supportView(tx);
+        return supportView(tx, deps.builtin?.connectedPrograms);
       });
     });
     return c.json(view, 200, { "cache-control": "no-store" });

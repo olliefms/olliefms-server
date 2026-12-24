@@ -82,6 +82,15 @@ export type OwnerInvited = {
   link: { linkId: string; url: string; purpose: string; expiresAt: Date };
 };
 
+// A program people or the company itself connected. `site` is the host of the
+// address that identifies it, for one that has such an address: its name is only
+// what somebody typed.
+export type ConnectedProgram = {
+  kind: "interactive" | "service" | "dynamic" | "metadata";
+  site: string | null;
+  lastUsedAt: Date;
+};
+
 export type BuiltinAccounts = {
   // The accounts of a demo made for a visitor (src/demo/visitors.ts).
   visitorAccounts: VisitorAccounts;
@@ -114,6 +123,9 @@ export type BuiltinAccounts = {
   // tenant (src/events/names.ts). A name a program chose for itself comes with
   // what tells it from another's. One that is not known is left out.
   clientNames(clientIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  // The programs that have been used in the current tenant, the last used first,
+  // without our own apps.
+  connectedPrograms(tx: Pick<Tx, "select">, limit: number): Promise<ConnectedProgram[]>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;

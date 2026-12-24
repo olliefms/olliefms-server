@@ -133,9 +133,12 @@ and tablets, which tablets went quiet, whether its email gets out, failed
 background jobs, connected programs, webhooks and modules, which features are
 on, the fleet settings it changed, and its last v2 import. Never a load, pay, a
 document, a customer or anyone's name or address
-([why](../design/support-view.md)).
+([why](../design/support-view.md)). The only text the company wrote is the unit
+numbers of trucks whose tablet is quiet. A connected program is given by its kind
+and, if it has one, its site, because its name is free text. With an outside
+identity provider the list of programs is empty.
 
-Every call needs `by` (who is looking, as the company should know them) and
+Every call needs `by` (the name of whoever is looking; an email address is refused) and
 `reason`. Both are written into the company's own history before the answer is
 given, and its administrators read them at `GET /v1/settings/support-access`.
 Whatever is in `reason` they will see; email addresses in it are left out. The
@@ -193,6 +196,6 @@ select at, command, target, os_user, actor_principal_id, actor_client_id, result
 from admin_audit
 where command in ('tenant create', 'tenant owner invite', 'tenant suspend', 'tenant resume',
   'tenant close', 'tenant reopen', 'tenant deletion schedule', 'tenant deletion cancel',
-  'tenant delete', 'tenant delete finish')
+  'tenant delete', 'tenant delete finish', 'tenant support look')
 order by at desc;
 ```

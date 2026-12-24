@@ -12,9 +12,12 @@ guide is
   (`src/tenancy/supportView.ts`): counts, times, settings the company set
   itself, which features are on, and what isn't working. No load, pay,
   document, customer, or person's name or address is in it, so there is nothing
-  to look away from.
+  to look away from. Names people type are left out as well, since they can hold
+  anything: a program is given by its kind and site. The one exception is a
+  truck's unit number, when its tablet is quiet, because support has to say which.
 - **SV2. A failure is given as a kind.** A mail server's own words often name
-  the recipient. `sign-in`, `unreachable` and `refused` say what to do next.
+  the recipient. `sign-in`, `unreachable`, `refused`, `settings`, `attachment` and `off` say
+  what to do next, and what is none of them is `other`, not a guess.
 - **SV3. The company sees who looked and why.** Each look needs a name and a
   reason, and writes them in the company's own history in the same transaction
   that reads: no record, no answer. Its administrators read them at
@@ -26,7 +29,8 @@ guide is
   by programs that face strangers (sign-up) or only count trucks (billing).
   Neither should learn how a company is set up.
 - **SV5. The person's name is what the calling tool says.** The server knows only
-  the tool's service account. The tool signs its people in and must pass the
+  the tool's service account. It refuses an email address, which the history would
+  mask, leaving a look by nobody. The tool signs its people in and must pass the
   right name on; the operator's own record keeps the account beside it.
 - **SV6. No approval by the customer first.** Someone whose sign-in or email is
   broken can't press "allow". What is shown is little enough, and told

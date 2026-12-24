@@ -287,6 +287,7 @@ reopen. Both can be repeated. A `PUT` replaces the reason and both times; withou
 | --- | --- | --- |
 | For | A company that cancelled, paused or did not pay | Abuse, or a security problem |
 | Sign-in and the export | Work | 403 `tenant-suspended` |
+| Who of the operator's staff looked at the set-up | Works | 403 `tenant-suspended` |
 | Everything else | 403 `company-closed`, within ten seconds on every instance | 403 `tenant-suspended` |
 | An owner cutting off an account or an app | Works | No |
 | Emails and webhooks already queued | Sent | Wait |

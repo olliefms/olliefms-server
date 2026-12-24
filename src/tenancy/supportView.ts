@@ -1,5 +1,6 @@
-import { and, count, desc, eq, gte, isNotNull, isNull, max, ne, notExists, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
 import { pairedTablets } from "../attention/tablets.js";
+import type { ConnectedProgram } from "../core/auth/builtin.js";
 import type { Tx } from "../db/client.js";
 import {
   adminAudit,
@@ -9,7 +10,6 @@ import {
   getTenantSetting,
   job,
   moduleState,
-  oauthClient,
   principal,
   tenantBrand,
   trailer,
@@ -26,7 +26,7 @@ import { describeTunables } from "./settings.js";
 // How a company is set up and whether it works, for the operator's support
 // staff (docs/design/support-view.md). Settings, counts and times only, chosen
 // field by field: never a load, pay, a document, a customer, or a person's name
-// or address. An error's own words can hold one, so a failure is given as a
+// or address. A truck's own number is the one text the company wrote. An error's own words can hold one, so a failure is given as a
 // kind. What is added here must keep to that, and to the hosted privacy policy.
 
 const DAY = 86_400_000;
@@ -34,27 +34,47 @@ const LISTED = 20;
 // A tablet calls every five minutes; a day covers a night switched off.
 const QUIET_MS = DAY;
 
-export const EMAIL_PROBLEMS = ["sign-in", "unreachable", "refused"] as const;
+export const EMAIL_PROBLEMS = [
+  "sign-in",
+  "unreachable",
+  "refused",
+  "settings",
+  "attachment",
+  "off",
+  "other",
+] as const;
 export type EmailProblem = (typeof EMAIL_PROBLEMS)[number];
 
-// From what the mailer kept (src/email/transport.ts, classifySmtpError).
+// From what the mailer kept (src/email/send.ts; classifySmtpError in transport.ts).
 export function emailProblem(error: string): EmailProblem {
   if (/^(SMTP 53[0458]\b|EAUTH\b)/.test(error)) return "sign-in";
-  return /^SMTP \d/.test(error) ? "refused" : "unreachable";
+  if (/^SMTP \d/.test(error)) return "refused";
+  if (/^(E(CONN\w*|TIMEDOUT|SOCKET|DNS|TLS|HOSTUNREACH|NETUNREACH|AI_AGAIN)|ENOTFOUND)\b/.test(error))
+    return "unreachable";
+  if (error.startsWith("refused SMTP host:")) return "settings";
+  if (/^(the attachments could not be|this server cannot read documents)/.test(error)) return "attachment";
+  if (error.startsWith("email is turned off")) return "off";
+  return "other";
 }
 
-export async function supportView(tx: Tx, now = new Date()) {
+export async function supportView(
+  tx: Tx,
+  // None with an outside identity provider, which knows its own programs.
+  programsOf: ((tx: Tx, limit: number) => Promise<ConnectedProgram[]>) | undefined,
+  now = new Date(),
+) {
   const ago = (days: number) => new Date(now.getTime() - days * DAY);
   const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
   const n = async (q: PromiseLike<Array<{ n: number }>>) => Number((await q)[0]?.n ?? 0);
 
+  // It holds the operator's lock, so a very large company gets an error rather
+  // than keep sign-up waiting.
+  await tx.execute(sql`set local statement_timeout = '10s'`);
   // One after another: in a transaction they share a connection.
-  const person = and(eq(principal.kind, "user"), eq(principal.status, "active"));
-  const isDriver = tx.select({ id: driver.id }).from(driver).where(eq(driver.principalId, principal.id));
-  const [office] = await tx
+  const [accounts] = await tx
     .select({ n: count(), seen: max(principal.lastSeenAt) })
     .from(principal)
-    .where(and(person, notExists(isDriver)));
+    .where(and(eq(principal.kind, "user"), eq(principal.status, "active")));
   const drivers = await n(tx.select({ n: count() }).from(driver).where(isNull(driver.archivedAt)));
   const trucks = await n(tx.select({ n: count() }).from(truck).where(isNull(truck.archivedAt)));
   const trailers = await n(tx.select({ n: count() }).from(trailer).where(isNull(trailer.archivedAt)));
@@ -98,18 +118,21 @@ export async function supportView(tx: Tx, now = new Date()) {
       .from(webhook)
       .where(and(live, sql`${webhook.failedInRow} > 0`)),
   );
-  // Those the company connected, and not our own apps.
-  const programs = await tx
-    .select({ name: oauthClient.name, lastUsedAt: oauthClient.lastUsedAt })
-    .from(oauthClient)
-    .where(
-      and(
-        sql`not coalesce(${oauthClient.skipConsent}, false)`,
-        sql`not coalesce(${oauthClient.disabled}, false)`,
+  // Off by the server, after too many failures, and not by a person. The reason
+  // itself is not passed on.
+  const givenUp = await n(
+    tx
+      .select({ n: count() })
+      .from(webhook)
+      .where(
+        and(
+          eq(webhook.status, "disabled"),
+          isNull(webhook.deletedAt),
+          sql`${webhook.disabledReason} not like 'turned off by %'`,
+        ),
       ),
-    )
-    .orderBy(sql`${oauthClient.lastUsedAt} desc nulls last`)
-    .limit(LISTED);
+  );
+  const programs = (await programsOf?.(tx, LISTED)) ?? [];
   const modules = await tx
     .select({ name: moduleState.name, connection: moduleState.connectionStatus })
     .from(moduleState)
@@ -134,7 +157,7 @@ export async function supportView(tx: Tx, now = new Date()) {
     .limit(1);
 
   return {
-    people: { office: Number(office?.n ?? 0), officeLastSeenAt: iso(office?.seen), drivers },
+    people: { accounts: Number(accounts?.n ?? 0), lastSeenAt: iso(accounts?.seen), drivers },
     equipment: { trucks, trailers },
     use: { tripsLast30Days: trips, documentBytes: Number(stored?.bytes ?? 0) },
     email: {
@@ -152,8 +175,8 @@ export async function supportView(tx: Tx, now = new Date()) {
         .map(({ unitNumber, lastSeenAt }) => ({ unitNumber, lastSeenAt: iso(lastSeenAt) })),
     },
     jobsFailed,
-    webhooks: { active: webhooks, failing },
-    programs: programs.map((p) => ({ name: p.name ?? "", lastUsedAt: iso(p.lastUsedAt) })),
+    webhooks: { active: webhooks, failing, givenUp },
+    programs: programs.map((p) => ({ ...p, lastUsedAt: p.lastUsedAt.toISOString() })),
     modules,
     features: { on: FEATURE_NAMES.filter((f) => !off.has(f)), off: FEATURE_NAMES.filter((f) => off.has(f)) },
     settings: own,

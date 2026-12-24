@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
@@ -6,20 +7,23 @@ import {
   adminAudit,
   device,
   emailMessage,
+  oauthClient,
   principal,
   setTenantSetting,
   truck,
+  webhook,
 } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { setFeatures } from "../../src/features/store.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { uuidv7 } from "../../src/ids.js";
+import { openWhenClosed } from "../../src/tenancy/closed.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { storeTunable } from "../../src/tenancy/settings.js";
 import { findTenantBySlug } from "../../src/tenancy/store.js";
-import { supportLooks } from "../../src/tenancy/supportView.js";
+import { emailProblem, supportLooks } from "../../src/tenancy/supportView.js";
 import { tenantConfig } from "../../src/tenancy/urls.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
@@ -162,7 +166,7 @@ describe("a look at how a company is set up", () => {
     const { status, body, text } = await look("acme");
     expect(status).toBe(200);
     expect(body).toMatchObject({
-      people: { office: 1, drivers: 0 },
+      people: { accounts: 1, drivers: 0 },
       equipment: { trucks: 2, trailers: 0 },
       email: { sender: "company", waiting: 1, failedLast7Days: 0, problem: "sign-in" },
       tablets: { paired: 1, quiet: 1, quietest: [{ unitNumber: "101", lastSeenAt: null }] },
@@ -209,6 +213,98 @@ describe("a look at how a company is set up", () => {
     // And the scope opens nothing else.
     expect((await call("GET", "/v1/instance/tenants", support)).status).toBe(403);
     expect((await call("PUT", "/v1/instance/tenants/acme/suspension", support)).status).toBe(403);
+  });
+
+  it("refuses a name that would leave nobody in the record", async () => {
+    for (const by of ["sam@example.com", "\u200b", "\u202emaS", "--"])
+      expect((await look("acme", support, { by, reason: "x" })).status, JSON.stringify(by)).toBe(400);
+    expect((await look("acme", support, { by: "Sam", reason: "\u200b" })).status).toBe(400);
+  });
+
+  it("gives programs by kind and site, never by the name somebody typed", async () => {
+    const at = new Date("2026-12-01T00:00:00Z");
+    const client = (clientId: string, more: Partial<typeof oauthClient.$inferInsert>) => ({
+      id: uuidv7(),
+      clientId,
+      name: "Pat Jones pat@example.com",
+      redirectUris: ["https://example.com/cb"],
+      tokenEndpointAuthMethod: "none" as const,
+      lastUsedAt: at,
+      ...more,
+    });
+    await runInTenant(acme, () =>
+      t.db
+        .insert(oauthClient)
+        .values([
+          client("https://claude.example/client", { kind: "metadata", metadataExpiresAt: at }),
+          client("typed", { kind: "interactive", lastUsedAt: new Date(at.getTime() - 1000) }),
+          client("never-used", { kind: "dynamic", lastUsedAt: null }),
+        ]),
+    );
+    const { body, text } = await look("acme");
+    expect(body.programs).toEqual([
+      { kind: "metadata", site: "claude.example", lastUsedAt: at.toISOString() },
+      { kind: "interactive", site: null, lastUsedAt: new Date(at.getTime() - 1000).toISOString() },
+    ]);
+    expect(text).not.toMatch(/Pat|never-used/);
+    expect((await look("other")).body.programs).toEqual([]);
+  });
+
+  it("counts the webhooks the server gave up on, not those a person turned off", async () => {
+    await runInTenant(acme, async () => {
+      const [who] = await t.db
+        .select({ id: principal.id })
+        .from(principal)
+        .where(eq(principal.kind, "user"))
+        .limit(1);
+      const hook = (more: Partial<typeof webhook.$inferInsert>) => ({
+        id: uuidv7(),
+        principalId: who?.id as string,
+        url: "https://secret-hook.example.com",
+        secret: "x",
+        scopes: [],
+        createdBy: who?.id as string,
+        ...more,
+      });
+      await t.db
+        .insert(webhook)
+        .values([
+          hook({ failedInRow: 2 }),
+          hook({ status: "disabled", disabledAt: new Date(), disabledReason: "no answer for 3 days" }),
+          hook({ status: "disabled", disabledAt: new Date(), disabledReason: "turned off by its owner" }),
+        ]);
+    });
+    const { body, text } = await look("acme");
+    expect(body.webhooks).toEqual({ active: 1, failing: 1, givenUp: 1 });
+    expect(text).not.toMatch(/secret|no answer/);
+  });
+
+  it("gives a mail failure as a kind, and one it doesn't know as other", () => {
+    for (const [error, kind] of [
+      ["SMTP 535: no", "sign-in"],
+      ["EAUTH: no", "sign-in"],
+      ["SMTP 550: no such user pat@example.com", "refused"],
+      ["ETIMEDOUT: Connection timeout", "unreachable"],
+      ["ECONNREFUSED: connect", "unreachable"],
+      ["refused SMTP host: 10.0.0.1", "settings"],
+      ["the attachments could not be built: too large", "attachment"],
+      ["email is turned off on this server (EMAIL_PROVIDER)", "off"],
+      ["Unsupported state or unable to authenticate data", "other"],
+    ] as const)
+      expect(emailProblem(error), error).toBe(kind);
+  });
+
+  it("is shown to the company's administrators, also once it is closed", async () => {
+    const admin = await account([SCOPE.systemAdmin]);
+    expect((await look("default")).status).toBe(200);
+    const own = await call("GET", "/v1/settings/support-access", admin);
+    expect(own.status).toBe(200);
+    expect(own.body.items).toEqual([{ at: expect.any(String), by: "Sam", reason: "They wrote to us" }]);
+    expect((await call("GET", "/v1/settings/support-access", writer)).status).toBe(403);
+    expect(openWhenClosed("GET", "/v1/settings/support-access")).toBe(true);
+    await call("PUT", "/v1/instance/tenants/other/closure", writer, { reason: "canceled" });
+    expect((await look("other")).status).toBe(200);
+    await call("DELETE", "/v1/instance/tenants/other/closure", writer);
   });
 
   it("works for a suspended company", async () => {

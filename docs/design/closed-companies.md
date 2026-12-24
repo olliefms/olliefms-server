@@ -50,7 +50,8 @@ downloaded it.
 - **CC5. An owner can still cut someone off.** Besides the export and `GET /v1/me`, the
   list has disabling and signing out an account or an app, and resetting a password. A
   person who left must not keep a year's access to pay and licences. Nobody can be added,
-  enabled again or given more access.
+  enabled again or given more access. Since 2026-12-24 `GET /v1/settings/support-access`
+  is on it as well: support still looks at a closed company, and its owner may see that.
 - **CC6. The refusal says so, in a way an app can act on.** It is sent after the CORS
   headers, so an app at its own address can read it. `GET /v1/me` has `company`:
   whether it is closed; since when and why, to who may export; and to an administrator

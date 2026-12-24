@@ -9,10 +9,11 @@ import {
 } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
-import { companyIdentity, companySessionApps, companySignIn } from "../../db/schema/companySignIn.js";
+import { companyIdentity, companySignIn } from "../../db/schema/companySignIn.js";
 import { principal as principalTable } from "../../db/schema/index.js";
 import { uuidv7 } from "../../ids.js";
 import { accountActive } from "../account.js";
+import { forgetApps } from "./apps.js";
 import { type Client, ProviderProblem } from "./oidc.js";
 import { administers, companySignInOwed } from "./rule.js";
 
@@ -77,7 +78,7 @@ export type CompanySignInInput = {
   required: boolean;
   matchEmail: boolean;
   recheckDays: number;
-  // undefined: the stored one. null: no list of apps is asked for.
+  // undefined: the stored one, for the same issuer and client. null: no list of apps is asked for.
   appsScope: string | null | undefined;
 };
 
@@ -132,8 +133,9 @@ export async function putCompanySignIn(
   // A subject means nothing at another issuer, and at some providers nothing to
   // another client.
   const disconnected = before && !same ? await disconnectEveryone(tx) : 0;
-  const appsScope = input.appsScope === undefined ? (before?.appsScope ?? null) : input.appsScope;
-  if (before && (!same || appsScope === null)) await tx.delete(companySessionApps);
+  // One provider's scope may be a mistake at another, and stop people there.
+  const appsScope = input.appsScope === undefined ? (same ? before.appsScope : null) : input.appsScope;
+  if (!same || appsScope === null) await forgetApps(tx);
   const values = {
     name: input.name,
     issuer: input.issuer,
@@ -206,7 +208,7 @@ export async function removeCompanySignIn(tx: Tx, draft: AuditDraft): Promise<bo
   if (!row) return false;
   const signedOut = await signOutOwed(tx);
   const disconnected = await disconnectEveryone(tx);
-  await tx.delete(companySessionApps);
+  await forgetApps(tx);
   await tx.delete(companySignIn);
   Object.assign(draft.detail, { issuer: row.issuer, disconnected, signedOut });
   return true;

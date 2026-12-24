@@ -4662,6 +4662,12 @@
           "primaryKey": true,
           "notNull": true
         },
+        "config_id": {
+          "name": "config_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "apps": {
           "name": "apps",
           "type": "jsonb",

@@ -1,8 +1,13 @@
-import { and, eq, gt, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull } from "drizzle-orm";
 import { UNSAFE_NAME } from "../../cli/args.js";
-import type { Db } from "../../db/client.js";
+import type { Db, Tx } from "../../db/client.js";
 import { session as sessionTable } from "../../db/schema/auth.js";
-import { type CompanyApp, companySessionApps, companySignIn } from "../../db/schema/companySignIn.js";
+import {
+  type CompanyApp,
+  companySessionApps,
+  companySignIn,
+  companySignInAttempt,
+} from "../../db/schema/companySignIn.js";
 import { idpNow } from "../idpClock.js";
 import { lockCompanySignIn } from "./store.js";
 
@@ -69,14 +74,21 @@ export async function keepApps(
         .from(sessionTable)
         .where(eq(sessionTable.id, sessionId))
         .for("key share");
-      if (live) await tx.insert(companySessionApps).values({ sessionId, apps });
+      if (live) await tx.insert(companySessionApps).values({ sessionId, configId, apps });
     },
     { isolationLevel: "read committed" },
   );
 }
 
+// Every list, on its way or kept, when the company stops asking or changes or
+// removes its provider.
+export async function forgetApps(tx: Tx): Promise<void> {
+  await tx.delete(companySessionApps);
+  await tx.update(companySignInAttempt).set({ apps: null, appsAsked: false });
+}
+
 // The list of the sign-in a token came from, while that lasts and the company
-// still asks for one.
+// still asks the same provider for one.
 export async function appsOfSession(
   db: Db,
   of: { sessionId: string; userId: string },
@@ -85,7 +97,7 @@ export async function appsOfSession(
     .select({ apps: companySessionApps.apps })
     .from(companySessionApps)
     .innerJoin(sessionTable, eq(sessionTable.id, companySessionApps.sessionId))
-    .innerJoin(companySignIn, sql`true`)
+    .innerJoin(companySignIn, eq(companySignIn.configId, companySessionApps.configId))
     .where(
       and(
         eq(sessionTable.id, of.sessionId),

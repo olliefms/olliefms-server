@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createLocalJWKSet, decodeProtectedHeader, errors, type JWK, jwtVerify } from "jose";
-import { tenantAddressKey } from "../../core/auth/public.js";
+import { tenantAddressKey, tenantSlug } from "../../core/auth/public.js";
 import type { CompanyApp } from "../../db/schema/companySignIn.js";
 import {
   DocumentFetchError,
@@ -306,7 +306,7 @@ export class Providers {
     const subject = claims.sub as string;
     let profile: Record<string, unknown> = claims;
     let apps = input.appsAsked ? claims.apps : undefined;
-    const wanted = { email: claims.email === undefined, apps: input.appsAsked && apps === undefined };
+    const wanted = { email: claims.email === undefined, apps: input.appsAsked && !Array.isArray(apps) };
     if (
       (wanted.email || wanted.apps) &&
       provider.userinfoEndpoint &&
@@ -317,13 +317,18 @@ export class Providers {
         headers: { authorization: `Bearer ${tokens.access_token}` },
       }).catch((err: unknown) => {
         // The person is known without it.
-        if (err instanceof ProviderProblem) return null;
+        if (err instanceof ProviderProblem) {
+          console.warn(`idp: company sign-in: ${tenantSlug()}: went on without ${err.message}`);
+          return null;
+        }
         throw err;
       });
       // OpenID Connect Core 5.3.2: one about somebody else is not used.
       if (more?.sub === subject) {
         // The address and whether it was checked come from one answer, never half from each.
-        if (wanted.email) profile = { ...more, ...claims };
+        if (wanted.email) {
+          profile = { ...more, ...claims, email: more.email, email_verified: more.email_verified };
+        }
         if (wanted.apps) apps = more.apps;
       }
     }

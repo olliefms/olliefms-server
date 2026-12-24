@@ -85,6 +85,8 @@ export const companySessionApps = pgTable("company_session_apps", {
   sessionId: uuid("session_id")
     .primaryKey()
     .references(() => session.id, { onDelete: "cascade" }),
+  // The issuer and client it came from: a list of any other is never answered.
+  configId: uuid("config_id").notNull(),
   apps: jsonb("apps").$type<CompanyApp[]>().notNull(),
 });
 

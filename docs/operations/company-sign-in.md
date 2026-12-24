@@ -136,8 +136,9 @@ OllieFMS itself shows nothing of it.
    `apps`, and **allow it for the OllieFMS client first**. A provider that answers
    `invalid_scope` is asked again without it, but one that shows an error page of
    its own stops people there.
-2. Send the settings again with `"appsScope": "apps"`. Left out of a later change,
-   it stays; `null` ends it and deletes the lists.
+2. Send the settings again with `"appsScope": "apps"`. Do it once every
+   copy of the server runs this version. Left out of a later change, it stays,
+   unless the issuer or client ID changes; `null` ends it and deletes the lists.
 3. Sign in with the button in a private window. `GET /v1/me/apps` (`me:read`)
    answers the list, or `null` when none came.
 
@@ -151,15 +152,16 @@ OllieFMS itself shows nothing of it.
 
 | | |
 | --- | --- |
-| Where | Userinfo, whose `sub` must be the ID token's, or the ID token, which wins. A whole ID token over 32 KB fails the sign-in, so icons belong in userinfo (256 KB) |
+| Where | Userinfo, whose `sub` must be the ID token's, or the ID token, which wins. A whole ID token over 32 KB fails the sign-in, so icons belong in userinfo. That may be 256 KB and take 8 seconds; past either it is lost whole, and with it an email address that is only there, so send no more than 30 apps |
 | `name` | 1 to 40 characters of plain text |
 | `url` | `https`, up to 2,000 characters, no user name or password. No secrets either: programs the person connected can read the list |
 | `icon` | Optional: `data:image/png;base64,` or `data:image/webp;base64,`, up to 6,000 characters |
 | Order, number | As sent, the first 30. An entry that can't be used is left out, and so is a second one with the same link |
 
 The list belongs to that sign-in. It changes at the next one, and is deleted when
-the person signs out, or within a day of the sign-in running out (30 days unused,
-90 in all). Someone who came in with a password or passkey has none.
+the person signs out, or within a day of the sign-in running out: 30 days
+after the browser last came by the sign-in pages, even if the app is used daily,
+and 90 days in all. The daily job needs `JOBS=on` on one server at least. Someone who came in with a password or passkey has none.
 
 ### What the provider learns, and what OllieFMS keeps
 
@@ -181,6 +183,7 @@ The page gives a reference. The server's log has it, with the reason:
 | `discovery: …`, `keys: …` | The provider can't be reached, or answers with an error |
 | `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
 | `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
+| `went on without userinfo: …` | Userinfo failed, was too big or too slow. The person got in without the list, or was asked to connect if their address was only there |
 | `the provider refused the scope for apps` | `appsScope` is not a scope the provider knows, or not allowed for the client. People get in, without the list |
 | `the provider answered …` | The person gave up there, or the provider refused them |
 | `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |

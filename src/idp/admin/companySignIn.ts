@@ -122,7 +122,7 @@ const PutBody = z
       .openapi({
         description:
           "One scope more to ask the provider for, such as apps, so that it lists the person's apps in an apps " +
-          "claim (me.apps). Allow it for the client there first. Absent: the stored one stays. Null: none, and " +
+          "claim (me.apps). Allow it for the client there first. Absent: the stored one stays, for the same issuer and client id. Null: none, and " +
           "the lists kept are deleted",
       }),
   })

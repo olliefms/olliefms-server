@@ -30295,7 +30295,7 @@
                   "appsScope": {
                     "type": ["string", "null"],
                     "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,100}$",
-                    "description": "One scope more to ask the provider for, such as apps, so that it lists the person's apps in an apps claim (me.apps). Allow it for the client there first. Absent: the stored one stays. Null: none, and the lists kept are deleted"
+                    "description": "One scope more to ask the provider for, such as apps, so that it lists the person's apps in an apps claim (me.apps). Allow it for the client there first. Absent: the stored one stays, for the same issuer and client id. Null: none, and the lists kept are deleted"
                   }
                 },
                 "required": ["name", "issuer", "clientId", "enabled"],

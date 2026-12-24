@@ -1,6 +1,7 @@
 CREATE TABLE "company_session_apps" (
 	"tenant_id" uuid DEFAULT ollie_current_tenant() NOT NULL,
 	"session_id" uuid PRIMARY KEY NOT NULL,
+	"config_id" uuid NOT NULL,
 	"apps" jsonb NOT NULL
 );
 --> statement-breakpoint

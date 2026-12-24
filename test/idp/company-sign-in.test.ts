@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { and, eq, sql } from "drizzle-orm";
@@ -20,7 +20,7 @@ import {
 } from "../../src/db/schema/companySignIn.js";
 import { principal } from "../../src/db/schema/index.js";
 import { DocumentFetchError } from "../../src/http/publicDocument.js";
-import { appsFrom } from "../../src/idp/companySignIn/apps.js";
+import { appsFrom, keepApps } from "../../src/idp/companySignIn/apps.js";
 import type { ProviderFetch } from "../../src/idp/companySignIn/oidc.js";
 import { authorizationUrl, newVerifier, Providers, providerFetch } from "../../src/idp/companySignIn/oidc.js";
 import { putCompanySignIn } from "../../src/idp/companySignIn/store.js";
@@ -874,6 +874,17 @@ describe("the person's apps", () => {
     }
   });
 
+  it("are read from userinfo when the ID token's claim is no list", async () => {
+    acme.claims = { apps: null };
+    expect(await (await enter()).apps()).toHaveLength(2);
+  });
+
+  it("don't let the ID token vouch for the address in userinfo", async () => {
+    acme.userinfo = { sub: "u-y", email: "drew@acme.test", email_verified: false };
+    const page = await new Browser().through({ sub: "u-y", email_verified: true });
+    expect(page.text).toContain("Connect your account");
+  });
+
   it("don't let userinfo vouch for the address in the ID token", async () => {
     acme.userinfo = { sub: "u-x", email: "x@else.test", email_verified: true, apps: sent };
     const page = await new Browser().through({ sub: "u-x", email: "drew@acme.test" });
@@ -925,8 +936,54 @@ describe("the person's apps", () => {
     expect(await apps()).toHaveLength(2);
   });
 
+  it("are not another provider's, though an older version changed or removed it", async () => {
+    const { apps } = await enter();
+    const [row] = await t.db.select().from(companySignIn);
+    // What a server that doesn't know the lists leaves behind.
+    await t.db.update(companySignIn).set({ configId: randomUUID(), clientId: "another" });
+    expect(await apps()).toBeNull();
+    await t.db.update(companySignIn).set({ configId: row?.configId, clientId: "ollie" });
+    expect(await apps()).toHaveLength(2);
+    await t.db.delete(companySignIn);
+    await configure({ appsScope: "apps" });
+    expect(await apps()).toBeNull();
+    expect(await t.db.$count(companySessionApps)).toBe(0);
+  });
+
+  it("are dropped from an unfinished sign-in too, and not kept with one that was under way", async () => {
+    acme.userinfo = { sub: "u-olive", apps: sent };
+    const b = new Browser();
+    const page = await b.through({ sub: "u-olive" });
+    await configure({ appsScope: null });
+    await configure({ appsScope: "apps" });
+    const joined = await b.press(page.text, {
+      method: "password",
+      username: "olive",
+      password: PASSWORD,
+      connecting: field(page.text, "connecting"),
+    });
+    expect(await appsWith((await b.tokens(joined.to)).body.access_token)).toBeNull();
+
+    const [row] = await t.db.select().from(companySignIn);
+    const [session] = await t.db.select().from(sessionTable).limit(1);
+    const list = { configId: String(row?.configId), apps: [board] };
+    await keepApps(t.db, randomUUID(), list);
+    await keepApps(t.db, String(session?.id), { ...list, configId: randomUUID() });
+    await t.db.update(companySignIn).set({ appsScope: null });
+    await keepApps(t.db, String(session?.id), list);
+    expect(await t.db.$count(companySessionApps)).toBe(0);
+  });
+
+  it("go when an administrator disconnects the person", async () => {
+    const { apps } = await enter();
+    expect((await call("DELETE", `/v1/idp/users/${ids.dana}/company-sign-in`)).status).toBeLessThan(300);
+    expect(await apps()).toBeNull();
+    expect(await t.db.$count(companySessionApps)).toBe(0);
+  });
+
   it("keep the setting when a change doesn't mention it, and take one scope only", async () => {
     expect((await configure({ name: "Acme two" })).appsScope).toBe("apps");
+    expect((await configure({ clientId: "another" })).appsScope).toBeNull();
     for (const appsScope of ["", "two scopes", 'a"b', "a".repeat(101)]) {
       expect((await call("PUT", PATH, settings({ appsScope }))).status, appsScope).toBe(400);
     }

@@ -93,7 +93,9 @@ server, and OllieFMS itself shows nothing. A company's own chrome module draws i
   sign-in on its refresh token is without the list until then.
 - **CS21. A list never fails a sign-in.** Entries that can't be used are left out,
   30 are kept, and a provider that answers `invalid_scope` is asked once more
-  without the scope, so a typing mistake locks nobody out.
+  without the scope, so a typing mistake locks nobody out. Its size can
+  still matter: an ID token over 32 KB fails the sign-in, and a userinfo answer
+  over 256 KB or 8 seconds is lost whole, with an address that was only there.
 - **CS22. Links only.** https, with no user name or password in them, in their
   normal form, so that whoever opens one can compare it to the letter. Icons are
   PNG or WebP inside the list, so showing it loads nothing from anywhere. A link

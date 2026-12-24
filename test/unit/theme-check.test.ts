@@ -35,7 +35,7 @@ describe("checking a theme", () => {
     expect(withFont(PNG)).toThrow("WOFF2");
     expect(withFont(font(100, 0, 0x74746366))).toThrow("WOFF2");
     expect(withFont(Buffer.concat([font(100), Buffer.alloc(4)]))).toThrow("WOFF2");
-    expect(withFont(font(300 * 1024 + 1))).toThrow("300 KB");
+    expect(withFont(font(512 * 1024 + 1))).toThrow("512 KB");
   });
 
   it("refuses files that are missing, spare, of the wrong kind or not in base64", () => {

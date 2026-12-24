@@ -6,9 +6,8 @@ import { imageInfo } from "../email/brand.js";
 // nothing in it is ever run, or read as markup or a style sheet.
 
 export const THEME_FORMAT = 1;
-export const THEME_IMAGE_MAX = 512 * 1024;
+export const THEME_FILE_MAX = 512 * 1024;
 export const THEME_IMAGE_MAX_PIXELS = 1024;
-export const THEME_FONT_MAX = 300 * 1024;
 export const THEME_FONTS_MAX = 4;
 export const THEME_TOTAL_MAX = 2 * 1024 * 1024;
 // What the largest theme takes as JSON, its files in base64.
@@ -89,12 +88,12 @@ function checked(name: string, kind: "image" | "font", bytes: Buffer): ThemeFile
   });
   if (kind === "font") {
     if (!isWoff2(bytes)) throw new ThemeRefused(`${name} must be a WOFF2 font`);
-    if (bytes.length > THEME_FONT_MAX) throw new ThemeRefused(`${name} must be at most 300 KB`);
+    if (bytes.length > THEME_FILE_MAX) throw new ThemeRefused(`${name} must be at most 512 KB`);
     return file("font/woff2");
   }
   const info = imageInfo(bytes);
   if (!info || info.mediaType === "image/jpeg") throw new ThemeRefused(`${name} must be a PNG or WebP image`);
-  if (bytes.length > THEME_IMAGE_MAX) throw new ThemeRefused(`${name} must be at most 512 KB`);
+  if (bytes.length > THEME_FILE_MAX) throw new ThemeRefused(`${name} must be at most 512 KB`);
   if (info.width < 1 || info.height < 1) throw new ThemeRefused(`${name} has no size`);
   if (info.width > THEME_IMAGE_MAX_PIXELS || info.height > THEME_IMAGE_MAX_PIXELS)
     throw new ThemeRefused(`${name} must be at most ${THEME_IMAGE_MAX_PIXELS} pixels wide and high`);

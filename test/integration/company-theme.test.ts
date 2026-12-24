@@ -135,7 +135,7 @@ describe("a company's theme", () => {
   });
 
   it("may be larger than other requests, up to its own limit", async () => {
-    const four = [1, 2, 3, 4].map((i) => font(300 * 1024, i));
+    const four = [1, 2, 3, 4].map((i) => font(500 * 1024, i));
     const files = Object.fromEntries(four.map((f, i) => [`${i}`, f.toString("base64")]));
     const theme = {
       format: 1,

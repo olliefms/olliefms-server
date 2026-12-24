@@ -69,7 +69,7 @@ const ThemePut = z
       .openapi({
         description:
           "The theme's files by name, in base64: PNG or WebP images of at most 512 KB and 1024 pixels each way (no " +
-          "SVG), and WOFF2 fonts of at most 300 KB. At most 2 MB together, and none that the theme doesn't name",
+          "SVG), and WOFF2 fonts of at most 512 KB. At most 2 MB together, and none that the theme doesn't name",
       }),
   })
   .strict()

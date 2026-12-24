@@ -17,7 +17,7 @@ guide is [../operations/email-and-branding.md](../operations/email-and-branding.
 - **TH4. One request replaces the whole theme**, with its files in base64. It is saved or refused as one, with no
   files left behind by an upload that stopped. A theme is at most 2 MB, so the third that base64 adds costs little.
 - **TH5. Files are checked by their bytes**: PNG or WebP of at most 512 KB and 1024 pixels each way, WOFF2 of at most
-  300 KB, four fonts at most. No SVG, which can carry script: the upload page turns one into a PNG. A font's header
+  512 KB, four fonts at most. No SVG, which can carry script: the upload page turns one into a PNG. A font's header
   is read here, and browsers check the rest themselves before using it.
 - **TH6. Its files are public**, on the company's own address, named by their content and cacheable for ever, as the
   logo is: the page before sign-in needs them, and a browser sends no sign-in for a font.

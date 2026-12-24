@@ -176,7 +176,7 @@ under Settings, Appearance. It is data in the office app's
 
 - `GET /v1/system/brand/theme` shows it, and whether this server allows themes (`available`).
 - `PUT /v1/system/brand/theme` replaces it whole: `{"theme": {...}, "files": {"logo.png": "<base64>"}}`. Images are PNG
-  or WebP of at most 512 KB and 1024 pixels each way, fonts are WOFF2 of at most 300 KB, four at most, and all files
+  or WebP of at most 512 KB and 1024 pixels each way, fonts are WOFF2 of at most 512 KB, four at most, and all files
   together are at most 2 MB. A request can reach 3 MB, so a proxy in front has to let that through. If anything is
   wrong, nothing changes. `colors` and `brand.manifest` are refused: colors are the brand's.
 - `DELETE /v1/system/brand/theme` goes back to the default look. The logo and colors stay.

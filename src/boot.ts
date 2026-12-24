@@ -294,21 +294,18 @@ export async function boot(
     // RATE_LIMIT_STORE=postgres: buckets shared by every instance.
     ...(config.rateLimitStore === "postgres" ? { limiter: new PostgresRateLimiter(db) } : {}),
   });
-  const windDown = () => {
-    stopping.abort();
-    void jobs.stop();
-  };
   return {
     app,
     db,
     pool,
     tenancy,
-    // The first step of a stop: live streams end, so their clients come back to
-    // another instance, and no new job is taken. Requests are still answered
-    // (src/shutdown.ts).
-    windDown,
+    // The first steps of a stop (src/shutdown.ts): no new job is taken, and live
+    // streams end, so their clients come back to another instance. Requests are
+    // still answered.
+    windDown: () => void jobs.stop(),
+    endStreams: () => stopping.abort(),
     stop: async () => {
-      windDown();
+      stopping.abort();
       clearInterval(forgetting);
       unwatch();
       await jobs.stop();

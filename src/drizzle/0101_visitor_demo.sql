@@ -1,7 +1,6 @@
 -- Demos made for one visitor and deleted again (docs/design/demo-company.md).
 -- No company that exists becomes one: their columns stay null, and the trigger
 -- keeps them so.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 ALTER TABLE "tenant" ADD COLUMN "demo_ends_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "tenant" ADD COLUMN "demo_ready_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "tenant" ADD COLUMN "demo_used_at" timestamp with time zone;--> statement-breakpoint

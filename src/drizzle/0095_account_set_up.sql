@@ -1,7 +1,6 @@
 -- When an account first had a way to sign in. Kept when the credential is
 -- removed later, so the operator's invitation of a company's first owner
 -- (src/idp/ownerInvitation.ts) can never open a company that has been in use.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 ALTER TABLE "user" ADD COLUMN "set_up_at" timestamp with time zone;--> statement-breakpoint
 -- Accounts from before: one with a credential now, or one that has been used.
 UPDATE "user" u SET "set_up_at" = now()

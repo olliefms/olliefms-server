@@ -83,10 +83,12 @@ export async function unscopedTables(
 // change: one long read (a company's export) would hold up every request. So a
 // migration gives up its place after LOCK_WAIT_MS, which undoes it whole, and
 // tries again a little later. After TRIES it fails boot, and what served before
-// goes on serving.
-export const LOCK_WAIT_MS = 3_000;
-const PAUSE_MS = 4_000;
-const TRIES = 60;
+// goes on serving. The wait is under the second after which Postgres looks for a
+// deadlock, so that it is mostly the migration that yields and not a request. No
+// migration sets lock_timeout itself (test/unit/migrate.test.ts).
+export const LOCK_WAIT_MS = 900;
+const PAUSE_MS = 3_000;
+const TRIES = 100;
 // lock_not_available, deadlock_detected
 const IN_THE_WAY = new Set(["55P03", "40P01"]);
 

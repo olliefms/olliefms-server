@@ -11,7 +11,9 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Exceptions, newMigrations, unexplained, type VitestReport } from "./compare.js";
+import type { Notes } from "./reporter.js";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--shard");
@@ -34,7 +36,9 @@ if (!added.length) {
 }
 console.log(`the old version's tests on a database with ${added.join(", ")}`);
 
-const report = join(mkdtempSync(join(tmpdir(), "old-tests-")), "report.json");
+const folder = mkdtempSync(join(tmpdir(), "old-tests-"));
+const report = join(folder, "report.json");
+const notes = join(folder, "notes.json");
 const run = spawnSync(
   "npx",
   [
@@ -44,9 +48,14 @@ const run = spawnSync(
     // These apply the old migrations step by step.
     ...["--exclude", "**/migration.*.test.ts"],
     ...["--retry", "1", "--reporter", "default", "--reporter", "json", `--outputFile.json=${report}`],
+    ...["--reporter", fileURLToPath(new URL("reporter.ts", import.meta.url))],
     ...(shard ? ["--shard", shard] : []),
   ],
-  { cwd: oldDir, stdio: "inherit", env: { ...process.env, MIGRATIONS_DIR: join(newDir, "src/drizzle") } },
+  {
+    cwd: oldDir,
+    stdio: "inherit",
+    env: { ...process.env, MIGRATIONS_DIR: join(newDir, "src/drizzle"), UPGRADE_NOTES: notes },
+  },
 );
 
 const exceptions = JSON.parse(
@@ -60,6 +69,12 @@ if (failed.length) {
   for (const test of failed) console.error(`  ${test}`);
   process.exit(1);
 }
-// Failed with no test to blame: an error outside any test, or no tests at all.
+// What the report leaves out.
+const { outside, retried } = JSON.parse(readFileSync(notes, "utf8")) as Notes;
+for (const test of retried) console.log(`passed only when tried again: ${test}`);
+if (outside.length) {
+  console.error(`\nErrors outside any test:\n  ${outside.join("\n  ")}`);
+  process.exit(1);
+}
 if (run.status !== 0 && !excused.length) process.exit(run.status ?? 1);
 console.log(`${result.numPassedTests} tests of the old version pass`);

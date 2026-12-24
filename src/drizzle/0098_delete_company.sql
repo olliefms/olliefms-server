@@ -3,7 +3,6 @@
 --
 -- The indexes come first: they are the slow part, and the tenant table, which
 -- every request reads, is locked last.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 CREATE INDEX "bank_match_entry_idx" ON "bank_match" USING btree ("entry_id");--> statement-breakpoint
 CREATE INDEX "check_call_stop_idx" ON "check_call" USING btree ("trip_stop_id");--> statement-breakpoint
 CREATE INDEX "check_call_hours_idx" ON "check_call" USING btree ("hours_id");--> statement-breakpoint

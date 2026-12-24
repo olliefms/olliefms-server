@@ -1,7 +1,6 @@
 -- Demo companies: made-up records that anyone with the company's code may look
 -- at in the tablet app (docs/operations/demo-company.md). No company that
 -- exists becomes one, and nothing changes for them.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 CREATE TABLE "demo_code" (
 	"tenant_id" uuid DEFAULT ollie_current_tenant() NOT NULL,
 	"id" uuid PRIMARY KEY NOT NULL,

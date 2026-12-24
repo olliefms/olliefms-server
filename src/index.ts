@@ -15,10 +15,11 @@ const config = loadConfig(process.env);
 const quit = () => process.exit(0);
 process.on("SIGINT", quit).on("SIGTERM", quit);
 await waitForDatabase(config.databaseUrl, config.databaseWaitSeconds);
+// Migrating may take minutes. Ended half way, a migration is undone.
+const { app, windDown, endStreams, stop } = await boot(config, version);
 process.off("SIGINT", quit).off("SIGTERM", quit);
-const { app, windDown, stop } = await boot(config, version);
 const server = serve({ fetch: app.fetch, port: config.port }, () =>
   console.log(`olliefms-server ${version} listening on ${config.port}`),
 ) as Server;
-const shutDown = shutDownOf({ server, windDown, stop });
+const shutDown = shutDownOf({ server, windDown, endStreams, stop });
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void shutDown().then(quit));

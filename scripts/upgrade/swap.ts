@@ -23,6 +23,8 @@ if (!oldDir || !newDir) throw new Error("usage: tsx scripts/upgrade/swap.ts <old
 // The longest anybody may wait for an answer while versions change places.
 const SLOWEST_MS = 5_000;
 const BOTH_SERVE_MS = 12_000;
+// How long this version may take to stop with nothing slow in hand.
+const STOP_MS = 4_000;
 const failures: string[] = [];
 const fail = (what: string) => {
   failures.push(what);
@@ -83,7 +85,11 @@ async function start(name: string, dir: string): Promise<Copy> {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const say = (chunk: Buffer) => {
-    for (const line of chunk.toString().trimEnd().split("\n")) console.log(`  [${name}] ${line}`);
+    for (const line of chunk.toString().trimEnd().split("\n")) {
+      console.log(`  [${name}] ${line}`);
+      // Something was given up on (src/shutdown.ts).
+      if (name !== "old" && line.startsWith("stopping:")) fail(`${name}: ${line}`);
+    }
   };
   child.stdout?.on("data", say);
   child.stderr?.on("data", say);
@@ -120,7 +126,9 @@ const questions = Object.entries(contract.paths)
 let token = "";
 let slowest = { ms: 0, what: "" };
 let answered = 0;
-// Answers a refusal may be: this caller is no driver, tablet or operator.
+// What the old version answered each question with, alone. Some it refuses: this
+// caller is no driver or tablet.
+const usual = new Map<string, number>();
 async function ask(method: string, path: string, body?: unknown): Promise<unknown> {
   const what = `${method} ${path}`;
   const started = Date.now();
@@ -140,8 +148,10 @@ async function ask(method: string, path: string, body?: unknown): Promise<unknow
     answered++;
     const ms = Date.now() - started;
     if (ms > slowest.ms) slowest = { ms, what: `${what} from ${from}` };
-    if (res.status >= 500 || (method !== "GET" && res.status >= 400))
-      fail(`${what} from ${from}: ${res.status} ${text.slice(0, 300)}`);
+    const before = usual.get(what);
+    if (method === "GET" && before === undefined) usual.set(what, res.status);
+    const refused = res.status >= 400 && (method !== "GET" || (before !== undefined && before < 400));
+    if (res.status >= 500 || refused) fail(`${what} from ${from}: ${res.status} ${text.slice(0, 300)}`);
     return res.headers.get("content-type")?.includes("json") ? JSON.parse(text) : undefined;
   } catch (err) {
     fail(`${what} from ${from}: ${err instanceof Error ? `${err.message} ${err.cause ?? ""}` : err}`);
@@ -168,15 +178,15 @@ async function write(): Promise<void> {
 }
 
 // Follows the live events as an app does: from where it was when a stream ends.
-const seen = new Map<string, number>();
+const seen = new Set<string>();
+const announced = new Set<string>();
 let follow = true;
-// While it is the new version that stops, a stream must end as a finished answer.
-let mustEndCleanly = false;
 let streams = 0;
 const following = new AbortController();
 async function followEvents(): Promise<void> {
   let last: string | undefined;
   while (follow) {
+    let from = "?";
     try {
       const res = await fetch(`${base}/v1/events/stream`, {
         headers: { authorization: `Bearer ${token}`, ...(last ? { "last-event-id": last } : {}) },
@@ -187,6 +197,7 @@ async function followEvents(): Promise<void> {
         await sleep(500);
         continue;
       }
+      from = res.headers.get("x-copy") ?? "?";
       streams++;
       let text = "";
       for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
@@ -198,13 +209,16 @@ async function followEvents(): Promise<void> {
           const data = /^data: (.*)$/m.exec(frame)?.[1];
           if (id) last = id;
           if (!data) continue;
-          const event = JSON.parse(data) as { id: number; entityId: string };
-          seen.set(event.entityId, (seen.get(event.entityId) ?? 0) + 1);
+          const event = JSON.parse(data) as { entityId: string };
+          if (id && seen.has(id)) fail(`the event ${id} arrived twice`);
+          if (id) seen.add(id);
+          if (/^event: .*\.created$/m.test(frame)) announced.add(event.entityId);
         }
       }
     } catch (err) {
       if (!follow) return;
-      if (mustEndCleanly) fail(`the event stream was cut off: ${err}`);
+      // The version before may not know better.
+      if (from !== "old") fail(`the event stream from ${from} was cut off: ${err}`);
       await sleep(100);
     }
   }
@@ -225,10 +239,10 @@ async function writer(): Promise<void> {
 }
 
 // A person's request that is under way when the copy is told to stop.
-function halfSent(copy: Copy): { finish(): Promise<number> } {
+function halfSent(copy: Copy): { finish(): Promise<{ status: number; id?: string }> } {
   const body = JSON.stringify({ name: `Sent while ${copy.name} stopped` });
-  let answer: (status: number) => void = () => {};
-  const status = new Promise<number>((done) => {
+  let answer: (got: { status: number; id?: string }) => void = () => {};
+  const got = new Promise<{ status: number; id?: string }>((done) => {
     answer = done;
   });
   const req = httpRequest(
@@ -245,22 +259,29 @@ function halfSent(copy: Copy): { finish(): Promise<number> } {
       },
     },
     (res) => {
-      res.resume();
-      answer(res.statusCode ?? 0);
+      let text = "";
+      res.on("data", (chunk) => {
+        text += chunk;
+      });
+      res.on("end", () => answer({ status: res.statusCode ?? 0, id: JSON.parse(text).id }));
     },
   );
-  req.on("error", () => answer(0));
+  req.on("error", () => answer({ status: 0 }));
   req.write(body.slice(0, 5));
   return {
     finish: () => {
       req.end(body.slice(5));
-      return status;
+      return got;
     },
   };
 }
 
-async function retire(copy: Copy, thisVersion: boolean): Promise<void> {
-  mustEndCleanly = thisVersion;
+// The copy that stops, and the one that serves from then on.
+async function retire(copy: Copy, next: Copy): Promise<void> {
+  const thisVersion = copy.name !== "old";
+  // Some platforms send requests for a moment after the signal. The version
+  // before may not allow for that.
+  if (!thisVersion) inService = [next];
   const half = thisVersion ? halfSent(copy) : undefined;
   // Answers already on their way.
   await sleep(thisVersion ? 300 : 2_000);
@@ -268,16 +289,21 @@ async function retire(copy: Copy, thisVersion: boolean): Promise<void> {
   copy.process.kill("SIGTERM");
   if (half) {
     await sleep(500);
-    const status = await half.finish();
-    if (status !== 201) fail(`a request under way when ${copy.name} was told to stop was answered ${status}`);
+    inService = [next];
+    await sleep(1_000);
+    const { status, id } = await half.finish();
+    if (status !== 201 || !id)
+      fail(`a request under way when ${copy.name} was told to stop was answered ${status}`);
+    else made.push(id);
   }
   const code = await Promise.race([copy.exited, sleep(10_000, "late" as const)]);
   if (code === "late") {
     copy.process.kill("SIGKILL");
     if (thisVersion) fail(`${copy.name} was still running ten seconds after it was told to stop`);
   } else if (code !== 0 && thisVersion) fail(`${copy.name} ended with ${code}`);
-  console.log(`${copy.name} stopped after ${Date.now() - started} ms`);
-  mustEndCleanly = false;
+  const took = Date.now() - started;
+  console.log(`${copy.name} stopped after ${took} ms`);
+  if (thisVersion && took > STOP_MS) fail(`${copy.name} took ${took} ms to stop`);
 }
 
 const running: Copy[] = [];
@@ -313,6 +339,13 @@ try {
   token = ((await granted.json()) as { access_token?: string }).access_token ?? "";
   if (!token) throw new Error(`no token: ${granted.status}`);
 
+  // So that the lists have something behind them.
+  await ask("POST", "/v1/accounting/books", { startsOn: "2026-01-01" });
+  await ask("PUT", "/v1/ifta/profile", { baseJurisdiction: "TN" });
+  for (const path of questions) await ask("GET", path);
+  const refused = questions.filter((path) => (usual.get(`GET ${path}`) ?? 500) >= 400);
+  console.log(`refused to this caller: ${refused.join(", ")}`);
+
   const work = [followEvents(), reader(), reader(), writer(), writer()];
   await sleep(4_000);
   if (failures.length) throw new Error("the old version fails by itself");
@@ -323,14 +356,14 @@ try {
   console.log("both serve");
   inService = [old, next];
   await sleep(BOTH_SERVE_MS);
-  inService = [next];
-  await retire(old, false);
+  await retire(old, next);
 
   console.log("the new version is replaced by another copy of itself");
   const again = await start("again", newDir);
   running.push(again);
-  inService = [again];
-  await retire(next, true);
+  inService = [next, again];
+  await sleep(2_000);
+  await retire(next, again);
   await sleep(2_000);
 
   use = false;
@@ -340,7 +373,7 @@ try {
   following.abort();
   await work[0];
 
-  const missed = made.filter((id) => !seen.has(id));
+  const missed = made.filter((id) => !announced.has(id));
   if (missed.length) fail(`${missed.length} of ${made.length} new records never reached the event stream`);
   if (slowest.ms > SLOWEST_MS) fail(`somebody waited ${slowest.ms} ms: ${slowest.what}`);
   if (streams < 3) fail(`the event stream was opened ${streams} times, so its ends were not tried`);

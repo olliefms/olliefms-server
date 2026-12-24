@@ -11,7 +11,7 @@ const chunks = (points: P[]) =>
     lng: points.map(() => -100),
     accuracy: points.map((p) => p.accuracy ?? null),
     odometer: points.map((p) => p.odometer ?? null),
-  }).map((c) => `${c.kind} ${c.from / MIN}-${c.to / MIN} ${c.steps}`);
+  }).map((c) => `${c.kind} ${c.from / MIN}-${c.to / MIN}`);
 
 describe("what positions say of a truck", () => {
   it("tells driving from standing", () => {
@@ -23,41 +23,63 @@ describe("what positions say of a truck", () => {
         { min: 7, miles: 2.01 },
         { min: 12, miles: 2 },
       ]),
-    ).toEqual(["moving 0-2 2", "still 2-7 1", "still 7-12 1"]);
+    ).toEqual(["moving 0-2", "still 2-12"]);
   });
 
   it("does not take the GPS wandering for driving", () => {
-    expect(chunks([{ min: 0 }, { min: 0.5, miles: 0.05 }, { min: 1 }])).toEqual(["still 0-1 2"]);
-    expect(chunks([{ min: 0 }, { min: 0.5, miles: 0.1 }])).toEqual(["moving 0-0.5 1"]);
+    expect(chunks([{ min: 0 }, { min: 0.5, miles: 0.05 }, { min: 1 }])).toEqual(["still 0-1"]);
+    expect(chunks([{ min: 0 }, { min: 0.5, miles: 0.1 }])).toEqual(["moving 0-0.5"]);
     expect(
       chunks([
         { min: 0, accuracy: 300 },
         { min: 0.5, miles: 0.1 },
       ]),
-    ).toEqual(["still 0-0.5 1"]);
+    ).toEqual(["still 0-0.5"]);
+  });
+
+  it("passes over a lone position that jumps away and back", () => {
+    // Miles off with a rough fix, or faster than any truck.
+    for (const stray of [
+      { min: 10, miles: 2, accuracy: 900 },
+      { min: 10, miles: 40, accuracy: 10 },
+    ]) {
+      expect(chunks([{ min: 0 }, { min: 5 }, stray, { min: 15 }, { min: 20 }])).toEqual(["still 0-20"]);
+    }
+    // A trip round the block is one, however short.
+    expect(
+      chunks([{ min: 0 }, { min: 5 }, { min: 10, miles: 2, accuracy: 10 }, { min: 15 }, { min: 20 }]),
+    ).toEqual(["still 0-5", "moving 5-15", "still 15-20"]);
+  });
+
+  it("keeps a slow crawl apart from the night before it", () => {
+    const crawl = [1, 2, 3, 4].map((n) => ({ min: 600 + n, miles: n * 0.04 }));
+    expect(chunks([{ min: 0 }, { min: 30 }, { min: 600, odometer: 1 }, ...crawl])[0]).toBe("still 0-30");
+    expect(
+      chunks([{ min: 0 }, { min: 30 }, { min: 60 }, ...crawl.map((c) => ({ ...c, min: c.min - 540 }))]),
+    ).toEqual(["still 0-61", "still 61-62", "still 62-63", "still 63-64"]);
   });
 
   it("says nothing of a long silence, unless the odometer does", () => {
     expect(chunks([{ min: 0 }, { min: 30 }, { min: 90 }, { min: 150, miles: 40 }])).toEqual([
-      "still 0-30 1",
-      "silent 30-90 1",
-      "silent 90-150 1",
+      "still 0-30",
+      "silent 30-90",
+      "silent 90-150",
     ]);
     expect(
       chunks([
         { min: 0, odometer: 5000 },
         { min: 600, odometer: 5000.1 },
       ]),
-    ).toEqual(["still 0-600 1"]);
+    ).toEqual(["still 0-600"]);
     expect(
       chunks([
         { min: 0, odometer: 5000 },
         { min: 600, odometer: 5012 },
       ]),
-    ).toEqual(["silent 0-600 1"]);
+    ).toEqual(["silent 0-600"]);
   });
 
   it("passes over two positions of one moment", () => {
-    expect(chunks([{ min: 0 }, { min: 0, miles: 0.01 }, { min: 5 }])).toEqual(["still 0-5 1"]);
+    expect(chunks([{ min: 0 }, { min: 0, miles: 0.01 }, { min: 5 }])).toEqual(["still 0-5"]);
   });
 });

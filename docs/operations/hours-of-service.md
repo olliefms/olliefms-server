@@ -129,12 +129,15 @@ such a rest warns `rest_estimated` and never says `on_time` until it is
 confirmed. Hours somebody enters always win.
 
 `estimate` in `GET /v1/hos/available` shows the rests counted, and in `parked`
-the last time the truck stood, with `ifOffDuty` and `ifOnDuty`: send either to
-`POST /v1/hos/hours` with the `driverId` to confirm or correct it.
+the time to ask the driver about: the latest of 10 hours or more, else the
+latest of 30 minutes or more. Send its `ifOffDuty` or `ifOnDuty` to
+`POST /v1/hos/hours` with the `driverId` to confirm or correct it. "On duty"
+also takes back every other rest that was only estimated. Where `parked` is
+empty there is nothing to confirm: enter the hours.
 
 It works for a driver alone in the truck, for 7 days after an entry. **Seat
 drivers in their trucks** ([drivers-and-assets.md](drivers-and-assets.md)); one
-seated in none is followed by their dispatched trips. Teams stay as entered.
+seated in none is followed only during their dispatched trips. Teams stay as entered.
 Positions kept less than 7 days (`POSITION_RETENTION_DAYS`) shorten it.
 
 ## Planning
@@ -248,7 +251,9 @@ never refuses a trip for hours.
 - A driver shown `moved_since` arrived at a stop after the rest they entered:
   enter their hours again.
 - A driver shown `may_have_rested`: ask whether they were off duty, and enter
-  their hours, or send `ifOffDuty` or `ifOnDuty` from `estimate.parked`.
+  their hours, or send `ifOffDuty` or `ifOnDuty` from `estimate.parked`. Give
+  facilities an address or coordinates: a stop without them is recognised only
+  by its recorded arrival.
 - A night's rest that was not counted: the truck was moved in between, at a
   stop, silent for over 35 minutes (a tablet set to pause off its charger), or
   another driver is still seated in it or on a trip of it left open.

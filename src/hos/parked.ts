@@ -38,12 +38,15 @@ const SHORTEST_STAY = 30 * MINUTE;
 const WENT_MILES = 1;
 // Leaving a stop and parking next door may be seen a little out of step.
 const STOP_OVERLAP = 10 * MINUTE;
+// How near a stop's coordinates is beside it, and how far a large site reaches.
+const BESIDE_MILES = 0.5;
+const SITE_MILES = 3;
 
 export type Box = { south: number; west: number; north: number; east: number };
 
 // What consecutive positions say of the time between them. still: no faster
 // than walking pace; moving: faster; silent: too long apart to say.
-export type Chunk = Box & { from: number; to: number; kind: "still" | "moving" | "silent"; steps: number };
+export type Chunk = Box & { from: number; to: number; kind: "still" | "moving" | "silent" };
 
 // A pickup or delivery on one of the driver's trips. arrived null: not recorded.
 export type StopVisit = {
@@ -57,7 +60,7 @@ export type Track = { chunks: Chunk[]; stops: StopVisit[] };
 
 type Part = { from: number; to: number; seen: boolean };
 type Stay = { kind: "stay"; from: number; to: number; box: Box; parts: Part[] };
-type Span = { from: number; to: number; box: Box | null; steps: number };
+type Span = { from: number; to: number; box: Box | null };
 type Piece = Stay | ({ kind: "moving" } & Span) | ({ kind: "unseen" } & Span);
 
 const across = (b: Box) => haversineMiles(b.south, b.west, b.north, b.east);
@@ -72,13 +75,12 @@ const around = (a: Box, b: Box): Box => ({
 export function piecesOf(chunks: readonly Chunk[], since: number, now: number): Piece[] {
   const out: Piece[] = [];
   let at = since;
-  const push = (kind: "moving" | "unseen", from: number, to: number, box: Box | null, steps = 0) => {
+  const push = (kind: "moving" | "unseen", from: number, to: number, box: Box | null) => {
     const last = out.at(-1);
     if (last?.kind === kind && last.to === from) {
       last.to = to;
-      last.steps += steps;
       last.box = last.box && box ? around(last.box, box) : (last.box ?? box);
-    } else out.push({ kind, from, to, box, steps });
+    } else out.push({ kind, from, to, box });
   };
   const stand = (from: number, to: number, box: Box, seen: boolean) => {
     const last = out.at(-1);
@@ -100,9 +102,9 @@ export function piecesOf(chunks: readonly Chunk[], since: number, now: number): 
     const to = Math.min(c.to, now);
     if (to <= from) continue;
     if (from > at) push("unseen", at, from, null);
-    if (c.kind === "moving") push("moving", from, to, c, c.steps);
+    if (c.kind === "moving") push("moving", from, to, c);
     else if (across(c) <= SAME_PLACE_MILES) stand(from, to, c, c.kind === "still");
-    else push(c.kind === "still" ? "moving" : "unseen", from, to, c, c.steps);
+    else push(c.kind === "still" ? "moving" : "unseen", from, to, c);
     at = to;
   }
   const last = out.at(-1);
@@ -114,16 +116,43 @@ export function piecesOf(chunks: readonly Chunk[], since: number, now: number): 
   return out;
 }
 
+// Being beside a stop is enough, whatever times it has: they may be entered
+// late, or never. Its times count only where the truck may have been there.
 function atStop(stay: { from: number; to: number; box: Box }, stops: readonly StopVisit[]) {
+  const { south, west, north, east } = stay.box;
   return stops.some((s) => {
-    if (s.arrived !== null) {
-      return Math.min(stay.to, s.departed ?? stay.to) - Math.max(stay.from, s.arrived) > STOP_OVERLAP;
-    }
-    // Its arrival may never be written: being beside it is enough.
-    if (s.lat === null || s.lng === null) return false;
-    const { south, west, north, east } = stay.box;
-    return haversineMiles((south + north) / 2, (west + east) / 2, s.lat, s.lng) <= 2 * SAME_PLACE_MILES;
+    const away =
+      s.lat === null || s.lng === null
+        ? null
+        : haversineMiles((south + north) / 2, (west + east) / 2, s.lat, s.lng);
+    if (away !== null && away <= BESIDE_MILES) return true;
+    if (s.arrived === null || (away !== null && away > SITE_MILES)) return false;
+    return Math.min(stay.to, s.departed ?? stay.to) - Math.max(stay.from, s.arrived) > STOP_OVERLAP;
   });
+}
+
+// When a truck left where its driver was entered as at rest, going more than a
+// mile from there however slowly or often it halted; null when it did not. It
+// may be moved about within the mile: it left when it last stood 30 minutes.
+function leftAt(chunks: readonly Chunk[], since: number): number | null {
+  let rested: Box | null = null;
+  let away: number | null = null;
+  let spot: { from: number; box: Box } | null = null;
+  for (const c of chunks) {
+    const whole: Box = rested ? around(rested, c) : c;
+    if (across(whole) > WENT_MILES) return Math.max(since, away ?? c.from);
+    if (c.kind !== "still") spot = null;
+    else if (spot && across(around(spot.box, c)) <= SAME_PLACE_MILES) spot.box = around(spot.box, c);
+    else spot = { from: c.from, box: c };
+    if (!rested) {
+      if (c.kind === "still") rested = c;
+      continue;
+    }
+    const settled = spot !== null && c.to - spot.from >= SHORTEST_STAY;
+    if (settled || across(whole) <= SAME_PLACE_MILES) away = null;
+    else away ??= c.from;
+  }
+  return null;
 }
 
 // The clocks as somebody would enter them.
@@ -134,7 +163,8 @@ export type Clocked = {
   recap: number[];
 };
 
-// The latest time the truck stood for 30 minutes or more, and what became of it.
+// The time parked to ask about: the latest of 10 hours or more, else the latest
+// of 30 minutes or more.
 export type ParkedStay = {
   from: number;
   // Null: still there.
@@ -144,7 +174,9 @@ export type ParkedStay = {
   // where or how it was seen leaves it to the driver; short: under 10 hours,
   // counted as on duty.
   counted: "rest" | "unconfirmed" | "short";
-  // The hours at the end of it had the driver been off duty through it, or on duty.
+  // The hours at the end of it had the driver been off duty through it and the
+  // estimated rests before it, or on duty through them all: neither passes a
+  // guess on as something somebody said.
   offDuty: Clocked;
   onDuty: Clocked;
 };
@@ -157,12 +189,12 @@ export type Estimate = {
   stay: ParkedStay | null;
 };
 
-const clocked = (c: Clocks, at: number, resting: number | null): Clocked => ({
-  asOf: at,
-  resting,
-  left: hoursLeft(c, at),
-  recap: c.recap(),
-});
+// A split is left as it was entered, giving nothing back yet: recordHours keeps
+// it with the entry (src/hos/carry.ts), and the clocks work it out again.
+const clocked = (c: Clocks, at: number, resting: number | null): Clocked => {
+  c.splitting(false);
+  return { asOf: at, resting, left: hoursLeft(c, at), recap: c.recap() };
+};
 
 export type Estimated = { projection: Projection; estimate: Estimate | null };
 
@@ -177,90 +209,76 @@ export function projectSeen(
   const asEntered = () => ({ projection: project(s, activity, now, rule, days), estimate: null });
   const seen = track?.chunks.filter((c) => s && c.to > s.asOf && c.from < now) ?? [];
   if (!s || !track || !seen.length || now - s.asOf > RESTING_USABLE) return asEntered();
-  let pieces = piecesOf(seen, s.asOf, now);
   const clocks = Clocks.from(s, rule, days);
+  let since = s.asOf;
   if (isResting(s.status)) {
-    // Rested, as entered, until the truck went somewhere: there and back in one
-    // odd position is the GPS.
-    const went = pieces.findIndex(
-      (p) => p.kind !== "stay" && p.box && across(p.box) > WENT_MILES && (p.kind === "unseen" || p.steps > 2),
-    );
-    const first = pieces[went];
+    const left = leftAt(seen, s.asOf);
     // A stop's times that say otherwise, sooner, are for project() to judge.
-    if (!first || (activity && activity.at < first.from - SHORTEST_STAY)) return asEntered();
-    clocks.rest(s.asOf, first.from, s.status === "sleeper");
+    if (left === null || (activity && activity.at < left - SHORTEST_STAY)) return asEntered();
+    clocks.rest(s.asOf, left, s.status === "sleeper");
     if (!clocks.midSplit) clocks.splitting(false);
-    pieces = pieces.slice(went);
+    since = left;
   }
+  const pieces = piecesOf(seen, since, now);
+  // The same with every estimated rest counted as on duty.
+  const worst = clocks.copy();
   const seenAt = Math.min(now, Math.max(...seen.map((c) => c.to)));
   const estimate: Estimate = { seenAt, rests: [], stay: null };
   // Hours that may have been a full rest: nothing is known until one is sure.
   let doubt = false;
+  // Such hours in which the truck was nowhere to be seen: no time parked to ask about.
+  let lost = false;
   let unseenSince: number | null = null;
-  const unseen = (from: number, to: number) => {
-    unseenSince ??= from;
-    clocks.work(from, to, true);
+  const work = (from: number, to: number, how: "driving" | "standing" | "unseen") => {
+    unseenSince = how === "unseen" ? (unseenSince ?? from) : null;
+    for (const c of [clocks, worst]) c.work(from, to, how !== "standing");
+  };
+  const ask = (from: number, to: number, here: boolean, counted: ParkedStay["counted"]) => {
+    if (counted === "short" && (lost || (estimate.stay && estimate.stay.counted !== "short"))) return;
+    const offDuty = clocks.copy();
+    offDuty.rest(from, to);
+    const onDuty = worst.copy();
+    onDuty.work(from, to, false);
+    estimate.stay = {
+      from,
+      to: to === now ? null : to,
+      atStop: here,
+      counted,
+      offDuty: clocked(offDuty, to, from),
+      onDuty: clocked(onDuty, to, null),
+    };
   };
   for (const p of pieces) {
-    if (p.kind === "moving") {
-      unseenSince = null;
-      clocks.work(p.from, p.to, true);
-      continue;
-    }
-    if (p.kind === "unseen") {
-      if (p.to - p.from >= DAILY_REST) doubt = true;
-      unseen(p.from, p.to);
-      continue;
-    }
-    if (p.to - p.from < SHORTEST_STAY) {
-      for (const part of p.parts) {
-        if (part.seen) {
-          unseenSince = null;
-          clocks.work(part.from, part.to, true);
-        } else unseen(part.from, part.to);
+    if (p.kind !== "stay") {
+      if (p.kind === "unseen" && p.to - p.from >= DAILY_REST) {
+        doubt = true;
+        lost = true;
+        estimate.stay = null;
       }
+      work(p.from, p.to, p.kind === "moving" ? "driving" : "unseen");
       continue;
     }
-    const here = atStop(p, track.stops);
+    const halt = p.to - p.from < SHORTEST_STAY;
+    const here = !halt && atStop(p, track.stops);
     const sure = here ? [] : p.parts.filter((x) => x.seen && x.to - x.from >= DAILY_REST);
-    const long = p.to - p.from >= DAILY_REST;
-    const as = (work: (c: Clocks) => void) => {
-      const c = clocks.copy();
-      work(c);
-      return c;
-    };
-    const rested = sure.at(-1) ?? p;
-    estimate.stay = {
-      from: rested.from,
-      to: rested.to === now ? null : rested.to,
-      atStop: here,
-      counted: sure.length ? "rest" : long ? "unconfirmed" : "short",
-      offDuty: clocked(
-        as((c) => c.rest(rested.from, rested.to)),
-        rested.to,
-        rested.from,
-      ),
-      onDuty: clocked(
-        as((c) => c.work(rested.from, rested.to, false)),
-        rested.to,
-        null,
-      ),
-    };
-    if (long && !sure.length) doubt = true;
+    if (!halt && !sure.length) {
+      const long = p.to - p.from >= DAILY_REST;
+      ask(p.from, p.to, here, long ? "unconfirmed" : "short");
+      if (long) doubt = true;
+    }
     for (const part of p.parts) {
-      if (!part.seen) {
-        unseen(part.from, part.to);
-        continue;
-      }
-      unseenSince = null;
       if (!sure.includes(part)) {
-        clocks.work(part.from, part.to, false);
+        work(part.from, part.to, !part.seen ? "unseen" : halt ? "driving" : "standing");
         continue;
       }
+      ask(part.from, part.to, here, "rest");
+      unseenSince = null;
       clocks.rest(part.from, part.to);
       if (!clocks.midSplit) clocks.splitting(false);
+      worst.work(part.from, part.to, false);
       estimate.rests.push({ from: part.from, to: part.to });
       doubt = false;
+      lost = false;
     }
   }
   if (doubt) return { projection: { usable: false, reason: "may_have_rested" }, estimate };

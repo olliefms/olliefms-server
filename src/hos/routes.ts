@@ -105,13 +105,19 @@ const EstimateView = z
             "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the " +
             "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty",
         }),
-        ifOffDuty: Entry.openapi({ description: "What to enter when the driver was off duty all that time" }),
-        ifOnDuty: Entry.openapi({ description: "What to enter when the driver was on duty" }),
+        ifOffDuty: Entry.openapi({
+          description:
+            "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)",
+        }),
+        ifOnDuty: Entry.openapi({
+          description: "What to enter when the driver was on duty then (and through every one of `rests`)",
+        }),
       })
       .nullable()
       .openapi({
         description:
-          "The last time the truck stood 30 minutes or more. To confirm or correct it, send ifOffDuty or " +
+          "The time parked to ask about: the latest of 10 hours or more, else the latest of 30 minutes or more. " +
+          "Null when there is none that would settle the hours: enter them. To confirm or correct it, send ifOffDuty or " +
           "ifOnDuty, with the driverId, to POST /v1/hos/hours",
       }),
   })

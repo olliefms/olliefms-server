@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { position, principal, trip as tripTable, truckSeat } from "../../src/db/schema/index.js";
+import { forgetTracks } from "../../src/hos/track.js";
 import { forgetTunables } from "../../src/tenancy/settings.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
@@ -10,7 +11,7 @@ import { accessTokenFor } from "../helpers/tokens.js";
 const HOUR = 3_600_000;
 type H = Record<string, string>;
 type Rec = { id: string; [k: string]: unknown };
-type Entry = { status: string; driveMinutes: number; cycleMinutes: number };
+type Entry = { status: string; driveMinutes: number; windowMinutes: number; cycleMinutes: number };
 type Item = {
   driver: { id: string };
   now: { driveMinutes: number; windowMinutes: number; cycleMinutes: number; breakMinutes: number } | null;
@@ -249,6 +250,73 @@ describe("hours carried on by where the truck was", () => {
     const { estimate } = await available(driver.id);
     await ok(send("POST", "/v1/hos/hours", { driverId: driver.id, ...estimate?.parked?.ifOffDuty }), 201);
     expect(await plan()).toMatchObject({ verdict: "on_time", warnings: [] });
+  });
+
+  it("does not let one answer make a sure plan of an earlier guess", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 30);
+    const road = drive(30, 27);
+    const there = road.at(-1) as P;
+    const second = drive(16, 13, there.lng);
+    await post(truck.id, [
+      ...road,
+      ...park(27, 16, there),
+      ...second.slice(1),
+      ...park(13, 0, second.at(-1) as P),
+    ]);
+    const { estimate, now } = await available(driver.id);
+    expect(estimate?.rests).toHaveLength(2);
+    near(now?.windowMinutes, 840);
+    // On duty through the night asked about: nothing left, the night before it unsaid.
+    expect(estimate?.parked?.ifOnDuty).toMatchObject({ windowMinutes: 0 });
+    near(estimate?.parked?.ifOnDuty.driveMinutes, 660 - 360);
+  });
+
+  it("keeps a split somebody entered when an answer is posted, giving nothing back early", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 2, {
+      driveMinutes: 600,
+      windowMinutes: 500,
+      split: { endedAt: ago(3), minutes: 450, sleeper: true, drivenMinutes: 30, countedInWindow: true },
+    });
+    const road = drive(2, 1);
+    await post(truck.id, [...road, ...park(1, 0, road.at(-1) as P)]);
+    const { estimate } = await available(driver.id);
+    // What the split may give back is not in it yet.
+    near(estimate?.parked?.ifOnDuty.windowMinutes, 500 - 120);
+    const posted = await ok<{ split: object | null }>(
+      send("POST", "/v1/hos/hours", { driverId: driver.id, ...estimate?.parked?.ifOnDuty }),
+      201,
+    );
+    expect(posted.split).toMatchObject({ minutes: 450 });
+  });
+
+  it("reads anew when a position comes late or is taken away", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 14);
+    const road = drive(14, 11);
+    const there = road.at(-1) as P;
+    await post(truck.id, [...road, ...park(11, 0, there)]);
+    const read = async () => {
+      const cached = await available(driver.id);
+      expect(await available(driver.id)).toMatchObject({ now: cached.now, unusable: cached.unusable });
+      forgetTracks();
+      const fresh = await available(driver.id);
+      expect(cached.unusable).toBe(fresh.unusable);
+      expect(cached.estimate?.rests.map((r) => r.from)).toEqual(fresh.estimate?.rests.map((r) => r.from));
+      near(cached.now?.driveMinutes, fresh.now?.driveMinutes as number, 1);
+      return available(driver.id);
+    };
+    expect((await read()).estimate?.rests).toHaveLength(1);
+    // Kept while the tablet had no signal: it had been out in the night.
+    await post(truck.id, [
+      { at: 6.02, lat: there.lat, lng: there.lng - 0.1 },
+      { at: 5.98, lat: there.lat, lng: there.lng - 0.1 },
+      { at: 5.95, lat: there.lat, lng: there.lng - 0.1 },
+    ]);
+    expect((await read()).estimate?.rests).toHaveLength(0);
+    await t.db.delete(position).where(and(eq(position.truckId, truck.id), eq(position.lng, there.lng - 0.1)));
+    expect((await read()).estimate?.rests).toHaveLength(1);
   });
 
   it("carries a rest entered on once the truck sets off", async () => {

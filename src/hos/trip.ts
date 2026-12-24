@@ -786,6 +786,8 @@ export type PlanOptions = {
   split?: boolean | undefined;
   // Without the latest start, for a caller that has no use for it.
   leave?: boolean;
+  // Hours as of now already read, not to be read again.
+  hours?: DriverHours[];
 };
 
 // What a plan asks for when there is no trip yet: the stops, and either a
@@ -821,12 +823,9 @@ export async function planTrip(
   const driverIds = target ? crewIds(target) : "trip" in what || !what.driverId ? [] : [what.driverId];
   const earlier = await earlierTrips(db, driverIds, target, warn);
 
-  const found = new Map(
-    (await hoursNow(db, [...new Set([...driverIds, ...earlier.flatMap(crewIds)])], now)).map((h) => [
-      h.driver.id,
-      h,
-    ]),
-  );
+  const found = new Map((options.hours ?? []).map((h) => [h.driver.id, h]));
+  const asked = [...new Set([...driverIds, ...earlier.flatMap(crewIds)])].filter((id) => !found.has(id));
+  for (const h of await hoursNow(db, asked, now)) found.set(h.driver.id, h);
   const lead = driverIds[0] === undefined ? undefined : found.get(driverIds[0]);
   const zone = lead?.zone ?? (await fleetZone(db));
   const days = lead?.days ?? planDays(now, zone);
@@ -1140,7 +1139,7 @@ export async function hoursWarnings(
     // Dispatch holds the fleet's lock: nothing more is read without hours.
     const hours = await hoursNow(db, crewIds(row), now.getTime());
     if (!hours.length || hours.some((h) => !h.projection.usable)) return [];
-    const planned = await planTrip(db, { trip: row }, { now, leave: false });
+    const planned = await planTrip(db, { trip: row }, { now, leave: false, hours });
     if (planned.verdict !== "late" || planned.crew.some((m) => m.assumed)) return [];
     const own = planned.result.stops;
     const first = own.findIndex((s) => s.lateBy > 0);

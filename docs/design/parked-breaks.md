@@ -26,7 +26,9 @@ duty unless the carrier relieved the driver.
   somebody confirms. 34 hours restarts the cycle the same way.
 - **PB5. Never at a pickup or delivery of the driver's own trip.** That may be a
   night asleep at the receiver or ten hours of detention. The hours are then not
-  used (`may_have_rested`) and the driver is asked.
+  used (`may_have_rested`) and the driver is asked. Standing within half a mile
+  of the stop is enough, whatever arrival was recorded; its recorded times count
+  only within 3 miles of it, or where the facility has no coordinates.
 - **PB6. Shorter time parked counts as on duty**, so it uses the 14 hours and the
   cycle. A split sleeper berth is never guessed, only entered.
 - **PB7. Driving is what the truck was seen to drive.** Before, a driver last
@@ -38,17 +40,22 @@ duty unless the carrier relieved the driver.
   10 hours or more not seen well enough leave the hours unused, not wrong.
 - **PB9. A small move starts the 10 hours again**, a yard move included: staying
   within a quarter of a mile, never faster than 5 mph, is parked. A rest somebody
-  entered is firmer: it ends only when the truck goes more than a mile.
+  entered is firmer: it ends only when the truck goes more than a mile, however
+  short or halting the way, and then from when it left. A lone position that jumps
+  away and back, with a rough fix or faster than 110 mph, is the GPS.
 - **PB10. Only a driver alone in the truck.** With two aboard, nobody can tell
   from outside who drove or slept, so a team stays as entered. So does a driver
   whose seat and trip name different trucks, or whose truck is on somebody else's
   trip. A driver put in another truck is followed into it.
 - **PB11. The truck's own device or telematics is believed before the driver's
   phone.** The phone counts only when the truck itself sent nothing.
-- **PB12. One tap confirms or corrects.** The answer carries both versions of the
-  last time parked, off duty and on duty, ready to send back as an ordinary
-  entry. The same works before 10 hours are up, for a driver who has just gone
-  off duty.
+- **PB12. One tap confirms or corrects.** The answer carries both versions of one
+  time parked, off duty and on duty, ready to send back as an ordinary entry: the
+  latest of 10 hours or more, else the latest of 30 minutes or more, so a lunch
+  does not hide the night. The same works before 10 hours are up, for a driver
+  who has just gone off duty. An answer never turns another guess into something
+  said: "on duty" counts every estimated rest as worked, and "off duty" says so of
+  those before it too. A split somebody entered is kept with the answer.
 - **PB13. `HOS_FROM_POSITIONS`, on by default**, for each company to turn off.
   No new scope: whoever may see a driver's hours sees when the truck stood, and
   never where.
@@ -63,4 +70,11 @@ estimate, and is put right with one tap.
 
 **Not done.** Personal conveyance looks like driving. A traffic jam of over 30
 minutes without moving a quarter mile looks like a break. The question is not
-asked by a push: the apps show it.
+asked by a push: the apps show it. Known limits: one position from the truck
+itself since the entry leaves the phone unused for all of that time; a driver
+seated in no truck is not seen between trips; only dispatched trips give stops;
+a facility without coordinates is recognised only by a recorded arrival.
+
+**Speed.** A week of positions for a page of drivers is packed and read in one
+query for every ten, and what was made of positions over an hour old is kept in
+memory, checked each time by their number, so a late or pruned one is read anew.

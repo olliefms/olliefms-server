@@ -25,38 +25,23 @@ function track() {
   const chunks: Chunk[] = [];
   let at = T0;
   let lng = -100;
-  const add = (kind: Chunk["kind"], hours: number, east: number, steps: number) => {
+  const add = (kind: Chunk["kind"], hours: number, east: number) => {
     const to = at + Math.round(hours * HOUR);
-    chunks.push({ kind, from: at, to, steps, south: 35, north: 35, west: lng, east: lng + east });
+    chunks.push({ kind, from: at, to, south: 35, north: 35, west: lng, east: lng + east });
     at = to;
     lng += east;
     return t;
   };
   const t = {
     chunks,
-    drive: (hours: number) => add("moving", hours, hours, 50),
+    drive: (hours: number) => add("moving", hours, hours),
     // In five minute pieces, as they are read.
     park: (hours: number) => {
-      for (let left = Math.round(hours * 12); left > 0; left--) add("still", 1 / 12, 0, 1);
+      for (let left = Math.round(hours * 12); left > 0; left--) add("still", 1 / 12, 0);
       return t;
     },
-    silent: (hours: number, east = 0) => add("silent", hours, east, 1),
-    nudge: (miles: number) => add("moving", 1 / 60, miles / 57, 1),
-    // One stray position, miles off and back.
-    stray: () => {
-      chunks.push({
-        kind: "moving",
-        from: at,
-        to: at + MINUTE,
-        steps: 2,
-        south: 35,
-        north: 36,
-        west: lng,
-        east: lng,
-      });
-      at += MINUTE;
-      return t;
-    },
+    silent: (hours: number, east = 0) => add("silent", hours, east),
+    nudge: (miles: number) => add("moving", 1 / 60, miles / 57),
   };
   return t;
 }
@@ -196,13 +181,13 @@ describe("hours carried on from what the truck did", () => {
 
   it("leaves a rest somebody entered alone until the truck goes somewhere", () => {
     const resting = entered({ status: "off_duty", drive: 3 * HOUR, window: 4 * HOUR });
-    const t = track().park(4).nudge(0.5).park(2).stray().park(5);
-    const still = seen(resting, t.chunks, h(11) + 2 * MINUTE);
+    const t = track().park(4).nudge(0.5).park(7);
+    const still = seen(resting, t.chunks, h(11) + MINUTE);
     expect(still.estimate).toBeNull();
-    expect(left(still, h(11) + 2 * MINUTE)).toEqual([11, 14, 50, 8]);
+    expect(left(still, h(11) + MINUTE)).toEqual([11, 14, 50, 8]);
     t.drive(1);
-    const gone = seen(resting, t.chunks, h(12) + 2 * MINUTE);
-    expect(left(gone, h(12) + 2 * MINUTE)).toEqual([10, 13, 49, 7]);
+    const gone = seen(resting, t.chunks, h(12) + MINUTE);
+    expect(left(gone, h(12) + MINUTE)).toEqual([10, 13, 49, 7]);
     // Off after 6 hours: no rest, however long the driver meant to take.
     const early = track().park(6).drive(1);
     expect(left(seen(resting, early.chunks, h(7)), h(7))).toEqual([2, 0, 49, 7]);
@@ -225,6 +210,102 @@ describe("hours carried on from what the truck did", () => {
       usable: false,
       reason: "too_old",
     });
+  });
+
+  it("ends an entered rest however short or halting the drive away was", () => {
+    const resting = entered({ status: "off_duty", drive: 3 * HOUR, window: 4 * HOUR });
+    // Two miles to a shop after three hours, and a long time there.
+    const shop = track().park(3).drive(0.04).park(8);
+    const at = shop.chunks.at(-1)?.to as number;
+    const e = seen(resting, shop.chunks, at);
+    expect(left(e, at)[1]).toBe(0);
+    expect(e.estimate?.stay).toMatchObject({ counted: "short", to: null });
+    // Out of a queue in steps of a third of a mile, none of them a trip.
+    const queue = track().park(3);
+    for (let i = 0; i < 5; i++) queue.nudge(0.35).park(1);
+    const end = queue.chunks.at(-1)?.to as number;
+    expect(seen(resting, queue.chunks, end).estimate).not.toBeNull();
+    expect(left(seen(resting, queue.chunks, end), end)[1]).toBe(0);
+    // Crept away in short steps: from when it left, not from when it was a mile off.
+    const crept = track().park(9.9);
+    for (let i = 0; i < 6; i++) crept.nudge(0.3).park(0.25);
+    const last = crept.chunks.at(-1)?.to as number;
+    expect(left(seen(resting, crept.chunks, last), last)[1]).toBe(0);
+    // Forgotten, with positions far apart: gone all the same.
+    const far = track().park(3).silent(2, 3).park(0.5);
+    expect(left(seen(resting, far.chunks, h(5.5)), h(5.5))[0]).toBeLessThanOrEqual(1);
+  });
+
+  it("knows a stop by its place, whatever times were recorded for it", () => {
+    const t = track().drive(5).park(11);
+    const there = { lat: 35, lng: -95 };
+    for (const [arrived, departed] of [
+      [h(15.9), null],
+      [h(1), h(2)],
+      [null, null],
+    ] as const) {
+      expect(seen(entered(), t.chunks, h(16), [{ arrived, departed, ...there }]).projection).toEqual({
+        usable: false,
+        reason: "may_have_rested",
+      });
+    }
+    // One nobody closed does not follow the truck down the road.
+    const old = { arrived: h(0), departed: null, lat: 35, lng: -100 };
+    expect(seen(entered(), t.chunks, h(16), [old]).estimate?.rests).toHaveLength(1);
+  });
+
+  it("passes no guess on in the hours it offers", () => {
+    // A night, a day, and an hour's lunch.
+    const t = track().drive(5).park(11).drive(3).park(1);
+    const e = seen(entered(), t.chunks, h(20));
+    // The night is asked about, not the lunch.
+    expect(e.estimate?.stay).toMatchObject({ counted: "rest", from: h(5), to: h(16) });
+    expect(asEntry(e.estimate?.stay?.onDuty as never, rule.limit)).toMatchObject({
+      driveMinutes: 360,
+      windowMinutes: 0,
+    });
+    // Two nights: the later one's answer "on duty" does not count the first as rest.
+    const two = track().drive(5).park(11).drive(3).park(12);
+    const later = seen(entered(), two.chunks, h(31));
+    expect(later.estimate?.rests).toHaveLength(2);
+    expect(later.estimate?.stay).toMatchObject({ from: h(19) });
+    expect(asEntry(later.estimate?.stay?.onDuty as never, rule.limit)).toMatchObject({
+      driveMinutes: 180,
+      windowMinutes: 0,
+    });
+  });
+
+  it("stops asking about a time parked once the truck was lost for 10 hours", () => {
+    const t = track().drive(2).park(1).silent(11, 3).park(1);
+    const e = seen(entered(), t.chunks, h(15));
+    expect(e.projection).toEqual({ usable: false, reason: "may_have_rested" });
+    expect(e.estimate?.stay).toBeNull();
+  });
+
+  it("gives the same hours once its answer is entered", () => {
+    const t = track().drive(5).park(11).drive(2);
+    const now = h(18);
+    const e = seen(entered({ recap: [2 * HOUR, 3 * HOUR] }), t.chunks, now);
+    const entry = asEntry(e.estimate?.stay?.offDuty as never, rule.limit);
+    const said = entered({
+      asOf: Date.parse(entry.asOf),
+      status: entry.status,
+      drive: entry.driveMinutes * MINUTE,
+      window: entry.windowMinutes * MINUTE,
+      cycle: entry.cycleMinutes * MINUTE,
+      breakIn: entry.breakMinutes * MINUTE,
+      restingSince: Date.parse(entry.restingSince as string),
+      recap: entry.recapMinutes.map((m) => m * MINUTE),
+    });
+    const again = projectSeen(
+      said,
+      null,
+      { chunks: t.chunks, stops: [] },
+      now,
+      rule,
+      midnights(said.asOf - 8 * 24 * HOUR, 60, "America/Chicago"),
+    );
+    expect(left(again, now)).toEqual(left(e, now));
   });
 
   it("gives back at midnight what was worked eight days before, and enters it so", () => {

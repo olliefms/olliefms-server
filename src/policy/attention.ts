@@ -62,6 +62,7 @@ const READS: Record<Reading, PlainScope> = {
   trip: SCOPE.tripsRead,
   stops: SCOPE.stopsRead,
   hours: SCOPE.hosRead,
+  positions: SCOPE.positionsRead,
   load: SCOPE.loadsRead,
   rates: SCOPE.ratesRead,
   receivables: SCOPE.revenueSettlementsRead,
@@ -124,11 +125,11 @@ const GATED: Array<{ scopes: Scope[]; fields: Array<keyof Facts> }> = [
   },
 ];
 
-// The item as this caller sees it, or null when it is not theirs to act on.
+// The item as this caller sees it, or what stands in for it, or null when it is
+// not theirs to act on.
 export function presentAttention(p: SignedIn, c: Candidate): AttentionItem | null {
-  if (!c.reads.every((r) => mayRead(p, c, r))) return null;
-  const operations = c.fixes.filter((f) => mayFix(p, c, f));
-  if (!operations.length) return null;
+  const operations = c.reads.every((r) => mayRead(p, c, r)) ? c.fixes.filter((f) => mayFix(p, c, f)) : [];
+  if (!operations.length) return c.otherwise ? presentAttention(p, c.otherwise) : null;
   const hidden = new Set(
     GATED.filter((g) => !g.scopes.every((s) => hasScope(p.scopes, s))).flatMap((g) => g.fields),
   );

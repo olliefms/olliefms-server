@@ -77,7 +77,7 @@ export type Ref = { type: SubjectType; id: string; label: string };
 
 // How a trip is known to be late: the appointment has passed with no arrival;
 // the ETA is past it; or a plan from the driver's hours gets there too late.
-export const LATE_BASES = ["passed", "eta", "plan"] as const;
+export const LATE_BASES = ["passed", "eta", "plan", "best_case"] as const;
 export const COMPLIANCE_ITEMS = [
   "license",
   "medical_card",
@@ -141,6 +141,7 @@ export type Reading =
   | "trip"
   | "stops"
   | "hours"
+  | "positions"
   | "load"
   | "rates"
   | "receivables"
@@ -228,4 +229,6 @@ export type Candidate = {
   // The key of an item that says the same and more: whoever is given that one
   // is not given this.
   unless?: string;
+  // Given in its place to a caller who may not be given this one.
+  otherwise?: Candidate;
 };

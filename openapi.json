@@ -3047,6 +3047,36 @@
         },
         "required": ["name", "summary", "on", "offSince", "needs", "neededBy", "unfinished"]
       },
+      "ChromeSetting": {
+        "type": "object",
+        "properties": {
+          "chrome": {
+            "type": ["object", "null"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Its description, on the office app's own host"
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": ["path", "on"],
+            "description": "null: whoever runs the server has set up none for this company"
+          }
+        },
+        "required": ["chrome"]
+      },
+      "ChromeSettingUpdate": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": ["on"],
+        "additionalProperties": false
+      },
       "ShownBrand": {
         "type": "object",
         "properties": {
@@ -3090,9 +3120,13 @@
                 "description": "The company's own theme for its apps, whether or not it has a name. null: none"
               }
             ]
+          },
+          "chrome": {
+            "type": ["string", "null"],
+            "description": "The path, on the office app's own host, of the description of the module that draws its menu and bars for this company. null: the app's own"
           }
         },
-        "required": ["brand", "theme"]
+        "required": ["brand", "theme", "chrome"]
       },
       "LoadTracking": {
         "type": "object",
@@ -44235,6 +44269,271 @@
         "x-required-scopes": ["olliefms:system:admin"]
       }
     },
+    "/v1/settings/chrome": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.chrome.get",
+        "summary": "The module that draws the company's own menu and bars in the office app",
+        "responses": {
+          "200": {
+            "description": "The module, and whether it is on",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChromeSetting"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      },
+      "patch": {
+        "tags": ["settings"],
+        "operationId": "settings.chrome.update",
+        "summary": "Switch the company's own menu and bars off, or on again",
+        "description": "People see it the next time they open the office app. Audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChromeSettingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The module, after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChromeSetting"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value that is not true or false (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The company has no such module (no-chrome)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
     "/v1/brand": {
       "get": {
         "tags": ["email"],
@@ -44243,7 +44542,7 @@
         "description": "Public, for an app's page before sign-in. brand is null until the company has a name of its own. logoUrl is a path on this server.",
         "responses": {
           "200": {
-            "description": "The company's name, colors, logo and theme",
+            "description": "The company's name, colors, logo and theme, and what draws its menu",
             "content": {
               "application/json": {
                 "schema": {

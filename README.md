@@ -408,6 +408,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
 | `GET /v1/settings/support-access` | `system:admin` | When the server's operator looked at how the company is set up, and why ([guide](docs/operations/operator-access.md#helping-a-company)). |
 | `GET`, `PATCH /v1/settings/features` | `system:admin` | Which features the company uses ([guide](docs/operations/feature-switches.md)). |
+| `GET`, `PATCH /v1/settings/chrome` | `system:admin` | Whether the office app shows the company's own menu and bars ([guide](docs/operations/chrome-modules.md)). |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
 | `GET /v1/me/changes`, `/v1/me/changes/stream`; `PUT /v1/me/health` | the device itself | What has changed of what it shows; and its battery, power, app version and unsent items, shown to the office on the device. |

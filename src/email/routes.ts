@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { shownChrome } from "../chrome/store.js";
 import { type AuditDraft, type AuditedCommand, apiActor, recordAudit, recordRefusal } from "../cli/audit.js";
 import { isEmailAddress } from "../config.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
@@ -703,9 +704,17 @@ const companyRoute = classifyRoute(
             theme: CompanyTheme.nullable().openapi({
               description: "The company's own theme for its apps, whether or not it has a name. null: none",
             }),
+            chrome: z
+              .string()
+              .nullable()
+              .openapi({
+                description:
+                  "The path, on the office app's own host, of the description of the module that draws its menu and " +
+                  "bars for this company. null: the app's own",
+              }),
           })
           .openapi("ShownBrand"),
-        "The company's name, colors, logo and theme",
+        "The company's name, colors, logo and theme, and what draws its menu",
       ),
     },
   }),
@@ -717,7 +726,9 @@ const companyRoute = classifyRoute(
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(companyRoute, async (c) => {
     const theme = deps.config.companyThemes ? await shownTheme(deps.db) : null;
-    return c.json({ brand: await shownBrand(deps.db), theme }, 200, { "cache-control": "no-cache" });
+    const brand = await shownBrand(deps.db);
+    const chrome = await shownChrome(deps.db);
+    return c.json({ brand, theme, chrome }, 200, { "cache-control": "no-cache" });
   });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });
   app.get("/brand/logo/:file", async (c) => {

@@ -1,3 +1,4 @@
+import { getChrome, isChromePath, setChrome } from "../chrome/store.js";
 import { type AuditDraft, audited } from "../cli/audit.js";
 import { notFound, refused, usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
@@ -500,7 +501,63 @@ const featuresSet: Command = {
   },
 };
 
+// Which chrome module draws the tenant's office app (src/chrome/). It is code, so
+// the operator names it, once reviewed; the company's administrators switch it.
+const chromeShow: Command = {
+  name: "tenant chrome show",
+  synopsis: "",
+  summary: "Show the chrome module set for a tenant, and whether its administrators have it on.",
+  prepare() {
+    return async ({ db }) => {
+      const chrome = await getChrome(db);
+      return { data: { chrome }, text: [chrome ? `${chrome.path} is ${chrome.on ? "on" : "off"}` : "none"] };
+    };
+  },
+};
+
+const chromeSet: Command = {
+  name: "tenant chrome set",
+  synopsis: "<path>",
+  summary:
+    "Set the chrome module that draws a tenant's menu and bars, and switch it on. The path is its description's " +
+    "on the office app's host, such as /extensions/acme/2/chrome.json.",
+  args: [1, 1],
+  prepare(input) {
+    const path = input.positionals[0] ?? "";
+    if (!isChromePath(path))
+      throw usage("give a path under /extensions/, in lowercase, such as /extensions/acme/2/chrome.json");
+    return async ({ db }) => {
+      await audited(db, "tenant chrome set", { target: path, detail: { path } }, (tx) => setChrome(tx, path));
+      return { data: { chrome: { path, on: true } }, text: [`${path} is on`] };
+    };
+  },
+};
+
+const chromeRemove: Command = {
+  name: "tenant chrome remove",
+  synopsis: "",
+  summary: "Take a tenant's chrome module away: the office app shows its standard layout.",
+  prepare() {
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: null, detail: {} };
+      const was = await audited(db, "tenant chrome remove", draft, async (tx) => {
+        const before = await getChrome(tx);
+        await setChrome(tx, null);
+        draft.detail.changed = before !== null;
+        return before;
+      });
+      return {
+        data: { removed: was?.path ?? null },
+        text: [was ? `${was.path} is removed` : "there was none"],
+      };
+    };
+  },
+};
+
 export const tenantCommands: readonly Command[] = [
+  chromeShow,
+  chromeSet,
+  chromeRemove,
   featuresList,
   featuresSet,
   settingsList,

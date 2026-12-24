@@ -131,6 +131,9 @@ const DETAIL_FIELDS = {
   // The company's own: who took its records, which part, and how much.
   "company export": ["part", "files", "bytes", "credentialKind"],
   "tenant features set": ["features", "credentialKind"],
+  "tenant chrome set": ["path"],
+  "tenant chrome remove": ["changed"],
+  "tenant chrome switch": ["on", "credentialKind"],
   "tenant settings set": ["setting", "value", "credentialKind"],
   "tenant settings unset": ["setting", "credentialKind"],
   "module enable": ["module", "changed", "resumed", "credentialKind"],

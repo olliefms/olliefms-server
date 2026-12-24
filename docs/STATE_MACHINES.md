@@ -2003,6 +2003,7 @@ Invariants:
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 - **AT-7.** A tablet's silence is judged by its last call of any kind, never by positions, and by `quietSince` (src/attention/tablets.ts) alone. An item whose `unless` names another is left out for a caller given that other one, so a silent trip and its tablet are one item.
+- **AT-8.** A `trip_late` with basis `best_case` is certain: `soonest` (src/hos/soonest.ts) never gives an arrival later than one that could happen, so a new input to it is a lower bound or stays out (no routed miles, no appointments waited for). A late plan by entered hours stands in its place, for a caller who may read hours.
 
 ## 52. Truck routes and calculated miles
 

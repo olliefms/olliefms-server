@@ -71,10 +71,12 @@ const FactsBody = z
       .openapi({
         description:
           "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past " +
-          "it; plan: driving from now, by the hours entered, gets there late",
+          "it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, " +
+          "driving straight there from where the truck was last known to be, can't make it",
       }),
     minutesLate: count.optional().openapi({
-      description: "Past the appointment's end: so far, or as expected, whichever is more",
+      description:
+        "Past the appointment's end: so far, or as expected, whichever is more. With basis best_case, at the very least",
     }),
     rest: z
       .enum(["break", "split_rest", "rest", "recap", "restart"])
@@ -87,6 +89,14 @@ const FactsBody = z
     splitHelps: z.boolean().optional().openapi({
       description: "trip_hours_short: resting in a split sleeper berth would make every appointment",
     }),
+    hoursEstimated: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          "With basis plan: whether a driver's hours were carried on since they were entered by what the truck was " +
+          "seen to do, instead of being only as entered",
+      }),
     lastReportAt: z
       .string()
       .datetime()

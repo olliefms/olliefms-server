@@ -23,7 +23,8 @@ duty unless the carrier relieved the driver.
 - **PB4. 10 hours parked is counted as a rest, and said to be an estimate.** A
   parked truck does not prove its driver was off duty. A plan that rests on one
   warns `rest_estimated` and is `unknown` at best, never `on_time`, until
-  somebody confirms. 34 hours restarts the cycle the same way.
+  somebody confirms. An item in the needs-attention list says when its hours were
+  carried on (`hoursEstimated`). 34 hours restarts the cycle the same way.
 - **PB5. Never at a pickup or delivery of the driver's own trip.** That may be a
   night asleep at the receiver or ten hours of detention. The hours are then not
   used (`may_have_rested`) and the driver is asked. Standing within half a mile

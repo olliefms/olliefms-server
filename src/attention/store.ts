@@ -43,7 +43,8 @@ import { grouped } from "../trips/planChanges.js";
 import { waitingTrips } from "../trips/plans.js";
 import { closedAtEta } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
-import { type HoursTrip, hoursShortfalls } from "./hours.js";
+import { certainlyLate } from "./certain.js";
+import { type HoursTrip, hoursShortfalls, type Shortfall } from "./hours.js";
 import {
   type AttentionSection,
   type Candidate,
@@ -131,6 +132,7 @@ type TripFacts = HoursTrip & {
   status: string;
   driverId: string | null;
   coDriverId: string | null;
+  crewSince: Date;
   dispatchedAt: Date | null;
   unitNumber: string | null;
 };
@@ -144,6 +146,7 @@ async function openTrips(db: Db, reach: Reach): Promise<TripFacts[]> {
       updatedAt: trip.updatedAt,
       driverId: trip.driverId,
       coDriverId: trip.coDriverId,
+      crewSince: trip.crewSince,
       truckId: trip.truckId,
       dispatchedAt: trip.dispatchedAt,
       unitNumber: truck.unitNumber,
@@ -313,36 +316,40 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
   const free = (t: TripFacts) => [...t.driverIds, t.truckId].every((id) => !id || !busy.has(id));
   const plannable = trips.filter((t) => {
     if (lateOf(t)) return false;
-    const next = progress(t.stops).ahead[0];
+    const next = progress(t.stops).ahead.find((s) => s.plannedStart !== null);
     const start = next?.plannedStart?.getTime();
     return (
       underWay(t) || (t.status === "assigned" && start !== undefined && start <= now.getTime() + 2 * DAY)
     );
   });
-  const shortfalls = ctx.planHours ? await hoursShortfalls(db, plannable, now) : new Map();
+  const shortfalls: Map<string, Shortfall> = ctx.planHours
+    ? await hoursShortfalls(db, plannable, now)
+    : new Map();
+  const certain = await certainlyLate(db, plannable, now, tunables.runningLateMinutes);
 
   const out: Candidate[] = [];
+  const rebook = (s: TripStopRecord) => (s.loadStopId ? (["loads.updateStop"] as const) : []);
+  // Before dispatch no times are recorded: a driver has nothing to do yet.
+  const officeOnly = (t: TripFacts): Pick<Candidate, "officeOnly"> =>
+    underWay(t) ? {} : { officeOnly: ["trips.updateStop"] };
   for (const t of trips) {
     const { at, ahead } = progress(t.stops);
-    const add = (
-      c: Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">,
-      stop: TripStopRecord,
-      reads: Candidate["reads"] = [],
-    ) => {
+    type Said = Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">;
+    const itemOf = (c: Said, stop: TripStopRecord, reads: Candidate["reads"] = []): Candidate => {
       const related: Ref[] = [];
       if (t.truckId) related.push({ type: "truck", id: t.truckId, label: t.unitNumber ?? "" });
       for (const id of t.driverIds) related.push({ type: DRIVER_KIND, id, label: names.get(id) ?? "" });
       if (stop.loadStop)
         related.push({ type: "load", id: stop.loadStop.loadId, label: stop.loadStop.loadNumber });
-      out.push({
+      return {
         ...c,
         subject: { type: "trip", id: t.id, label: t.tripNumber },
         related,
         owners: { driverProfileIds: t.driverIds, truckId: t.truckId },
         reads: ["trip", "stops", ...reads],
-      });
+      };
     };
-    const rebook = (s: TripStopRecord) => (s.loadStopId ? (["loads.updateStop"] as const) : []);
+    const add = (...said: Parameters<typeof itemOf>) => void out.push(itemOf(...said));
 
     if (t.status === "planned") {
       const first = ahead.find((s) => s.plannedStart !== null);
@@ -394,38 +401,71 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
             ...rebook(late.s),
             "trips.update",
           ],
-          // Before dispatch no times are recorded: a driver has nothing to do yet.
-          ...(underWay(t) ? {} : { officeOnly: ["trips.updateStop" as const] }),
+          ...officeOnly(t),
         },
         late.s,
       );
     } else {
-      // Not late by what was said, but the drivers' hours don't get there.
-      const short = shortfalls.get(t.id);
-      const s = short && ahead.find((x) => x.id === short.stopId);
-      const due = s && dueOf(s);
-      if (short && s && due) {
-        const facts: Facts = {
-          ...stopFacts(s),
-          basis: "plan",
-          minutesLate: Math.ceil(short.lateBy / MINUTE),
-        };
-        const byHours = short.rest !== null;
-        add(
+      // Not late by what was said, but the drivers' hours don't get there, or
+      // nobody's would. Hours entered say more, to whoever may read them.
+      const expected = (
+        found: { stopId: string; lateBy: number } | undefined,
+        basis: "plan" | "best_case",
+        say: (s: TripStopRecord, facts: Facts) => Pick<Candidate, "kind" | "facts" | "fixes" | "reads">,
+      ): Candidate | undefined => {
+        const s = found && ahead.find((x) => x.id === found.stopId);
+        const due = s && dueOf(s);
+        if (!found || !s || !due) return undefined;
+        const { reads, ...said } = say(s, { ...stopFacts(s), basis });
+        return itemOf(
           {
-            kind: byHours ? "trip_hours_short" : "trip_late",
-            key: `${byHours ? "trip_hours_short" : "trip_late"}:${s.id}`,
+            ...said,
+            key: `${said.kind}:${s.id}`,
             urgency: underWay(t) || byWhen(due.getTime(), ctx) === "now" ? "now" : "today",
             dueAt: due,
-            facts: short.rest
-              ? { ...facts, rest: short.rest, splitHelps: short.splitHelps }
-              : { ...facts, eta: null, opensAt: null },
-            fixes: ["trips.update", "hos.hours.create", ...rebook(s)],
+            ...officeOnly(t),
           },
           s,
-          ["hours"],
+          reads,
         );
-      }
+      };
+      const never = certain.get(t.id);
+      const nobody = expected(never, "best_case", (s, facts) => ({
+        kind: "trip_late",
+        // The least it will be.
+        facts: {
+          ...facts,
+          minutesLate: Math.floor((never?.lateBy ?? 0) / MINUTE),
+          eta: null,
+          opensAt: null,
+        },
+        // Where no hours are enough, entering them puts nothing right.
+        fixes: [
+          ...(underWay(t) ? (["checkCalls.create"] as const) : []),
+          "trips.update",
+          ...rebook(s),
+          "trips.updateStop",
+        ],
+        reads: never?.seen ? ["positions"] : [],
+      }));
+      const short = shortfalls.get(t.id);
+      const planned = expected(short, "plan", (s, facts) => {
+        const late = {
+          ...facts,
+          minutesLate: Math.ceil((short?.lateBy ?? 0) / MINUTE),
+          hoursEstimated: short?.estimated ?? false,
+        };
+        return {
+          kind: short?.rest ? "trip_hours_short" : "trip_late",
+          facts: short?.rest
+            ? { ...late, rest: short.rest, splitHelps: short.splitHelps }
+            : { ...late, eta: null, opensAt: null },
+          fixes: ["trips.update", "hos.hours.create", ...rebook(s)],
+          reads: ["hours"],
+        };
+      });
+      if (planned) out.push(nobody ? { ...planned, otherwise: nobody } : planned);
+      else if (nobody) out.push(nobody);
     }
 
     if (at?.actualArrival && underWay(t) && SERVICE_STOP_KINDS.includes(at.type)) {

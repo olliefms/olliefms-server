@@ -1186,8 +1186,8 @@ empty columns. An external identity provider needs the
 ## What needs attention
 
 `GET /v1/attention` lists the work that needs the caller now, most urgent
-first: late, silent, held or uncrewed trips and those the drivers' hours can't
-make; loads with no trip near pickup, missing papers or never priced; loads
+first: late, silent, held or uncrewed trips and those the drivers' hours, or
+even a fully rested driver, can't make; loads with no trip near pickup, missing papers or never priced; loads
 ready to invoice, invoices overdue or paid short; service due and open defects;
 papers and fuel tax returns running out; truck tablets gone quiet. `GET /v1/attention/counts` gives the
 numbers per section for a menu.

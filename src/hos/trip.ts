@@ -63,7 +63,7 @@ const LEARNED_FROM = 3;
 // And how many of its latest are looked at.
 const LEARNED_AT_MOST = 200;
 // The lower 48 states, whose federal rules these are.
-const FEDERAL = new Set(
+export const FEDERAL: ReadonlySet<string> = new Set(
   (
     "AL AZ AR CA CO CT DE DC FL GA ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND " +
     "OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY"

@@ -22,6 +22,8 @@ export type Shortfall = {
   rest: "break" | "split_rest" | "rest" | "recap" | "restart" | null;
   // Splitting the sleeper berth would make every appointment.
   splitHelps: boolean;
+  // A driver's hours were carried on from what the truck was seen to do.
+  estimated: boolean;
 };
 export type HoursTrip = {
   id: string;
@@ -85,6 +87,7 @@ async function shortfallOf(
       stopId: stop.id,
       lateBy,
       splitHelps: planned.suggestion !== null,
+      estimated: planned.crew.some((m) => Boolean(m.hours?.estimate)),
       rest: rested < lateBy ? null : (RESTS.findLast((r) => rests.some((e) => e.type === r)) ?? null),
     };
   } catch (err) {

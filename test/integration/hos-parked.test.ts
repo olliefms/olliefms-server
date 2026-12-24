@@ -334,6 +334,39 @@ describe("hours carried on by where the truck was", () => {
     expect(await available(driver.id)).toMatchObject({ now: null, unusable: "may_have_rested" });
   });
 
+  it("says in the needs-attention list that the hours were carried on", async () => {
+    const { truck, driver } = await seated();
+    const load = await ok(
+      send("POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: dallas, appointmentStart: ago(-1) },
+          { type: "delivery", facilityId: memphis, appointmentStart: ago(-14) },
+        ],
+      }),
+      201,
+    );
+    const trip = await ok(
+      send("POST", "/v1/trips", {
+        truckId: truck.id,
+        stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+        loadedMiles: 450,
+        deadheadMiles: 0,
+      }),
+      201,
+    );
+    await enter(driver.id, 3, { driveMinutes: 300, windowMinutes: 480 });
+    const road = drive(3, 2, DALLAS.lng + 60 / 58);
+    await post(truck.id, [...road, ...park(2, 0, DALLAS)]);
+    const list = await ok<{ items: Array<{ kind: string; subject: Rec; facts: object }> }>(
+      send("GET", "/v1/attention?kind=trip_hours_short"),
+    );
+    expect(list.items.find((i) => i.subject.id === trip.id)?.facts).toMatchObject({
+      basis: "plan",
+      hoursEstimated: true,
+    });
+  });
+
   it("carries a rest entered on once the truck sets off", async () => {
     const { truck, driver } = await seated();
     await enter(driver.id, 13, { status: "off_duty", driveMinutes: 60, windowMinutes: 0 });

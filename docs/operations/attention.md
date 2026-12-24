@@ -32,7 +32,7 @@ tablet was when last heard is shown only with `devices:read`.
 
 | Kind | When | How urgent |
 | --- | --- | --- |
-| `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it | now; by the plan alone before departure, today |
+| `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it by the hours entered; or even a fully rested driver couldn't ([below](#late-even-if-fully-rested)) | now; by the plan alone, or for a fully rested driver, before dispatch, today unless due within four hours |
 | `trip_hours_short` | The drivers' hours, as entered, force a stop that makes the trip late. Only when every driver on it has usable hours | now once dispatched, else today |
 | `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES`. A driver alone who was entered as off duty or in the sleeper gets ten hours first, and a truck whose tablet reports less often off its charger gets at least an hour ([truck-tablets.md](truck-tablets.md)) | today; now when the next stop is due within four hours, or after twice as long |
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
@@ -53,6 +53,50 @@ tablet was when last heard is shown only with `devices:read`.
 
 "By the time left" is now within four hours, today before midnight where the
 fleet is, and soon after that.
+
+### Late even if fully rested
+
+A trip is listed as `trip_late`, with `basis` `best_case`, when no driver could
+get there on time, whether or not anybody entered hours, and also with hours of service switched off. It is free in the open core
+and needs no setting. Only what is certain is listed, so every doubt goes in
+the trip's favour:
+
+- The truck goes straight to the stop at 75 mph, whatever
+  `HOS_AVERAGE_SPEED_MPH` says, past the stops before it and waiting for no
+  appointment. Entered and routed miles are not used. A facility without
+  coordinates is never out of reach.
+- A stop the truck may have made since its last recorded stop, or since dispatch, by its
+  positions and the time between them, is left out: perhaps nobody recorded it.
+- A driver alone is fully rested, and takes a 10-hour rest only after 13 hours
+  of driving (11, and the two more for bad weather met on the way), or a
+  30-minute break after 8. No rests are counted for a team, for a trip and truck
+  within one state, for one with a stop outside the lower 48 states, for a truck seen
+  outside them, or since a stop that other drivers left.
+- The truck counts from its latest positions on this trip, at the times it was
+  there, and from the last stop with a recorded time. The latest three of these
+  must all put the stop out of reach, so one stray position does nothing. With none
+  since this truck and these drivers were given the trip, or since it was
+  dispatched, nothing is said.
+- It must be late by `RUNNING_LATE_NOTIFY_MINUTES`; `minutesLate` is the least
+  it will be.
+
+So a real delay is often longer than it says, and a trip that is only *likely*
+to be late is not listed. Warnings of that kind, with live traffic and ELD
+hours, belong to the premium modules
+([ADR 0002](../adr/0002-modules-and-tenancy.md)). Entering the drivers' hours
+gives a closer answer: where they make the trip late, that item stands instead,
+for everyone who may read hours.
+
+To put one right, change the appointment, or give the trip another truck or a
+second driver. If the truck did get further than the list knows, record the
+stop's times. The rests are those of the federal rules for general freight:
+emergency declarations and the farm exemptions are not known here, though 75 mph
+in a straight line leaves more room than the farm ones give. An item that rests on where the truck was seen goes only to those
+with `positions:read`. A driver's phone counts as the truck. The reasons are in
+[design/certainly-late.md](../design/certainly-late.md).
+
+A trip not dispatched yet is checked, by hours or without, from two days before its
+next appointment.
 
 **An invoice being chased waits.** While the latest collection note has a
 follow-up day ahead, or no follow-up day and a promised day not past, the
@@ -89,6 +133,10 @@ so while somebody asks. Three plans run at a time in a process, and a call
 waits a second and a half for them at most: after a restart, a large fleet's
 `trip_hours_short` items can take a few calls to appear. Several instances
 need nothing shared.
+
+`hoursEstimated` on such an item says that a driver's hours were carried on by
+what their truck was seen to do since they were entered
+([hours-of-service.md](hours-of-service.md#hours-that-carry-on-by-themselves)).
 
 An app should ask again when it opens, on an event that concerns it, and every
 minute or two otherwise, not every few seconds.

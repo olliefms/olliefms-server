@@ -35,7 +35,8 @@ guide is
 - **SV7. The operator's own history says only that there was a look** (2026-12-24): the
   company, the time and the service account. It never expires, so who looked and
   why are left to the company's history, which is deleted with the company. A tool
-  that needs them longer keeps its own record, with an end.
+  that needs them longer keeps its own record, with an end. A look at the default
+  tenant is refused, because that history is the operator's.
 - **SV6. No approval by the customer first.** Someone whose sign-in or email is
   broken can't press "allow". What is shown is little enough, and told
   afterwards. Anything more (records, or acting for them) would need asking

@@ -198,7 +198,9 @@ hazard|reported|conflicting, `text`; to `facilities:write` holders);
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,
 `invoiceId`, `invoiceNumber`, `customerName`, `balance`, `promisedOn`; once a day to `revenue-settlements:read`
-holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
+holders); `tablet.silent` (`deviceId`, `truckId`, `truckNumber`, `tripId`, `tripNumber`, `driverName`, `seenAt`, `onPower`,
+`batteryPercent`, `unsent`, `tripSilent`; the tablet of a truck at work stopped calling; once per silence, to whoever reads every trip and holds `devices:read`);
+`webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
 
@@ -313,6 +315,20 @@ The export needs `company:export` (the owner role; never a device) and works in 
 `{records: {url, filename}, files: [{url, filename, files, bytes}], totals, downloads}`; GET each `url` with the same
 credential for a ZIP. GET /v1/export/records is every record as CSV and JSON lines with a README and a manifest; the
 files come in parts of about 250 MB. 429 `export-busy` (Retry-After) while another runs. Each download is audited.
+
+## Moving in from OllieFMS v2
+
+An owner, or a service account given `company:import`, brings a company's records in from v2, into a company with no
+records yet. On the machine v2 runs on, `olliefms-v2-export` writes an export folder, and `olliefms-v2-export send`
+and `import` do everything below. PUT /v1/imports/v2/export says what the export holds; PUT
+/v1/imports/v2/parts/{sha256} sends each part in `missing` (raw bytes, at most `maxPartBytes`; any order; again after
+a break); GET /v1/imports/v2 is the state `{imported, maxPartBytes, upload, runs}`. POST /v1/imports/v2/trials
+`{payFrom?, termsDays?, customerMap?, replace?, discardChanges?}` (202, a run) does the whole import and undoes it; poll
+GET /v1/imports/v2/runs/{id} until `status` is `succeeded` or `failed` (`failure` says why; nothing was changed), then
+read GET /v1/imports/v2/runs/{id}/report. Show a person `unsettled`, `unbilled`, `customers` and the issues marked
+`check`, and let them choose `payFrom` (which old driver pay is still owed: a date, `all` or `none`): never guess it.
+POST /v1/imports/v2/trials/{id}/import carries out exactly that trial run, all of it or nothing. DELETE
+/v1/imports/v2/export when done. 409 `upload-incomplete`, `import-running`, `pay-from-needed`.
 
 ## Broker tracking
 
@@ -1214,3 +1230,5 @@ What needs attention: GET /v1/attention (filters `section` trips|loads|billing|m
 I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
 operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
 only what they could act on. GET /v1/attention/counts gives the same per section as numbers.
+`tablet_silent` (subject `device`, in section trips) is a truck's tablet that stopped calling; `tabletSeenAt`, `tabletOnPower`,
+`tabletBatteryPercent` and `tabletUnsent` say how it last was, on `trip_silent` too.

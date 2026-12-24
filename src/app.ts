@@ -24,7 +24,7 @@ import {
   signInRequired,
 } from "./core/auth/principal.js";
 import { Provisioner } from "./core/auth/provisioning.js";
-import { allScopes, hasScope, SCOPE } from "./core/auth/scopes.js";
+import { allScopes, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
 import { mountTabletMeRoutes } from "./me/tabletRoutes.js";
@@ -84,6 +84,7 @@ import {
   assertRoutesClassified,
   classifyRoute,
   declareRoute,
+  honoPath,
   routeAuthFor,
   routeAuthOf,
 } from "./policy/credentials.js";
@@ -95,7 +96,7 @@ import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
-import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
+import { singleTenant, suspendedGate, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
 import { companyShown } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
@@ -109,6 +110,8 @@ import {
 } from "./tracking/routes.js";
 import { mountTripChangeRoutes } from "./trips/changeRoutes.js";
 import { mountTripRoutes } from "./trips/routes.js";
+import { mountV2ImportRoutes, V2_IMPORT_PATHS, V2_MANIFEST_MAX, V2_PART_BODY } from "./v2import/routes.js";
+import { PART_MAX } from "./v2import/uploads.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
 
 export type { AppDeps };
@@ -221,12 +224,27 @@ function limitAuthenticatedBody() {
       throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 1 MiB");
     },
   });
-  // A document upload has its own, wider limit (limitDocumentUpload).
+  // A document upload has its own, wider limit (limitDocumentUpload), and so
+  // has a v2 export (limitV2Export).
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     if (c.req.method === "POST" && c.req.path === DOCUMENT_UPLOAD_PATH) return next();
+    if (c.req.method === "PUT" && c.req.path.startsWith(`${V2_IMPORT_PATHS.state}/`)) return next();
     return limit(c, next);
   });
 }
+
+const limitV2Export = (maxBytes: number) =>
+  bodyLimit({
+    maxSize: maxBytes,
+    onError: () => {
+      throw new Problem(
+        413,
+        "payload-too-large",
+        "Payload Too Large",
+        `Request body exceeds ${maxBytes / (1024 * 1024)} MiB`,
+      );
+    },
+  });
 
 // DOCUMENT_MAX_MB for the files, plus the multipart envelope around them.
 function limitDocumentUpload(maxBytes: number) {
@@ -417,6 +435,7 @@ export function buildApp(given: AppDeps) {
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
   mountCors(app, deps.config, builtin?.corsPaths ?? []);
+  app.use("*", suspendedGate);
   // A closed company's people may sign in and export its records, nothing else.
   app.use("*", closedCompanyGate(deps.db));
   // Before the body limits and the resolver: a retired path reads nothing.
@@ -440,13 +459,15 @@ export function buildApp(given: AppDeps) {
   app.use(`${TRACKING_PAGE_PATH}/*`, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
-  // After the resolver, unlike the other limits: this one holds up to
-  // DOCUMENT_MAX_MB in memory, which only a signed-in caller may ask for.
-  app.post(DOCUMENT_UPLOAD_PATH, async (c, next) => {
+  // After the resolver, unlike the other limits: these hold a whole file in
+  // memory, which only a signed-in caller may ask for.
+  const signedIn = createMiddleware<PrincipalEnv>(async (c, next) => {
     if (c.get("principal").kind === "anonymous") throw signInRequired(c);
     return next();
   });
-  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
+  app.post(DOCUMENT_UPLOAD_PATH, signedIn, limitDocumentUpload(deps.config.documents.maxBytes));
+  app.put(V2_IMPORT_PATHS.upload, signedIn, limitV2Export(V2_MANIFEST_MAX));
+  app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitV2Export(PART_MAX));
   mountWriteLimit(app, deps);
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
@@ -537,6 +558,7 @@ export function buildApp(given: AppDeps) {
   mountDocumentRoutes(app, bound, blobs);
   mountPermitBookRoutes(app, bound, blobs);
   mountExportRoutes(app, bound, blobs);
+  mountV2ImportRoutes(app, bound, blobs);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateContract(
     annotateScopes(
@@ -545,7 +567,7 @@ export function buildApp(given: AppDeps) {
       bound.config.scopePrefix,
       discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
     ),
-    { "documents.create": DOCUMENT_UPLOAD_BODY },
+    { "documents.create": DOCUMENT_UPLOAD_BODY, "v2Import.sendPart": V2_PART_BODY },
   );
   declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));

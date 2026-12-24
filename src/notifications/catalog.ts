@@ -9,7 +9,7 @@ import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 // decide each candidate recipient without reading the cause again.
 export type Target =
   // Everyone whose reach takes in a trip with these owners. office: only
-  // those who reach every trip; crew: only those who reach it as their own.
+  // those who reach every trip and hold the type's scope; crew: only those who reach it as their own.
   | { kind: "trip"; owners: RecordOwners; who: "office" | "crew" }
   // Everyone holding the type's scope, and the driver named for their own.
   | { kind: "compliance"; driverId: string | null }
@@ -394,6 +394,23 @@ export const NOTIFICATION_TYPES = {
       ),
     path: (e) => `/factoring/schedules/${e.id}`,
   },
+  "tablet.silent": {
+    scopes: [SCOPE.devicesRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `No word from truck ${str(d.truckNumber, "?")}'s tablet`,
+    body: (d) => {
+      const last = d.seenAt ? `Last heard ${clock(str(d.seenAt))}` : "Not heard since it was paired";
+      const battery = typeof d.batteryPercent === "number" ? `, battery ${d.batteryPercent}%` : "";
+      const power = d.onPower === true ? ", on power" : d.onPower === false ? ", off power" : "";
+      return [
+        `${last}${power}${battery}`,
+        `${d.tripSilent ? "Nothing else heard from" : "On"} trip ${str(d.tripNumber)}${d.tripSilent ? " either" : ""}`,
+        `Ask ${str(d.driverName, "the driver")} to check that it has power and Cab is open`,
+      ].join(". ");
+    },
+    path: (_e, d) => `/trucks/${str(d.truckId)}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,
@@ -476,7 +493,8 @@ export function reaches(type: NotificationTypeName, target: Target, c: Candidate
         target.owners.driverProfileIds.includes(c.driverProfileId)
       )
         return true;
-      if (target.who === "office") return reach.kind === "all";
+      if (target.who === "office")
+        return reach.kind === "all" && def.scopes.some((s) => hasScope(c.scopes, s));
       if (reach.kind !== "own") return false;
       if (reach.driverProfileId !== null && target.owners.driverProfileIds.includes(reach.driverProfileId))
         return true;

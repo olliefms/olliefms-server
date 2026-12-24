@@ -89,7 +89,8 @@ they come back after a reboot. Their guides run `olliefms` commands: write
   and from then on start with `docker compose up -d server`), and send requests to
   `127.0.0.1:13000`. It has to replace `X-Forwarded-For` with the address it
   accepted, send `TRUSTED_PROXY_SECRET` in `X-OllieFMS-Proxy-Secret`, let
-  uploads of `DOCUMENT_MAX_MB` through on `POST /v1/documents`, and pass on
+  uploads of `DOCUMENT_MAX_MB` through on `POST /v1/documents` (and 25 MB on `PUT /v1/imports/v2/*`, for a
+  [move from v2](v2-migration.md)), and pass on
   `/v1/events/stream` and `/v1/me/changes/stream` without buffering.
   `nginx.conf.example` shows all four. Don't put it in front of port 3000: every
   person would then count as one client in the sign-in limits.

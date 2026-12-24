@@ -1,4 +1,4 @@
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
 import type { ClosedReason, DeleteReason } from "../db/schema/tenant.js";
@@ -130,4 +130,18 @@ export async function forEachTenant(
   fn: (t: TenantRow) => Promise<void>,
 ): Promise<void> {
   for (const t of await activeTenants(db)) await runInTenant(t.id, () => fn(t));
+}
+
+// The same for closed and suspended tenants too: deleting what has a time limit
+// goes on there (docs/design/closed-companies.md, CC11).
+export async function forEveryTenant(
+  db: Pick<Db, "select">,
+  fn: (t: TenantRow) => Promise<void>,
+): Promise<void> {
+  const all = await db
+    .select()
+    .from(tenant)
+    .where(isNull(tenant.deletedAt))
+    .orderBy(asc(tenant.createdAt), asc(tenant.id));
+  for (const t of all) await runInTenant(t.id, () => fn(t));
 }

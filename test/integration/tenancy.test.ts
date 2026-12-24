@@ -188,7 +188,14 @@ describe("requests", () => {
     const ask = (host: string, path: string, method = "GET") =>
       app.request(`http://${host}${path}`, { method, headers: { origin } });
     hosts.set("gone.test", "01a00000-0000-7000-8000-000000000000");
-    for (const host of ["nowhere.test", "gone.test"]) {
+    const { id } = await createTenant(t.db, { slug: "deleted", name: "Deleted" });
+    await t.pool.query(
+      `update tenant set closed_from = now() - interval '2 days', closed_reason = 'canceled',
+         delete_after = now() - interval '1 day', delete_reason = 'requested', deleted_at = now() where id = $1`,
+      [id],
+    );
+    hosts.set("deleted.test", id);
+    for (const host of ["nowhere.test", "gone.test", "deleted.test"]) {
       const res = await ask(host, "/v1/brand");
       expect(res.status, host).toBe(404);
       expect(await res.text(), host).toBe("");
@@ -201,6 +208,7 @@ describe("requests", () => {
         expect((await ask(host, path, method)).headers.get("access-control-allow-origin"), path).toBeNull();
     }
     hosts.delete("gone.test");
+    hosts.delete("deleted.test");
     // A company that is there still answers its own apps only.
     const known = await ask("a.test", "/v1/brand");
     expect(known.status).toBe(200);
@@ -214,6 +222,44 @@ describe("requests", () => {
     const off = await app.request("http://c.test/v1/terminals", { headers: await headers() });
     expect(off.status).toBe(403);
     expect(((await off.json()) as { type: string }).type).toContain("tenant-suspended");
+  });
+
+  it("lets the company's own apps read that it is suspended, and no other page", async () => {
+    const cors = buildApp({
+      db: t.db,
+      config: loadConfig({
+        DATABASE_URL: t.url,
+        AUTH_SECRET: "t".repeat(40),
+        PUBLIC_BASE_URL: RESOURCE,
+        RP_ID: "localhost",
+        OIDC_ISSUER: local.issuer,
+        CORS_ORIGINS: "https://app.test",
+        RATE_LIMIT: "off",
+      }),
+      version: "test",
+      driverProfileIdFor: async () => null,
+      eventBus: bus,
+      notificationBus: bus.notifications,
+      tenancy,
+    });
+    const ask = (origin: string, method = "GET", path = "/v1/brand") =>
+      cors.request(`http://c.test${path}`, {
+        method,
+        headers: { origin, ...(method === "OPTIONS" && { "access-control-request-method": "GET" }) },
+      });
+    for (const path of ["/v1/brand", "/v1/me", "/v1/no-such-path"]) {
+      const res = await ask("https://app.test", "GET", path);
+      expect(res.status, path).toBe(403);
+      expect(((await res.json()) as { type: string }).type, path).toContain("tenant-suspended");
+      expect(res.headers.get("access-control-allow-origin"), path).toBe("https://app.test");
+      // A request with a credential is only sent once this is answered.
+      expect((await ask("https://app.test", "OPTIONS", path)).status, path).toBe(204);
+    }
+    const foreign = await ask("https://elsewhere.test");
+    expect(foreign.status).toBe(403);
+    expect(foreign.headers.get("access-control-allow-origin")).toBeNull();
+    // What is outside the API is refused as well.
+    expect((await ask("https://app.test", "GET", "/")).status).toBe(403);
   });
 
   it("keeps each tenant's rows to itself, names unique per tenant only", async () => {

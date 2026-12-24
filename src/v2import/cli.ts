@@ -5,7 +5,7 @@ import type { Command } from "../cli/runner.js";
 import { blobStoreFor } from "../documents/blobStore.js";
 import { UUID_RE } from "../ids.js";
 import { applyImport, checkReady, findByV3Id, findHistory, findOriginal, type Imported } from "./apply.js";
-import { takeFiles } from "./files.js";
+import { folderSource, takeFiles } from "./files.js";
 import { customerKey } from "./plan.js";
 import { day, readExport } from "./read.js";
 import { reportLines } from "./report.js";
@@ -89,12 +89,18 @@ const importCommand: Command = {
       // Refused before any file is stored.
       await db.transaction((tx) => checkReady(tx, { replace }));
       const store = dryRun ? null : blobStoreFor(config.documents);
+      const put =
+        store &&
+        (async (sha: string, bytes: Uint8Array) => {
+          if (!(await store.has(sha))) await store.put(sha, bytes);
+        });
       const options = {
         now: new Date(),
         payFrom,
         termsDays: terms === undefined ? null : Number(terms),
         customerMap,
-        files: await takeFiles(v2, input.flag("no-files") ? null : files, store),
+        files: await takeFiles(v2, files && !input.flag("no-files") ? folderSource(files) : null, put),
+        store,
         replace,
         discardChanges,
         dryRun,

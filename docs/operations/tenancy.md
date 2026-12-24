@@ -289,7 +289,8 @@ A company can be both. A suspension wins, and once it is lifted the company is s
 closed. `tenant list` and the API show `closing` in either case.
 
 `--records-kept-until` is shown to the company's owner, and that is all: **the server
-never deletes a company by itself**, on that day or any other. That takes
+never deletes a company by itself**, on that day or any other, save the
+[demos that visitors start](demo-company.md#demos-that-visitors-start-themselves). That takes
 [a command](#deleting-a-company).
 
 `GET /v1/me` tells an app that the company is closed, or when it will be. Set `ACCOUNT_URL` to

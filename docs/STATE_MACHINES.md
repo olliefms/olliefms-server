@@ -2108,6 +2108,16 @@ Locks: the code's row, then the fleet lock, then the device's principal and row.
 - **PC6.** At most one code of a tenant is not revoked (a partial unique index), and none lives more than 367 days (a check).
 - **PC7.** At most five `demo_truck` rows have `retired_at` null, and only their devices are live of those a code paired.
 
+### A visitor's demo
+
+Since migration 0101. A `tenant` row with `demo_ends_at` set. Code: `src/demo/visitors.ts`. Made (being filled: `demo_ready_at` null) → ready (`demo_ready_at` set, `demo_used_at` null: nobody's yet) → in use (`demo_used_at` set, moved on by its signed-in requests, at most once a minute) → ended (`deleted_at` set) → gone (no row). It ends at `demo_ends_at` (7 days), 24 hours after `demo_used_at`, 48 hours after it was made if nobody took it, 15 minutes after if it never became ready, or earlier to make room.
+
+- **VD1.** `demo_ends_at` is written when the row is inserted and never changes (a trigger), needs `demo` true (a check), and is never on `default`.
+- **VD2.** Sign-in without a password (`demoKind`) reads the row at every use: `demo_ends_at` in the future, `demo_used_at` set, active. The three accounts have no password, and `src/demo/gate.ts` refuses every change to accounts and clients.
+- **VD3.** A ready demo is given to one visitor: `takeReadyDemo` claims it in one statement (`for update skip locked`).
+- **VD4.** `endVisitorDemo` ends only a row that VD1 describes, by its own `where`, and a trigger lets a `tenant` row be deleted only when `demo_ends_at` and `deleted_at` are set. The rows go at least a minute after it ended, by the same `deleteRows` as `olliefms tenant delete`.
+- **VD5.** At most `DEMO_VISITORS_MAX` rows are not ended (counted under one lock, ready ones included).
+
 ## 55. What a trip's crew was told, and who confirmed it
 
 Since migration 0092. `trip_plan` holds the versions of what a trip's crew is told (`planOf`, src/trips/planChanges.ts), numbered from 1; `trip_plan_driver` one row for each driver the trip was sent to: `known_version`, the version they know, and their last confirmation. Code: src/trips/plans.ts, src/trips/planJob.ts, routes in src/trips/changeRoutes.ts. Decisions: docs/design/trip-changes.md.

@@ -5,6 +5,14 @@
 // here exposes a role: the core has none. The boundary test (test/unit/
 // boundary.test.ts) refuses any other import of the core from src/idp.
 
+// Demos made for visitors, whose sign-in pages have buttons in place of a password.
+export {
+  demoKind,
+  enterVisit,
+  startVisit,
+  type VisitorAccounts,
+  visitAt,
+} from "../../demo/visitors.js";
 // What a company shows before anyone signs in, for the sign-in pages.
 export { lastShownBrand, type PublicBrand, publicBrand, shownBrand } from "../../email/brand.js";
 export {
@@ -24,7 +32,14 @@ export {
 export { advertisedScopeNames, supportedScopeNames } from "../../system/scopeList.js";
 export { inDefaultTenant } from "../../tenancy/context.js";
 // Each tenant's addresses (docs/operations/tenancy.md, "Addresses and sign-in").
-export { TENANT_PLACEHOLDER, tenantAddressKey, tenantConfig, tenantSlug } from "../../tenancy/urls.js";
+export {
+  addressKeyOf,
+  onTenantGone,
+  TENANT_PLACEHOLDER,
+  tenantAddressKey,
+  tenantConfig,
+  tenantSlug,
+} from "../../tenancy/urls.js";
 export {
   requestClientNetwork,
   type TrustedProxies,

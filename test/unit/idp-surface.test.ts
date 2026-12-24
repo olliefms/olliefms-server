@@ -82,6 +82,7 @@ const REVIEWED = [
   "POST /revoke-session",
   "POST /revoke-sessions",
   "POST /send-verification-email",
+  "POST /sign-in/demo",
   "POST /sign-in/email",
   "POST /sign-in/passkey",
   "POST /sign-in/passkey/options",

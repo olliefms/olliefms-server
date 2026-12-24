@@ -21,6 +21,21 @@ export function noteTenant(tenant: { id: string; slug: string; baseUrl: string |
   known.set(tenant.id, { slug: tenant.slug, baseUrl: tenant.baseUrl });
 }
 
+// What each process keeps per tenant is dropped again for one that is gone, so
+// that demos made and deleted all day do not pile up (forgetGoneTenants,
+// src/tenancy/gone.ts). An owner of such a cache says here how.
+type Forget = (tenant: { id: string; baseUrl: string | null }) => void;
+const forgetters = new Set<Forget>();
+export const onTenantGone = (forget: Forget): void => {
+  forgetters.add(forget);
+};
+export const knownTenantIds = (): string[] => [...known.keys()];
+export function forgetTenant(id: string): void {
+  const baseUrl = known.get(id)?.baseUrl ?? null;
+  for (const forget of forgetters) forget({ id, baseUrl });
+  known.delete(id);
+}
+
 // Before entering a tenant from outside a request (a job, a command): learn
 // its base URL if this process doesn't know it yet.
 export async function learnTenantAddress(db: Db, tenantId: string): Promise<void> {
@@ -69,8 +84,10 @@ const derivedCache = new WeakMap<object, Map<string, Derived>>();
 function derived(config: Config, baseUrl: string): Derived {
   let byUrl = derivedCache.get(config);
   if (!byUrl) {
-    byUrl = new Map();
-    derivedCache.set(config, byUrl);
+    const made = new Map<string, Derived>();
+    byUrl = made;
+    derivedCache.set(config, made);
+    onTenantGone((t) => t.baseUrl && made.delete(t.baseUrl));
   }
   let d = byUrl.get(baseUrl);
   if (!d) {
@@ -118,5 +135,6 @@ export function tenantConfig<C extends Config>(config: C): C {
 export function tenantAddressKey(): string {
   const id = currentTenantId();
   const base = tenantBaseUrl() ?? "";
-  return id === undefined || id === DEFAULT_TENANT_ID ? base : `${id} ${base}`;
+  return id === undefined || id === DEFAULT_TENANT_ID ? base : addressKeyOf({ id, baseUrl: base });
 }
+export const addressKeyOf = (t: { id: string; baseUrl: string | null }) => `${t.id} ${t.baseUrl ?? ""}`;

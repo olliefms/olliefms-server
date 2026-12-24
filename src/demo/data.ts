@@ -107,7 +107,7 @@ const PLACES: Place[] = [
 ];
 
 // Who the demo's records were made by: nobody, who can never sign in.
-async function demoActor(tx: Tx): Promise<SignedIn> {
+export async function demoActor(tx: Tx): Promise<SignedIn> {
   const subject = `demo:${requireTenantId()}`;
   const which = and(eq(principal.issuer, UNLINKED_ISSUER), eq(principal.subject, subject));
   let [row] = await tx.select({ id: principal.id }).from(principal).where(which);
@@ -195,7 +195,7 @@ export async function newDemoTruck(tx: Tx) {
 }
 
 // Ends the trip a truck has, as if it had been driven to its end now.
-async function endTrip(tx: Tx, actor: SignedIn, id: string, now: Date) {
+export async function endTrip(tx: Tx, actor: SignedIn, id: string, now: Date) {
   const before = await findTrip(tx, id);
   if (!before || before.completedAt || before.cancelledAt) return;
   for (const s of before.stops) {

@@ -44,6 +44,8 @@ import { mountRetired } from "./core/http/retired.js";
 import { mountTabletSettings, TabletSettingsView } from "./core/http/tabletSettings.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
 import { CLOSED_REASONS, DELETE_REASONS } from "./db/schema/tenant.js";
+import { demoGate } from "./demo/gate.js";
+import { DEMO_FILE_BYTES, DEMO_FILES, uploadsFull } from "./demo/visitors.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import {
   DOCUMENT_UPLOAD_BODY,
@@ -98,7 +100,7 @@ import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, suspendedGate, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
-import { companyShown, isDemoNow } from "./tenancy/service.js";
+import { companyShown, demoNow, noteUsed } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
@@ -438,6 +440,7 @@ export function buildApp(given: AppDeps) {
   app.use("*", suspendedGate);
   // A closed company's people may sign in and export its records, nothing else.
   app.use("*", closedCompanyGate(deps.db));
+  app.use("*", demoGate(deps.db));
   // Before the body limits and the resolver: a retired path reads nothing.
   mountRetired(app);
   // After CORS, so a 429 carries its headers; before every body limit (the
@@ -465,10 +468,29 @@ export function buildApp(given: AppDeps) {
     if (c.get("principal").kind === "anonymous") throw signInRequired(c);
     return next();
   });
+  // A visitor's demo holds a few papers, not a stranger's files.
+  app.post(DOCUMENT_UPLOAD_PATH, async (c, next) => {
+    const coming = Number(c.req.header("content-length") ?? 0);
+    if ((await demoNow(deps.db)) === "visitor" && (await uploadsFull(deps.db, coming || 0)))
+      throw new Problem(
+        403,
+        "demo-full",
+        "Demo Full",
+        `A demo holds ${DEMO_FILES} files and ${DEMO_FILE_BYTES / (1024 * 1024)} MB at most.`,
+      );
+    return next();
+  });
   app.post(DOCUMENT_UPLOAD_PATH, signedIn, limitDocumentUpload(deps.config.documents.maxBytes));
   app.put(V2_IMPORT_PATHS.upload, signedIn, limitV2Export(V2_MANIFEST_MAX));
   app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitV2Export(PART_MAX));
   mountWriteLimit(app, deps);
+  // Whoever uses a visitor's demo keeps it (src/demo/visitors.ts).
+  app.use("/v1/*", async (c, next) => {
+    const tenant = currentTenantId();
+    if (tenant && c.get("principal").kind !== "anonymous" && (await demoNow(deps.db)) === "visitor")
+      await noteUsed(deps.db, tenant);
+    return next();
+  });
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
@@ -594,15 +616,27 @@ function mountWriteLimit(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (p.kind === "anonymous") return next();
     const tenant = currentTenantId();
     const reads = READS.has(c.req.method);
-    const demo = await isDemoNow(deps.db);
+    const demo = await demoNow(deps.db);
     if (reads && !demo) return next();
-    const limitClass = demo
-      ? reads
-        ? "read-demo"
-        : "write-demo"
-      : p.label === "service"
-        ? "write-service"
-        : "write";
+    if (demo === "visitor" && !reads) {
+      const all = await limiter.take("write-visitor-company", bucketKey(tenant, "all"));
+      if (!all.ok) {
+        noteRefusal("write-visitor-company");
+        throw tooManyRequests("Too many writes in this demo", all.retryAfterSeconds);
+      }
+    }
+    const limitClass =
+      demo === "visitor"
+        ? reads
+          ? "read-visitor"
+          : "write-visitor"
+        : demo
+          ? reads
+            ? "read-demo"
+            : "write-demo"
+          : p.label === "service"
+            ? "write-service"
+            : "write";
     const taken = await limiter.take(limitClass, bucketKey(tenant, p.principalId));
     if (taken.ok) return next();
     noteRefusal(limitClass);

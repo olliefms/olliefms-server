@@ -1,10 +1,15 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import type { Config } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
 import { demoTruck, principal } from "../db/schema/index.js";
+import { blobStoreFor } from "../documents/blobStore.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { asSystem, runInTenant } from "../tenancy/context.js";
 import { currentDemoCode, isDemoCompany, revokeDemoCode } from "./codes.js";
 import { clearDemoTruck, freshTrip, tripIsStale } from "./data.js";
+import { driveFleet } from "./drive.js";
+import { keepSpares, sweepVisits, type VisitorAccounts, visitsInUse } from "./visitors.js";
 
 // Keeps a demo company looking like a working day. demo.refresh, every quarter
 // of an hour while there is a code or something to clear up, ends an expired
@@ -76,9 +81,87 @@ export async function refreshDemo(db: Db, now = new Date()): Promise<number | un
   return working || left ? made : undefined;
 }
 
-export function demoHandlers(db: Db, wake?: () => void): JobHandler[] {
+// Visitors' demos (src/demo/visitors.ts), for as long as the server runs: their
+// trucks move while somebody looks, and the demos whose time is over go.
+export const DEMO_DRIVE_JOB = "demo.drive";
+export const DEMO_SWEEP_JOB = "demo.sweep";
+export const DEMO_SPARES_JOB = "demo.spares";
+const DRIVE_EVERY_MS = 30_000;
+const SWEEP_EVERY_MS = 5 * 60_000;
+const SPARES_EVERY_MS = 60_000;
+const LOOKING_MS = 10 * 60_000;
+// What one run may take; those it did not reach come first in the next, more or
+// less, as each run takes them in another order.
+const DRIVE_AT_MOST_MS = 20_000;
+
+const queueFor = (kind: string) => (db: Db, runAfter?: Date) =>
+  asSystem(() => enqueue(db, { kind, dedupeKey: kind, maxAttempts: 5, ...(runAfter ? { runAfter } : {}) }));
+export const queueDemoDrive = queueFor(DEMO_DRIVE_JOB);
+export const queueDemoSweep = queueFor(DEMO_SWEEP_JOB);
+export const queueDemoSpares = queueFor(DEMO_SPARES_JOB);
+
+export async function driveVisits(db: Db): Promise<void> {
+  const until = Date.now() + DRIVE_AT_MOST_MS;
+  const inUse = (await visitsInUse(db, LOOKING_MS))
+    .map((t) => ({ id: t.id, turn: Math.random() }))
+    .sort((a, b) => a.turn - b.turn);
+  for (const { id } of inUse) {
+    if (Date.now() > until) return;
+    try {
+      await runInTenant(id, () => driveFleet(db));
+    } catch (err) {
+      console.error(`demo ${id}: its trucks could not be moved`, err);
+    }
+  }
+}
+
+export function demoHandlers(
+  db: Db,
+  config: Config,
+  accounts: VisitorAccounts | undefined,
+  wake?: () => void,
+): JobHandler[] {
+  const store = blobStoreFor(config.documents);
   const backoff = { baseMs: 5_000, capMs: EVERY_MS };
   return [
+    {
+      kind: DEMO_SPARES_JOB,
+      lane: "demo",
+      outside: "never",
+      recurring: true,
+      maxAttempts: 5,
+      backoff,
+      async run() {
+        // Switched off since it was queued: it ends.
+        if (!config.demoVisitors || !accounts) return;
+        await keepSpares(db, config, accounts);
+        await queueDemoSpares(db, new Date(Date.now() + SPARES_EVERY_MS));
+      },
+    },
+    {
+      kind: DEMO_DRIVE_JOB,
+      lane: "demo",
+      outside: "never",
+      recurring: true,
+      maxAttempts: 5,
+      backoff,
+      async run() {
+        await driveVisits(db);
+        await queueDemoDrive(db, new Date(Date.now() + DRIVE_EVERY_MS));
+      },
+    },
+    {
+      kind: DEMO_SWEEP_JOB,
+      lane: "demo",
+      outside: "never",
+      recurring: true,
+      maxAttempts: 5,
+      backoff,
+      async run() {
+        await sweepVisits(db, store);
+        await queueDemoSweep(db, new Date(Date.now() + SWEEP_EVERY_MS));
+      },
+    },
     {
       kind: DEMO_REFRESH_JOB,
       lane: "default",

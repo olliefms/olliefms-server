@@ -28,6 +28,10 @@ export const ROUTE_CREDIT: Record<RouteProvider, string> = {
   highways: "Main roads: U.S. Census Bureau, USGS",
 };
 
+// Who works out a demo company's routes: the server's own map, so that strangers
+// use up nobody's allowance (docs/design/demo-company.md, DM14).
+export const DEMO_ROUTES_BY = "highways" satisfies RouteProvider;
+
 export type RoadRoute = { miles: number; line: Point[]; pace: Pace };
 
 export type TruckRouter = {

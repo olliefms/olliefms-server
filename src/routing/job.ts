@@ -7,7 +7,7 @@ import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { anyStaleMiles, fillMiles } from "./fill.js";
 import { believable } from "./legs.js";
-import { type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
+import { DEMO_ROUTES_BY, type RouteProvider, RouterUnavailable, type TruckRouter } from "./router.js";
 import { keepLeg, keepStandIn, legKey, legsToAsk, stillWanted, type Wanted } from "./store.js";
 
 // Asks the routing service for the legs of open trips and loads. A write that
@@ -72,9 +72,20 @@ export async function askSoon(tx: Tx): Promise<void> {
 export function routeHandler(
   db: Db,
   router: TruckRouter,
-  // standIn: the built-in map, for a leg the service fails.
-  opts: { runMs?: number; random?: () => number; now?: () => number; standIn?: TruckRouter | undefined } = {},
+  // standIn: the built-in map, for a leg the service fails. demo: what a demo
+  // company's legs are asked of, the same map (docs/design/demo-company.md, DM14).
+  opts: {
+    runMs?: number;
+    random?: () => number;
+    now?: () => number;
+    standIn?: TruckRouter | undefined;
+    demo?: TruckRouter | undefined;
+  } = {},
 ): JobHandler {
+  const { demo } = opts;
+  const inDemo = demo
+    ? { inDemo: routeHandler(db, demo, { ...opts, standIn: undefined, demo: undefined }).run }
+    : undefined;
   const random = opts.random ?? Math.random;
   const now = opts.now ?? Date.now;
   // Legs that failed, held back on this instance one by one, so a leg the
@@ -83,6 +94,7 @@ export function routeHandler(
   return {
     kind: ROUTE_JOB,
     lane: "routing",
+    outside: inDemo ?? { inDemo: "skip" },
     maxAttempts: ATTEMPTS,
     backoff: { baseMs: 15_000, capMs: 15 * 60_000 },
     async run(_payload, { tenantId }) {
@@ -179,6 +191,7 @@ export function standInHandler(
   return {
     kind: STAND_IN_JOB,
     lane: "routing",
+    outside: "never",
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
     async run() {
@@ -203,14 +216,17 @@ export function standInHandler(
 const queueFill = (db: Db) => enqueue(db, { kind: FILL_JOB, dedupeKey: FILL_JOB, maxAttempts: 5 });
 
 export function fillHandler(db: Db, provider: RouteProvider): JobHandler {
+  const fill = (by: RouteProvider) => async () => {
+    if (!(await fillMiles(db, by, Date.now() + FILL_MS))) await queueFill(db);
+  };
   return {
     kind: FILL_JOB,
     lane: "routing",
+    // By the map that a demo's routes come from.
+    outside: { inDemo: fill(DEMO_ROUTES_BY) },
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
-    async run() {
-      if (!(await fillMiles(db, provider, Date.now() + FILL_MS))) await queueFill(db);
-    },
+    run: fill(provider),
   };
 }
 
@@ -230,15 +246,16 @@ export function routeTickHandler(
       const started = Date.now();
       let queued = false;
       try {
-        await forEachTenant(db, async () => {
+        await forEachTenant(db, async (t) => {
           try {
-            if (await routeIfNeeded(db, provider)) queued = true;
+            const by = t.demo ? DEMO_ROUTES_BY : provider;
+            if (await routeIfNeeded(db, by)) queued = true;
             // One already queued keeps its place in the lane.
             if (opts.standIn && (await heldUp(db)) && !(await waitingJob(db, ["queued"], STAND_IN_JOB))) {
               await queueStandIn(db);
               queued = true;
             }
-            if (await anyStaleMiles(db, provider)) {
+            if (await anyStaleMiles(db, by)) {
               await queueFill(db);
               queued = true;
             }

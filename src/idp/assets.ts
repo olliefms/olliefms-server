@@ -129,6 +129,11 @@ form + #passkey-form button { margin-top: 0.75rem; }
 .error, .notice { padding: 0.75rem; border-radius: 7px; }
 .error { color: var(--danger); background: var(--danger-soft); }
 .notice { color: var(--warning); background: var(--warning-soft); }
+.roles button { margin-top: 0.75rem; }
+.roles small { display: block; font-weight: 400; }
+.roles + .reference, details + .reference { margin-top: 1rem; }
+details { margin-top: 1rem; }
+summary { cursor: pointer; }
 .reference { font-size: 0.85rem; color: var(--muted); }
 ul.scopes { padding-left: 1.2rem; }
 ul.scopes code { font-size: 0.85rem; color: var(--muted); }

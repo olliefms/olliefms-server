@@ -1,4 +1,4 @@
-import { asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
 import type { ClosedReason, DeleteReason } from "../db/schema/tenant.js";
@@ -55,11 +55,17 @@ export async function lockTenantBySlug(tx: Tx, slug: string): Promise<TenantRow 
 
 export async function createTenant(
   tx: Tx | Db,
-  input: { slug: string; name: string; baseUrl?: string | null; demo?: boolean },
+  input: { slug: string; name: string; baseUrl?: string | null; demo?: boolean; demoEndsAt?: Date },
 ): Promise<TenantRow> {
   const [row] = await tx
     .insert(tenant)
-    .values({ slug: input.slug, name: input.name, baseUrl: input.baseUrl ?? null, demo: input.demo ?? false })
+    .values({
+      slug: input.slug,
+      name: input.name,
+      baseUrl: input.baseUrl ?? null,
+      demo: input.demo ?? false,
+      demoEndsAt: input.demoEndsAt ?? null,
+    })
     .returning();
   if (!row) throw new Error("tenant insert returned no row");
   return row;
@@ -121,6 +127,68 @@ export async function setTenantClosure(tx: Tx, id: string, closure: Closure | nu
     .returning();
   if (!row) throw new Error("tenant update returned no row");
   return row;
+}
+
+// Demos made for a visitor (src/demo/visitors.ts), deleted ones not yet cleared
+// away too.
+export const isVisitorDemo = and(eq(tenant.demo, true), isNotNull(tenant.demoEndsAt));
+
+export async function visitorDemos(db: Pick<Db, "select">): Promise<TenantRow[]> {
+  return db.select().from(tenant).where(isVisitorDemo).orderBy(asc(tenant.createdAt), asc(tenant.id));
+}
+
+// Somebody is using a visitor's demo they were given. Written at most once a minute.
+export async function noteDemoUsed(db: Pick<Db, "update">, id: string): Promise<void> {
+  await db
+    .update(tenant)
+    .set({ demoUsedAt: sql`now()` })
+    .where(
+      and(
+        eq(tenant.id, id),
+        isVisitorDemo,
+        isNull(tenant.deletedAt),
+        sql`${tenant.demoUsedAt} < now() - interval '1 minute'`,
+      ),
+    );
+}
+
+// Everything a visitor's demo starts with is there.
+export async function noteDemoReady(db: Pick<Db, "update">, id: string): Promise<void> {
+  await db
+    .update(tenant)
+    .set({ demoReadyAt: sql`now()` })
+    .where(and(eq(tenant.id, id), isVisitorDemo, isNull(tenant.deletedAt)));
+}
+
+// Gives a demo that stands ready to the caller alone.
+export async function takeReadyDemo(db: Db, madeSince: Date): Promise<TenantRow | undefined> {
+  const next = db
+    .select({ id: tenant.id })
+    .from(tenant)
+    .where(
+      and(
+        isVisitorDemo,
+        isNotNull(tenant.demoReadyAt),
+        isNull(tenant.demoUsedAt),
+        isNull(tenant.deletedAt),
+        eq(tenant.status, "active"),
+        gt(tenant.createdAt, madeSince),
+      ),
+    )
+    .orderBy(asc(tenant.createdAt))
+    .limit(1)
+    .for("update", { skipLocked: true });
+  const [row] = await db
+    .update(tenant)
+    .set({ demoUsedAt: sql`now()` })
+    .where(eq(tenant.id, sql`(${next})`))
+    .returning();
+  return row;
+}
+
+// The row of a visitor's demo whose records are gone. A trigger refuses any other.
+export async function dropVisitorDemo(tx: Tx | Db, id: string): Promise<void> {
+  await tx.delete(tenant).where(and(eq(tenant.id, id), isVisitorDemo, isNotNull(tenant.deletedAt)));
 }
 
 // Runs fn once per active tenant, as that tenant, one after another: for an

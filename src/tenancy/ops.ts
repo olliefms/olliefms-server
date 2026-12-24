@@ -57,7 +57,7 @@ const serverHosts = (config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp
 export async function addTenant(
   tx: Tx,
   config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp">,
-  input: { slug: string; name: string; baseUrl: string | null; demo?: boolean },
+  input: { slug: string; name: string; baseUrl: string | null; demo?: boolean; demoEndsAt?: Date },
 ): Promise<TenantRow> {
   await lockForTenant(tx, TENANT_CREATE_LOCK);
   if (await findTenantBySlug(tx, input.slug)) throw slugTaken();

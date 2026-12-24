@@ -198,6 +198,7 @@ export async function giveUpDelivery(db: Db, deliveryId: string, error: string, 
 export function webhookHandler(db: Db, deps: DeliverDeps): JobHandler {
   return {
     kind: WEBHOOK_JOB,
+    outside: { inDemo: "skip" },
     lane: "delivery",
     maxAttempts: WEBHOOK_MAX_ATTEMPTS,
     // The schedule comes from each retry's Retry-After (RETRY_SCHEDULE_MS).

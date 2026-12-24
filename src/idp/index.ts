@@ -21,6 +21,7 @@ import {
 import { companyShown } from "./company.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
+import { mountDemoPages, visitorAccounts } from "./demo.js";
 import type { Branding } from "./html.js";
 import { adviceForKey, checkSigningKey, publishedKeys } from "./keys.js";
 import { idpLimitedRoutes } from "./limits.js";
@@ -116,7 +117,15 @@ export function createBuiltinAccounts(options: {
     const synced = await syncMetadataScopes(db, config);
     if (synced > 0) console.log(`IDP_CIMD_SCOPES: ${synced} metadata client(s) changed`);
   };
+  const prepareTenant = async () => {
+    await checkSigningKey(authServer, config);
+    await followAddress();
+    await seedTenantClients();
+    await syncStrangers();
+  };
+  const accounts = visitorAccounts(config, prepareTenant);
   return {
+    visitorAccounts: accounts,
     owners: ownerGuard,
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
     ownerAddresses,
@@ -129,12 +138,7 @@ export function createBuiltinAccounts(options: {
       algorithms: ["RS256", "ES256"],
       loadKeys: () => publishedKeys(db, builtinIdp(config)),
     },
-    prepareTenant: async () => {
-      await checkSigningKey(authServer, config);
-      await followAddress();
-      await seedTenantClients();
-      await syncStrangers();
-    },
+    prepareTenant,
     inviteOwner: (tx, input) => inviteOwner(tx, config, input),
     // At boot, after the migrations: the signing key (made on first boot), the
     // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
@@ -171,7 +175,8 @@ export function createBuiltinAccounts(options: {
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding, documents });
       mountRegistration(app, { db, config, ensureResource: () => authServer.$context });
-      mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
+      const { demoSignIn } = mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
+      mountDemoPages(app, { db, config, branding, accounts, signIn: demoSignIn });
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,

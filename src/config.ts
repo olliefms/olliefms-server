@@ -176,6 +176,31 @@ function accountUrl(value: string | undefined): string | null {
   return written;
 }
 
+// Demos made for each visitor (docs/operations/demo-company.md), where they are
+// and at most how many at a time. Null, the default: nobody can start one.
+function demoVisitorsConfig(env: NodeJS.ProcessEnv) {
+  const pattern = (name: string): string | null => {
+    const value = env[name]?.trim();
+    if (!value) return null;
+    const written = /^(https?):\/\/\{tenant\}\.([a-z0-9.-]+)(:\d+)?\/?$/i.exec(value);
+    if (!written || (written[1] === "http" && !/(^|\.)localhost$/.test(written[2] as string)))
+      return fail(name, "must be https://{tenant}. and a host name, with nothing after it");
+    return value.replace(/\/$/, "");
+  };
+  const url = pattern("DEMO_VISITOR_URL");
+  const office = pattern("DEMO_OFFICE_APP_URL");
+  const driver = pattern("DEMO_DRIVER_APP_URL");
+  const max = wholeIn("DEMO_VISITORS_MAX", env.DEMO_VISITORS_MAX, 1, 500, 40);
+  if (url !== null && isSet(env.OIDC_ISSUER))
+    fail("DEMO_VISITOR_URL", "needs the built-in identity provider, which is off when OIDC_ISSUER is set");
+  if (url === null) {
+    if (office ?? driver) fail("DEMO_VISITOR_URL", "is not set, but the address of a demo's app is");
+    return null;
+  }
+  return { url, officeUrl: office ?? url, driverUrl: driver ?? office ?? url, max };
+}
+export type DemoVisitorsConfig = NonNullable<ReturnType<typeof demoVisitorsConfig>>;
+
 function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
   for (const name of Object.keys(env)) {
     if (name.startsWith("OIDC_") && !(OIDC_SETTINGS as readonly string[]).includes(name)) {
@@ -1135,6 +1160,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     corsOrigins: corsOrigins(env.CORS_ORIGINS),
     // Null: this server has no such place.
     accountUrl: accountUrl(env.ACCOUNT_URL),
+    // Null: no demos for visitors.
+    demoVisitors: demoVisitorsConfig(env),
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
     scopePrefix: e.OIDC_SCOPE_PREFIX,
     apiResource,

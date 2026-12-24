@@ -57,6 +57,7 @@ import { canReadTripRoute, presentTripRoute } from "../policy/route.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, showsListedStops, tripReach } from "../policy/trips.js";
 import { latestOnTrip } from "../positions/store.js";
+import { routesBy } from "../routing/demo.js";
 import { fillsMiles } from "../routing/fill.js";
 import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
@@ -69,6 +70,7 @@ import {
   whileStoodIn,
 } from "../routing/legs.js";
 import { currentLeg, routeView } from "../routing/route.js";
+import type { RouteProvider } from "../routing/router.js";
 import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
 import { originsOf } from "./origin.js";
 import { PLAN_CHANGES, TO_CONFIRM } from "./planChanges.js";
@@ -1184,11 +1186,16 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   };
   // The miles suggested for these trips, by id, for a caller shown them. A
   // trip no longer asked about has them only if they were known.
-  const suggestedFrom = (p: SignedIn, row: TripRecord, legs: RoutedLeg[] = []): ReviewedSuggestion | null => {
+  const suggestedFrom = (
+    p: SignedIn,
+    row: TripRecord,
+    by: RouteProvider | null,
+    legs: RoutedLeg[] = [],
+  ): ReviewedSuggestion | null => {
     const s = hasScope(p.scopes, SCOPE.tripsRead) ? suggestionOf(legs) : null;
     if (!s || (s.status === "pending" && !stillAsked(row))) return null;
     return whileStoodIn(s, legs, reviewed(row, legs), {
-      provider: deps.config.routing?.provider ?? null,
+      provider: by,
       asked: stillAsked(row),
     });
   };
@@ -1197,15 +1204,16 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     rows: TripRecord[],
   ): Promise<Map<string, ReviewedSuggestion | null>> => {
     if (!deps.config.routing || !hasScope(p.scopes, SCOPE.tripsRead)) return new Map();
+    const by = await routesBy(deps);
     const routes = await routesOf(deps.db, rows);
-    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, by, routes.get(row.id))]));
   };
   // Calculated miles kept in step with the trip as it stands in this write.
   // Without a routing service, only a number filled in before is looked at.
   const fillNow = async (tx: Tx, row: TripRow): Promise<TripRecord | undefined> => {
     const calculated = [row.loadedMilesSource, row.deadheadMilesSource].includes("calculated");
     if (!deps.config.routing && !calculated) return undefined;
-    return fillTripMiles(tx, row.id, await fillsMiles(tx, deps.config.routing?.provider ?? null));
+    return fillTripMiles(tx, row.id, await fillsMiles(tx, await routesBy(deps)));
   };
   // After a write to a trip: its answer, with its miles filled in. A leg
   // nobody has asked about yet is asked for as soon as this commits.
@@ -1216,7 +1224,11 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (!deps.config.routing) return presentTrip(p, row, { origin, standings });
     const legs = (await routesOf(tx, [row])).get(row.id);
     if (stillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
-    return presentTrip(p, row, { origin, standings, suggested: suggestedFrom(p, row, legs) });
+    return presentTrip(p, row, {
+      origin,
+      standings,
+      suggested: suggestedFrom(p, row, await routesBy(deps), legs),
+    });
   };
   // Where the truck is, as far as the caller is shown it. The office sees its
   // last position; the trip's own drivers and device, one of theirs.
@@ -1327,7 +1339,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const over = row.completedAt !== null || row.cancelledAt !== null;
     const current = over ? null : currentLeg(legs, stops, row.dispatchedAt);
     const view = routeView({
-      provider: deps.config.routing?.provider ?? null,
+      provider: await routesBy(deps),
       legs,
       stops,
       current,

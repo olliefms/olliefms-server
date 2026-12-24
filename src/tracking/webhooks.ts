@@ -546,6 +546,7 @@ export async function giveUpTrackingDelivery(db: Db, deliveryId: string, error: 
 export function trackingWebhookHandler(db: Db, deps: DeliverDeps): JobHandler {
   return {
     kind: TRACKING_WEBHOOK_JOB,
+    outside: { inDemo: "skip" },
     lane: "delivery",
     maxAttempts: TRACKING_WEBHOOK_MAX_ATTEMPTS,
     backoff: { baseMs: 1_000, capMs: 1_000 },

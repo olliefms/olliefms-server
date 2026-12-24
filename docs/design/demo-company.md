@@ -1,6 +1,7 @@
-# Demo companies and their pairing code: decisions
+# Demo companies: decisions
 
-A record of what was chosen on 2026-12-23, and why. How to use it:
+A record of what was chosen on 2026-12-23 and 24, and why. DM1 to DM10 are the demo company made on the host and its
+pairing code; DM11 to DM18 are the demos that visitors start themselves. How to use it:
 [../operations/demo-company.md](../operations/demo-company.md).
 
 OllieFMS Cab is to be on Google Play. Google's reviewers must be able to open every
@@ -13,7 +14,8 @@ which somebody in an office has to make. A reviewer has no truck and nobody to a
   a real code and the app as everyone has it. Nothing in the app knows of
   reviewers, so what is reviewed is what is used.
 - **DM2. A company is a demo from the moment it is made, or never.** Only
-  `olliefms tenant create --demo`, on the server's host, makes one. The API can't, so
+  `olliefms tenant create --demo`, on the server's host, makes one, and since DM11 the server
+  itself, for a visitor. The API can't, so
   neither a sign-up service nor a stolen operator token can. A trigger in the
   database refuses to change it, whatever code or person tries, so a real company
   can't be marked by mistake. The `default` tenant can't be one: on a
@@ -54,10 +56,55 @@ which somebody in an office has to make. A reviewer has no truck and nobody to a
   is put in one by mistake. `GET /v1/instance/tenants` says `demo`, for a billing
   service to leave it out.
 
-**Left out:** a permit book and documents in the demo (the screens show that there are
-none), and a demo sign-in for the office and driver apps, which need no code: a
-user made on the host is enough.
+## Demos that visitors start themselves
 
-**Better than what is sold today.** Fleet platforms show their driver apps by a sales
-call, or by a shared demo sign-in where everybody sees what the last person left. Here each
-visitor gets a truck, a crew and places of their own, with a trip that is under way when they look.
+Reviewers of the office and driver apps, and people thinking of buying, should be able to look round a
+working company with one press: as its owner, a dispatcher or a driver, with trucks on the road, free to
+add trucks and pair tablets, and without finding what the last visitor typed.
+
+- **DM11. Everyone gets a company of their own.** The demo company made on the host is only the front door:
+  a press on its sign-in page gives the visitor a new company at an address nobody can guess
+  (`demo-` and twelve random characters). One shared company, emptied by a timer, was the other way. It would
+  show one stranger's words and photos to the next, let any of them break it for all, and wipe a
+  reviewer's work in the middle of a check whatever the timer said. The visitor can give the address to a colleague, and the
+  front door's cookie leads back to the same company for a week.
+- **DM12. No password, and only there.** The sign-in that asks for none works in a company whose row has `demo_ends_at`,
+  read from the database at every use, and only for the three accounts made with it, which have no
+  password. The column is written once, when the server makes a visitor's demo. A trigger
+  refuses to set or change it later, so no setting, command or mistake opens a real company this way.
+  The front door itself asks its few real accounts for their passwords.
+- **DM13. Three buttons: owner, dispatcher, driver.** Owner and dispatcher lead to the office app and driver to the driver app,
+  each through the ordinary sign-in from there on, so the apps are tried as customers have them. The driver is seated
+  in truck 101, with a trip to work through.
+- **DM14. Nothing leaves a demo.** Every background job that sends something or asks another service says what it does in a
+  demo instead, and a test fails for a new one that doesn't. Emails are written, logged and marked sent without
+  being sent. Pushes, webhooks, factoring and modules' jobs do nothing. Routes come from the server's built-in map, so visitors
+  use none of the routing service's allowance, and places are found from a built-in list of towns.
+- **DM15. What a stranger could spoil or misuse is refused** (403 `demo-blocked`): in a visitor's demo, changing accounts,
+  programs, the company's name and its settings on the server, device secrets, and the export; in every demo, also
+  webhooks, pushes, email servers and modules. A test lists every area where writing is open, so a new one has to be decided. A
+  demo holds 60 files and 40 MB, each person makes 60 changes a minute and the company 1,200 an hour, and one
+  network starts 12 demos an hour. When all places are taken, the demo unused for longest makes room once it has been left for two hours, or
+  for 20 minutes if it was only looked at.
+- **DM16. The trucks move by themselves**, by the server's clock and its own map of main roads, at 54 to 60 mph with time at the docks. Eleven
+  of the twelve trucks are driven, and any truck the visitor dispatches too; the visitor's own driver and trucks with a tablet in use are left to
+  them. Nothing is remembered between runs: where a truck is follows from its trip's records. So a demo nobody looks at costs nothing,
+  and is brought up to date when somebody comes back.
+- **DM17. It ends by itself:** a day after it was last used, and after seven days at the latest. Everything goes, the
+  company's row included, which happens to no other company. The statement that begins it names the condition itself, a trigger guards the row, and a
+  test counts every table of a real company, the front door and the default company before and after.
+- **DM18. Two stand ready.** Making one writes a few thousand rows and takes ten seconds or more, so the server keeps two made
+  and gives the next visitor one at once.
+
+**It costs nothing extra to run.** It is work for a server and database that are there anyway: a run every half
+minute, of about 0.2 seconds for each demo in use on our test machine.
+
+**Left out:** a permit book and documents in the demo that the pairing code opens (the screens show that there are
+none).
+
+**Better than what is sold today.** The large fleet platforms show a recording or a sales call:
+Motive offers [a video to watch](https://gomotive.com/watch-demo/fleet-management/), Samsara
+[product demos](https://samsara.com/resources/demos/fleet-solutions) and webinars, and Alvys
+[a demo to ask for](https://alvys.com/demo-page). We found none that lets a stranger work in the product itself. Here
+anyone does, in one press and with no address or phone number asked: in a company of their own, as three different people, with
+trucks that drive, and with a real tablet if they have one.

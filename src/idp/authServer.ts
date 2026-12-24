@@ -6,8 +6,10 @@ import { type JwtOptions, jwt } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import type { Config, IdpConfig } from "../config.js";
 import {
+  addressKeyOf,
   advertisedScopeNames,
   isReservedEmail,
+  onTenantGone,
   supportedScopeNames,
   tenantAddressKey,
 } from "../core/auth/public.js";
@@ -418,6 +420,7 @@ export type AuthServer = ReturnType<typeof createAuthServer>;
 // used.
 export function perTenantAuthServer(db: Db, config: Config): AuthServer {
   const servers = new Map<string, AuthServer>();
+  onTenantGone((t) => servers.delete(addressKeyOf(t)));
   const current = (): AuthServer => {
     const key = tenantAddressKey();
     let server = servers.get(key);

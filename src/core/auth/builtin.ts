@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Db, Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
+import type { VisitorAccounts } from "../../demo/visitors.js";
 import type { LimitClass } from "../http/limiter.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
 import type { PrincipalEnv } from "./principal.js";
@@ -82,6 +83,8 @@ export type OwnerInvited = {
 };
 
 export type BuiltinAccounts = {
+  // The accounts of a demo made for a visitor (src/demo/visitors.ts).
+  visitorAccounts: VisitorAccounts;
   owners: OwnerGuard;
   // Read per request: each tenant's built-in identity provider is its own
   // issuer (docs/operations/tenancy.md, "Addresses and sign-in").

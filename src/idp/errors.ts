@@ -27,6 +27,8 @@ export const IDP_ERRORS = {
     "Ask your administrator for a new link.",
   server_error: "Something went wrong. Try again later.",
   // The per-network limiter's refusal (src/idp/limits.ts).
+  demo_limited:
+    "Many demos were started from your network. Go back to the one you have, or try again in an hour.",
   rate_limited: "Too many requests came from your network. Wait a minute and try again.",
 } as const;
 
@@ -55,6 +57,7 @@ const STATUS: Partial<Record<IdpErrorCode, number>> = {
   access_denied: 403,
   signed_out: 200,
   rate_limited: 429,
+  demo_limited: 429,
 };
 
 // The forbidden details already logged by this process.
@@ -75,7 +78,7 @@ export function errorPage(
   // not logged per request: a hostile page or a flood would be a log line per
   // request. A forbidden page logs its detail once per process; the core logs
   // each rate-limit class's first refusal.
-  if (code === "rate_limited" || code === "forbidden") {
+  if (code === "rate_limited" || code === "demo_limited" || code === "forbidden") {
     if (code === "forbidden" && !refusalsLogged.has(options.detail ?? "")) {
       refusalsLogged.add(options.detail ?? "");
       console.warn(`idp: refused ${loggable(options.detail)}; later ones are not logged`);

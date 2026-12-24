@@ -8,7 +8,7 @@ import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
 import { createDb, type Db, surviveDrops } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
-import { demoHandlers } from "./demo/jobs.js";
+import { demoHandlers, queueDemoDrive, queueDemoSpares, queueDemoSweep } from "./demo/jobs.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
@@ -19,6 +19,7 @@ import { endDownloads } from "./export/body.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { factoringHandlers } from "./factoring/backend.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
+import { townGeocoder } from "./geocoding/towns.js";
 import { uuidv7 } from "./ids.js";
 import { iftaDistanceHandler } from "./ifta/job.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
@@ -36,7 +37,7 @@ import {
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
-import { highwayRouter } from "./routing/highways.js";
+import { ownMap } from "./routing/highways.js";
 import {
   fillHandler,
   queueRouteTick,
@@ -47,6 +48,7 @@ import {
 import { truckRouter } from "./routing/provider.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
 import { deletionNoticesHandler, queueDeletionNotices } from "./tenancy/deletionNotices.js";
+import { forgetGoneTenants } from "./tenancy/gone.js";
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
@@ -71,13 +73,13 @@ export function jobHandlers(
   opts: { builtin?: BuiltinAccounts; wake?: () => void; modules?: ModuleHost } = {},
 ): JobHandler[] {
   const handlers: JobHandler[] = [];
-  if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
+  if (config.geocoding)
+    handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version), townGeocoder));
   if (config.routing) {
     const router = truckRouter(config.routing, `olliefms-server/${version}`);
-    const standIn =
-      config.routing.provider !== "highways" && config.routing.standIn ? highwayRouter() : undefined;
+    const standIn = config.routing.provider !== "highways" && config.routing.standIn ? ownMap : undefined;
     handlers.push(
-      routeHandler(db, router, { standIn }),
+      routeHandler(db, router, { standIn, demo: ownMap }),
       fillHandler(db, router.provider),
       routeTickHandler(db, router.provider, { wake: opts.wake, standIn: standIn !== undefined }),
     );
@@ -88,7 +90,7 @@ export function jobHandlers(
   const entitlement: Entitlement | undefined = builtin && ((tx, id) => builtin.entitlement(tx, id));
   handlers.push(
     planHandler(db, opts.wake),
-    ...demoHandlers(db, opts.wake),
+    ...demoHandlers(db, config, builtin?.visitorAccounts, opts.wake),
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),
@@ -147,6 +149,9 @@ export async function loadBuiltinAccounts(db: Db, config: Config): Promise<Built
   return builtin;
 }
 
+// How often this process drops what it keeps of demos that are gone.
+const FORGET_EVERY_MS = 10 * 60_000;
+
 export async function boot(
   config: Config,
   version: string,
@@ -169,6 +174,12 @@ export async function boot(
     throw new Error(
       `OIDC_PROVISIONING=${config.provisioning.mode} is refused with a tenancy module: it would admit every tenant's people to ` +
         "every other tenant. Use off and register each principal in its tenant (docs/operations/tenancy.md)",
+    );
+  }
+  if (config.demoVisitors && !provider) {
+    throw new Error(
+      "DEMO_VISITOR_URL needs a tenancy module: each visitor's demo is a company at an address of its own " +
+        "(docs/operations/demo-company.md)",
     );
   }
   setFallbackTenant(provider ? undefined : DEFAULT_TENANT_ID);
@@ -228,6 +239,13 @@ export async function boot(
   await queueTrackingTick(db);
   // Every minute: money records that changed are posted to the ledger.
   await queueAccountingTick(db);
+  // Visitors' demos, only where there are companies at all: the ended ones are
+  // cleared away even once DEMO_VISITOR_URL is taken out.
+  if (provider) await queueDemoSweep(db);
+  if (config.demoVisitors) {
+    await queueDemoDrive(db);
+    await queueDemoSpares(db);
+  }
   // Every minute, with routing: miles still to ask for.
   if (config.routing) {
     console.log(
@@ -249,6 +267,12 @@ export async function boot(
   wake = () => jobs.wake();
   const unwatch = host.watch(eventBus);
   if (config.jobs) jobs.start();
+  const forgetting = provider
+    ? setInterval(() => {
+        forgetGoneTenants(db).catch((err) => console.warn(`gone companies not forgotten: ${err.message}`));
+      }, FORGET_EVERY_MS)
+    : undefined;
+  forgetting?.unref();
   const app = buildApp({
     db,
     ...(builtin ? { builtin } : {}),
@@ -269,6 +293,7 @@ export async function boot(
     pool,
     tenancy,
     stop: async () => {
+      clearInterval(forgetting);
       unwatch();
       await jobs.stop();
       await eventBus.stop();

@@ -73,6 +73,15 @@ const finish = (db: Db, id: string, set: Record<string, any>) =>
 // secret link (decision B3).
 const DROP_BODY = { bodyText: null, bodyHtml: null } as const;
 
+// In a demo company nothing is sent, and its email list shows the message as if
+// it had been, so that whoever tries it out sees what they would.
+async function pretendSent(db: Db, id: string): Promise<void> {
+  const m = await findMessage(db, id);
+  if (m?.status !== "queued") return;
+  await finish(db, m.id, { ...DROP_BODY, status: "sent", sentAt: new Date(), lastError: null });
+  await noteEmailOutcome(db, m, "sent");
+}
+
 export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attempt: number): Promise<string> {
   const now = deps.now?.() ?? new Date();
   const m = await findMessage(db, id);
@@ -232,6 +241,7 @@ export function emailHandler(db: Db, deps: EmailDeps): JobHandler {
   return {
     kind: EMAIL_JOB,
     lane: "delivery",
+    outside: { inDemo: (payload) => pretendSent(db, String(payload.messageId)) },
     maxAttempts: EMAIL_MAX_ATTEMPTS,
     // The schedule comes from each retry's wait (RETRY_SCHEDULE_MS).
     backoff: { baseMs: 1_000, capMs: 1_000 },

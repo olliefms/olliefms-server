@@ -16,6 +16,9 @@ import type { EventRow } from "../../src/events/journal.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner } from "../../src/jobs/runner.js";
+import { defineModule } from "../../src/module-api/index.js";
+import { createModuleHost } from "../../src/modules/host.js";
+import { loadModules } from "../../src/modules/load.js";
 import {
   asSystem,
   currentTenantId,
@@ -179,6 +182,75 @@ describe("a token with only the operator's scopes", () => {
     expect(((await res.json()) as { type: string }).type).toContain("principal_not_provisioned");
     const { rows } = await asSystem(() => t.pool.query("select 1 from principal where subject = 'stranger'"));
     expect(rows).toEqual([]);
+  });
+});
+
+describe("a module that serves the whole server", () => {
+  it("is there for the operator's tenant only, and no other can switch it", async () => {
+    const about = { publisher: "test", version: "1.0.0", license: "Apache-2.0", coreApi: "^0.3.0" };
+    const defs: Record<string, ReturnType<typeof defineModule>> = {
+      addresses: defineModule({
+        ...about,
+        name: "addresses",
+        title: "Addresses",
+        tenancy: { resolve: async () => ({ notFound: true }) },
+      }),
+      addon: defineModule({ ...about, name: "addon", title: "Add-on" }),
+    };
+    const modules = createModuleHost({
+      db: t.db,
+      modules: await loadModules(Object.keys(defs), async (name) => ({ default: defs[name] })),
+      secretKey: null,
+    });
+    const served = buildApp({
+      db: t.db,
+      config: loadConfig({
+        DATABASE_URL: t.url,
+        AUTH_SECRET: "t".repeat(40),
+        PUBLIC_BASE_URL: RESOURCE,
+        RP_ID: "localhost",
+        OIDC_ISSUER: local.issuer,
+        RATE_LIMIT: "off",
+      }),
+      version: "test",
+      driverProfileIdFor: async () => null,
+      eventBus: bus,
+      notificationBus: bus.notifications,
+      tenancy,
+      modules,
+    });
+    const authorization = `Bearer ${await local.sign({ claims: { scope: "olliefms:system:admin" } })}`;
+    const ask = (host: string, method: string, path: string, body?: unknown) =>
+      served.request(`http://${host}/v1/modules${path}`, {
+        method,
+        headers: { ...json, authorization },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const names = async (host: string) =>
+      ((await (await ask(host, "GET", "")).json()) as { items: { name: string }[] }).items.map((m) => m.name);
+    expect(await names("a.test")).toEqual(["addresses", "addon"]);
+    expect(await names("b.test")).toEqual(["addon"]);
+
+    for (const [method, path, body] of [
+      ["GET", "/addresses"],
+      ["PATCH", "/addresses", { enabled: true }],
+      ["GET", "/addresses/settings"],
+      ["PUT", "/addresses/settings", {}],
+      ["POST", "/addresses/connect", {}],
+      ["GET", "/addresses/connect/callback?state=x"],
+      ["DELETE", "/addresses/connect"],
+    ] as const) {
+      const [here, unknown] = await Promise.all([
+        ask("b.test", method, path, body),
+        ask("b.test", method, path.replace("addresses", "nosuch"), body),
+      ]);
+      expect(here.status, `${method} ${path}`).toBe(404);
+      // The same as for a module that isn't loaded, so nothing tells that it is there.
+      const { instance: _, ...said } = (await here.json()) as Record<string, unknown>;
+      expect(await unknown.json(), `${method} ${path}`).toMatchObject(said);
+    }
+    expect((await ask("b.test", "PATCH", "/addon", { enabled: true })).status).toBe(200);
+    expect((await ask("a.test", "PATCH", "/addresses", { enabled: true })).status).toBe(200);
   });
 });
 

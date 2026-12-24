@@ -65,6 +65,9 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/system/brand": any(SCOPE.systemAdmin),
   "PUT /v1/system/brand/logo": any(SCOPE.systemAdmin),
   "DELETE /v1/system/brand/logo": any(SCOPE.systemAdmin),
+  "GET /v1/system/brand/theme": any(SCOPE.systemAdmin),
+  "PUT /v1/system/brand/theme": any(SCOPE.systemAdmin),
+  "DELETE /v1/system/brand/theme": any(SCOPE.systemAdmin),
   "GET /v1/loads/{id}/tracking": any(SCOPE.loadsRead),
   "PATCH /v1/loads/{id}/tracking": any(SCOPE.loadsWrite),
   "POST /v1/loads/{id}/tracking/links": any(SCOPE.loadsWrite),
@@ -503,6 +506,7 @@ const PUBLIC_UNDOCUMENTED = [
   "GET /llms.txt",
   // A tenant's logo, for its tracking page and email (src/email/routes.ts).
   "GET /brand/logo/:file",
+  "GET /brand/theme/:file",
   // The public tracking page and its one-click unsubscribe (src/tracking/routes.ts).
   "GET /track/:token",
   "GET /track/:token/unsubscribe",

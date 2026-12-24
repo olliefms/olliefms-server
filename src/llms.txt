@@ -274,7 +274,9 @@ GET /v1/system/brand `{name, displayName, replyTo, mainColor, menuColor, palette
 `{displayName?, replyTo?, mainColor?, menuColor? (#rrggbb)}` (null clears; clearing mainColor clears menuColor, and menuColor alone is a 400); GET /v1/system/brand/palettes?mainColor=&menuColor= shows the palette two colors would give and `schemes`, menu colors that go with the main one, and changes nothing; PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
 (`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited. Public, no credential: GET /v1/brand
-answers `{brand: {name, mainColor, menuColor, palette, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
+answers `{brand: {name, mainColor, menuColor, palette, logoUrl} | null, theme}`, what the company's sign-in page shows (`brand` is null until it has a name) and the company's own theme for its apps.
+
+A company's own theme (app name, menu logo, tab icon, font, corners, spacing, menu position; data only, no colors) is GET, PUT and DELETE /v1/system/brand/theme (`system:admin`). PUT `{theme, files: {name: base64}}` replaces it whole or, if anything is wrong, changes nothing (400): PNG or WebP images (512 KB, 1024 px each way), WOFF2 fonts (512 KB, four), 2 MB together. 409 `themes-off` where the server allows none.
 
 ## Fleet settings
 

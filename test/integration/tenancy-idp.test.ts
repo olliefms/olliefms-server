@@ -303,8 +303,9 @@ describe("the built-in identity provider per tenant", () => {
         palette: paletteOf("#0a7b55"),
         logoUrl: null,
       },
+      theme: null,
     });
-    expect(await shown("localhost")).toEqual({ brand: null });
+    expect(await shown("localhost")).toEqual({ brand: null, theme: null });
     const page = async (host: string) => (await app.request(`http://${host}/idp/error`)).text();
     expect(await page("b.test")).toContain('<p class="instance">Fleet B</p>');
     expect(await page("localhost")).not.toContain("Fleet B");

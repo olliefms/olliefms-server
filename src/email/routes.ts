@@ -14,9 +14,12 @@ import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeCursor, decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { CompanyTheme } from "../themes/routes.js";
+import { shownTheme } from "../themes/store.js";
 import {
   brandPalette,
   clearLogo,
+  forgetShown,
   getBrand,
   LogoRefused,
   lockMainColor,
@@ -416,7 +419,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     draft.detail.credentialKind = p.kind;
     const actor = apiActor(p);
     try {
-      return await deps.db.transaction(
+      const done = await deps.db.transaction(
         async (tx) => {
           const current = await currentAuthority(tx, deps.builtin, p);
           assertStillHolds(current, SCOPE.systemAdmin, c.get("scopePrefix"));
@@ -426,6 +429,8 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         },
         { isolationLevel: "read committed" },
       );
+      forgetShown();
+      return done;
     } catch (err) {
       if (err instanceof Problem) await recordRefusal(deps.db, command, draft, err.slug, actor);
       throw err;
@@ -695,9 +700,12 @@ const companyRoute = classifyRoute(
                 logoUrl: z.string().nullable(),
               })
               .nullable(),
+            theme: CompanyTheme.nullable().openapi({
+              description: "The company's own theme for its apps, whether or not it has a name. null: none",
+            }),
           })
           .openapi("ShownBrand"),
-        "The company's name, colors and logo",
+        "The company's name, colors, logo and theme",
       ),
     },
   }),
@@ -708,7 +716,8 @@ const companyRoute = classifyRoute(
 // (outside /v1). The hash in the logo's path makes it cacheable for ever.
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(companyRoute, async (c) => {
-    return c.json({ brand: await shownBrand(deps.db) }, 200, { "cache-control": "no-cache" });
+    const theme = deps.config.companyThemes ? await shownTheme(deps.db) : null;
+    return c.json({ brand: await shownBrand(deps.db), theme }, 200, { "cache-control": "no-cache" });
   });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });
   app.get("/brand/logo/:file", async (c) => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/client.js";
-import { lastShownBrand, SHOWN_FRESH_MS, SHOWN_WAIT_MS, shownBrand } from "../../src/email/brand.js";
+import { lastShownBrand, shownBrand } from "../../src/email/brand.js";
+import { SHOWN_FRESH_MS, SHOWN_WAIT_MS } from "../../src/shownCache.js";
 import { runInTenant } from "../../src/tenancy/context.js";
 
 // A database that answers each brand read (two selects) as told.

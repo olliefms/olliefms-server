@@ -340,7 +340,7 @@ describe("the sign-in page", () => {
     expect(text).toContain('<img src="/idp/assets/mark.svg" alt="" class="mark" width="56" height="56">');
     expect(text).toContain('<p class="instance">OllieFMS</p>');
     expect(text).not.toContain("<footer>");
-    expect(await (await t.app.request("/v1/brand")).json()).toEqual({ brand: null });
+    expect(await (await t.app.request("/v1/brand")).json()).toEqual({ brand: null, theme: null });
     const mark = await t.app.request("/idp/assets/mark.svg");
     expect(mark.headers.get("content-type")).toBe("image/svg+xml");
   });
@@ -377,6 +377,7 @@ describe("the sign-in page", () => {
           palette: paletteOf("#ffd400"),
           logoUrl: logo,
         },
+        theme: null,
       });
     } finally {
       await clearLogo(t.db);

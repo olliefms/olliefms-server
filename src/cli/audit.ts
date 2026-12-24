@@ -147,6 +147,8 @@ const DETAIL_FIELDS = {
   "brand set": ["displayName", "replyTo", "mainColor", "menuColor", "credentialKind"],
   "brand logo set": ["mediaType", "width", "height", "bytes", "sha256", "credentialKind"],
   "brand logo remove": ["changed", "credentialKind"],
+  "brand theme set": ["name", "files", "bytes", "credentialKind"],
+  "brand theme remove": ["changed", "credentialKind"],
   "idp key rotate": ["kid", "alg", "retired"],
   "idp client add": [
     "clientId",

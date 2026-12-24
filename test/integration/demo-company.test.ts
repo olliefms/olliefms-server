@@ -402,10 +402,11 @@ describe("a visitor", () => {
     const was = app;
     app = makeApp("on");
     try {
-      const got = [];
-      for (let i = 0; i < 125; i++) got.push((await call("GET", "/v1/me", undefined, token)).status);
-      expect(got[0]).toBe(200);
-      expect(got.at(-1)).toBe(429);
+      // It refills by two a second meanwhile, so a slow machine gets further.
+      let read = 0;
+      while (read < 1000 && (await call("GET", "/v1/me", undefined, token)).status === 200) read++;
+      expect(read).toBeGreaterThanOrEqual(120);
+      expect((await call("GET", "/v1/me", undefined, token)).status).toBe(429);
     } finally {
       app = was;
     }

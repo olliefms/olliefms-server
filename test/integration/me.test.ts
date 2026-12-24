@@ -18,7 +18,7 @@ type Me = { scopes: string[]; expiresAt: string | null; displayName: string };
 // Nothing set, and no terminal: the server's zone is UTC.
 // The tenant is named, and has no color or logo.
 const OPEN = { status: "active", closing: null, accountUrl: null };
-const NO_BRAND = { name: "Default", mainColor: null, logoUrl: null };
+const NO_BRAND = { name: "Default", mainColor: null, menuColor: null, palette: null, logoUrl: null };
 const NO_PREFERENCES = {
   timeZone: null,
   distanceUnit: null,

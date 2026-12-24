@@ -748,6 +748,95 @@
         },
         "required": ["truckId", "settings", "own", "company"]
       },
+      "BrandPalette": {
+        "type": ["object", "null"],
+        "properties": {
+          "light": {
+            "$ref": "#/components/schemas/BrandShades"
+          },
+          "dark": {
+            "$ref": "#/components/schemas/BrandShades"
+          }
+        },
+        "required": ["light", "dark"],
+        "description": "What to paint the company's apps with; null, with no mainColor: the app's own colors"
+      },
+      "BrandShades": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "sunken": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "textMuted": {
+            "type": "string"
+          },
+          "border": {
+            "type": "string"
+          },
+          "control": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          },
+          "onAccent": {
+            "type": "string"
+          },
+          "accentSoft": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "nav": {
+            "type": "string"
+          },
+          "onNav": {
+            "type": "string"
+          },
+          "onNavMuted": {
+            "type": "string"
+          },
+          "navField": {
+            "type": "string"
+          },
+          "navActive": {
+            "type": "string"
+          },
+          "onNavActive": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "background",
+          "surface",
+          "sunken",
+          "text",
+          "textMuted",
+          "border",
+          "control",
+          "accent",
+          "onAccent",
+          "accentSoft",
+          "link",
+          "nav",
+          "onNav",
+          "onNavMuted",
+          "navField",
+          "navActive",
+          "onNavActive"
+        ],
+        "description": "#rrggbb each, named as the office app's themes name them. accent: main buttons, with onAccent on them; nav: the menu and the bars at the top. Status colors (late, at risk, on time) are never part of it"
+      },
       "Preferences": {
         "type": "object",
         "properties": {
@@ -1668,6 +1757,14 @@
             "description": "#rrggbb; null: each app's own color",
             "example": "#1f5fbf"
           },
+          "menuColor": {
+            "type": ["string", "null"],
+            "description": "#rrggbb, as the company chose it; null: a deep shade of mainColor",
+            "example": "#1d2f66"
+          },
+          "palette": {
+            "$ref": "#/components/schemas/BrandPalette"
+          },
           "logo": {
             "type": ["object", "null"],
             "properties": {
@@ -1688,7 +1785,53 @@
             "required": ["url", "mediaType", "width", "height"]
           }
         },
-        "required": ["name", "displayName", "replyTo", "mainColor", "logo"]
+        "required": ["name", "displayName", "replyTo", "mainColor", "menuColor", "palette", "logo"]
+      },
+      "BrandPalettes": {
+        "type": "object",
+        "properties": {
+          "palette": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BrandPalette"
+              },
+              {
+                "description": "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read"
+              }
+            ]
+          },
+          "schemes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": ["deep", "same", "charcoal", "neighbor", "opposite"],
+                  "description": "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; neighbor and opposite, a deep shade of a hue near it or across from it"
+                },
+                "mainColor": {
+                  "type": "string"
+                },
+                "menuColor": {
+                  "type": ["string", "null"]
+                },
+                "palette": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/BrandPalette"
+                    },
+                    {
+                      "description": "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read"
+                    }
+                  ]
+                }
+              },
+              "required": ["name", "mainColor", "menuColor", "palette"]
+            }
+          }
+        },
+        "required": ["palette", "schemes"]
       },
       "BrandPatch": {
         "type": "object",
@@ -1705,7 +1848,12 @@
           "mainColor": {
             "type": ["string", "null"],
             "pattern": "^#[0-9a-fA-F]{6}$",
-            "description": "The company's main color, which its tablets use (GET /v1/me, brand)"
+            "description": "The company's main color: buttons, links and what is chosen, in every app, page and email. null clears menuColor too"
+          },
+          "menuColor": {
+            "type": ["string", "null"],
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "The menu's color; null: a deep shade of mainColor. Needs a mainColor"
           }
         },
         "additionalProperties": false
@@ -2066,11 +2214,19 @@
               "mainColor": {
                 "type": ["string", "null"]
               },
+              "menuColor": {
+                "type": ["string", "null"],
+                "description": "#rrggbb, as the company chose it; null: a deep shade of mainColor",
+                "example": "#1d2f66"
+              },
+              "palette": {
+                "$ref": "#/components/schemas/BrandPalette"
+              },
               "logoUrl": {
                 "type": ["string", "null"]
               }
             },
-            "required": ["name", "mainColor", "logoUrl"]
+            "required": ["name", "mainColor", "menuColor", "palette", "logoUrl"]
           }
         },
         "required": ["brand"]
@@ -31365,14 +31521,22 @@
                         },
                         "mainColor": {
                           "type": ["string", "null"],
-                          "description": "#rrggbb; null: the app's own color"
+                          "description": "#rrggbb, as the company chose it; null: the app's own color. Paint with palette"
+                        },
+                        "menuColor": {
+                          "type": ["string", "null"],
+                          "description": "#rrggbb, as the company chose it; null: a deep shade of mainColor",
+                          "example": "#1d2f66"
+                        },
+                        "palette": {
+                          "$ref": "#/components/schemas/BrandPalette"
                         },
                         "logoUrl": {
                           "type": ["string", "null"],
                           "description": "A path on this server, public; it changes when the logo does. null: no logo"
                         }
                       },
-                      "required": ["name", "mainColor", "logoUrl"],
+                      "required": ["name", "mainColor", "menuColor", "palette", "logoUrl"],
                       "description": "The company, as its apps show it (PATCH /v1/system/brand)"
                     },
                     "company": {
@@ -38875,6 +39039,130 @@
         "x-required-scopes": ["olliefms:system:admin"]
       }
     },
+    "/v1/system/brand/palettes": {
+      "get": {
+        "tags": ["email"],
+        "operationId": "brand.palettes",
+        "summary": "Try colors out",
+        "description": "The palette these colors would give, and menu colors that go with the main one, each with its palette. Changes nothing: PATCH /v1/system/brand sets the pair chosen.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "required": true,
+            "name": "mainColor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "required": false,
+            "name": "menuColor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The palettes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandPalettes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
     "/v1/system/brand/logo": {
       "put": {
         "tags": ["email"],
@@ -41223,7 +41511,7 @@
         "description": "Public, for an app's page before sign-in. brand is null until the company has a name of its own. logoUrl is a path on this server.",
         "responses": {
           "200": {
-            "description": "The company's name, main color and logo",
+            "description": "The company's name, colors and logo",
             "content": {
               "application/json": {
                 "schema": {

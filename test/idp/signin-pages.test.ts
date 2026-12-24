@@ -14,6 +14,7 @@ import {
 } from "../../src/db/schema/auth.js";
 import { adminAudit, oauthConsent } from "../../src/db/schema/index.js";
 import { clearLogo, setBrandText, setLogo } from "../../src/email/brand.js";
+import { paletteOf } from "../../src/email/palette.js";
 import {
   chargeSignIn,
   setLimiterClock,
@@ -369,7 +370,13 @@ describe("the sign-in page", () => {
       // What an app may read before sign-in: the same, and nothing else.
       const res = await t.app.request("/v1/brand");
       expect(await res.json()).toEqual({
-        brand: { name: 'Acme <b>"Freight"</b>', mainColor: "#ffd400", logoUrl: logo },
+        brand: {
+          name: 'Acme <b>"Freight"</b>',
+          mainColor: "#ffd400",
+          menuColor: null,
+          palette: paletteOf("#ffd400"),
+          logoUrl: logo,
+        },
       });
     } finally {
       await clearLogo(t.db);

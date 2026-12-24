@@ -1,0 +1,47 @@
+import { z } from "@hono/zod-openapi";
+import { PALETTE_COLORS, SCHEMES, type Shades } from "./palette.js";
+
+// A company's palette as the API gives it.
+
+const color = z.string();
+const ShadesOut = z
+  .object(
+    Object.fromEntries(PALETTE_COLORS.map((name) => [name, color])) as Record<keyof Shades, typeof color>,
+  )
+  .openapi("BrandShades", {
+    description:
+      "#rrggbb each, named as the office app's themes name them. accent: main buttons, with onAccent on them; " +
+      "nav: the menu and the bars at the top. Status colors (late, at risk, on time) are never part of it",
+  });
+
+export const BrandPalette = z.object({ light: ShadesOut, dark: ShadesOut }).openapi("BrandPalette", {
+  description:
+    "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read",
+});
+
+export const paletteField = BrandPalette.nullable().openapi({
+  description: "What to paint the company's apps with; null, with no mainColor: the app's own colors",
+});
+
+export const menuColorField = z.string().nullable().openapi({
+  description: "#rrggbb, as the company chose it; null: a deep shade of mainColor",
+  example: "#1d2f66",
+});
+
+export const BrandPalettes = z
+  .object({
+    palette: BrandPalette,
+    schemes: z.array(
+      z.object({
+        name: z.enum(SCHEMES).openapi({
+          description:
+            "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; neighbor and " +
+            "opposite, a deep shade of a hue near it or across from it",
+        }),
+        mainColor: z.string(),
+        menuColor: z.string().nullable(),
+        palette: BrandPalette,
+      }),
+    ),
+  })
+  .openapi("BrandPalettes");

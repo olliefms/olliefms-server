@@ -8,8 +8,8 @@ import type { AppDeps } from "../core/http/deps.js";
 import { findCustomer } from "../customers/store.js";
 import type { Db, Tx } from "../db/client.js";
 import { POSITION_MINUTES, TRACKING_LINK_KINDS, TRACKING_UPDATE_TYPES } from "../db/schema/index.js";
-import { getBrand } from "../email/brand.js";
-import { renderEmail } from "../email/render.js";
+import { type Brand, getBrand } from "../email/brand.js";
+import { colorsOf, renderEmail } from "../email/render.js";
 import { presentMessage } from "../email/routes.js";
 import { emailAvailable, emailDomain } from "../email/send.js";
 import { queueEmail } from "../email/store.js";
@@ -28,7 +28,7 @@ import {
   confirmPage,
   gonePage,
   pausedPage,
-  STYLE_TEXT,
+  styleText,
   trackingPage,
   unsubscribePage,
   updatesPage,
@@ -754,19 +754,25 @@ export const TRACKING_SIGNUP_PATHS = [
   "/v1/tracking/:token/webhooks",
 ] as const;
 
-const STYLE_HASH = `sha256-${createHash("sha256").update(STYLE_TEXT).digest("base64")}`;
 export const linkGone = () =>
   new Problem(410, "link-gone", "Gone", "This tracking link was revoked or has expired");
 
-export const PAGE_HEADERS = {
-  "content-type": "text/html; charset=utf-8",
-  "cache-control": "no-store",
-  "x-robots-tag": "noindex, nofollow",
-  "referrer-policy": "no-referrer",
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "content-security-policy": `default-src 'none'; img-src 'self'; style-src '${STYLE_HASH}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+// brand: the one the page was drawn for, whose colors its stylesheet is in.
+export const pageHeaders = (brand: Brand | null) => {
+  const style = createHash("sha256")
+    .update(styleText(brand ? colorsOf(brand) : undefined))
+    .digest("base64");
+  return {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-robots-tag": "noindex, nofollow",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "content-security-policy": `default-src 'none'; img-src 'self'; style-src 'sha256-${style}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  };
 };
+const pageCarrier = (brand: Brand) => ({ ...carrierOf(brand), colors: colorsOf(brand) });
 
 const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
 const conflict = (slug: string, detail: string) => new Problem(409, slug, "Conflict", detail);
@@ -1201,13 +1207,18 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.get(TRACKING_PAGE_PATH, async (c) => {
     const r = await resolve(c.req.param("token"));
     const brand = await getBrand(deps.db);
-    if (r.kind === "unknown") return c.body(gonePage(null, "unknown"), 404, PAGE_HEADERS);
-    if (r.kind === "gone") return c.body(gonePage(carrierOf(brand), "gone"), 410, PAGE_HEADERS);
+    if (r.kind === "unknown") return c.body(gonePage(null, "unknown"), 404, pageHeaders(null));
+    if (r.kind === "gone") return c.body(gonePage(pageCarrier(brand), "gone"), 410, pageHeaders(brand));
     await noteOpen(deps.db, r.link.id);
-    if (r.kind === "paused") return c.body(pausedPage(pausedView(brand)), 200, PAGE_HEADERS);
+    if (r.kind === "paused")
+      return c.body(pausedPage({ carrier: pageCarrier(brand) }), 200, pageHeaders(brand));
     const view = await trackingView(deps.db, r.link.loadId, brand, r.precise);
-    if (!view) return c.body(gonePage(null, "unknown"), 404, PAGE_HEADERS);
-    return c.body(trackingPage(view, `/track/${c.req.param("token")}/updates`), 200, PAGE_HEADERS);
+    if (!view) return c.body(gonePage(null, "unknown"), 404, pageHeaders(null));
+    return c.body(
+      trackingPage({ ...view, carrier: pageCarrier(brand) }, `/track/${c.req.param("token")}/updates`),
+      200,
+      pageHeaders(brand),
+    );
   });
 
   // One-click unsubscribe (RFC 8058): a mail app POSTs
@@ -1218,20 +1229,20 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.get(`${TRACKING_PAGE_PATH}/unsubscribe`, async (c) => {
     const token = c.req.param("token");
     const link = await linkByToken(deps.db, token);
-    if (link?.kind !== "email") return c.body(gonePage(null, "unknown"), 404, PAGE_HEADERS);
+    if (link?.kind !== "email") return c.body(gonePage(null, "unknown"), 404, pageHeaders(null));
     const brand = await getBrand(deps.db);
     return c.body(
-      unsubscribePage(carrierOf(brand), link.unsubscribedAt !== null, `/track/${token}/unsubscribe`),
+      unsubscribePage(pageCarrier(brand), link.unsubscribedAt !== null, `/track/${token}/unsubscribe`),
       200,
-      PAGE_HEADERS,
+      pageHeaders(brand),
     );
   });
   app.post(`${TRACKING_PAGE_PATH}/unsubscribe`, async (c) => {
     const link = await linkByToken(deps.db, c.req.param("token"));
-    if (link?.kind !== "email") return c.body(gonePage(null, "unknown"), 404, PAGE_HEADERS);
+    if (link?.kind !== "email") return c.body(gonePage(null, "unknown"), 404, pageHeaders(null));
     await unsubscribe(deps.db, link.id);
     const brand = await getBrand(deps.db);
-    return c.body(unsubscribePage(carrierOf(brand), true, ""), 200, PAGE_HEADERS);
+    return c.body(unsubscribePage(pageCarrier(brand), true, ""), 200, pageHeaders(brand));
   });
 
   // ---- sign-up on the page (src/tracking/signup.ts) ----
@@ -1301,25 +1312,30 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   });
 
   // The page versions: the same, as forms.
-  const page = (c: Context, body: string, status: 200 | 400 | 403 | 404 | 409 | 410 = 200) =>
-    c.body(body, status, PAGE_HEADERS);
+  const page = (
+    c: Context,
+    body: string,
+    brand: Brand | null,
+    status: 200 | 400 | 403 | 404 | 409 | 410 = 200,
+  ) => c.body(body, status, pageHeaders(brand));
   async function updatesFor(c: Context, token: string, error?: string, status: 200 | 400 | 409 = 200) {
     const r = await resolve(token);
     const brand = await getBrand(deps.db);
-    if (r.kind === "unknown") return page(c, gonePage(null, "unknown"), 404);
-    if (r.kind === "gone") return page(c, gonePage(carrierOf(brand), "gone"), 410);
-    if (r.kind === "paused") return page(c, pausedPage(pausedView(brand)));
+    if (r.kind === "unknown") return page(c, gonePage(null, "unknown"), null, 404);
+    if (r.kind === "gone") return page(c, gonePage(pageCarrier(brand), "gone"), brand, 410);
+    if (r.kind === "paused") return page(c, pausedPage({ carrier: pageCarrier(brand) }), brand);
     const record = await findLoad(deps.db, r.link.loadId);
-    if (!record) return page(c, gonePage(null, "unknown"), 404);
+    if (!record) return page(c, gonePage(null, "unknown"), null, 404);
     const o = await offers();
     return page(
       c,
-      updatesPage(carrierOf(brand), record.loadNumber, {
+      updatesPage(pageCarrier(brand), record.loadNumber, {
         email: o.email ? `/track/${token}/updates/email` : null,
         webhook: o.webhook ? `/track/${token}/updates/webhook` : null,
         back: `/track/${token}`,
         ...(error ? { error } : {}),
       }),
+      brand,
       status,
     );
   }
@@ -1331,7 +1347,7 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       return await run(token);
     } catch (err) {
       if (!(err instanceof Problem)) throw err;
-      if (err.status === 403) return page(c, gonePage(null, "unknown"), 403);
+      if (err.status === 403) return page(c, gonePage(null, "unknown"), null, 403);
       if (err.status === 404 || err.status === 410) return updatesFor(c, token);
       return updatesFor(c, token, err.detail ?? err.title, err.status === 400 ? 400 : 409);
     }
@@ -1351,7 +1367,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       const source = await activeSource(token);
       await signUpEmail(deps, source, await field(c, "email"));
       deps.jobs?.wake();
-      return page(c, checkEmailPage(carrierOf(await getBrand(deps.db)), `/track/${token}`));
+      const brand = await getBrand(deps.db);
+      return page(c, checkEmailPage(pageCarrier(brand), `/track/${token}`), brand);
     }),
   );
 
@@ -1360,7 +1377,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     formPost(c, async (token) => {
       const source = await activeSource(token);
       const hook = await signUpWebhook(deps, source, hookInput({ url: await field(c, "url") }));
-      return page(c, webhookPendingPage(carrierOf(await getBrand(deps.db)), hook.secret, `/track/${token}`));
+      const brand = await getBrand(deps.db);
+      return page(c, webhookPendingPage(pageCarrier(brand), hook.secret, `/track/${token}`), brand);
     }),
   );
 
@@ -1368,18 +1386,19 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   classifyRoute({ method: "get", path: "/track/{token}/confirm/{code}" }, { kind: "public" });
   classifyRoute({ method: "post", path: "/track/{token}/confirm/{code}" }, { kind: "public" });
   app.get(`${TRACKING_PAGE_PATH}/confirm/:code`, async (c) => {
-    const brand = carrierOf(await getBrand(deps.db));
+    const brand = await getBrand(deps.db);
     const link = await linkByToken(deps.db, c.req.param("token"));
     if (!link || link.confirmHash === null || !CODE_PATTERN.test(c.req.param("code")))
-      return page(c, confirmFailedPage(brand), 404);
-    return page(c, confirmPage(brand, c.req.path));
+      return page(c, confirmFailedPage(pageCarrier(brand)), brand, 404);
+    return page(c, confirmPage(pageCarrier(brand), c.req.path), brand);
   });
   app.post(`${TRACKING_PAGE_PATH}/confirm/:code`, async (c) => {
-    if (foreignOrigin(c.req.raw.headers, [pageOrigin()])) return page(c, gonePage(null, "unknown"), 403);
-    const brand = carrierOf(await getBrand(deps.db));
+    if (foreignOrigin(c.req.raw.headers, [pageOrigin()]))
+      return page(c, gonePage(null, "unknown"), null, 403);
+    const brand = await getBrand(deps.db);
     const link = await linkByToken(deps.db, c.req.param("token"));
     if (!link || !(await confirmEmail(deps.db, link, c.req.param("code"))))
-      return page(c, confirmFailedPage(brand), 404);
-    return page(c, confirmPage(brand, null));
+      return page(c, confirmFailedPage(pageCarrier(brand)), brand, 404);
+    return page(c, confirmPage(pageCarrier(brand), null), brand);
   });
 }

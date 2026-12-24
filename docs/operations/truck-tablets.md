@@ -215,7 +215,7 @@ set; it moves `trip_silent` too.
 
 ## The company's look
 
-Tablets show the company's name, logo and main color. Set them once for every
+Tablets show the company's name and logo, with buttons in its main color. Set them once for every
 app with `/v1/system/brand`
 ([email-and-branding.md](email-and-branding.md#the-brand)).
 

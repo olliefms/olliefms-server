@@ -134,7 +134,7 @@ export function layout(
 ${options.refresh ? html`<meta http-equiv="refresh" content="0;url=${options.refresh}">` : ""}
 <title>${title} · ${company?.name ?? branding.instanceName}</title>
 <link rel="stylesheet" href="/idp/assets/idp.css?v=${STYLE_VERSION}">
-${company?.mainColor ? html`<link rel="stylesheet" href="${colorStylePath(company.mainColor)}">` : ""}
+${company?.mainColor ? html`<link rel="stylesheet" href="${colorStylePath({ mainColor: company.mainColor, menuColor: company.menuColor })}">` : ""}
 ${script ? html`<script src="${script}" defer></script>` : ""}
 </head>
 <body>

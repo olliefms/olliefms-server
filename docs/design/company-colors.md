@@ -1,0 +1,60 @@
+# Company colors: decisions
+
+What was chosen on 2026-12-24, and why. The owner asked for a color designer in
+the company's settings that reaches the truck tablet and every app: pick a main
+color and have the rest worked out, or start from the logo. The admin guide is
+[../operations/email-and-branding.md](../operations/email-and-branding.md#the-brand).
+
+- **CP1. The server works the palette out, once** (`src/email/palette.ts`), and
+  every app gets the finished colors in `GET /v1/me` and `GET /v1/brand`. The
+  driver app and the tablet had each written their own rules from one main
+  color, and a third set in the office app would have made three looks. A fix to
+  the rules reaches every app with the server's upgrade.
+- **CP2. A company chooses two colors at most:** `mainColor` for buttons, links
+  and what is chosen, `menuColor` for the menu and top bars. The rest is
+  derived and never stored. Slack's custom theme has a swatch to pick for each
+  element, which leaves it to the person whether the result can be read. With no menu color the menu
+  is a deep shade of the main one.
+- **CP3. OKLCH, and contrast that is measured.** Shades are made in OKLCH, where
+  a step in lightness looks equal in every hue, as Google's Material colors do
+  in HCT. Then each pair is held to WCAG 2.2 AA: 4.5 to 1 for text, 3 to 1 for
+  buttons and outlines. The nearest shade that passes is used, and a color that
+  already passes is left exactly as chosen. A test tries 216 main colors, and 7
+  of them with 216 menu colors, in both modes, on Cab's own grounds too.
+- **CP4. The names are the office app's theme colors**, without the six status
+  ones, so a palette goes over a theme name by name. A company's palette wins
+  over an install's theme; its fonts, corners and spacing stay the theme's.
+- **CP5. Status colors are the apps' and never follow the company.** The palette
+  steers clear of them instead: for a main color from red through orange to
+  yellow, links and chosen rows are neutral, or take the menu color when that is
+  safe. So in a red company's app red words still mean trouble. Google's
+  Material goes the other way and shifts its error color toward the brand's
+  (`harmonized` in its dynamic color package).
+- **CP6. Night is its own palette, not the day's turned round.** Buttons are no
+  brighter than a mid tone and less vivid, and the menu is dark whatever was
+  chosen, so a yellow company doesn't light up the cab.
+- **CP7. Cab takes `accent` and `onAccent` and nothing else.** Its screens are
+  settled, and its near-black and white grounds are what is read in sunlight and
+  at night. The palette's button color is checked against those grounds as well.
+- **CP8. Suggestions are menu colors for the main color chosen:** deep, same,
+  charcoal, neighbor (a hue 45 degrees away) and opposite. They are pairs to
+  save like any other; which one was picked is not stored.
+- **CP9. The logo is read in the browser, by the office app.** Decoding uploaded
+  images on the server would need an image library and its security record for
+  one button. The app takes the strongest color as main and the next one that
+  differs enough as menu, and fills in the two fields; nothing is saved until
+  the person saves.
+- **CP10. Email and the tracking page follow, in light only.** Mail apps don't
+  say which mode they show, and logos are made for white. How a load is doing is
+  written on the palette's soft color, not the button color, so a red carrier's
+  "In transit" doesn't read as an alarm. PDFs stay black on white.
+- **CP11. The sign-in page keeps the exact main color** it had, under the logo and
+  on its buttons, which have an outline of their own; a menu color, when
+  chosen, takes the band. The apps' pages before sign-in do the same.
+- **CP12. Free, in the open core.** It extends the logo and color companies
+  already set there.
+
+Where this improves on what fleets can buy: in a short search (2026-12-24) we
+found no fleet product that documents taking one color or a logo and theming the office, the driver's phone, the truck's
+tablet and the customer's tracking page together, with readable text guaranteed
+by test and warnings that can't be mistaken for the brand.

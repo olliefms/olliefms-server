@@ -370,7 +370,7 @@ describe("unlocking a device", () => {
       truck: { id: truckId, unitNumber: `T-${truckId}` },
       roster: [],
       tablet: DEFAULT_TABLET_SETTINGS,
-      brand: { name: expect.any(String), mainColor: null, logoUrl: null },
+      brand: { name: expect.any(String), mainColor: null, menuColor: null, palette: null, logoUrl: null },
       company: { status: "active", closing: null, accountUrl: null },
       preferences: {
         timeZone: null,

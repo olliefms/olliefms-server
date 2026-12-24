@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { emailMessage, principal, trip as tripTable } from "../../src/db/schema/index.js";
+import { paletteOf } from "../../src/email/palette.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -206,6 +208,21 @@ describe("tracking links", () => {
       precise: true,
       near: "Lexington, TN",
     });
+
+    // In the company's colors, by a stylesheet the page's own policy lets in.
+    const drawn = async (brand: Record<string, string | null>) => {
+      await ok(send(owner, "PATCH", "/v1/system/brand", brand));
+      for (const path of [pathOf(link.url), `${pathOf(link.url)}/updates`]) {
+        const res = await send({}, "GET", path);
+        const sheet = /<style>([^<]*)<\/style>/.exec(await res.text())?.[1] as string;
+        const hash = createHash("sha256").update(sheet).digest("base64");
+        expect(res.headers.get("content-security-policy")).toContain(`style-src 'sha256-${hash}'`);
+        const accent = brand.mainColor ? paletteOf(brand.mainColor).light.accent : "#1f5fbf";
+        expect(sheet).toContain(`--accent:${accent}`);
+      }
+    };
+    await drawn({ mainColor: "#ffc20e" });
+    await drawn({ mainColor: null });
 
     // Never the driver, the truck, the rate, notes or instructions.
     const page = await send({}, "GET", pathOf(link.url));

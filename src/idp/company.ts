@@ -30,8 +30,6 @@ export const withCompany = (db: Db) =>
     await shown.run(brand, next);
   });
 
-const HEX = /^#[0-9a-f]{6}$/;
-
 function luminance(hex: string): number {
   const channel = (at: number) => {
     const c = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -53,14 +51,18 @@ const BLACK = "#000000";
 export const wordsOn = (color: string) =>
   contrast("#ffffff", color) >= contrast(BLACK, color) ? "#ffffff" : BLACK;
 
-// The company's color comes in as a stylesheet of its own, since the pages' CSP
-// allows no inline style. Its path names the color, so it is written from the
+// The company's color comes in as a stylesheet of its own (the band is its menu color, if it chose one), since the pages' CSP
+// allows no inline style. Its path names the colors, so it is written from the
 // path alone and nothing is looked up.
 export const COLOR_STYLE_PATH = "/idp/assets/color/:file";
-export const colorStylePath = (color: string) => `/idp/assets/color/${color.slice(1)}.css`;
+export const colorStylePath = ({ mainColor, menuColor }: Colors) =>
+  `/idp/assets/color/${[mainColor, menuColor].flatMap((c) => c?.slice(1) ?? []).join("-")}.css`;
+type Colors = { mainColor: string; menuColor: string | null };
 
 export function colorStyle(file: string): string | null {
-  const color = `#${file.replace(/\.css$/, "")}`;
-  if (!file.endsWith(".css") || !HEX.test(color)) return null;
-  return `:root { --band: ${color}; --accent: ${color}; --on-accent: ${wordsOn(color)}; --edge: var(--control); --focus: var(--text); }\n`;
+  const found = /^([0-9a-f]{6})(?:-([0-9a-f]{6}))?\.css$/.exec(file);
+  if (!found) return null;
+  const color = `#${found[1]}`;
+  const band = found[2] ? `#${found[2]}` : color;
+  return `:root { --band: ${band}; --accent: ${color}; --on-accent: ${wordsOn(color)}; --edge: var(--control); --focus: var(--text); }\n`;
 }

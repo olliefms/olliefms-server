@@ -53,6 +53,7 @@ import {
 } from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { brandShown } from "./email/brand.js";
+import { menuColorField, paletteField } from "./email/paletteSchema.js";
 import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
@@ -305,7 +306,11 @@ const Me = z.object({
   brand: z
     .object({
       name: z.string(),
-      mainColor: z.string().nullable().openapi({ description: "#rrggbb; null: the app's own color" }),
+      mainColor: z.string().nullable().openapi({
+        description: "#rrggbb, as the company chose it; null: the app's own color. Paint with palette",
+      }),
+      menuColor: menuColorField,
+      palette: paletteField,
       logoUrl: z.string().nullable().openapi({
         description: "A path on this server, public; it changes when the logo does. null: no logo",
       }),

@@ -2,6 +2,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
 import { checkLogo, imageInfo, LogoRefused } from "../../src/email/brand.js";
+import { paletteOf } from "../../src/email/palette.js";
 import { escapeHtml, renderEmail } from "../../src/email/render.js";
 import {
   classifySmtpError,
@@ -177,7 +178,7 @@ describe("email markup", () => {
   it("escapes everything it is given", () => {
     expect(escapeHtml(`<a href="x">'&'</a>`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
     const r = renderEmail(
-      { name: "<Acme>", replyTo: null, mainColor: null, logo: null },
+      { name: "<Acme>", replyTo: null, mainColor: null, menuColor: null, logo: null },
       {
         heading: "Hi <there>",
         paragraphs: ["a & b"],
@@ -191,5 +192,18 @@ describe("email markup", () => {
     expect(r.html).not.toContain("<Acme>");
     expect(r.text).toContain('Open: https://x.example/t/"q');
     expect(r.usesLogo).toBe(false);
+  });
+
+  it("is in the company's palette", () => {
+    const drawn = (mainColor: string | null, menuColor: string | null = null) =>
+      renderEmail(
+        { name: "Acme", replyTo: null, mainColor, menuColor, logo: null },
+        { heading: "Hi", paragraphs: [], action: { label: "Open", url: "https://x.example" }, footer: [] },
+      ).html;
+    expect(drawn(null)).toContain("background:#1f5fbf;color:#ffffff");
+    // A color too pale for a button: a shade of it, with words that can be read.
+    const { accent, onAccent } = paletteOf("#ffc20e").light;
+    expect(onAccent).toBe("#000000");
+    expect(drawn("#ffc20e")).toContain(`background:${accent};color:${onAccent}`);
   });
 });

@@ -149,7 +149,10 @@ trips before its loads.
 The server waits 1.6 seconds between requests. When the allowance is used up it
 asks nothing more, for any company, and looks again every 15 minutes to an hour.
 Meanwhile known routes stay, new ones come from the built-in map (`provider`
-`highways`; straight lines with `issue` `waiting` where it has no road or is off), and trips and loads work as ever. Each instance waits
+`highways`; straight lines with `issue` `waiting` where it has no road or is off), and trips and loads work as ever.
+When a quarter of the allowance is left, the server logs a warning, once unless it restarts,
+`openrouteservice's allowance is running out`, with what is left and until when: a line to set an alert on.
+Each instance waits
 by itself, so with several, let only one run jobs (`JOBS=off` on the rest).
 
 ### Not the public demonstration servers

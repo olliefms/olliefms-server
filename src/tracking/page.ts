@@ -33,7 +33,7 @@ const when = (iso: string | null, zone: string) => {
 export type Carrier = { name: string; logoUrl: string | null; colors?: Colors };
 
 function style(colors: Colors) {
-  return `:root{--text:${colors.text};--muted:${colors.muted};--accent:${colors.accent};--bg:${colors.background};--panel:${colors.panel};--border:${colors.border};--on-accent:${colors.onAccent};--link:${colors.link};--soft:${colors.soft};--on-soft:${colors.onSoft}}
+  return `:root{--text:${colors.text};--muted:${colors.muted};--button:${colors.button};--bg:${colors.background};--panel:${colors.panel};--border:${colors.border};--on-button:${colors.onButton};--link:${colors.link};--soft:${colors.soft};--on-soft:${colors.onSoft}}
 *{box-sizing:border-box}body{margin:0;background:var(--panel);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 main{max-width:640px;margin:0 auto;padding:16px}header{display:flex;align-items:center;gap:12px;padding:8px 0 16px}
 header img{max-height:48px;max-width:200px}header .name{font-weight:600;font-size:18px}
@@ -43,7 +43,7 @@ ol{list-style:none;margin:0;padding:0}li{padding:10px 0;border-top:1px solid var
 .kind{text-transform:uppercase;font-size:12px;letter-spacing:.04em;color:var(--muted)}dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}dt{color:var(--muted)}dd{margin:0}
 footer{font-size:12px;color:var(--muted);text-align:center;padding:8px}footer a,p a{color:var(--link)}
 label{display:block;font-size:14px;margin:8px 0 4px}input{width:100%;padding:8px;border:1px solid var(--border);border-radius:6px;font:inherit}
-button{margin-top:10px;padding:8px 16px;border:0;border-radius:6px;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600}
+button{margin-top:10px;padding:8px 16px;border:0;border-radius:6px;background:var(--button);color:var(--on-button);font:inherit;font-weight:600}
 code{display:block;word-break:break-all;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px;font-size:14px}
 .error{color:#b42318}`;
 }

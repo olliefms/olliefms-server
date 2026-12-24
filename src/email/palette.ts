@@ -203,13 +203,13 @@ function menu(nav: string, active?: [back: string, words: string]) {
   const back = toLch(nav);
   const front = toLch(onNav);
   const between = (share: number) => toHex({ ...back, l: back.l + (front.l - back.l) * share });
-  // Quieter words, and the entry under the pointer: as far as reading allows.
-  const muted = [0.72, 0.8, 0.88].map(between).find(clears([nav], 4.5)) ?? onNav;
+  // The entry under the pointer, and quieter words: as far as reading allows.
   // To be seen, it steps away from the words where a step toward them would hide them.
   const toward = onNav === WHITE ? 1 : -1;
   const field = [0.08, 0.12, 0.16, 0.2, 0.24, -0.06, -0.09, -0.12]
     .map((step) => toHex({ ...back, l: back.l + step * toward }))
     .find((one) => contrast(one, nav) >= SEEN && contrast(onNav, one) >= 4.5);
+  const muted = [0.72, 0.8, 0.88].map(between).find(clears([nav, field ?? nav], 4.5)) ?? onNav;
   return {
     nav,
     onNav,
@@ -253,8 +253,8 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
 
   // A button is known by its words, so it keeps the company's own color where a
   // mark with none (a tick, a line beside what is chosen) needs a stronger one:
-  // a yellow button stays yellow. It only has to be seen on its ground.
-  const button = light ? shade(main, away, clears([surface, background, sunken], 1.25)) : accent;
+  // a yellow button stays yellow. It only has to be seen on a page or a card.
+  const button = light ? shade(main, away, clears([surface, background], 1.15)) : accent;
 
   // Red words mean trouble in every app. A company in red, orange or amber
   // keeps that for its menu and buttons, and gets quiet links and chosen rows.
@@ -391,18 +391,25 @@ export function schemesFor(main: string): Scheme[] {
     { name: "same", mainColor: main, menuColor: main },
     { name: "charcoal", mainColor: main, menuColor: greys(own)(0.27, 0.012) },
   ];
-  // A grey has no hue to turn from.
   const degrees = (own.h * 180) / Math.PI;
   const warm = degrees > REDS.from && degrees < REDS.to;
-  if (own.c >= 0.03) {
-    // The neighbors of red and yellow are browns, so navy, which goes with all of them.
-    all.push(
-      warm
-        ? { name: "navy", mainColor: main, menuColor: toHex({ l: 0.32, c: 0.09, h: (265 * Math.PI) / 180 }) }
-        : { name: "blend", mainColor: main, menuColor: turned(-45) },
-    );
-    if (!muddy(own.h + Math.PI)) all.push({ name: "contrast", mainColor: main, menuColor: turned(180) });
-  }
+  const hued = own.c >= 0.03;
+  // The neighbors of red and yellow are browns, and a grey has none: navy goes with all of them.
+  if (warm || !hued)
+    all.push({
+      name: "navy",
+      mainColor: main,
+      menuColor: toHex({ l: 0.32, c: 0.09, h: (265 * Math.PI) / 180 }),
+    });
+  // A green turns to teal, since olive is mud.
+  else
+    all.push({
+      name: "blend",
+      mainColor: main,
+      menuColor: turned(muddy(own.h - Math.PI / 4) ? 45 : -45),
+    });
+  if (hued && !muddy(own.h + Math.PI))
+    all.push({ name: "contrast", mainColor: main, menuColor: turned(180) });
   const seen: string[] = [];
   return all.filter((one) => {
     const nav = one.menuColor ?? deep(main);

@@ -40,7 +40,8 @@ export const BrandPalette = z
       "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read",
   });
 
-export const paletteField = BrandPalette.nullable().openapi({
+// Not .nullable(), which would make the shared schema itself so.
+export const paletteField = z.union([BrandPalette, z.null()]).openapi({
   description: "What to paint the company's apps with; null, with no mainColor: the app's own colors",
 });
 
@@ -56,8 +57,8 @@ export const BrandPalettes = z
       z.object({
         name: z.enum(SCHEMES).openapi({
           description:
-            "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; navy, for a main color " +
-            "from red to yellow; blend and contrast, a deep shade of a hue near it or across from it",
+            "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; navy, for a grey or a main " +
+            "color from red to yellow; blend and contrast, a deep shade of a hue near it or across from it",
         }),
         mainColor: z.string(),
         menuColor: z.string().nullable(),

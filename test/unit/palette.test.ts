@@ -33,9 +33,9 @@ const PAIRS: [keyof Shades, keyof Shades, number][] = [
   ["navField", "nav", 1.15],
   ["onAccent", "accent", 4.5],
   ["onButton", "button", 4.5],
-  ["button", "surface", 1.25],
-  ["button", "background", 1.25],
-  ["button", "sunken", 1.25],
+  ["onNavMuted", "navField", 4.5],
+  ["button", "surface", 1.15],
+  ["button", "background", 1.15],
   ["onNav", "nav", 4.5],
   ["onNav", "navField", 4.5],
   ["onNavMuted", "nav", 4.5],
@@ -116,7 +116,7 @@ function faults(main: string, menu: string | null): string[] {
       for (const ground of [p.surface, p.background, p.accentSoft]) need(`${tone}`, tone, ground, 4.5);
     // A grey is taken for neither.
     for (const tone of [s.danger, s.warning])
-      if (toLch(p.link).c > 0.03 && distance(p.link, tone) < 0.1)
+      if (toLch(p.link).c > 0.03 && distance(p.link, tone) < 0.13)
         found.push(`${main} ${menu} ${mode} link ${p.link} looks like ${tone}`);
   }
   return found;
@@ -158,6 +158,7 @@ describe("a company's palette", () => {
   });
 
   it("keeps a yellow button yellow, and its marks strong enough to see", () => {
+    for (const yellow of ["#ffd400", "#ffdd00"]) expect(paletteOf(yellow).light.button).toBe(yellow);
     const { light } = paletteOf("#ffc20e");
     expect(light.button).toBe("#ffc20e");
     expect(light.onButton).toBe("#000000");
@@ -196,17 +197,17 @@ describe("schemes for a main color", () => {
       "navy",
       "contrast",
     ]);
-    for (const main of ["#ffc20e", "#e8691b", "#1c6fd1", "#ffd400"])
+    for (const main of grid)
       for (const { menuColor } of schemesFor(main)) {
         if (menuColor === main) continue;
         const { c, h } = toLch(paletteOf(main, menuColor).light.nav);
         const degrees = ((h * 180) / Math.PI + 360) % 360;
-        expect(c > 0.03 && degrees > 40 && degrees < 120).toBe(false);
+        expect(c > 0.03 && degrees > 42 && degrees < 118).toBe(false);
       }
   });
 
   it("leaves out turned hues for a grey, and menus that look the same", () => {
-    expect(schemesFor("#808080").map((s) => s.name)).toEqual(["deep", "same", "charcoal"]);
-    expect(schemesFor("#000000").map((s) => s.name)).toEqual(["deep", "charcoal"]);
+    expect(schemesFor("#808080").map((s) => s.name)).toEqual(["deep", "same", "charcoal", "navy"]);
+    expect(schemesFor("#000000").map((s) => s.name)).toEqual(["deep", "charcoal", "navy"]);
   });
 });

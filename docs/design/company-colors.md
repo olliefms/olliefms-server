@@ -23,7 +23,7 @@ color and have the rest worked out, or start from the logo. The admin guide is
   of them with 216 menu colors, in both modes, the tablet's shades included.
   A button is the exception, as WCAG has it: its words say what it is, so they
   are held to 4.5 to 1 and `button` keeps the company's color as long as it can
-  be told from its ground (1.25 to 1). Held to 3 to 1, a yellow company got
+  be told from a page or a card (1.15 to 1). Held to 3 to 1, a yellow company got
   mustard buttons. `accent` is for marks with no words, and is still held to 3.
 - **CP4. The names are the office app's theme colors**, without the six status
   ones and with `button` and `onButton` added, so a palette goes over a theme name by name. A company's palette wins
@@ -48,7 +48,7 @@ color and have the rest worked out, or start from the logo. The admin guide is
   (`accent`), while buttons (`button`) keep it.
 - **CP8. Suggestions are menu colors for the main color chosen:** deep, same,
   charcoal, blend (a hue 45 degrees away) and contrast (the one across). A main
-  color from red to yellow gets navy in place of blend. None is a darkened
+  color from red to yellow, or a grey, gets navy in place of blend. None is a darkened
   orange or yellow, which is mud: a deep menu of those is close to charcoal. They are pairs to
   save like any other; which one was picked is not stored.
 - **CP9. The logo is read in the browser, by the office app.** Decoding uploaded

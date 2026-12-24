@@ -45,11 +45,11 @@ export function html(strings: TemplateStringsArray, ...values: Part[]): Markup {
 export const DEFAULT_COLORS = {
   text: "#1f2933",
   muted: "#616e7c",
-  accent: "#1f5fbf",
+  button: "#1f5fbf",
   background: "#ffffff",
   panel: "#f5f7fa",
   border: "#d9e2ec",
-  onAccent: "#ffffff",
+  onButton: "#ffffff",
   link: "#1f5fbf",
   // How a load is doing.
   soft: "#1f5fbf",
@@ -65,11 +65,11 @@ export function colorsOf(brand: Pick<Brand, "mainColor" | "menuColor">): Colors 
   return {
     text: p.text,
     muted: p.textMuted,
-    accent: p.button,
+    button: p.button,
     background: p.surface,
     panel: p.background,
     border: p.border,
-    onAccent: p.onButton,
+    onButton: p.onButton,
     link: p.link,
     soft: p.accentSoft,
     onSoft: p.text,
@@ -112,7 +112,7 @@ ${c.preheader ? html`<div style="display:none;max-height:0;overflow:hidden">${c.
 ${c.paragraphs.map((p) => html`<p style="margin:0 0 12px;font-size:15px;line-height:1.5">${p}</p>`)}
 ${
   c.action
-    ? html`<p style="margin:20px 0"><a href="${c.action.url}" style="display:inline-block;background:${colors.accent};color:${colors.onAccent};text-decoration:none;padding:10px 18px;border-radius:4px;font-size:15px">${c.action.label}</a></p>
+    ? html`<p style="margin:20px 0"><a href="${c.action.url}" style="display:inline-block;background:${colors.button};color:${colors.onButton};text-decoration:none;padding:10px 18px;border-radius:4px;font-size:15px">${c.action.label}</a></p>
 <p style="margin:0 0 12px;font-size:12px;color:${colors.muted};word-break:break-all">${c.action.url}</p>`
     : ""
 }

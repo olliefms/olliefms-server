@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { queueAccountingTick } from "../../src/accounting/job.js";
 import { jobHandlers } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
+import { queueAppsPrune } from "../../src/core/auth/companyAppsPrune.js";
 import { createDb, surviveDrops } from "../../src/db/client.js";
 import { driver, iftaProfile, job, principal, terminal } from "../../src/db/schema/index.js";
 import { queueDemoDrive, queueDemoSweep } from "../../src/demo/jobs.js";
@@ -48,6 +49,7 @@ const due = () => asSystem(() => t.db.update(job).set({ runAfter: new Date(Date.
 
 const RECURRING = {
   "accounting.tick": queueAccountingTick,
+  "auth.company-apps-prune": queueAppsPrune,
   "compliance.scan": queueComplianceScan,
   "demo.drive": queueDemoDrive,
   "demo.sweep": queueDemoSweep,

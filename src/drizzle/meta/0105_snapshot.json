@@ -1,5 +1,5 @@
 {
-  "id": "2df70273-ad49-4b01-952b-c8a0a0d170ea",
+  "id": "0b1a5cae-1e2c-4eca-9f01-ed59a1a53f63",
   "prevId": "b3cdf0c5-57da-4e46-979c-51d9401f29b7",
   "version": "7",
   "dialect": "postgresql",
@@ -4652,6 +4652,51 @@
       },
       "isRLSEnabled": false
     },
+    "public.company_session_apps": {
+      "name": "company_session_apps",
+      "schema": "",
+      "columns": {
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "config_id": {
+          "name": "config_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "apps": {
+          "name": "apps",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "company_session_apps_session_id_session_id_fk": {
+          "name": "company_session_apps_session_id_session_id_fk",
+          "tableFrom": "company_session_apps",
+          "tableTo": "session",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.company_sign_in": {
       "name": "company_sign_in",
       "schema": "",
@@ -4716,6 +4761,12 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "apps_scope": {
+          "name": "apps_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "proven_at": {
           "name": "proven_at",
@@ -4830,6 +4881,19 @@
         "shown_as": {
           "name": "shown_as",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "apps_asked": {
+          "name": "apps_asked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "apps": {
+          "name": "apps",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -25140,149 +25204,6 @@
         "terminal_late_grace_range": {
           "name": "terminal_late_grace_range",
           "value": "\"terminal\".\"late_grace_minutes\" between 0 and 1440"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.tenant_theme": {
-      "name": "tenant_theme",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "theme": {
-          "name": "theme",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tenant_theme_tenant_id_tenant_id_fk": {
-          "name": "tenant_theme_tenant_id_tenant_id_fk",
-          "tableFrom": "tenant_theme",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.tenant_theme_file": {
-      "name": "tenant_theme_file",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "sha256": {
-          "name": "sha256",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "media_type": {
-          "name": "media_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bytes": {
-          "name": "bytes",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "tenant_theme_file_sha256": {
-          "name": "tenant_theme_file_sha256",
-          "columns": [
-            {
-              "expression": "sha256",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "tenant_theme_file_tenant_id_tenant_id_fk": {
-          "name": "tenant_theme_file_tenant_id_tenant_id_fk",
-          "tableFrom": "tenant_theme_file",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "tenant_theme_file_media_type": {
-          "name": "tenant_theme_file_media_type",
-          "value": "\"tenant_theme_file\".\"media_type\" in ('image/png', 'image/webp', 'font/woff2')"
-        },
-        "tenant_theme_file_size": {
-          "name": "tenant_theme_file_size",
-          "value": "octet_length(\"tenant_theme_file\".\"bytes\") between 1 and 524288"
         }
       },
       "isRLSEnabled": false

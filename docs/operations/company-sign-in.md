@@ -19,7 +19,8 @@ The server asks the provider's address itself, over `https` with a certificate
 Node trusts (`NODE_EXTRA_CA_CERTS` for one of your own). It must be able to look
 the name up and reach it.
 
-Migration 0103 adds three tables and changes none.
+Migration 0103 adds three tables and changes none. Migration 0105 adds one, and
+columns to two of those.
 
 ### Nobody can get in
 
@@ -126,12 +127,49 @@ have signed in.
 | Google Workspace | The issuer is `https://accounts.google.com`. Make the application **Internal** in Google Cloud, so that only your Workspace's people can use it. If it is External, somebody can connect a personal Google account with their OllieFMS password and keep it after they leave. An address matches only when it is at gmail.com or from a Workspace |
 | Microsoft Entra | Use your tenant's own issuer, `https://login.microsoftonline.com/<tenant id>/v2.0`, not `common`. Its [tokens](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference) don't say that an address was checked, so people connect by signing in once |
 
+### A list of the person's apps
+
+For a company whose own top bar (a chrome module) shows a menu of its apps.
+OllieFMS itself shows nothing of it.
+
+1. At the provider, add a scope, for example `apps`, that makes it send a claim
+   `apps`, and **allow it for the OllieFMS client first**. A provider that answers
+   `invalid_scope` is asked again without it, but one that shows an error page of
+   its own stops people there.
+2. Send the settings again with `"appsScope": "apps"`. Do it once every
+   copy of the server runs this version. Left out of a later change, it stays,
+   unless the issuer or client ID changes; `null` ends it and deletes the lists.
+3. Sign in with the button in a private window. `GET /v1/me/apps` (`me:read`)
+   answers the list, or `null` when none came.
+
+```json
+{
+  "apps": [
+    { "name": "Fuel cards", "url": "https://fuel.acme.example/", "icon": "data:image/png;base64,…" }
+  ]
+}
+```
+
+| | |
+| --- | --- |
+| Where | Userinfo, whose `sub` must be the ID token's, or the ID token, which wins. A whole ID token over 32 KB fails the sign-in, so icons belong in userinfo. That may be 256 KB and take 8 seconds; past either it is lost whole, and with it an email address that is only there, so send no more than 30 apps |
+| `name` | 1 to 40 characters of plain text |
+| `url` | `https`, up to 2,000 characters, no user name or password. No secrets either: programs the person connected can read the list |
+| `icon` | Optional: `data:image/png;base64,` or `data:image/webp;base64,`, up to 6,000 characters |
+| Order, number | As sent, the first 30. An entry that can't be used is left out, and so is a second one with the same link |
+
+The list belongs to that sign-in. It changes at the next one, and is deleted when
+the person signs out, or within a day of the sign-in running out: 30 days
+after the browser last came by the sign-in pages, even if the app is used daily,
+and 90 days in all. The daily job needs `JOBS=on` on one server at least. Someone who came in with a password or passkey has none.
+
 ### What the provider learns, and what OllieFMS keeps
 
 The person's browser goes to the provider, which sees that they are signing in to
 OllieFMS and when. OllieFMS keeps the provider's id for them, how they were
 connected and when they last came. Their name and address there are shown on the
-connecting page and are deleted some time after it runs out, ten minutes later.
+connecting page and are deleted within a day.
+With `appsScope` set, the list of their apps is kept for as long as the sign-in.
 A company's [export](company-export.md) leaves all of this out, as it does
 passwords.
 
@@ -145,6 +183,8 @@ The page gives a reference. The server's log has it, with the reason:
 | `discovery: …`, `keys: …` | The provider can't be reached, or answers with an error |
 | `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
 | `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
+| `went on without userinfo: …` | Userinfo failed, was too big or too slow. The person got in without the list, or was asked to connect if their address was only there |
+| `the provider refused the scope for apps` | `appsScope` is not a scope the provider knows, or not allowed for the client. People get in, without the list |
 | `the provider answered …` | The person gave up there, or the provider refused them |
 | `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |
 | `the provider did not ask for the fresh sign-in …` | The app wants the person to prove themselves again, and the provider let them through on an old sign-in, or doesn't say when it was (`auth_time`) |

@@ -220,6 +220,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   auth_failure: CREDENTIALS,
   auth_known_network: CREDENTIALS,
   company_identity: CREDENTIALS,
+  company_session_apps: CREDENTIALS,
   company_sign_in: CREDENTIALS,
   company_sign_in_attempt: CREDENTIALS,
   device_credential: CREDENTIALS,

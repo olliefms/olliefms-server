@@ -187,7 +187,7 @@ under Settings, Appearance. It is data in the office app's
 own host, so a proxy that passes `/brand/*` needs nothing more. A company needs the right to serve its font on the
 web. The theme and its files are in the company's export.
 
-Migration 0105 adds two tables, `tenant_theme` and `tenant_theme_file`, both empty, and changes none.
+Migration 0106 adds two tables, `tenant_theme` and `tenant_theme_file`, both empty, and changes none.
 
 ## Looking into it
 

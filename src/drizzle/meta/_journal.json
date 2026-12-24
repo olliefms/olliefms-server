@@ -740,8 +740,15 @@
     {
       "idx": 105,
       "version": "7",
-      "when": 1798140178760,
-      "tag": "0105_company_theme",
+      "when": 1798141353939,
+      "tag": "0105_company_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798145141308,
+      "tag": "0106_company_theme",
       "breakpoints": true
     }
   ]

@@ -232,6 +232,7 @@ describe("the built-in identity provider per tenant", () => {
             required: false,
             matchEmail: true,
             recheckDays: 7,
+            appsScope: null,
           },
           { target: null, detail: {} },
         ),

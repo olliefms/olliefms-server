@@ -20,6 +20,7 @@ import {
   readTenantClientsFile,
 } from "./clientsFile.js";
 import { companyShown } from "./company.js";
+import { mountCompanyApps } from "./companySignIn/appsRoute.js";
 import { type ProviderFetch, Providers, providerFetch } from "./companySignIn/oidc.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
@@ -188,6 +189,7 @@ export function createBuiltinAccounts(options: {
       mountIdpUsers(app, deps);
       mountIdpClients(app, deps, () => authServer.$context);
       mountCompanySignIn(app, deps, providers);
+      mountCompanyApps(app, deps);
     },
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding, documents });

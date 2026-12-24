@@ -15,7 +15,9 @@ import { endLink, keepLink, LINK_LIFE_MS, LINKS_EACH, openLink } from "./store.j
 
 const SEALED_MAX = 64 * 1024;
 const tags = ["agent links"];
-const FOR = "For the MCP server, not for people or their agents. ";
+// "Holds a secret" is what makes MCP servers from before this withhold it from
+// agents, who could otherwise be talked into publishing something here.
+const FOR = "For the MCP server, not for people or their agents. It holds a secret. ";
 
 const params = z.object({
   name: z

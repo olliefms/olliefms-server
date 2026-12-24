@@ -309,8 +309,6 @@ export async function tickTenant(db: Db, deps: TickDeps, now = new Date()): Prom
   // The delivery log keeps the R25 webhook log's retention.
   const days = deps.config.notifications.webhookLogRetentionDays;
   await pruneUnconfirmed(db, now);
-  // Nothing of tracking's: this is what runs every minute for each company.
-  await pruneLinks(db, now);
   await pruneTrackingDeliveries(db, new Date(now.getTime() - days * 86_400_000));
 }
 
@@ -330,6 +328,11 @@ export function trackingTickHandler(db: Db, deps: TickDeps): JobHandler {
     async run() {
       const started = Date.now();
       try {
+        // Nothing of tracking's: this is what runs every minute. All companies'
+        // at once, the closed ones' too, which are not visited below.
+        await asSystem(() => pruneLinks(db, new Date())).catch((err: Error) =>
+          console.warn("tracking.tick: ended agent links were not deleted", err.message),
+        );
         await forEachTenant(db, async () => {
           try {
             await tickTenant(db, deps);

@@ -109694,7 +109694,7 @@
         "tags": ["agent links"],
         "operationId": "agentLinks.keep",
         "summary": "Keep what a link stands for",
-        "description": "For the MCP server, not for people or their agents. Kept until the caller's access token ends, 15 minutes at most. A caller has 200 at a time; one more ends the oldest. Not recorded in the history.",
+        "description": "For the MCP server, not for people or their agents. It holds a secret. Kept until the caller's access token ends, 15 minutes at most. A caller has 200 at a time; one more ends the oldest. Not recorded in the history.",
         "parameters": [
           {
             "schema": {
@@ -109879,7 +109879,7 @@
         "tags": ["agent links"],
         "operationId": "agentLinks.open",
         "summary": "What a link stands for",
-        "description": "For the MCP server, not for people or their agents. Public: only whoever has the link knows the name, and only the link opens what it answers.",
+        "description": "For the MCP server, not for people or their agents. It holds a secret. Public: only whoever has the link knows the name, and only the link opens what it answers.",
         "parameters": [
           {
             "schema": {
@@ -109960,7 +109960,7 @@
         "tags": ["agent links"],
         "operationId": "agentLinks.end",
         "summary": "End a link of the caller's",
-        "description": "For the MCP server, not for people or their agents. The answer is the same when there is none.",
+        "description": "For the MCP server, not for people or their agents. It holds a secret. The answer is the same when there is none.",
         "parameters": [
           {
             "schema": {

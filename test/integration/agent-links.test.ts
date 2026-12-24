@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { LINK_LIFE_MS, LINKS_EACH, pruneLinks } from "../../src/agentLinks/store.js";
+import { LINK_LIFE_MS, LINKS_EACH } from "../../src/agentLinks/store.js";
 import { agentLink, events } from "../../src/db/schema/index.js";
+import { trackingTickHandler } from "../../src/tracking/updates.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, seedTruck, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -76,7 +77,8 @@ it("ends one on time, and forgets it", async () => {
   await t.db.execute(sql`update agent_link set created_at = now() - interval '15 minutes',
     expires_at = now() - interval '1 second' where name = ${name(3)}`);
   expect((await send({}, "GET", 3)).status).toBe(404);
-  await pruneLinks(t.db, new Date());
+  const { config } = t;
+  await trackingTickHandler(t.db, { config }).run({} as never);
   expect(await t.db.$count(agentLink, sql`name = ${name(3)}`)).toBe(0);
 });
 

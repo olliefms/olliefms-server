@@ -1233,5 +1233,7 @@ What needs attention: GET /v1/attention (filters `section` trips|loads|billing|m
 I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
 operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
 only what they could act on. GET /v1/attention/counts gives the same per section as numbers.
+`trip_late` says how it is known (`basis`): `passed`, `eta`, `plan` (by the hours entered) or `best_case` (no usable hours are
+entered, and even a fully rested driver can't make it: `minutesLate` is the least it will be). A trip only likely to be late is not listed.
 `tablet_silent` (subject `device`, in section trips) is a truck's tablet that stopped calling; `tabletSeenAt`, `tabletOnPower`,
 `tabletBatteryPercent` and `tabletUnsent` say how it last was, on `trip_silent` too.

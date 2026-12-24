@@ -32,7 +32,7 @@ tablet was when last heard is shown only with `devices:read`.
 
 | Kind | When | How urgent |
 | --- | --- | --- |
-| `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it | now; by the plan alone before departure, today |
+| `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it by the hours entered; or, with no usable hours, even a fully rested driver couldn't ([below](#late-even-if-fully-rested)) | now; by the plan alone, or for a fully rested driver, before dispatch, today unless due within four hours |
 | `trip_hours_short` | The drivers' hours, as entered, force a stop that makes the trip late. Only when every driver on it has usable hours | now once dispatched, else today |
 | `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES`. A driver alone who was entered as off duty or in the sleeper gets ten hours first, and a truck whose tablet reports less often off its charger gets at least an hour ([truck-tablets.md](truck-tablets.md)) | today; now when the next stop is due within four hours, or after twice as long |
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
@@ -53,6 +53,40 @@ tablet was when last heard is shown only with `devices:read`.
 
 "By the time left" is now within four hours, today before midnight where the
 fleet is, and soon after that.
+
+### Late even if fully rested
+
+A trip whose drivers have no usable hours entered is still listed as
+`trip_late`, with `basis` `best_case`, when nobody could make it. It is free
+in the open core and needs no setting. Only what is certain is listed, so every
+doubt goes in the trip's favour:
+
+- The truck averages 75 mph, whatever `HOS_AVERAGE_SPEED_MPH` says, and spends
+  no time at its stops.
+- A driver alone has all their hours, and takes only the 10-hour rest each 11
+  hours of driving needs, or the 30-minute break after 8. A team takes none, nor
+  does anyone on a trip with a stop outside the lower 48 states, where other rules apply.
+- Miles are by the known truck route, else the straight line. Miles entered by
+  hand are not used. A facility without coordinates adds none.
+- The truck counts from its last position on this trip, at the time it was
+  there, or from the last stop with a recorded time. With neither, only the
+  time between two appointments is checked.
+- Appointments are taken as booked: a truck does not leave a pickup, delivery
+  or other service stop before its appointment opens. One not booked yet is left out.
+- It must be late by `RUNNING_LATE_NOTIFY_MINUTES`; `minutesLate` is the least
+  it will be.
+
+To put one right, change the appointment, or give the trip another truck or a
+second driver. If the truck did get further than the list knows, record the
+stop's times. Once every driver on it has usable hours, the plan by those
+hours decides instead. Exceptions to the hours rules, such as the two more
+hours for bad weather met on the way, are not counted on.
+
+A trip that is only *likely* to be late is not listed. Warnings of that kind,
+with live traffic and ELD hours, belong to the premium modules
+([ADR 0002](../adr/0002-modules-and-tenancy.md)). Items that rest on where the
+truck was seen go only to those with `positions:read`. The reasons are in
+[design/certainly-late.md](../design/certainly-late.md).
 
 **An invoice being chased waits.** While the latest collection note has a
 follow-up day ahead, or no follow-up day and a promised day not past, the
@@ -82,12 +116,12 @@ settings named above.
 A call takes a few queries for each section the caller has, however many
 records there are, and only for those sections.
 
-Planning a trip against its drivers' hours costs more, some twenty queries, so
-each server process shares the answers. One is worked out again when the trip,
+Planning a trip against its drivers' hours costs more, some twenty queries, and
+checking one without hours about half that, so each server process shares the answers. One is worked out again when the trip,
 a stop or the hours entered change, and otherwise renewed every ten minutes or
 so while somebody asks. Three plans run at a time in a process, and a call
 waits a second and a half for them at most: after a restart, a large fleet's
-`trip_hours_short` items can take a few calls to appear. Several instances
+`trip_hours_short` and planned `trip_late` items can take a few calls to appear. Several instances
 need nothing shared.
 
 An app should ask again when it opens, on an event that concerns it, and every

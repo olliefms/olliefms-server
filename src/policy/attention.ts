@@ -62,6 +62,7 @@ const READS: Record<Reading, PlainScope> = {
   trip: SCOPE.tripsRead,
   stops: SCOPE.stopsRead,
   hours: SCOPE.hosRead,
+  positions: SCOPE.positionsRead,
   load: SCOPE.loadsRead,
   rates: SCOPE.ratesRead,
   receivables: SCOPE.revenueSettlementsRead,
@@ -184,5 +185,4 @@ export const mayHaveSection = (p: SignedIn, section: AttentionSection) => {
   const has = (scope: PlainScope) => (section === "trips" ? touches(p, scope) : hasScope(p.scopes, scope));
   return SECTION_READS[section].some(has) && SECTION_FIXES[section].some(has);
 };
-export const mayPlanHours = (p: SignedIn) => touches(p, SCOPE.hosRead);
 export const tripsInReach = (p: SignedIn) => reachOf(p, SCOPE.tripsRead);

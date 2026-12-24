@@ -1994,9 +1994,10 @@ Invariants:
 - **AT-2.** A key names the problem, not the moment: it stays while urgency changes, and when due soon becomes overdue (`maintenance:<unit>:<service>`) or expiring becomes expired (`compliance:<holder or record>:<item>`). No two items share one.
 - **AT-3.** One late item a trip, for the first stop it misses. A trip is judged by the stops after the last with a recorded time.
 - **AT-4.** Order is urgency, `dueAt` (null last), key, and the cursor is a place in that order, so a page after a change skips nothing that stayed put.
-- **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
+- **AT-5.** Hours plans, and the check that stands in for one, are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 - **AT-7.** A tablet's silence is judged by its last call of any kind, never by positions, and by `quietSince` (src/attention/tablets.ts) alone. An item whose `unless` names another is left out for a caller given that other one, so a silent trip and its tablet are one item.
+- **AT-8.** A `trip_late` with basis `best_case` is certain: `soonest` (src/hos/soonest.ts) never gives an arrival later than one that could happen, so a new input to it is a lower bound or stays out. It speaks only when no plan by entered hours does.
 
 ## 52. Truck routes and calculated miles
 

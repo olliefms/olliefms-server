@@ -17,6 +17,7 @@ const writes = Object.entries(paths).flatMap(([path, ops]) =>
 // Ordinary work: records of the demo's own, deleted with it.
 const OPEN_AREAS = new Set([
   "accounting",
+  "agent-links",
   "compliance",
   "customers",
   "devices",

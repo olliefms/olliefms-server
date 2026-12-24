@@ -9,6 +9,11 @@
       "file": "test/integration/company-deletion.test.ts",
       "test": "the tables that name rows there are many of have an index to find them by",
       "why": "A list of foreign keys, held against the new version's by its own tests."
+    },
+    {
+      "file": "test/integration/cli.runner.test.ts",
+      "test": "the entry point creates an owner from piped input and exits",
+      "why": "The old command line refuses a newer database, on purpose (docs/operations/upgrading.md). The server doesn't."
     }
   ]
 }

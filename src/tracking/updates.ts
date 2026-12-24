@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { pruneLinks } from "../agentLinks/store.js";
 import type { Config } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
 import { tenantLockPart } from "../db/locks.js";
@@ -327,6 +328,11 @@ export function trackingTickHandler(db: Db, deps: TickDeps): JobHandler {
     async run() {
       const started = Date.now();
       try {
+        // Nothing of tracking's: this is what runs every minute. All companies'
+        // at once, the closed ones' too, which are not visited below.
+        await asSystem(() => pruneLinks(db, new Date())).catch((err: Error) =>
+          console.warn("tracking.tick: ended agent links were not deleted", err.message),
+        );
         await forEachTenant(db, async () => {
           try {
             await tickTenant(db, deps);

@@ -5,6 +5,7 @@ import { mountBankRoutes } from "./accounting/bankRoutes.js";
 import { mountPayableRoutes } from "./accounting/payableRoutes.js";
 import { mountAccountingRoutes } from "./accounting/routes.js";
 import { mountActions } from "./actions/registry.js";
+import { mountAgentLinkRoutes } from "./agentLinks/routes.js";
 import { mountAttentionRoutes } from "./attention/routes.js";
 import { mountPermitBookRoutes } from "./compliance/bookRoutes.js";
 import type { Config } from "./config.js";
@@ -616,6 +617,7 @@ export function buildApp(given: AppDeps) {
   mountTripRoutes(app, bound);
   mountTripChangeRoutes(app, bound);
   mountAttentionRoutes(app, bound);
+  mountAgentLinkRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);
   const blobs = deps.blobStore ?? blobStoreFor(deps.config.documents);

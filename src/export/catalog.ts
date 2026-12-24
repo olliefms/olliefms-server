@@ -213,6 +213,7 @@ const WORKING = "the server's own working data, not a record of the company's";
 export const LEFT_OUT: Readonly<Record<string, string>> = {
   account: CREDENTIALS,
   account_link: CREDENTIALS,
+  agent_link: CREDENTIALS,
   auth_failure: CREDENTIALS,
   auth_known_network: CREDENTIALS,
   company_identity: CREDENTIALS,

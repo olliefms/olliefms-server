@@ -147,6 +147,12 @@ const upsert = (db: Pick<Db, "insert">, set: Partial<BrandRow>) =>
     .values(set)
     .onConflictDoUpdate({ target: tenantBrand.tenantId, set: { ...set, updatedAt: new Date() } });
 
+// The main color, which nobody else can clear until the transaction ends.
+export async function lockMainColor(tx: Pick<Db, "select">): Promise<string | null> {
+  const [row] = await tx.select({ mainColor: tenantBrand.mainColor }).from(tenantBrand).for("update");
+  return row?.mainColor ?? null;
+}
+
 export async function setBrandText(
   db: Pick<Db, "insert">,
   patch: {

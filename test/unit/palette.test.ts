@@ -25,6 +25,8 @@ const PAIRS: [keyof Shades, keyof Shades, number][] = [
   ["link", "background", 4.5],
   ["link", "surface", 4.5],
   ["link", "accentSoft", 4.5],
+  ["link", "sunken", 4.5],
+  ["navField", "nav", 1.15],
   ["onAccent", "accent", 4.5],
   ["onNav", "nav", 4.5],
   ["onNav", "navField", 4.5],
@@ -32,6 +34,7 @@ const PAIRS: [keyof Shades, keyof Shades, number][] = [
   ["onNavActive", "navActive", 4.5],
   ["control", "surface", 3],
   ["control", "background", 3],
+  ["control", "sunken", 3],
   ["accent", "surface", 3],
   ["accent", "background", 3],
   ["accent", "sunken", 3],
@@ -94,6 +97,11 @@ describe("a company's palette", () => {
       // A second color takes the links over.
       expect(paletteOf(red, "#1f3f8f").light.link).toBe("#1f3f8f");
     }
+  });
+
+  it("gives a yellow company quiet links, by day and at night", () => {
+    for (const yellow of ["#ffc20e", "#ffe600", "#fff200", "#ffff00"])
+      for (const mode of MODES) expect(toLch(paletteOf(yellow)[mode].link).c).toBeLessThan(0.03);
   });
 
   it("does not light up the cab at night", () => {

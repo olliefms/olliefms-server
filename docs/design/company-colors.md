@@ -18,16 +18,17 @@ color and have the rest worked out, or start from the logo. The admin guide is
 - **CP3. OKLCH, and contrast that is measured.** Shades are made in OKLCH, where
   a step in lightness looks equal in every hue, as Google's Material colors do
   in HCT. Then each pair is held to WCAG 2.2 AA: 4.5 to 1 for text, 3 to 1 for
-  buttons and outlines. The nearest shade that passes is used, and a color that
+  buttons and outlines, on every ground a palette has. The nearest shade that passes is used, and a color that
   already passes is left exactly as chosen. A test tries 216 main colors, and 7
   of them with 216 menu colors, in both modes, on Cab's own grounds too.
 - **CP4. The names are the office app's theme colors**, without the six status
   ones, so a palette goes over a theme name by name. A company's palette wins
   over an install's theme; its fonts, corners and spacing stay the theme's.
 - **CP5. Status colors are the apps' and never follow the company.** The palette
-  steers clear of them instead: for a main color from red through orange to
+  steers clear of danger and warning instead: for a main color from red through orange to
   yellow, links and chosen rows are neutral, or take the menu color when that is
-  safe. So in a red company's app red words still mean trouble. Google's
+  safe. So in a red company's app red words still mean trouble. Green is left alone:
+  the built-in theme is green too, and taking a link for good news does no harm. Google's
   Material goes the other way and shifts its error color toward the brand's
   (`harmonized` in its dynamic color package).
 - **CP6. Night is its own palette, not the day's turned round.** Buttons are no

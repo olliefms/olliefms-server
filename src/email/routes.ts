@@ -19,6 +19,7 @@ import {
   clearLogo,
   getBrand,
   LogoRefused,
+  lockMainColor,
   logoBytes,
   logoPath,
   setBrandText,
@@ -633,7 +634,7 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     if (replyTo && !isEmailAddress(replyTo)) throw badInput("replyTo: must be an email address");
     const draft: AuditDraft = { target: null, detail: { displayName, replyTo, mainColor, menuColor } };
     const out = await adminWrite(c, "brand set", draft, async (tx) => {
-      if (menuColor && !(mainColor === undefined ? (await getBrand(tx)).mainColor : mainColor))
+      if (menuColor && !(mainColor === undefined ? await lockMainColor(tx) : mainColor))
         throw badInput("menuColor: needs a mainColor");
       await setBrandText(tx, { displayName, replyTo, mainColor, menuColor });
       return brandOut(tx);

@@ -166,13 +166,15 @@ const greys = (of: Lch): Grey => {
   return (l, c) => toHex({ l, c: c * strength, h: of.h });
 };
 
+// How much an entry under the pointer has to differ from the menu.
+const SEEN = 1.15;
 // Near enough to a status color to be taken for it.
 const ALIKE = 0.13;
 const ALIKE_SOFT = 0.035;
 // Too grey to be taken for any of them.
 const QUIET = 0.03;
 // From red through orange to yellow, in degrees of OKLCH hue.
-const REDS = { from: 12, to: 100 };
+const REDS = { from: 12, to: 115 };
 
 function menu(nav: string, active?: [back: string, words: string]) {
   const onNav = wordsOn(nav);
@@ -181,12 +183,16 @@ function menu(nav: string, active?: [back: string, words: string]) {
   const between = (share: number) => toHex({ ...back, l: back.l + (front.l - back.l) * share });
   // Quieter words, and the entry under the pointer: as far as reading allows.
   const muted = [0.72, 0.8, 0.88].map(between).find(clears([nav], 4.5)) ?? onNav;
-  const field = [0.12, 0.08, 0.04].map(between).find(clears([onNav], 4.5));
+  // To be seen, it steps away from the words where a step toward them would hide them.
+  const toward = onNav === WHITE ? 1 : -1;
+  const field = [0.08, 0.12, 0.16, 0.2, 0.24, -0.06, -0.09, -0.12]
+    .map((step) => toHex({ ...back, l: back.l + step * toward }))
+    .find((one) => contrast(one, nav) >= SEEN && contrast(onNav, one) >= 4.5);
   return {
     nav,
     onNav,
     onNavMuted: muted,
-    navField: field ?? toHex({ ...back, l: back.l + (onNav === WHITE ? -0.05 : 0.05) }),
+    navField: field ?? nav,
     navActive: active?.[0] ?? onNav,
     onNavActive: active?.[1] ?? nav,
   };
@@ -232,7 +238,7 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
   if ([status.dangerSoft, status.warningSoft].some((one) => distance(accentSoft, one) < ALIKE_SOFT))
     accentSoft = light ? grey(0.925, 0.008) : grey(0.34, 0.01);
   const readable = (color: string) =>
-    clears([surface, background, accentSoft], 4.5)(color) && contrast(color, status.warningSoft) >= 3;
+    clears([surface, background, sunken, accentSoft], 4.5)(color) && contrast(color, status.warningSoft) >= 3;
   let link = shade(accent, away, readable);
   if (mistakable(link)) {
     const other = menuColor ? shade(menuColor, away, readable) : null;
@@ -253,7 +259,7 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
     text,
     textMuted: light ? grey(0.485, 0.02) : grey(0.77, 0.018),
     border: light ? grey(0.905, 0.01) : grey(0.335, 0.017),
-    control: light ? grey(0.625, 0.02) : grey(0.59, 0.022),
+    control: light ? grey(0.6, 0.02) : grey(0.59, 0.022),
     accent,
     onAccent: wordsOn(accent),
     accentSoft,

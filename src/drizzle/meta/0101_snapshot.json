@@ -24144,6 +24144,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "demo_given_at": {
+          "name": "demo_given_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "demo_network": {
+          "name": "demo_network",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "base_url": {
           "name": "base_url",
           "type": "text",
@@ -24273,7 +24285,7 @@
         },
         "tenant_visitor_demo": {
           "name": "tenant_visitor_demo",
-          "value": "(\"tenant\".\"demo_ends_at\" is null or \"tenant\".\"demo\") and (\"tenant\".\"demo_ready_at\" is null or \"tenant\".\"demo_ends_at\" is not null)\n        and (\"tenant\".\"demo_used_at\" is null or \"tenant\".\"demo_ready_at\" is not null)"
+          "value": "(\"tenant\".\"demo_ends_at\" is null or \"tenant\".\"demo\") and (\"tenant\".\"demo_ready_at\" is null or \"tenant\".\"demo_ends_at\" is not null)\n        and (\"tenant\".\"demo_used_at\" is null or \"tenant\".\"demo_ready_at\" is not null)\n        and (\"tenant\".\"demo_given_at\" is null) = (\"tenant\".\"demo_used_at\" is null)\n        and (\"tenant\".\"demo_network\" is null or \"tenant\".\"demo_given_at\" is not null)"
         },
         "tenant_default_open": {
           "name": "tenant_default_open",

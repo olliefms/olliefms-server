@@ -80,6 +80,8 @@ describe("a demo company's gate", () => {
   });
 
   it("refuses webhooks wherever they are asked for, in every demo", () => {
+    // The tracking page's own form, which the API's document doesn't list.
+    expect(blockedInDemo("POST", "/track/x1/updates/webhook", false)).toBe(true);
     for (const w of writes.filter((w) => w.path.includes("webhooks")))
       expect(blockedInDemo(w.method, w.sent, false), `${w.method} ${w.path}`).toBe(true);
   });

@@ -39,6 +39,7 @@ import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
 import { ownMap } from "./routing/highways.js";
 import {
+  demoRouteHandlers,
   fillHandler,
   queueRouteTick,
   routeHandler,
@@ -79,7 +80,8 @@ export function jobHandlers(
     const router = truckRouter(config.routing, `olliefms-server/${version}`);
     const standIn = config.routing.provider !== "highways" && config.routing.standIn ? ownMap : undefined;
     handlers.push(
-      routeHandler(db, router, { standIn, demo: ownMap }),
+      routeHandler(db, router, { standIn }),
+      ...demoRouteHandlers(db, ownMap),
       fillHandler(db, router.provider),
       routeTickHandler(db, router.provider, { wake: opts.wake, standIn: standIn !== undefined }),
     );

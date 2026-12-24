@@ -91,9 +91,9 @@ itself sign in under *Sign in with an account*. The page to link to from a websi
 | Variable | |
 | --- | --- |
 | `DEMO_VISITOR_URL` | Where visitors' companies are, such as `https://{tenant}.example.com`. Unset: there are none. Needs a tenancy module and the built-in sign-in, else the server doesn't start |
-| `DEMO_OFFICE_APP_URL` | Where their office app is. Unset: the same address |
-| `DEMO_DRIVER_APP_URL` | Where their driver app is, such as `https://{tenant}.driver.example.com`. Unset: as the office app |
 | `DEMO_VISITORS_MAX` | How many there may be at a time, 1 to 500. Default 40 |
+
+Visitors are led to the apps at `OFFICE_APP_URL` and `DRIVER_APP_URL` ([settings](../../.env.example)), so both need `{tenant}` or `{base_url}` in them. Unset, it is the demo's own address.
 
 `{tenant}` is the company's slug, `demo-` and twelve random characters. So the name server, the certificate, the tenancy module,
 `CORS_ORIGINS` and `IDP_TENANT_CLIENTS_FILE` must take any slug, as they do when customers sign up by themselves
@@ -103,13 +103,14 @@ at least one.
 **When they end.** A day after it was last used, or seven days after it was made, a demo is deleted with everything in it. No
 other company is ever deleted by the server. A visitor who comes back earlier to the front door, in the same browser, finds
 the same demo. When all places are taken, the one unused for longest is ended early, but not within two hours of its last use (20 minutes, if it was only
-opened). If there is none, the visitor is asked to try later: raise `DEMO_VISITORS_MAX` if that happens.
+opened), and then one of a network that has more than three. If there is none, the visitor is asked to try later: raise `DEMO_VISITORS_MAX` if that happens.
+One network has at most a fifth of the places, and at least four. That goes by the visitor's address, so set `TRUSTED_PROXIES` right: behind a proxy the server doesn't know, everyone is one network.
 
 **What doesn't work in them.** Nothing is sent: emails show as sent in the app and go nowhere, and there are no pushes or webhooks. Accounts, connected programs, modules,
 the company's name and the export can't be changed or used (403 `demo-blocked`). A demo holds 60 files and 40 MB (403
-`demo-full`). The limits on requests are in [the rate limiter's design](../design/rate-limiter.md).
+`demo-full`), none over 6 MB. The limits on requests are in [the rate limiter's design](../design/rate-limiter.md).
 
-**What they cost.** Two are kept ready, and each is a few MB in the database. The trucks of those in use move every 30 seconds. The address of a demo is all anyone needs to look
+**What they cost.** Three are kept ready, and each is a few MB in the database. The trucks of those in use move every 30 seconds. The address of a demo is all anyone needs to look
 into it, so the page asks visitors to put nothing real there.
 
 **Switching them off.** Take `DEMO_VISITOR_URL` away and restart. Nobody can start or enter one then, and those there are end as above. In
@@ -117,7 +118,11 @@ into it, so the page asks visitors to put nothing real there.
 
 ## Upgrading
 
-Migration 0101 adds three empty columns to `tenant` and two triggers. No company you have changes, and the server deletes no
+**Upgrade every server first, then set `DEMO_VISITOR_URL`.** A server from before it, on the same database, knows nothing of
+these limits: it would send a stranger's emails and webhooks for real. For the same reason, before going back to an older version, take `DEMO_VISITOR_URL` away, restart, and wait until
+`olliefms tenant list` shows no slug that starts with `demo-`: up to seven days, or a day after the last visitor.
+
+Migration 0101 adds five empty columns to `tenant` and two triggers. No company you have changes, and the server deletes no
 company but visitors' demos.
 
 Migration 0100 adds two empty tables and a column to `tenant`. No company you have

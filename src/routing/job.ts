@@ -24,6 +24,12 @@ export const ROUTE_JOB = "miles.route";
 export const ROUTE_TICK_JOB = "miles.tick";
 export const FILL_JOB = "miles.fill";
 export const STAND_IN_JOB = "miles.standin";
+// The same work for demos, which strangers can make a lot of: in a lane of its
+// own, so that no real company's miles wait for it, a little at a time.
+export const DEMO_ROUTE_JOB = "miles.demo-route";
+export const DEMO_FILL_JOB = "miles.demo-fill";
+const DEMO_RUN_MS = 3_000;
+const DEMO_REST_MS = 60_000;
 const TICK_MS = 60_000;
 // One run asks for this long at most, inside its lease of five minutes, and
 // then queues the next.
@@ -72,20 +78,17 @@ export async function askSoon(tx: Tx): Promise<void> {
 export function routeHandler(
   db: Db,
   router: TruckRouter,
-  // standIn: the built-in map, for a leg the service fails. demo: what a demo
-  // company's legs are asked of, the same map (docs/design/demo-company.md, DM14).
+  // standIn: the built-in map, for a leg the service fails. again: queues the
+  // next run when there was no time for every leg.
   opts: {
     runMs?: number;
     random?: () => number;
     now?: () => number;
     standIn?: TruckRouter | undefined;
-    demo?: TruckRouter | undefined;
+    again?: () => Promise<void>;
   } = {},
 ): JobHandler {
-  const { demo } = opts;
-  const inDemo = demo
-    ? { inDemo: routeHandler(db, demo, { ...opts, standIn: undefined, demo: undefined }).run }
-    : undefined;
+  const again = opts.again ?? (() => queueRouting(db));
   const random = opts.random ?? Math.random;
   const now = opts.now ?? Date.now;
   // Legs that failed, held back on this instance one by one, so a leg the
@@ -94,7 +97,7 @@ export function routeHandler(
   return {
     kind: ROUTE_JOB,
     lane: "routing",
-    outside: inDemo ?? { inDemo: "skip" },
+    outside: { inDemo: () => queueInDemo(db, DEMO_ROUTE_JOB) },
     maxAttempts: ATTEMPTS,
     backoff: { baseMs: 15_000, capMs: 15 * 60_000 },
     async run(_payload, { tenantId }) {
@@ -119,7 +122,7 @@ export function routeHandler(
       for (const leg of legs) {
         if (now() >= until) {
           await fill();
-          await queueRouting(db);
+          await again();
           return;
         }
         if (!(await stillWanted(db, leg, router.provider))) continue;
@@ -216,18 +219,46 @@ export function standInHandler(
 const queueFill = (db: Db) => enqueue(db, { kind: FILL_JOB, dedupeKey: FILL_JOB, maxAttempts: 5 });
 
 export function fillHandler(db: Db, provider: RouteProvider): JobHandler {
-  const fill = (by: RouteProvider) => async () => {
-    if (!(await fillMiles(db, by, Date.now() + FILL_MS))) await queueFill(db);
-  };
   return {
     kind: FILL_JOB,
     lane: "routing",
-    // By the map that a demo's routes come from.
-    outside: { inDemo: fill(DEMO_ROUTES_BY) },
+    outside: { inDemo: () => queueInDemo(db, DEMO_FILL_JOB) },
     maxAttempts: 5,
     backoff: { baseMs: 10_000, capMs: 300_000 },
-    run: fill(provider),
+    async run() {
+      if (!(await fillMiles(db, provider, Date.now() + FILL_MS))) await queueFill(db);
+    },
   };
+}
+
+// One that waits keeps its time: it is the rest between two runs.
+async function queueInDemo(db: Db, kind: string, runAfter = new Date()): Promise<void> {
+  if (!(await waitingJob(db, ["queued"], kind)))
+    await enqueue(db, { kind, dedupeKey: kind, maxAttempts: ATTEMPTS, runAfter });
+}
+
+// A demo company's legs, asked of the built-in map (docs/design/demo-company.md,
+// DM14), and the miles filled in from them.
+export function demoRouteHandlers(db: Db, map: TruckRouter, opts: { runMs?: number } = {}): JobHandler[] {
+  const runMs = opts.runMs ?? DEMO_RUN_MS;
+  const later = (kind: string) => queueInDemo(db, kind, new Date(Date.now() + DEMO_REST_MS));
+  const { run } = routeHandler(db, map, { runMs, again: () => later(DEMO_ROUTE_JOB) });
+  const common = {
+    lane: "demo",
+    outside: "never",
+    maxAttempts: ATTEMPTS,
+    backoff: { baseMs: 15_000, capMs: 15 * 60_000 },
+  } as const;
+  return [
+    { ...common, kind: DEMO_ROUTE_JOB, run },
+    {
+      ...common,
+      kind: DEMO_FILL_JOB,
+      async run() {
+        if (!(await fillMiles(db, DEMO_ROUTES_BY, Date.now() + runMs))) await later(DEMO_FILL_JOB);
+      },
+    },
+  ];
 }
 
 // standIn: the built-in map answers while the service can't.

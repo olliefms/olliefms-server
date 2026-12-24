@@ -1,17 +1,36 @@
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { type Config, loadConfig } from "../../src/config.js";
 import { toWire } from "../../src/core/auth/prefix.js";
 import { allScopes } from "../../src/core/auth/scopes.js";
-import { driver, invoice, load, position, tenant, trip, truck } from "../../src/db/schema/index.js";
+import {
+  customer,
+  driver,
+  facility,
+  invoice,
+  job,
+  load,
+  position,
+  routeLeg,
+  tenant,
+  trip,
+  truck,
+} from "../../src/db/schema/index.js";
 import { driveFleet } from "../../src/demo/drive.js";
 import { fleetOf } from "../../src/demo/fleet.js";
 import { driveVisits } from "../../src/demo/jobs.js";
-import { keepSpares, sweepVisits, VISIT_IDLE_MS } from "../../src/demo/visitors.js";
+import {
+  keepSpares,
+  startVisit,
+  sweepVisits,
+  VISIT_IDLE_MS,
+  whileUploading,
+} from "../../src/demo/visitors.js";
 import { blobStoreFor } from "../../src/documents/blobStore.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createEventBus } from "../../src/events/bus.js";
@@ -20,6 +39,9 @@ import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createUserAccount } from "../../src/idp/users.js";
 import { enqueue } from "../../src/jobs/queue.js";
 import { createJobRunner, type JobHandler } from "../../src/jobs/runner.js";
+import { ownMap } from "../../src/routing/highways.js";
+import { demoRouteHandlers, ROUTE_JOB, routeHandler } from "../../src/routing/job.js";
+import type { TruckRouter } from "../../src/routing/router.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import { endVisitorDemo } from "../../src/tenancy/deletion.js";
 import { forgetGoneTenants } from "../../src/tenancy/gone.js";
@@ -75,7 +97,8 @@ beforeAll(async () => {
     RP_ID: "localhost",
     RATE_LIMIT: "off",
     DEMO_VISITOR_URL: "https://{tenant}.fleet.test",
-    DEMO_DRIVER_APP_URL: "https://{tenant}.driver.fleet.test",
+    OFFICE_APP_URL: "{base_url}/",
+    DRIVER_APP_URL: "https://{tenant}.driver.fleet.test",
     DEMO_VISITORS_MAX: "3",
   });
   app = buildApp({
@@ -122,7 +145,23 @@ const post = (url: string, form: Record<string, string>, cookie: string, origin 
   });
 const csrfOf = (page: string) => /name="csrf" value="([^"]+)"/.exec(page)?.[1] ?? "";
 
+// Spares are made by a job, never by the visitor's own request.
+const accounts = () => createBuiltinAccounts({ db: t.db, config }).visitorAccounts;
+const makeSpare = () => asSystem(() => keepSpares(t.db, config, accounts()));
+const live = async () => (await asSystem(() => visitorDemos(t.db))).filter((d) => d.deletedAt === null);
+async function press(role = "owner") {
+  const page = await get("https://demo.fleet.test/idp/demo");
+  const jar = cookiesOf(page);
+  const res = await post(
+    "https://demo.fleet.test/idp/demo/start",
+    { csrf: csrfOf(await page.text()), role },
+    jar,
+  );
+  return { res, jar };
+}
+
 async function start(role = "owner") {
+  if (!(await live()).some((d) => d.demoReadyAt && !d.demoUsedAt)) expect(await makeSpare()).toBe(true);
   const page = await get("https://demo.fleet.test/idp/demo");
   const jar = cookiesOf(page);
   const res = await post(
@@ -193,7 +232,7 @@ const as = async (d: { slug: string }, role: string) => {
 const idOf = async (slug: string) => (await findTenantBySlug(t.db, slug))?.id as string;
 const usedAgo = (id: string, ms: number) =>
   t.db.execute(
-    sql`update tenant set demo_used_at = now() - ${`${ms} milliseconds`}::interval, created_at = created_at - ${`${ms} milliseconds`}::interval where id = ${id}`,
+    sql`update tenant set demo_used_at = now() - ${`${ms} milliseconds`}::interval, demo_given_at = demo_given_at - ${`${ms} milliseconds`}::interval, created_at = created_at - ${`${ms} milliseconds`}::interval where id = ${id}`,
   );
 const endedAgo = (id: string) =>
   t.db.execute(
@@ -201,7 +240,8 @@ const endedAgo = (id: string) =>
   );
 const store = () => blobStoreFor(config.documents);
 
-let first: Awaited<ReturnType<typeof start>>;
+type Visitor = Awaited<ReturnType<typeof start>>;
+let first: Visitor;
 describe("a demo of the visitor's own", () => {
   it("starts at a press on the front door, with trucks at work and books behind them", async () => {
     const page = await (await get("https://demo.fleet.test/idp/demo")).text();
@@ -211,7 +251,10 @@ describe("a demo of the visitor's own", () => {
     await runInTenant(first.id, async () => {
       const trips = await t.db.select().from(trip);
       expect(trips.filter((x) => x.status === "completed").length).toBeGreaterThanOrEqual(16);
-      expect(trips.filter((x) => ["dispatched", "in_transit"].includes(x.status)).length).toBe(12);
+      // A truck may be between two loads.
+      expect(
+        trips.filter((x) => ["dispatched", "in_transit"].includes(x.status)).length,
+      ).toBeGreaterThanOrEqual(9);
       expect((await t.db.select().from(invoice)).length).toBeGreaterThan(10);
       expect((await t.db.select().from(position)).length).toBeGreaterThan(5);
     });
@@ -403,6 +446,31 @@ describe("its trucks", () => {
       expect((await t.db.select().from(load)).length).toBeGreaterThan(count);
     });
   });
+
+  it("move on when no customer is left to haul for, and past a place that is nowhere", async () => {
+    await runInTenant(first.id, async () => {
+      const at = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+      const rolling = () =>
+        t.db
+          .select({ id: trip.id })
+          .from(trip)
+          .where(inArray(trip.status, ["dispatched", "in_transit"]));
+      expect((await rolling()).length).toBeGreaterThan(5);
+      await t.db.update(customer).set({ archivedAt: new Date() });
+      const seen = (await t.db.select().from(position)).length;
+      await driveFleet(t.db, at(30.2));
+      expect((await t.db.select().from(position)).length).toBeGreaterThan(seen);
+      const places = Object.values((await fleetOf(t.db))?.places ?? {});
+      await t.db
+        .update(facility)
+        .set({ lat: null, lng: null, geocodeStatus: "not_found", geocodeSource: null, geocodedAt: null })
+        .where(inArray(facility.id, places));
+      // Given up on once long late, rather than standing there for ever.
+      await driveFleet(t.db, at(70));
+      expect(await rolling()).toEqual([]);
+      await t.db.update(customer).set({ archivedAt: null });
+    });
+  });
 });
 
 describe("the reset", () => {
@@ -453,54 +521,143 @@ describe("the reset", () => {
 });
 
 describe("room for visitors", () => {
-  it("keeps one ready that the next visitor is given at once, and turns away what doesn't fit", async () => {
-    const accounts = createBuiltinAccounts({ db: t.db, config }).visitorAccounts;
-    const spares = () => asSystem(() => keepSpares(t.db, config, accounts));
-    await spares();
-    await spares();
-    await spares();
-    const live = async () => (await asSystem(() => visitorDemos(t.db))).filter((d) => d.deletedAt === null);
-    expect((await live()).map((d) => d.demoUsedAt)).toEqual([null, null]);
-    const ready = (await live()).map((d) => d.id);
+  const room = (max: number): Config => ({
+    ...config,
+    demoVisitors: { url: "https://{tenant}.fleet.test", max },
+  });
+  const from = (network: string | null, max = 3) => asSystem(() => startVisit(t.db, room(max), network));
+
+  it("keeps some ready, each for one visitor, and makes none while somebody waits", async () => {
+    const early = await press();
+    expect(early.res.status).toBe(503);
+    expect(await early.res.text()).toContain("being got ready");
+    expect(await live()).toEqual([]);
+    // Several servers at once make one at a time.
+    const made = await Promise.all([makeSpare(), makeSpare(), makeSpare()]);
+    expect(made.filter(Boolean)).toHaveLength(1);
+    await makeSpare();
+    await makeSpare();
+    expect(await makeSpare()).toBe(false);
+    const ready = await live();
+    expect(ready.map((d) => d.demoUsedAt)).toEqual([null, null, null]);
     // Nobody gets into one that is nobody's yet.
-    expect((await get(`https://${(await live())[0]?.slug}.fleet.test/idp/demo/enter?as=owner`)).status).toBe(
-      404,
-    );
+    expect((await get(`https://${ready[0]?.slug}.fleet.test/idp/demo/enter?as=owner`)).status).toBe(404);
 
-    const [a, b] = await Promise.all([start(), start()]);
-    expect([a.id, b.id].sort()).toEqual(ready.sort());
-    const c = await start();
-    expect(await live()).toHaveLength(3);
-    const page = await get("https://demo.fleet.test/idp/demo");
-    const jar = cookiesOf(page);
-    const full = await post(
-      "https://demo.fleet.test/idp/demo/start",
-      { csrf: csrfOf(await page.text()), role: "owner" },
-      jar,
-    );
-    expect(full.status).toBe(503);
-    expect(await full.text()).toContain("Every demo is in use");
+    const given = await Promise.all([start(), start(), start()]);
+    expect(given.map((d) => d.id).sort()).toEqual(ready.map((d) => d.id).sort());
+    const full = await press();
+    expect(full.res.status).toBe(503);
+    expect(await full.res.text()).toContain("Every demo is in use");
 
-    // One left alone for hours makes room.
+    // One left alone for hours makes room, but only when somebody asks.
+    const [a, b, c] = given as [Visitor, Visitor, Visitor];
     await usedAgo(b.id, 3 * 3_600_000);
+    expect(await makeSpare()).toBe(false);
+    expect((await live()).map((x) => x.id).sort()).toEqual([a.id, b.id, c.id].sort());
+    expect((await press()).res.status).toBe(503);
+    expect((await live()).map((x) => x.id).sort()).toEqual([a.id, c.id].sort());
     const d = await start();
     expect((await live()).map((x) => x.id).sort()).toEqual([a.id, c.id, d.id].sort());
-
     await asSystem(() => driveVisits(t.db));
   }, 120_000);
 
-  it("holds only so many files", async () => {
-    const [d] = (await asSystem(() => visitorDemos(t.db))).filter((x) => x.deletedAt === null);
-    const send = await as({ slug: d?.slug as string }, "owner");
-    await runInTenant(d?.id as string, () =>
+  // Rows only: a demo with nothing in it, given to somebody on this network.
+  const given = async (
+    network: string | null,
+    usedMinutesAgo: number,
+    madeMinutesAgo = usedMinutesAgo,
+    takenMinutesAgo = usedMinutesAgo,
+  ) => {
+    const slug = `demo-${Array.from({ length: 12 }, () => "abcdefgh"[Math.floor(Math.random() * 8)]).join("")}`;
+    const id = randomUUID();
+    await t.db.insert(tenant).values({
+      id,
+      slug,
+      name: "x",
+      baseUrl: `https://${slug}.fleet.test`,
+      demo: true,
+      createdAt: new Date(Date.now() - madeMinutesAgo * 60_000),
+      demoEndsAt: new Date(Date.now() + 86_400_000),
+    });
+    const at = new Date(Date.now() - usedMinutesAgo * 60_000);
+    const [row] = await t.db
+      .update(tenant)
+      .set({
+        demoReadyAt: at,
+        demoUsedAt: at,
+        demoGivenAt: new Date(Date.now() - takenMinutesAgo * 60_000),
+        demoNetwork: network && hashed(network),
+      })
+      .where(eq(tenant.id, id))
+      .returning();
+    return row?.id as string;
+  };
+  const hashed = (network: string) =>
+    createHmac("sha256", config.authSecret).update(`demo network ${network}`).digest("base64url");
+  const alive = async (id: string) => (await live()).some((d) => d.id === id);
+
+  it("gives no network more than its share, and takes from the one with most when all are used", async () => {
+    for (const d of await live()) await endVisitorDemo(t.db, d.id);
+    const crowd: string[] = [];
+    for (let i = 0; i < 4; i += 1) crowd.push(await given("198.51.100.7", 4 - i));
+    const alone = await given("203.0.113.9", 60, 90, 90);
+    // Four at most from one network on a small server.
+    expect(await from("198.51.100.7", 5)).toEqual({ none: "theirs" });
+    // Full: the visitor alone keeps theirs, though unused for longer.
+    expect(await from("192.0.2.1", 5)).toEqual({ none: "making" });
+    expect(await alive(alone)).toBe(true);
+    expect(await alive(crowd[0] as string)).toBe(false);
+    // With one place free now, asking again takes nobody else's.
+    expect(await from("192.0.2.1", 5)).toEqual({ none: "making" });
+    expect((await live()).length).toBe(4);
+    // Three each is a fair share: nobody's is taken.
+    expect(await from("192.0.2.1", 4)).toEqual({ none: "full" });
+    const [row] = await t.db.select().from(tenant).where(eq(tenant.id, alone));
+    expect(row?.demoNetwork).not.toContain("203.0.113.9");
+  });
+
+  it("waits only 20 minutes for one that was opened and left, however long it had stood ready", async () => {
+    for (const d of await live()) await endVisitorDemo(t.db, d.id);
+    const looked = await given(null, 25, 600);
+    expect(await from("192.0.2.1", 1)).toEqual({ none: "making" });
+    expect(await alive(looked)).toBe(false);
+  });
+
+  it("holds only so many files, of a size that is said, two at a time", async () => {
+    const d = await start();
+    const { token } = await tokenOf(d.slug, (await enter(d, "owner")).cookie);
+    const send = (length?: number) =>
+      app.request(`https://${d.slug}.fleet.test/v1/documents`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...(length === undefined ? {} : { "content-length": String(length) }),
+        },
+        body: "{}",
+      });
+    expect((await send()).status).toBe(411);
+    expect((await send(7 * 1024 * 1024)).status).toBe(413);
+    await runInTenant(d.id, async () => {
+      let finish = () => {};
+      const slow = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const two = [whileUploading(() => slow), whileUploading(() => slow)];
+      expect((await send(2)).status).toBe(429);
+      finish();
+      await Promise.all(two);
+    });
+    expect((await send(2)).status).not.toBe(429);
+    await runInTenant(d.id, () =>
       t.db.execute(
         sql`insert into blob (sha256, size, media_type) select lpad(to_hex(i), 64, '0'), 10, 'image/png' from generate_series(1, 60) i`,
       ),
     );
-    const res = await send("POST", "/v1/documents", {});
+    const res = await send(2);
     expect(res.status).toBe(403);
-    expect(JSON.stringify(res.body)).toContain("demo-full");
-  });
+    expect(await res.text()).toContain("demo-full");
+  }, 60_000);
 
   it("forgets, in this process, the companies that are gone", async () => {
     noteTenant({
@@ -542,5 +699,42 @@ describe("a job that reaches outside", () => {
       while (await runner.runOnce()) {}
       expect(ran.sort()).toEqual(expected);
     }
+  });
+
+  it("works a demo's routes out from the built-in map, in a lane that no real company waits in", async () => {
+    const [visit] = (await live()).filter((x) => x.demoUsedAt);
+    const asked = vi.fn();
+    const paid: TruckRouter = { provider: "openrouteservice", route: asked };
+    const within = (runMs: number) =>
+      createJobRunner({
+        db: t.db,
+        handlers: [routeHandler(t.db, paid), ...demoRouteHandlers(t.db, ownMap, { runMs })],
+      });
+    const runner = within(1_000);
+    await runInTenant(visit?.id as string, async () => {
+      await t.db.delete(routeLeg);
+      await t.db.delete(job).where(sql`${job.kind} like 'miles.%'`);
+      await enqueue(t.db, { kind: ROUTE_JOB, dedupeKey: ROUTE_JOB, maxAttempts: 5 });
+    });
+    expect(await runner.runOnce("routing")).toBe(true);
+    expect(await runner.runOnce("demo")).toBe(true);
+    expect(asked).not.toHaveBeenCalled();
+    await runInTenant(visit?.id as string, async () => {
+      const legs = await t.db.select().from(routeLeg);
+      expect(legs.length).toBeGreaterThan(0);
+      expect(new Set(legs.map((l) => l.provider))).toEqual(new Set(["highways"]));
+      await t.db.delete(routeLeg);
+      await t.db.delete(job).where(sql`${job.kind} like 'miles.%'`);
+      await enqueue(t.db, { kind: ROUTE_JOB, dedupeKey: ROUTE_JOB, maxAttempts: 5 });
+    });
+    // Out of time: the rest after a minute, however often it is asked for.
+    const hurried = within(0);
+    expect(await hurried.runOnce("routing")).toBe(true);
+    expect(await hurried.runOnce("demo")).toBe(true);
+    await runInTenant(visit?.id as string, () =>
+      enqueue(t.db, { kind: ROUTE_JOB, dedupeKey: ROUTE_JOB, maxAttempts: 5 }),
+    );
+    expect(await runner.runOnce("routing")).toBe(true);
+    expect(await runner.runOnce("demo")).toBe(false);
   });
 });

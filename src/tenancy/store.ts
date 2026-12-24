@@ -160,8 +160,12 @@ export async function noteDemoReady(db: Pick<Db, "update">, id: string): Promise
     .where(and(eq(tenant.id, id), isVisitorDemo, isNull(tenant.deletedAt)));
 }
 
-// Gives a demo that stands ready to the caller alone.
-export async function takeReadyDemo(db: Db, madeSince: Date): Promise<TenantRow | undefined> {
+// Gives a demo that stands ready to the caller alone, noting their network's hash.
+export async function takeReadyDemo(
+  db: Db | Tx,
+  madeSince: Date,
+  network: string | null,
+): Promise<TenantRow | undefined> {
   const next = db
     .select({ id: tenant.id })
     .from(tenant)
@@ -180,7 +184,7 @@ export async function takeReadyDemo(db: Db, madeSince: Date): Promise<TenantRow 
     .for("update", { skipLocked: true });
   const [row] = await db
     .update(tenant)
-    .set({ demoUsedAt: sql`now()` })
+    .set({ demoUsedAt: sql`now()`, demoGivenAt: sql`now()`, demoNetwork: network })
     .where(eq(tenant.id, sql`(${next})`))
     .returning();
   return row;

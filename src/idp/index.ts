@@ -186,7 +186,7 @@ export function createBuiltinAccounts(options: {
       mountAuthorizationServer(app, { db, config, authServer, branding, documents });
       mountRegistration(app, { db, config, ensureResource: () => authServer.$context });
       const { demoSignIn } = mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
-      mountDemoPages(app, { db, config, branding, accounts, signIn: demoSignIn });
+      mountDemoPages(app, { db, config, branding, proxies, signIn: demoSignIn });
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,

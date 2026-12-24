@@ -45,7 +45,13 @@ import { mountTabletSettings, TabletSettingsView } from "./core/http/tabletSetti
 import { mountCustomerRoutes } from "./customers/routes.js";
 import { CLOSED_REASONS, DELETE_REASONS } from "./db/schema/tenant.js";
 import { demoGate } from "./demo/gate.js";
-import { DEMO_FILE_BYTES, DEMO_FILES, uploadsFull } from "./demo/visitors.js";
+import {
+  DEMO_FILE_BYTES,
+  DEMO_FILES,
+  DEMO_UPLOAD_BYTES,
+  uploadsFull,
+  whileUploading,
+} from "./demo/visitors.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import {
   DOCUMENT_UPLOAD_BODY,
@@ -469,26 +475,43 @@ export function buildApp(given: AppDeps) {
     return next();
   });
   // A visitor's demo holds a few papers, not a stranger's files.
-  app.post(DOCUMENT_UPLOAD_PATH, async (c, next) => {
-    const coming = Number(c.req.header("content-length") ?? 0);
-    if ((await demoNow(deps.db)) === "visitor" && (await uploadsFull(deps.db, coming || 0)))
+  app.post(DOCUMENT_UPLOAD_PATH, signedIn, async (c, next) => {
+    if ((await demoNow(deps.db)) !== "visitor") return next();
+    const mb = (bytes: number) => `${bytes / (1024 * 1024)} MB`;
+    const coming = Number(c.req.header("content-length"));
+    // Without it nobody could tell beforehand whether the file fits.
+    if (!c.req.header("content-length") || !Number.isSafeInteger(coming))
+      throw new Problem(411, "length-required", "Length Required", "Send a Content-Length");
+    if (coming > DEMO_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES)
       throw new Problem(
-        403,
-        "demo-full",
-        "Demo Full",
-        `A demo holds ${DEMO_FILES} files and ${DEMO_FILE_BYTES / (1024 * 1024)} MB at most.`,
+        413,
+        "payload-too-large",
+        "Payload Too Large",
+        `A demo takes files of up to ${mb(DEMO_UPLOAD_BYTES)}.`,
       );
-    return next();
+    const upload = await whileUploading(async () => {
+      if (await uploadsFull(deps.db, coming))
+        throw new Problem(
+          403,
+          "demo-full",
+          "Demo Full",
+          `A demo holds ${DEMO_FILES} files and ${mb(DEMO_FILE_BYTES)} at most.`,
+        );
+      await next();
+    });
+    if (!upload) throw tooManyRequests("Too many uploads at once in this demo", 5);
   });
-  app.post(DOCUMENT_UPLOAD_PATH, signedIn, limitDocumentUpload(deps.config.documents.maxBytes));
+  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   app.put(V2_IMPORT_PATHS.upload, signedIn, limitV2Export(V2_MANIFEST_MAX));
   app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitV2Export(PART_MAX));
   mountWriteLimit(app, deps);
   // Whoever uses a visitor's demo keeps it (src/demo/visitors.ts).
   app.use("/v1/*", async (c, next) => {
     const tenant = currentTenantId();
-    if (tenant && c.get("principal").kind !== "anonymous" && (await demoNow(deps.db)) === "visitor")
+    if (tenant && c.get("principal").kind !== "anonymous" && (await demoNow(deps.db)) === "visitor") {
+      c.set("visitorDemo", true);
       await noteUsed(deps.db, tenant);
+    }
     return next();
   });
   // A path or method no route declares requires a signed-in caller, then falls
@@ -618,11 +641,12 @@ function mountWriteLimit(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const reads = READS.has(c.req.method);
     const demo = await demoNow(deps.db);
     if (reads && !demo) return next();
-    if (demo === "visitor" && !reads) {
-      const all = await limiter.take("write-visitor-company", bucketKey(tenant, "all"));
+    if (demo === "visitor") {
+      const together = reads ? "read-visitor-company" : "write-visitor-company";
+      const all = await limiter.take(together, bucketKey(tenant, "all"));
       if (!all.ok) {
-        noteRefusal("write-visitor-company");
-        throw tooManyRequests("Too many writes in this demo", all.retryAfterSeconds);
+        noteRefusal(together);
+        throw tooManyRequests(`Too many ${reads ? "reads" : "writes"} in this demo`, all.retryAfterSeconds);
       }
     }
     const limitClass =

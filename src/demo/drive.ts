@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { recordCheckCall } from "../checkCalls/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
-import { device, facility, load, position, principal, trip, truck } from "../db/schema/index.js";
+import { customer, device, facility, load, position, principal, trip, truck } from "../db/schema/index.js";
 import { lockFleet } from "../fleet/common.js";
 import { placeNearAgain } from "../geocoding/places.js";
 import { recordHours } from "../hos/store.js";
@@ -37,6 +37,7 @@ const CATCH_UP_MS = 6 * HOUR;
 const ROUNDS = 2;
 const TABLET_IN_USE_MS = 2 * HOUR;
 // A person's own trip is put aside once it is this late and nobody touched it.
+// So is one the server can't drive: to a place with no road or not on the map.
 const FORGOTTEN_MS = 4 * HOUR;
 // Loads that wait for somebody to plan them.
 const BOARD = 3;
@@ -200,9 +201,10 @@ async function giveWork(
   crew: Fleet["crews"][number],
   start: string | undefined,
   at: Date,
+  customers: number[],
 ): Promise<void> {
   const from = start ?? (PLACE_KEYS[pick(crew.truckId, PLACE_KEYS.length)] as string);
-  const lane = laneFrom(from, 120);
+  const lane = laneFrom(from, 120, customers);
   const pickup = new Date(Math.ceil((at.getTime() + HOUR) / (30 * MINUTE)) * 30 * MINUTE);
   const delivery = new Date(pickup.getTime() + (lane.miles / 48 + 2) * HOUR);
   const made = await sampleLoad(tx, actor, fleet, lane, pickup, delivery, at);
@@ -220,20 +222,31 @@ async function giveWork(
   await dispatchTrip(tx, actor, planned.id, at);
 }
 
-function laneFrom(from: string, atLeast: number) {
+function laneFrom(from: string, atLeast: number, customers: number[]) {
   const ends = PLACE_KEYS.filter((k) => k !== from && milesBetween(from, k) >= atLeast);
   const to = ends[Math.floor(Math.random() * ends.length)] as string;
-  return { from, to, customer: Math.floor(Math.random() * 4), miles: milesBetween(from, to) };
+  return {
+    from,
+    to,
+    customer: customers[Math.floor(Math.random() * customers.length)] as number,
+    miles: milesBetween(from, to),
+  };
 }
 
-// Whether the records a new load needs are still there to use.
-async function usable(tx: Tx, fleet: Fleet): Promise<Fleet | undefined> {
+// The customers (by their place in the fleet's list) that a new load can be for.
+// None when something else it needs is gone.
+async function customersFor(tx: Tx, fleet: Fleet): Promise<number[]> {
   const ids = Object.values(fleet.places);
   const there = await tx
     .select({ id: facility.id })
     .from(facility)
     .where(and(inArray(facility.id, ids), isNull(facility.archivedAt)));
-  return there.length === ids.length ? fleet : undefined;
+  if (there.length !== ids.length) return [];
+  const open = await tx
+    .select({ id: customer.id })
+    .from(customer)
+    .where(and(inArray(customer.id, fleet.customers), isNull(customer.archivedAt)));
+  return fleet.customers.flatMap((id, i) => (open.some((c) => c.id === id) ? [i] : []));
 }
 
 async function inTheirHands(tx: Tx, now: Date): Promise<Set<string>> {
@@ -297,11 +310,21 @@ export async function driveFleet(db: Db, now = new Date(), fresh = false): Promi
     }
   }
   await db.transaction(async (tx) => {
-    const actor = await demoActor(tx);
-    await recordPositions(tx, actor, "integration", places, { minIntervalSeconds: 0, hourlyLimit: 0 });
-    if (await usable(tx, fleet)) await fillBoard(tx, actor, fleet, now);
+    await recordPositions(tx, await demoActor(tx), "integration", places, {
+      minIntervalSeconds: 0,
+      hourlyLimit: 0,
+    });
     await askSoon(tx);
   });
+  // By itself, so that nothing wrong with a new load stops the trucks.
+  try {
+    await db.transaction(async (tx) => {
+      await lockFleet(tx);
+      await fillBoard(tx, await demoActor(tx), fleet, now);
+    });
+  } catch (err) {
+    console.warn(`demo: no new loads: ${(err as Error).message}`);
+  }
 }
 
 // A truck the server drives: on with its trip, and another when that is over.
@@ -320,10 +343,13 @@ async function work(
     if (current) {
       const seen = await advance(tx, actor, current.id, now);
       if (seen) return seen;
+      const still = (await openTrips(tx, crew.truckId)).find((t) => t.id === current.id);
+      if (still && !(await endForgotten(tx, actor, still, now))) return undefined;
       continue;
     }
     // Planned by somebody and not sent yet: theirs to send.
-    if (open.length || !(await atWork(tx, crew)) || !(await usable(tx, fleet))) return undefined;
+    const customers = await customersFor(tx, fleet);
+    if (open.length || !customers.length || !(await atWork(tx, crew))) return undefined;
     const end = await lastEnd(tx, fleet, crew.truckId);
     // At the start each is some way into its day.
     const at =
@@ -336,9 +362,24 @@ async function work(
             ),
           );
     if (at > now) return undefined;
-    await giveWork(tx, actor, fleet, crew, end?.key, at);
+    await giveWork(tx, actor, fleet, crew, end?.key, at, customers);
   }
   return undefined;
+}
+
+// Ends a trip that is long late and that nobody touched. Whether it did.
+async function endForgotten(
+  tx: Tx,
+  actor: SignedIn,
+  open: Awaited<ReturnType<typeof openTrips>>[number],
+  now: Date,
+): Promise<boolean> {
+  const longAgo = (at: Date) => now.getTime() - at.getTime() >= FORGOTTEN_MS;
+  if (open.status === "planned" || open.status === "assigned" || !longAgo(open.updatedAt)) return false;
+  const next = (await findTrip(tx, open.id))?.stops.find((s) => !s.actualDeparture && !s.skippedAt);
+  if (next?.plannedStart && !longAgo(next.plannedStart)) return false;
+  await endTrip(tx, actor, open.id, now);
+  return true;
 }
 
 // A truck in a person's hands: only its work is seen to, so that there is always
@@ -351,17 +392,11 @@ async function lookAfter(
   now: Date,
 ): Promise<undefined> {
   const [open] = await openTrips(tx, crew.truckId);
-  if (open) {
-    if (now.getTime() - open.updatedAt.getTime() < FORGOTTEN_MS) return;
-    const next = (await findTrip(tx, open.id))?.stops.find((s) => !s.actualDeparture && !s.skippedAt);
-    const due = next?.plannedStart?.getTime();
-    if (due === undefined || now.getTime() - due < FORGOTTEN_MS || open.status === "planned") return;
-    if (open.status === "assigned") return;
-    await endTrip(tx, actor, open.id, now);
-  }
-  if (!(await atWork(tx, crew)) || !(await usable(tx, fleet))) return;
+  if (open && !(await endForgotten(tx, actor, open, now))) return;
+  const customers = await customersFor(tx, fleet);
+  if (!customers.length || !(await atWork(tx, crew))) return;
   const end = await lastEnd(tx, fleet, crew.truckId);
-  await giveWork(tx, actor, fleet, crew, end?.key, now);
+  await giveWork(tx, actor, fleet, crew, end?.key, now, customers);
 }
 
 // Whether the truck still has its driver and may be sent out.
@@ -376,6 +411,8 @@ async function atWork(tx: Tx, crew: Fleet["crews"][number]): Promise<boolean> {
 
 // Loads nobody has planned yet, for a visitor to try dispatching with.
 async function fillBoard(tx: Tx, actor: SignedIn, fleet: Fleet, now: Date): Promise<void> {
+  const customers = await customersFor(tx, fleet);
+  if (!customers.length) return;
   const waiting = await tx
     .select({ id: load.id })
     .from(load)
@@ -388,7 +425,7 @@ async function fillBoard(tx: Tx, actor: SignedIn, fleet: Fleet, now: Date): Prom
     .limit(BOARD);
   for (let i = waiting.length; i < BOARD; i += 1) {
     const from = PLACE_KEYS[Math.floor(Math.random() * PLACE_KEYS.length)] as string;
-    const lane = laneFrom(from, 120);
+    const lane = laneFrom(from, 120, customers);
     const pickup = new Date(Math.ceil(now.getTime() / HOUR) * HOUR + (4 + i * 9) * HOUR);
     const delivery = new Date(pickup.getTime() + (lane.miles / 48 + 2) * HOUR);
     await sampleLoad(tx, actor, fleet, lane, pickup, delivery, now);

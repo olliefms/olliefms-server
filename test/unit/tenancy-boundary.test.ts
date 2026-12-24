@@ -12,6 +12,7 @@ const SYSTEM_CALLERS = [
   "src/accounting/job.ts", // queues the instance accounting.tick job
   "src/db/migrate.ts", // migrations and the module table check
   "src/demo/jobs.ts", // queues the instance jobs for visitors' demos
+  "src/demo/visitors.ts", // queues the one that makes them ready
   "src/documents/prune.ts", // queues the instance prune job
   "src/email/send.ts", // queues and runs the instance email.prune job
   "src/jobs/queue.ts", // claims across tenants

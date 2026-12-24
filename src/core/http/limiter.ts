@@ -56,6 +56,8 @@ export const LIMITS = {
   // left to a script fills no database.
   "write-visitor": { tokens: 60, windowMs: MINUTE, burst: 60 },
   "read-visitor": { tokens: 600, windowMs: MINUTE, burst: 600 },
+  // All its callers' reads, since each tablet they pair is another caller.
+  "read-visitor-company": { tokens: 1500, windowMs: MINUTE, burst: 1500 },
   "write-visitor-company": { tokens: 1200, windowMs: HOUR, burst: 600 },
   // Starting one, per network.
   "demo-start": { tokens: 12, windowMs: HOUR, burst: 8 },

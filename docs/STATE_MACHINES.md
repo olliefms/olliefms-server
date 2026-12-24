@@ -2111,13 +2111,13 @@ Locks: the code's row, then the fleet lock, then the device's principal and row.
 
 ### A visitor's demo
 
-Since migration 0101. A `tenant` row with `demo_ends_at` set. Code: `src/demo/visitors.ts`. Made (being filled: `demo_ready_at` null) → ready (`demo_ready_at` set, `demo_used_at` null: nobody's yet) → in use (`demo_used_at` set, moved on by its signed-in requests, at most once a minute) → ended (`deleted_at` set) → gone (no row). It ends at `demo_ends_at` (7 days), 24 hours after `demo_used_at`, 48 hours after it was made if nobody took it, 15 minutes after if it never became ready, or earlier to make room.
+Since migration 0101. A `tenant` row with `demo_ends_at` set. Code: `src/demo/visitors.ts`. Made (being filled: `demo_ready_at` null) → ready (`demo_ready_at` set, `demo_used_at` null: nobody's yet) → in use (`demo_used_at` set, moved on by its signed-in requests, at most once a minute) → ended (`deleted_at` set) → gone (no row). It ends at `demo_ends_at` (7 days), 24 hours after `demo_used_at`, 48 hours after it was made if nobody took it, 5 minutes after if it never became ready, or earlier to make room.
 
 - **VD1.** `demo_ends_at` is written when the row is inserted and never changes (a trigger), needs `demo` true (a check), and is never on `default`.
 - **VD2.** Sign-in without a password (`demoKind`) reads the row at every use: `demo_ends_at` in the future, `demo_used_at` set, active. The three accounts have no password, and `src/demo/gate.ts` refuses every change to accounts and clients.
-- **VD3.** A ready demo is given to one visitor: `takeReadyDemo` claims it in one statement (`for update skip locked`).
+- **VD3.** A ready demo is given to one visitor, with `demo_given_at`, `demo_used_at` and the hash of their network (`demo_network`) set together: `takeReadyDemo` claims it in one statement (`for update skip locked`).
 - **VD4.** `endVisitorDemo` ends only a row that VD1 describes, by its own `where`, and a trigger lets a `tenant` row be deleted only when `demo_ends_at` and `deleted_at` are set. The rows go at least a minute after it ended, by the same `deleteRows` as `olliefms tenant delete`.
-- **VD5.** At most `DEMO_VISITORS_MAX` rows are not ended (counted under one lock, ready ones included).
+- **VD5.** At most `DEMO_VISITORS_MAX` rows are not ended (counted under one lock, ready ones included), one is made at a time over all servers, in a job, and one network has at most a fifth of them, or four.
 
 ## 55. What a trip's crew was told, and who confirmed it
 

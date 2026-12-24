@@ -110,6 +110,7 @@ Per signed-in caller, not per network (`mountWriteLimit` in `src/app.ts`):
 | write-visitor | writes by one person or tablet in [a demo a visitor started](demo-company.md) | 60/min | 60 | problem+json |
 | write-visitor-company | all writes in such a demo together | 1200/h | 600 | problem+json |
 | read-visitor | GET and HEAD by one person or tablet there | 600/min | 600 | problem+json |
+| read-visitor-company | all GET and HEAD in such a demo together | 1500/min | 1500 | problem+json |
 | demo-start | POST /idp/demo/start, only with `DEMO_VISITOR_URL` | 12/h | 8 | HTML page |
 | write-service | the same by a service account | 1200/min | 600 | problem+json |
 

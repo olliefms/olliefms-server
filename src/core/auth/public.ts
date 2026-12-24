@@ -31,11 +31,12 @@ export {
 } from "../../policy/users.js";
 export { advertisedScopeNames, supportedScopeNames } from "../../system/scopeList.js";
 export { inDefaultTenant } from "../../tenancy/context.js";
+export { demoNow } from "../../tenancy/service.js";
 // Each tenant's addresses (docs/operations/tenancy.md, "Addresses and sign-in").
 export {
   addressKeyOf,
-  onTenantGone,
   BASE_URL_PLACEHOLDER,
+  onTenantGone,
   TENANT_PLACEHOLDER,
   tenantAddressKey,
   tenantConfig,

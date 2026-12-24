@@ -33,6 +33,7 @@ const TABLE: [LimitClass, { tokens: number; windowMs: number; burst: number }, n
   ["write-visitor", { tokens: 60, windowMs: MINUTE, burst: 60 }, 1],
   ["read-visitor", { tokens: 600, windowMs: MINUTE, burst: 600 }, 1],
   ["write-visitor-company", { tokens: 1200, windowMs: HOUR, burst: 600 }, 3],
+  ["read-visitor-company", { tokens: 1500, windowMs: MINUTE, burst: 1500 }, 1],
   ["demo-start", { tokens: 12, windowMs: HOUR, burst: 8 }, 300],
   ["write-service", { tokens: 1200, windowMs: MINUTE, burst: 600 }, 1],
 ];

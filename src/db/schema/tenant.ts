@@ -57,6 +57,10 @@ export const tenant = pgTable(
     demoReadyAt: timestamp("demo_ready_at", { withTimezone: true }),
     // When somebody last used a visitor's demo. Null: nobody was given it yet.
     demoUsedAt: timestamp("demo_used_at", { withTimezone: true }),
+    // When it was given to somebody, and a keyed hash of the network they came
+    // from, so that one network can't take every place.
+    demoGivenAt: timestamp("demo_given_at", { withTimezone: true }),
+    demoNetwork: text("demo_network"),
     // The tenant's own public URL, where a multi-tenant provider serves it.
     // Null: PUBLIC_BASE_URL.
     baseUrl: text("base_url"),
@@ -112,7 +116,9 @@ export const tenant = pgTable(
     check(
       "tenant_visitor_demo",
       sql`(${t.demoEndsAt} is null or ${t.demo}) and (${t.demoReadyAt} is null or ${t.demoEndsAt} is not null)
-        and (${t.demoUsedAt} is null or ${t.demoReadyAt} is not null)`,
+        and (${t.demoUsedAt} is null or ${t.demoReadyAt} is not null)
+        and (${t.demoGivenAt} is null) = (${t.demoUsedAt} is null)
+        and (${t.demoNetwork} is null or ${t.demoGivenAt} is not null)`,
     ),
     check("tenant_default_open", sql`${t.closedFrom} is null or ${t.slug} <> 'default'`),
     check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),

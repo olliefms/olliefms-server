@@ -49,6 +49,7 @@ describe("background jobs in a demo company", () => {
         "facility.geocode",
         "factoring.report",
         "factoring.submit",
+        "miles.fill",
         "miles.route",
         "push.deliver",
         "tracking.verify",

@@ -1,7 +1,7 @@
 # Demo companies: decisions
 
 A record of what was chosen on 2026-12-23 and 24, and why. DM1 to DM10 are the demo company made on the host and its
-pairing code; DM11 to DM18 are the demos that visitors start themselves. How to use it:
+pairing code; DM11 to DM19 are the demos that visitors start themselves. How to use it:
 [../operations/demo-company.md](../operations/demo-company.md).
 
 OllieFMS Cab is to be on Google Play. Google's reviewers must be able to open every
@@ -78,14 +78,13 @@ add trucks and pair tablets, and without finding what the last visitor typed.
   in truck 101, with a trip to work through.
 - **DM14. Nothing leaves a demo.** Every background job that sends something or asks another service says what it does in a
   demo instead, and a test fails for a new one that doesn't. Emails are written, logged and marked sent without
-  being sent. Pushes, webhooks, factoring and modules' jobs do nothing. Routes come from the server's built-in map, so visitors
-  use none of the routing service's allowance, and places are found from a built-in list of towns.
+  being sent. No program is looked up or registered, and no webhook address is checked. Pushes, webhooks, factoring and modules' jobs do nothing. Routes come from the server's built-in map, so visitors
+  use none of the routing service's allowance and, as that work has a queue of its own, delay no real company's. Places are found from a built-in list of towns.
 - **DM15. What a stranger could spoil or misuse is refused** (403 `demo-blocked`): in a visitor's demo, changing accounts,
   programs, the company's name and its settings on the server, device secrets, and the export; in every demo, also
   webhooks, pushes, email servers and modules. A test lists every area where writing is open, so a new one has to be decided. A
-  demo holds 60 files and 40 MB, each person makes 60 changes a minute and the company 1,200 an hour, and one
-  network starts 12 demos an hour. When all places are taken, the demo unused for longest makes room once it has been left for two hours, or
-  for 20 minutes if it was only looked at.
+  demo holds 60 files and 40 MB, of 6 MB each at most and two uploaded at a time. Each person makes 60 changes and 600 reads a minute,
+  and all of its people and tablets together 1,200 changes an hour and 1,500 reads a minute.
 - **DM16. The trucks move by themselves**, by the server's clock and its own map of main roads, at 54 to 60 mph with time at the docks. Eleven
   of the twelve trucks are driven, and any truck the visitor dispatches too; the visitor's own driver and trucks with a tablet in use are left to
   them. Nothing is remembered between runs: where a truck is follows from its trip's records. So a demo nobody looks at costs nothing,
@@ -93,8 +92,12 @@ add trucks and pair tablets, and without finding what the last visitor typed.
 - **DM17. It ends by itself:** a day after it was last used, and after seven days at the latest. Everything goes, the
   company's row included, which happens to no other company. The statement that begins it names the condition itself, a trigger guards the row, and a
   test counts every table of a real company, the front door and the default company before and after.
-- **DM18. Two stand ready.** Making one writes a few thousand rows and takes ten seconds or more, so the server keeps two made
-  and gives the next visitor one at once.
+- **DM18. Three stand ready, made one at a time in the background.** Making one writes a few thousand rows and takes ten seconds or
+  more. A review showed that making them while visitors wait let a dozen presses at once hold real companies up for 20 seconds. So a visitor gets one that is ready, and when there is none
+  the page asks them to press again in half a minute.
+- **DM19. A fair share of the places.** One network may have a fifth of them at a time (never fewer than four), known by a hash of its address that is deleted with
+  the demo, and starts 12 an hour. When all are taken, the demo unused for longest makes room once it has been left for two hours, or
+  for 20 minutes if it was only looked at. Failing that, the network with more than three gives one up. So a visitor alone, such as a reviewer, is never put out by someone who takes many.
 
 **It costs nothing extra to run.** It is work for a server and database that are there anyway: a run every half
 minute, of about 0.2 seconds for each demo in use on our test machine.

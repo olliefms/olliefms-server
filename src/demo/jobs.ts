@@ -9,7 +9,14 @@ import { asSystem, runInTenant } from "../tenancy/context.js";
 import { currentDemoCode, isDemoCompany, revokeDemoCode } from "./codes.js";
 import { clearDemoTruck, freshTrip, tripIsStale } from "./data.js";
 import { driveFleet } from "./drive.js";
-import { keepSpares, sweepVisits, type VisitorAccounts, visitsInUse } from "./visitors.js";
+import {
+  DEMO_SPARES_JOB,
+  keepSpares,
+  queueDemoSpares,
+  sweepVisits,
+  type VisitorAccounts,
+  visitsInUse,
+} from "./visitors.js";
 
 // Keeps a demo company looking like a working day. demo.refresh, every quarter
 // of an hour while there is a code or something to clear up, ends an expired
@@ -85,7 +92,6 @@ export async function refreshDemo(db: Db, now = new Date()): Promise<number | un
 // trucks move while somebody looks, and the demos whose time is over go.
 export const DEMO_DRIVE_JOB = "demo.drive";
 export const DEMO_SWEEP_JOB = "demo.sweep";
-export const DEMO_SPARES_JOB = "demo.spares";
 const DRIVE_EVERY_MS = 30_000;
 const SWEEP_EVERY_MS = 5 * 60_000;
 const SPARES_EVERY_MS = 60_000;
@@ -98,7 +104,7 @@ const queueFor = (kind: string) => (db: Db, runAfter?: Date) =>
   asSystem(() => enqueue(db, { kind, dedupeKey: kind, maxAttempts: 5, ...(runAfter ? { runAfter } : {}) }));
 export const queueDemoDrive = queueFor(DEMO_DRIVE_JOB);
 export const queueDemoSweep = queueFor(DEMO_SWEEP_JOB);
-export const queueDemoSpares = queueFor(DEMO_SPARES_JOB);
+export { DEMO_SPARES_JOB, queueDemoSpares };
 
 export async function driveVisits(db: Db): Promise<void> {
   const until = Date.now() + DRIVE_AT_MOST_MS;
@@ -134,8 +140,9 @@ export function demoHandlers(
       async run() {
         // Switched off since it was queued: it ends.
         if (!config.demoVisitors || !accounts) return;
-        await keepSpares(db, config, accounts);
-        await queueDemoSpares(db, new Date(Date.now() + SPARES_EVERY_MS));
+        const made = await keepSpares(db, config, accounts);
+        await queueDemoSpares(db, new Date(Date.now() + (made ? 0 : SPARES_EVERY_MS)));
+        if (made) wake?.();
       },
     },
     {

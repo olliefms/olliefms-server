@@ -5,9 +5,9 @@ import {
   demoKind,
   enterVisit,
   type PrincipalEnv,
+  requestClientNetwork,
   startVisit,
-  TENANT_PLACEHOLDER,
-  tenantSlug,
+  type TrustedProxies,
   type VisitorAccounts,
   visitAt,
 } from "../core/auth/public.js";
@@ -85,13 +85,22 @@ export const roleButtons = (name: "role" = "role"): Html =>
       html`<button type="submit" name="${name}" value="${role}">${LABELS[role]}<small>${ACCOUNTS[role].can}</small></button>\n`,
   )}`;
 
+const NONE = {
+  making: { say: "Your demo is being got ready. Please press again in half a minute.", status: 503 },
+  full: { say: "Every demo is in use at the moment. Please try again in half an hour.", status: 503 },
+  theirs: {
+    say: "People on your network have started several demos already. Please use one of those, or try again in half an hour.",
+    status: 429,
+  },
+} as const;
+
 const visitCookie = (secure: boolean) => `${secure ? "__Host-" : ""}olliefms-demo`;
 
 export type DemoPagesDeps = {
   db: Db;
   config: Config;
   branding: Branding;
-  accounts: VisitorAccounts;
+  proxies: TrustedProxies;
   // Signs the current company's account for this role in: the cookies, or null.
   signIn(role: VisitorRole, headers: Headers): Promise<string[] | null>;
 };
@@ -134,9 +143,8 @@ ${rules}`;
 }
 
 export function mountDemoPages(app: OpenAPIHono<PrincipalEnv>, deps: DemoPagesDeps) {
-  const { db, config, branding, accounts } = deps;
-  const settings = config.demoVisitors;
-  if (!settings) return;
+  const { db, config, branding } = deps;
+  if (!config.demoVisitors) return;
   for (const { method, path } of DEMO_PATHS) declareRoute(method, path, { kind: "public" });
   const door = demoDoor(deps);
   const csrf = new Csrf(config.authSecret);
@@ -190,13 +198,12 @@ export function mountDemoPages(app: OpenAPIHono<PrincipalEnv>, deps: DemoPagesDe
   app.post(DEMO_START_PATH, async (c) => {
     const ask = await asked(c.req.raw);
     if ("refusal" in ask) return ask.refusal;
-    const visit = await startVisit(db, config, accounts);
-    if (!visit)
-      return page(
-        c.req.raw.headers,
-        "Every demo is in use at the moment. Please try again in half an hour.",
-        503,
-      );
+    const started = await startVisit(db, config, requestClientNetwork(c, deps.proxies));
+    if ("none" in started) {
+      const { say, status } = NONE[started.none];
+      return page(c.req.raw.headers, say, status);
+    }
+    const { visit } = started;
     const { secure } = cookies();
     return enter(visit.baseUrl, ask.role, [
       `${visitCookie(secure)}=${visit.slug}; Max-Age=${VISIT_SECONDS}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`,
@@ -224,10 +231,11 @@ export function mountDemoPages(app: OpenAPIHono<PrincipalEnv>, deps: DemoPagesDe
         403,
       );
     await enterVisit(db);
-    const app = role === "driver" ? settings.driverUrl : settings.officeUrl;
+    const office = config.officeAppUrl ?? config.publicBaseUrl;
+    const app = role === "driver" ? (config.driverAppUrl ?? office) : office;
     const headers = new Headers({
       // The app starts its own sign-in at once, in place of whoever it had.
-      location: `${app.replaceAll(TENANT_PLACEHOLDER, tenantSlug())}/?sign-in`,
+      location: `${app.replace(/\/$/, "")}/?sign-in`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     });

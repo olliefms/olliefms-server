@@ -25,6 +25,7 @@ const NOWHERE = [
   "/v1/customers/{id}/tracking/webhooks",
   "/v1/loads/{id}/tracking/webhooks",
   "/v1/tracking/{token}/webhooks",
+  "/track/{token}/updates/webhook",
 ];
 // In a visitor's own demo, whose accounts anybody can sign in to: also the
 // accounts, the programs and the company's name, and another system's records.

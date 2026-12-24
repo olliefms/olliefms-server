@@ -78,7 +78,7 @@ it("ends one on time, and forgets it", async () => {
     expires_at = now() - interval '1 second' where name = ${name(3)}`);
   expect((await send({}, "GET", 3)).status).toBe(404);
   const { config } = t;
-  await trackingTickHandler(t.db, { config }).run({} as never);
+  await trackingTickHandler(t.db, { config }).run({}, {} as never);
   expect(await t.db.$count(agentLink, sql`name = ${name(3)}`)).toBe(0);
 });
 

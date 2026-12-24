@@ -212,6 +212,16 @@ Or stop the old processes before you start the new ones.
 then call that company only. `{tenant}` must be the whole first label, over a
 domain with a dot in it (or `localhost`).
 
+**The Sign in button.** A new owner chooses a password from the link you sent, and
+the page after it links to the app when you say where the apps are. The
+placeholders follow the rules above, and hold for `default` too, except that it
+has no `{tenant}`, so an address with one gives it no button:
+
+```bash
+OFFICE_APP_URL={base_url}/
+DRIVER_APP_URL=https://{tenant}.driver.example.com/
+```
+
 ## Admin CLI
 
 Every command works in one tenant: `default`, or the one named by `--tenant`

@@ -67,7 +67,7 @@ function allowanceWatch(warn: (message: string) => void): (res: Response) => voi
     warnedUntil = Math.min(reset, Date.now() + 86_400_000);
     warn(
       `openrouteservice's allowance is running out: ${left} of ${limit} requests left ` +
-        `until ${new Date(warnedUntil).toISOString()}. Without any, new routes are straight lines.`,
+        `until ${new Date(warnedUntil).toISOString()}. Without any, new routes come from the built-in map, if it is on.`,
     );
   };
 }

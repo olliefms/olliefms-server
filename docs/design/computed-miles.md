@@ -130,7 +130,8 @@ every trip. These decisions keep the guard where it matters and drop the click.
   the usual miles for 32 long trips 28 came within 1% but the worst was 11% over: on
   1,000 miles at $0.60, $66 too much. The error doesn't show on the trip, so
   no per-trip rule could catch it. `MILES_FILL=all` takes it anyway, and one free
-  openrouteservice key avoids the question. A number with a single leg from
+  openrouteservice key avoids the question. With a service named, `all` is `auto`:
+  the map only stands in then (TR18), and miles paid by wait for the service. A number with a single leg from
   the map counts as the map's.
 - **CM26. A company can turn it off** (`MILES_FILL=suggest`), for one that pays by
   the customer's miles or a mileage guide and wants an empty number to stay empty.

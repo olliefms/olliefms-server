@@ -792,6 +792,10 @@ describe("the routing service's settings", () => {
       provider: "valhalla",
       url: "http://valhalla:8002",
       apiKey: null,
+      standIn: true,
+    });
+    expect(loadConfig({ ...env, HIGHWAY_MAP: "off", OSRM_URL: "http://osrm:5000" }).routing).toMatchObject({
+      standIn: false,
     });
     expect(loadConfig({ ...env, OSRM_URL: "http://osrm:5000" }).routing).toMatchObject({ provider: "osrm" });
     expect(() => loadConfig({ ...env, VALHALLA_URL: "http://a:b@valhalla:8002" })).toThrow(/VALHALLA_URL/);
@@ -802,6 +806,7 @@ describe("the routing service's settings", () => {
       provider: "openrouteservice",
       url: "https://api.heigit.org/openrouteservice",
       apiKey: "abc",
+      standIn: true,
     });
     expect(loadConfig({ ...env, ORS_URL: "http://ors:8082/ors" }).routing).toMatchObject({
       url: "http://ors:8082/ors",

@@ -39,32 +39,42 @@ to whom, so it can be turned on again.
 
 You need the owner role, and an administrator's account on the provider.
 
-1. **Read the address to register.** `GET /v1/idp/company-sign-in` answers
-   `redirectUri`: `https://<your OllieFMS address>/idp/sign-in/company/callback`.
+1. **Copy the address to register.** In the office app, open **Settings**, then
+   **Single sign-on**. It shows the redirect address:
+   `https://<your OllieFMS address>/idp/sign-in/company/callback`.
 2. **Make an application at the provider**: OpenID Connect, a web application
    (confidential client), the authorization code flow, with exactly that redirect
    address. It needs the scopes `openid`, `email` and `profile`. Note its client
-   id, its secret and the provider's issuer address.
-3. **Turn it on:**
-
-   ```http
-   PUT /v1/idp/company-sign-in
-   {
-     "name": "Acme",
-     "issuer": "https://auth.acme.example/application/o/olliefms/",
-     "clientId": "…",
-     "clientSecret": "…",
-     "enabled": true
-   }
-   ```
-
-   `issuer` may also be the address of the provider's discovery document. A `422
-   provider-unusable` says what is wrong with it.
+   ID, its secret and the provider's issuer address.
+3. **Turn it on.** Back on that page, press **Set up**. Fill in the name for the
+   button, the issuer address, the client ID and the secret, then **Save**. The
+   address of the provider's discovery document will do as the issuer. If the
+   provider can't be used, the message says why.
 4. **Try it yourself, in a private window.** Press the button and sign in at the
    provider. OllieFMS asks you to sign in once the old way too, because you are an
    administrator. After that, the button is enough.
-5. **If everyone should use it**, send the same settings again with
-   `"required": true` and without `clientSecret`.
+5. **If everyone should use it**, press **Edit single sign-on** and tick **Require
+   for everyone but administrators**. It can be ticked once somebody has signed in
+   with the button.
+
+### The same over the API
+
+`GET /v1/idp/company-sign-in` answers the address to register as `redirectUri`.
+This turns it on:
+
+```http
+PUT /v1/idp/company-sign-in
+{
+  "name": "Acme",
+  "issuer": "https://auth.acme.example/application/o/olliefms/",
+  "clientId": "…",
+  "clientSecret": "…",
+  "enabled": true
+}
+```
+
+A `422 provider-unusable` says what is wrong with the provider. To require it, send
+the same settings again with `"required": true` and without `clientSecret`.
 
 ### Who gets in as whom
 
@@ -78,7 +88,7 @@ You need the owner role, and an administrator's account on the provider.
   their email address; it needs no password if the address will match. Check
   the address: whoever has it at your provider can come in at once, with no link.
 
-`"matchEmail": false` turns off matching by address. `GET /v1/idp/users/{id}`
+**Match users by verified email** (`matchEmail`) can be turned off. `GET /v1/idp/users/{id}`
 says whether an account is connected, how, and when it was last used.
 `DELETE /v1/idp/users/{id}/company-sign-in` disconnects one and signs it out.
 Someone with no password or passkey here whose address doesn't match can't get

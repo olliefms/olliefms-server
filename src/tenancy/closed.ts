@@ -4,7 +4,7 @@ import type { Db } from "../db/client.js";
 import { Problem } from "../http/problems.js";
 import { honoPath } from "../policy/credentials.js";
 import { gonePage } from "../tracking/page.js";
-import { linkGone, PAGE_HEADERS } from "../tracking/routes.js";
+import { linkGone, pageHeaders } from "../tracking/routes.js";
 import { currentTenantId, DEFAULT_TENANT_ID } from "./context.js";
 import { tenantNow } from "./service.js";
 import { stateOf } from "./state.js";
@@ -80,7 +80,7 @@ export function closedCompanyGate(db: Db): MiddlewareHandler<PrincipalEnv> {
     const row = await tenantNow(db, id);
     if (!row || stateOf(row) !== "closed" || openWhenClosed(c.req.method, c.req.path)) return next();
     // A broker's link, or the page behind it, says no more than an expired one.
-    if (c.req.path.startsWith("/track/")) return c.body(gonePage(null, "gone"), 410, PAGE_HEADERS);
+    if (c.req.path.startsWith("/track/")) return c.body(gonePage(null, "gone"), 410, pageHeaders(null));
     if (c.req.path.startsWith("/v1/tracking/")) return linkGone().respond(c);
     return companyClosed().respond(c);
   };

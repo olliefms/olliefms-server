@@ -1,4 +1,4 @@
-import type { Brand } from "./brand.js";
+import { type Brand, brandPalette } from "./brand.js";
 
 // Markup for email and the public pages, from one Brand value (decision B18).
 // Every interpolated value is escaped; templates are named, so a tenant's own
@@ -45,12 +45,36 @@ export function html(strings: TemplateStringsArray, ...values: Part[]): Markup {
 export const DEFAULT_COLORS = {
   text: "#1f2933",
   muted: "#616e7c",
-  accent: "#1f5fbf",
+  button: "#1f5fbf",
   background: "#ffffff",
   panel: "#f5f7fa",
   border: "#d9e2ec",
+  onButton: "#ffffff",
+  link: "#1f5fbf",
+  // How a load is doing.
+  soft: "#1f5fbf",
+  onSoft: "#ffffff",
 } as const;
-export type Colors = typeof DEFAULT_COLORS;
+export type Colors = Record<keyof typeof DEFAULT_COLORS, string>;
+
+// A company's own, always the light ones: mail apps and paper don't say which
+// they are, and its logo is made for white.
+export function colorsOf(brand: Pick<Brand, "mainColor" | "menuColor">): Colors {
+  const p = brandPalette(brand)?.light;
+  if (!p) return DEFAULT_COLORS;
+  return {
+    text: p.text,
+    muted: p.textMuted,
+    button: p.button,
+    background: p.surface,
+    panel: p.background,
+    border: p.border,
+    onButton: p.onButton,
+    link: p.link,
+    soft: p.accentSoft,
+    onSoft: p.text,
+  };
+}
 
 export type EmailContent = {
   // A short line before the body (the preview many mail apps show).
@@ -68,7 +92,7 @@ export type EmailContent = {
 export function renderEmail(
   brand: Brand,
   c: EmailContent,
-  colors: Colors = DEFAULT_COLORS,
+  colors: Colors = colorsOf(brand),
 ): { html: string; text: string; usesLogo: boolean } {
   const usesLogo = brand.logo !== null;
   const logoHeight = brand.logo ? Math.min(48, brand.logo.height) : 0;
@@ -88,7 +112,7 @@ ${c.preheader ? html`<div style="display:none;max-height:0;overflow:hidden">${c.
 ${c.paragraphs.map((p) => html`<p style="margin:0 0 12px;font-size:15px;line-height:1.5">${p}</p>`)}
 ${
   c.action
-    ? html`<p style="margin:20px 0"><a href="${c.action.url}" style="display:inline-block;background:${colors.accent};color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:4px;font-size:15px">${c.action.label}</a></p>
+    ? html`<p style="margin:20px 0"><a href="${c.action.url}" style="display:inline-block;background:${colors.button};color:${colors.onButton};text-decoration:none;padding:10px 18px;border-radius:4px;font-size:15px">${c.action.label}</a></p>
 <p style="margin:0 0 12px;font-size:12px;color:${colors.muted};word-break:break-all">${c.action.url}</p>`
     : ""
 }

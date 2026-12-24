@@ -70,7 +70,7 @@ disabling one. Principals are not created or relinked over HTTP.
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile, expiry and `preferences` (`timeZone`, `distanceUnit` mi|km, `language`, each null until set, and
 `effectiveTimeZone` with its source user|terminal|company|default); a truck device also gets `truck`
-(`{id, unitNumber}`), `roster` (the drivers seated in its truck now, by name) and `tablet`, its settings in use. Everyone gets `brand` `{name, mainColor, logoUrl}`, the company as its apps show it. PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
+(`{id, unitNumber}`), `roster` (the drivers seated in its truck now, by name) and `tablet`, its settings in use. Everyone gets `brand` `{name, mainColor, menuColor, palette, logoUrl}`, the company as its apps show it: paint with `palette` (`light` and `dark`, every color as #rrggbb, readable on each other; `tablet` holds stronger `light` and `dark` for a screen read at arm's length; null: your own colors), not with the two raw colors. Late, at risk and on time keep your own status colors. PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
 and `displayName` with the built-in sign-in only (409 `managed-by-issuer` otherwise). The API itself always answers in
 UTC and miles. POST /v1/me/sign-out-everywhere (built-in sign-in only; absent with an external issuer) ends the
 caller's sessions, refresh tokens and push subscriptions. Use it to decide what to show. It is a convenience for clients and never a check: the server
@@ -269,11 +269,11 @@ queues a test message (202, the message; 409 `email-off`; refuses Idempotency-Ke
 bodies; GET /v1/system/email/suppressions and DELETE /v1/system/email/suppressions/{address} manage addresses it
 sends nothing to (an address refused for good is added as `rejected`).
 
-GET /v1/system/brand `{name, displayName, replyTo, mainColor, logo: {url, mediaType, width, height} | null}`; PATCH
-`{displayName?, replyTo?, mainColor? (#rrggbb)}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
+GET /v1/system/brand `{name, displayName, replyTo, mainColor, menuColor, palette, logo: {url, mediaType, width, height} | null}`; PATCH
+`{displayName?, replyTo?, mainColor?, menuColor? (#rrggbb)}` (null clears; clearing mainColor clears menuColor, and menuColor alone is a 400); GET /v1/system/brand/palettes?mainColor=&menuColor= shows the palette two colors would give and `schemes`, menu colors that go with the main one, and changes nothing; PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
 (`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited. Public, no credential: GET /v1/brand
-answers `{brand: {name, mainColor, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
+answers `{brand: {name, mainColor, menuColor, palette, logoUrl} | null}`, what the company's sign-in page shows (null until it has a name).
 
 ## Fleet settings
 

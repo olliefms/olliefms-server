@@ -157,7 +157,7 @@ export async function takeSnapshot(tx: Tx, loadId: string, now = new Date()): Pr
   const v = await trackingView(
     tx,
     loadId,
-    { name: "", replyTo: null, mainColor: null, logo: null },
+    { name: "", replyTo: null, mainColor: null, menuColor: null, logo: null },
     false,
     now,
   );

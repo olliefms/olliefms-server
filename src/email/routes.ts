@@ -15,15 +15,19 @@ import { decodeCursor, decodeIdCursor, encodeCursor, listParamsSchema } from "..
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
+  brandPalette,
   clearLogo,
   getBrand,
   LogoRefused,
+  lockMainColor,
   logoBytes,
   logoPath,
   setBrandText,
   setLogo,
   shownBrand,
 } from "./brand.js";
+import { paletteOf, schemesFor } from "./palette.js";
+import { BrandPalettes, menuColorField, paletteField } from "./paletteSchema.js";
 import { BRAND_SHOWN_PATH } from "./paths.js";
 import { renderEmail } from "./render.js";
 import { emailAvailable, emailDomain } from "./send.js";
@@ -143,6 +147,8 @@ const BrandBody = z
       .string()
       .nullable()
       .openapi({ description: "#rrggbb; null: each app's own color", example: "#1f5fbf" }),
+    menuColor: menuColorField,
+    palette: paletteField,
     logo: z
       .object({
         url: z.string().openapi({ description: "Public, on the tenant's host; changes when the logo does" }),
@@ -154,16 +160,22 @@ const BrandBody = z
   })
   .openapi("Brand");
 
+const Hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be a color like #1f5fbf");
+
 const BrandPatch = z
   .object({
     displayName: z.string().min(1).max(120).nullable().optional(),
     replyTo: z.string().max(254).nullable().optional(),
-    mainColor: z
-      .string()
-      .regex(/^#[0-9a-fA-F]{6}$/, "must be a color like #1f5fbf")
-      .nullable()
+    mainColor: Hex.nullable()
       .optional()
-      .openapi({ description: "The company's main color, which its tablets use (GET /v1/me, brand)" }),
+      .openapi({
+        description:
+          "The company's main color: buttons, links and what is chosen, in every app, page and email. null clears " +
+          "menuColor too",
+      }),
+    menuColor: Hex.nullable()
+      .optional()
+      .openapi({ description: "The menu's color; null: a deep shade of mainColor. Needs a mainColor" }),
   })
   .strict()
   .openapi("BrandPatch");
@@ -279,6 +291,19 @@ const getBrandRoute = def({
   middleware: mw(),
   responses: { 200: json(BrandBody, "The brand") },
 });
+const palettesRoute = def({
+  method: "get",
+  path: "/v1/system/brand/palettes",
+  tags,
+  operationId: "brand.palettes",
+  summary: "Try colors out",
+  description:
+    "The palette these colors would give, and menu colors that go with the main one, each with its palette. " +
+    "Changes nothing: PATCH /v1/system/brand sets the pair chosen.",
+  middleware: mw(),
+  request: { query: z.object({ mainColor: Hex, menuColor: Hex.optional() }) },
+  responses: { 200: json(BrandPalettes, "The palettes") },
+});
 const patchBrand = def({
   method: "patch",
   path: "/v1/system/brand",
@@ -370,6 +395,8 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       displayName: b.displayName,
       replyTo: b.replyTo,
       mainColor: b.mainColor,
+      menuColor: b.menuColor,
+      palette: brandPalette(b),
       logo: b.logo
         ? { url: logoPath(b.logo), mediaType: b.logo.mediaType, width: b.logo.width, height: b.logo.height }
         : null,
@@ -584,17 +611,32 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     return c.json(await brandOut(), 200);
   });
 
+  app.openapi(palettesRoute, (c) => {
+    const { mainColor, menuColor } = c.req.valid("query") as { mainColor: string; menuColor?: string };
+    const main = mainColor.toLowerCase();
+    return c.json(
+      {
+        palette: paletteOf(main, menuColor?.toLowerCase() ?? null),
+        schemes: schemesFor(main).map((s) => ({ ...s, palette: paletteOf(s.mainColor, s.menuColor) })),
+      },
+      200,
+    );
+  });
+
   app.openapi(patchBrand, async (c) => {
     const patch = c.req.valid("json") as z.infer<typeof BrandPatch>;
     const displayName = patch.displayName === undefined ? undefined : patch.displayName?.trim() || null;
     const replyTo = patch.replyTo === undefined ? undefined : patch.replyTo?.trim().toLowerCase() || null;
     const mainColor = patch.mainColor === undefined ? undefined : (patch.mainColor?.toLowerCase() ?? null);
+    const menuColor = patch.menuColor === undefined ? undefined : (patch.menuColor?.toLowerCase() ?? null);
     if (displayName && /\p{Cc}/u.test(displayName))
       throw badInput("displayName: must not contain control characters");
     if (replyTo && !isEmailAddress(replyTo)) throw badInput("replyTo: must be an email address");
-    const draft: AuditDraft = { target: null, detail: { displayName, replyTo, mainColor } };
+    const draft: AuditDraft = { target: null, detail: { displayName, replyTo, mainColor, menuColor } };
     const out = await adminWrite(c, "brand set", draft, async (tx) => {
-      await setBrandText(tx, { displayName, replyTo, mainColor });
+      if (menuColor && !(mainColor === undefined ? await lockMainColor(tx) : mainColor))
+        throw badInput("menuColor: needs a mainColor");
+      await setBrandText(tx, { displayName, replyTo, mainColor, menuColor });
       return brandOut(tx);
     });
     return c.json(out, 200);
@@ -648,12 +690,14 @@ const companyRoute = classifyRoute(
               .object({
                 name: z.string(),
                 mainColor: z.string().nullable(),
+                menuColor: menuColorField,
+                palette: paletteField,
                 logoUrl: z.string().nullable(),
               })
               .nullable(),
           })
           .openapi("ShownBrand"),
-        "The company's name, main color and logo",
+        "The company's name, colors and logo",
       ),
     },
   }),
@@ -677,6 +721,8 @@ export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'",
       "cross-origin-resource-policy": "cross-origin",
+      // The office app, at whatever address, reads the logo's colors from its pixels.
+      "access-control-allow-origin": "*",
     });
   });
   return route;

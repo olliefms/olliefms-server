@@ -1,9 +1,9 @@
 import { type Colors, DEFAULT_COLORS, html, Markup } from "../email/render.js";
-import type { PausedView, TrackingPosition, TrackingStatus, TrackingStop, TrackingView } from "./view.js";
+import type { TrackingPosition, TrackingStatus, TrackingStop, TrackingView } from "./view.js";
 
 // The public tracking page (decision B10): server-rendered HTML with no
 // script, refreshed by a meta tag every minute, styled with CSS variables from
-// the tenant's colours (built-in defaults until colour schemes exist, B18).
+// the company's palette, or built-in defaults (CP10).
 // Every value goes through the escaping html tag. The headers that go with it
 // (CSP, no-store, noindex, no-referrer) are set by src/tracking/routes.ts.
 
@@ -29,43 +29,41 @@ const when = (iso: string | null, zone: string) => {
   }).format(new Date(iso));
 };
 
+// Who the page is from. colors: the company's; left out, the built-in ones.
+export type Carrier = { name: string; logoUrl: string | null; colors?: Colors };
+
 function style(colors: Colors) {
-  return `:root{--text:${colors.text};--muted:${colors.muted};--accent:${colors.accent};--bg:${colors.background};--panel:${colors.panel};--border:${colors.border}}
+  return `:root{--text:${colors.text};--muted:${colors.muted};--button:${colors.button};--bg:${colors.background};--panel:${colors.panel};--border:${colors.border};--on-button:${colors.onButton};--link:${colors.link};--soft:${colors.soft};--on-soft:${colors.onSoft}}
 *{box-sizing:border-box}body{margin:0;background:var(--panel);color:var(--text);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 main{max-width:640px;margin:0 auto;padding:16px}header{display:flex;align-items:center;gap:12px;padding:8px 0 16px}
 header img{max-height:48px;max-width:200px}header .name{font-weight:600;font-size:18px}
 section{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:12px}
-h1{font-size:20px;margin:0 0 4px}.muted{color:var(--muted);font-size:14px}.status{display:inline-block;margin-top:8px;padding:2px 10px;border-radius:999px;background:var(--accent);color:var(--bg);font-weight:600;font-size:14px}
+h1{font-size:20px;margin:0 0 4px}.muted{color:var(--muted);font-size:14px}.status{display:inline-block;margin-top:8px;padding:2px 10px;border-radius:999px;background:var(--soft);color:var(--on-soft);font-weight:600;font-size:14px}
 ol{list-style:none;margin:0;padding:0}li{padding:10px 0;border-top:1px solid var(--border)}li:first-child{border-top:0}
 .kind{text-transform:uppercase;font-size:12px;letter-spacing:.04em;color:var(--muted)}dl{margin:4px 0 0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}dt{color:var(--muted)}dd{margin:0}
-footer{font-size:12px;color:var(--muted);text-align:center;padding:8px}footer a,p a{color:var(--accent)}
+footer{font-size:12px;color:var(--muted);text-align:center;padding:8px}footer a,p a{color:var(--link)}
 label{display:block;font-size:14px;margin:8px 0 4px}input{width:100%;padding:8px;border:1px solid var(--border);border-radius:6px;font:inherit}
-button{margin-top:10px;padding:8px 16px;border:0;border-radius:6px;background:var(--accent);color:var(--bg);font:inherit;font-weight:600}
+button{margin-top:10px;padding:8px 16px;border:0;border-radius:6px;background:var(--button);color:var(--on-button);font:inherit;font-weight:600}
 code{display:block;word-break:break-all;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px;font-size:14px}
 .error{color:#b42318}`;
 }
 
-function shell(
-  title: string,
-  carrier: { name: string; logoUrl: string | null },
-  body: Markup,
-  refresh: boolean,
-) {
+function shell(title: string, carrier: Carrier, body: Markup, refresh: boolean) {
   return html`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 ${refresh ? html`<meta http-equiv="refresh" content="${REFRESH_SECONDS}">` : ""}
-<title>${title}</title><style>${STYLE}</style></head>
+<title>${title}</title><style>${new Markup(styleText(carrier.colors))}</style></head>
 <body><main>
 <header>${carrier.logoUrl ? html`<img src="${carrier.logoUrl}" alt="${carrier.name}">` : ""}<span class="name">${carrier.name}</span></header>
 ${body}
 </main></body></html>`.value;
 }
 
-// The stylesheet, built from constants, never from input. The page's CSP
-// allows it by its hash (src/tracking/routes.ts).
-export const STYLE_TEXT = style(DEFAULT_COLORS);
-const STYLE = new Markup(STYLE_TEXT);
+// The stylesheet, built from constants and the company's palette, which holds
+// nothing but #rrggbb. The page's CSP allows it by its hash (pageHeaders,
+// src/tracking/routes.ts), so both are given the same colors.
+export const styleText = (colors: Colors = DEFAULT_COLORS) => style(colors);
 
 function stopItem(s: TrackingStop) {
   const appt =
@@ -89,7 +87,10 @@ const zoneOf = (v: TrackingView) =>
 const pointOf = (p: TrackingPosition) =>
   `${p.lat.toFixed(p.precise ? 5 : 2)}, ${p.lng.toFixed(p.precise ? 5 : 2)}`;
 
-export function trackingPage(v: TrackingView, updatesPath: string | null = null): string {
+export function trackingPage(
+  v: Omit<TrackingView, "carrier"> & { carrier: Carrier },
+  updatesPath: string | null = null,
+): string {
   const title = `Load ${v.load.number}`;
   const pos = v.position;
   const body = html`<section><h1>${title}</h1>
@@ -114,7 +115,7 @@ ${
   return shell(title, v.carrier, body, v.status !== "delivered" && v.status !== "cancelled");
 }
 
-export function pausedPage(v: PausedView): string {
+export function pausedPage(v: { carrier: Carrier }): string {
   return shell(
     "Tracking paused",
     v.carrier,
@@ -123,7 +124,7 @@ export function pausedPage(v: PausedView): string {
   );
 }
 
-export function gonePage(carrier: { name: string; logoUrl: string | null } | null, why: "gone" | "unknown") {
+export function gonePage(carrier: Carrier | null, why: "gone" | "unknown") {
   return shell(
     why === "gone" ? "Link expired" : "Link not found",
     carrier ?? { name: "Shipment tracking", logoUrl: null },
@@ -133,11 +134,7 @@ export function gonePage(carrier: { name: string; logoUrl: string | null } | nul
   );
 }
 
-export function unsubscribePage(
-  carrier: { name: string; logoUrl: string | null },
-  done: boolean,
-  action: string,
-): string {
+export function unsubscribePage(carrier: Carrier, done: boolean, action: string): string {
   return shell(
     "Email updates",
     carrier,
@@ -152,7 +149,7 @@ export function unsubscribePage(
 // Sign-up for updates (src/tracking/signup.ts): no refresh, so a half-typed
 // address is not lost.
 export function updatesPage(
-  carrier: { name: string; logoUrl: string | null },
+  carrier: Carrier,
   loadNumber: string,
   opts: { email: string | null; webhook: string | null; back: string; error?: string },
 ): string {
@@ -184,7 +181,7 @@ ${!opts.email && !opts.webhook ? html`<section><p class="muted">${carrier.name} 
   );
 }
 
-export function checkEmailPage(carrier: { name: string; logoUrl: string | null }, back: string): string {
+export function checkEmailPage(carrier: Carrier, back: string): string {
   return shell(
     "Check your email",
     carrier,
@@ -194,11 +191,7 @@ export function checkEmailPage(carrier: { name: string; logoUrl: string | null }
   );
 }
 
-export function webhookPendingPage(
-  carrier: { name: string; logoUrl: string | null },
-  secret: string,
-  back: string,
-): string {
+export function webhookPendingPage(carrier: Carrier, secret: string, back: string): string {
   return shell(
     "Webhook added",
     carrier,
@@ -210,10 +203,7 @@ export function webhookPendingPage(
   );
 }
 
-export function confirmPage(
-  carrier: { name: string; logoUrl: string | null },
-  action: string | null,
-): string {
+export function confirmPage(carrier: Carrier, action: string | null): string {
   return shell(
     "Confirm updates",
     carrier,
@@ -224,7 +214,7 @@ export function confirmPage(
   );
 }
 
-export function confirmFailedPage(carrier: { name: string; logoUrl: string | null }): string {
+export function confirmFailedPage(carrier: Carrier): string {
   return shell(
     "Link expired",
     carrier,

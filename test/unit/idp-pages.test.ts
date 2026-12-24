@@ -37,6 +37,7 @@ describe("a company's color", () => {
 
   it("makes a stylesheet of a color and of nothing else", () => {
     expect(colorStyle("0a7b55.css")).toContain("--band: #0a7b55; --accent: #0a7b55; --on-accent: #ffffff;");
+    expect(colorStyle("0a7b55-1d2f66.css")).toContain("--band: #1d2f66; --accent: #0a7b55;");
     for (const file of [
       "0a7b55",
       "0A7B55.css",
@@ -44,6 +45,8 @@ describe("a company's color", () => {
       "0a7b5.css",
       "0a7b55;}*{.css",
       "0a7b55.css.css",
+      "0a7b55-.css",
+      "0a7b55-1d2f66-1d2f66.css",
       "",
     ])
       expect(colorStyle(file), file).toBeNull();

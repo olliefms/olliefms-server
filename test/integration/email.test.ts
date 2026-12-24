@@ -276,6 +276,7 @@ describe("the brand", () => {
     expect(img.status).toBe(200);
     expect(img.headers.get("content-type")).toBe("image/png");
     expect(img.headers.get("cache-control")).toContain("immutable");
+    expect(img.headers.get("access-control-allow-origin")).toBe("*");
     expect(Buffer.from(await img.arrayBuffer()).equals(PNG)).toBe(true);
     expect((await t.app.request(`/brand/logo/${"0".repeat(64)}.png`)).status).toBe(404);
 

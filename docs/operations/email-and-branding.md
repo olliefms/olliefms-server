@@ -118,7 +118,8 @@ nothing (a message being sent when an instance dies is sent again after its
 lease lapses, so a receiver may rarely see a duplicate with the same
 `Message-ID`). Every instance needs the same `EMAIL_*`, `SMTP_*` and
 `MODULES_SECRET_KEY`. Migration 0048 adds `email_message`,
-`email_suppression` and `tenant_brand`; nothing to do on upgrade. Migration 0090 adds the brand's `main_color`, empty. Email
+`email_suppression` and `tenant_brand`; nothing to do on upgrade. Migration 0090 adds the brand's `main_color`, and 0102 its `menu_color`, both empty. After 0102 a company
+with a main color sees its email and tracking pages change to it. Email
 stays off until `EMAIL_PROVIDER` is set.
 
 ## The brand
@@ -132,12 +133,23 @@ from its bytes. It is kept in the database and served publicly at
 `/brand/logo/<sha256>.<ext>` on the tenant's own host, cacheable for ever
 (a new logo is a new URL). `mainColor`
 (`PATCH /v1/system/brand`, such as `#0a7b55`; null for none) is the company's
-main color. Every signed-in app reads the name, color and logo in `GET /v1/me`
-(`brand`), and truck tablets use them; a changed color or logo reaches a
-running tablet within 20 seconds.
+main color, for buttons, links and what is chosen. `menuColor` is the color of
+the menu and of the bars at the top; null for a deep shade of the main color.
+It needs a main color, and clearing that clears both.
+
+From these two the server works out a whole palette, light and dark, with
+stronger shades for the truck tablet ([the rules](../design/company-colors.md)). A color too pale or too dark for
+text or a button is moved to the nearest shade that can be read, and the
+colors for late, at risk and on time never change. `GET
+/v1/system/brand/palettes?mainColor=%23d3202f` shows what a color would give,
+with menu colors that go with it, and changes nothing. Every signed-in app gets
+the name, colors, `palette` and logo in `GET /v1/me` (`brand`); a change reaches
+a running tablet within 20 seconds. An app from before the palette goes on
+using the main color alone.
 
 The built-in sign-in pages (sign-in, consent, sign-out, one-time links and
-their errors) are headed by the company's logo and name in its main color, with
+their errors) are headed by the company's logo and name on its menu color, or
+its main color if it set no menu color, with buttons in the main color and
 `IDP_INSTANCE_NAME` below. A change shows within 5 seconds. The words on
 a button are white or black, whichever reads better on the color. Logos
 stand on white, in dark mode too, so upload one made for a light background.
@@ -145,14 +157,13 @@ The default tenant shows `IDP_INSTANCE_NAME` and `IDP_LOGO_FILE` until a
 display name is set, whatever else is; any other tenant has a name from the
 start. A server with `OIDC_ISSUER` set has its sign-in page elsewhere.
 
-`GET /v1/brand` gives the same name, color and logo address to anyone, with no
+`GET /v1/brand` gives the same name, colors, palette and logo address to anyone, with no
 sign-in, so that an app's own page before sign-in can match. Nothing else about
 the company is public: Reply-To is not in it.
 
-Email and the tracking page keep their
-built-in colors for now. More colors and email templates are planned: every
-page and email is drawn from one brand value and named templates, so they
-will be more brand settings, not a rework.
+Email and the tracking page use the light palette, in dark mode too: a mail app
+doesn't say which it shows, and logos are made for white. PDFs (invoices,
+statements) stay black on white. Email templates are planned.
 
 ## Looking into it
 

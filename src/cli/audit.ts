@@ -142,7 +142,7 @@ const DETAIL_FIELDS = {
   "email smtp set": ["host", "port", "tls", "user", "fromAddress", "passwordChanged", "credentialKind"],
   "email smtp unset": ["changed", "credentialKind"],
   "email suppression remove": ["address", "changed", "credentialKind"],
-  "brand set": ["displayName", "replyTo", "mainColor", "credentialKind"],
+  "brand set": ["displayName", "replyTo", "mainColor", "menuColor", "credentialKind"],
   "brand logo set": ["mediaType", "width", "height", "bytes", "sha256", "credentialKind"],
   "brand logo remove": ["changed", "credentialKind"],
   "idp key rotate": ["kid", "alg", "retired"],

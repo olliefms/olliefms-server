@@ -57,6 +57,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/system/email/suppressions": any(SCOPE.systemAdmin),
   "DELETE /v1/system/email/suppressions/{address}": any(SCOPE.systemAdmin),
   "GET /v1/system/brand": any(SCOPE.systemAdmin),
+  "GET /v1/system/brand/palettes": any(SCOPE.systemAdmin),
   "PATCH /v1/system/brand": any(SCOPE.systemAdmin),
   "PUT /v1/system/brand/logo": any(SCOPE.systemAdmin),
   "DELETE /v1/system/brand/logo": any(SCOPE.systemAdmin),

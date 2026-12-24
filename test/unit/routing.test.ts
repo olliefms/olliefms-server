@@ -470,6 +470,49 @@ describe("the openrouteservice client", () => {
       });
     });
 
+    it("says once a day that little is left, and only of the hosted service", async () => {
+      const said: string[] = [];
+      let left = 502;
+      let reset = inSeconds(3600);
+      const asks = (everyMs: number) =>
+        openRouteServiceRouter({
+          baseUrl: "https://ors.example",
+          userAgent: "test",
+          apiKey: "k3y",
+          everyMs,
+          warn: (message) => said.push(message),
+          fetch: async () => {
+            left -= 1;
+            return new Response(
+              JSON.stringify({ routes: [{ summary: { distance: 5 }, geometry: encodeLine([A, B]) }] }),
+              {
+                headers: {
+                  "x-ratelimit-limit": "2000",
+                  "x-ratelimit-remaining": String(left),
+                  "x-ratelimit-reset": reset,
+                },
+              },
+            );
+          },
+        });
+      const hosted = asks(1);
+      await hosted.route(A, B, false);
+      await hosted.route(A, B, false);
+      expect(said).toEqual([]);
+      await hosted.route(A, B, false);
+      await hosted.route(A, B, false);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain("499 of 2000 requests left");
+
+      vi.setSystemTime(Date.now() + 3_601_000);
+      reset = inSeconds(86_400);
+      await hosted.route(A, B, false);
+      expect(said).toHaveLength(2);
+
+      await asks(0).route(A, B, false);
+      expect(said).toHaveLength(2);
+    });
+
     it("holds nothing for a broken answer, or for one's own service", async () => {
       expect((await refusing(502)).sent).toBe(2);
       expect((await refusing(403, { "x-ratelimit-reset": inSeconds(1800) }, 0)).sent).toBe(2);
@@ -749,6 +792,10 @@ describe("the routing service's settings", () => {
       provider: "valhalla",
       url: "http://valhalla:8002",
       apiKey: null,
+      standIn: true,
+    });
+    expect(loadConfig({ ...env, HIGHWAY_MAP: "off", OSRM_URL: "http://osrm:5000" }).routing).toMatchObject({
+      standIn: false,
     });
     expect(loadConfig({ ...env, OSRM_URL: "http://osrm:5000" }).routing).toMatchObject({ provider: "osrm" });
     expect(() => loadConfig({ ...env, VALHALLA_URL: "http://a:b@valhalla:8002" })).toThrow(/VALHALLA_URL/);
@@ -759,6 +806,7 @@ describe("the routing service's settings", () => {
       provider: "openrouteservice",
       url: "https://api.heigit.org/openrouteservice",
       apiKey: "abc",
+      standIn: true,
     });
     expect(loadConfig({ ...env, ORS_URL: "http://ors:8082/ors" }).routing).toMatchObject({
       url: "http://ors:8082/ors",

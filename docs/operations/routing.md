@@ -30,7 +30,7 @@ navigator, a permit's route or the signs on the road.
 | Roads | Interstates, US and state highways, ramps | Every road |
 | Low bridges, weight limits, hazmat | **Not known**: hazardous legs say `not_checked` | Known where the map has them (but see OSRM) |
 | Miles | Close on long runs, rougher across town | As good as the map |
-| Stops' coordinates | Never leave the server | Go to the service |
+| Coordinates of stops, and of where a truck set off | Never leave the server | Go to the service |
 
 The three services are free software on OpenStreetMap data. Set up one: two URLs
 fail boot.
@@ -57,7 +57,7 @@ Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `HIGHWAY_MAP` | `on` | `on` or `off`. The built-in map, used when no service below is named |
+| `HIGHWAY_MAP` | `on` | `on` or `off`. The built-in map, used when no service below is named, and for new legs while the named one can't answer |
 | `VALHALLA_URL` | unset | The base URL of a Valhalla server |
 | `OSRM_URL` | unset | The base URL of an OSRM server (`osrm-routed`) |
 | `ORS_API_KEY` | unset | A key for openrouteservice. By itself, the hosted one is asked. Ignored beside `VALHALLA_URL` or `OSRM_URL` |
@@ -89,9 +89,11 @@ the shortest way, keeping to freeways where they are not much longer.
 - **What it costs.** Under 5 MB on disk, and about 40 MB of memory from the first route
   asked for. A route takes about a tenth of a second, in the background.
 - **When you name a service**, it takes over and answers again for open trips and loads.
-  The built-in map does not stand in while a service is down or its allowance is used
-  up: new legs are straight until it answers. Its own old lines are shown until then,
-  each leg's `provider` saying whose they are.
+  While the service is down or its allowance is used up, the built-in map stands in for
+  legs the service never answered, within a minute or two. Each says so with `provider` `highways`, and
+  hazardous ones `not_checked`. Once the service is back it is asked for those first, and
+  its road takes over. Miles nobody entered are never filled in from a stand-in,
+  whatever `MILES_FILL` says. `HIGHWAY_MAP=off` keeps new such legs straight instead; roads already stood in show until the service answers.
 - **When you take a service away**, its answers are kept and used until they are 180 days
   old, and the built-in map answers only for new legs.
 
@@ -103,10 +105,18 @@ yourself see `scripts/build-highways.ts`.
 With the built-in map, nothing. To a routing service, one leg at a
 time: the coordinates of its two ends, the truck's size, and (but
 to OSRM) whether it carries hazardous materials. Never a name, an address, a
-customer, a load or a time.
+customer, a load, a truck, a driver or a time.
+
+The ends are stops, with one exception. A trip that names no trip before it starts where its
+truck was first seen after dispatch, or after a change of truck or driver. That can be
+near a driver's home, so it is rounded to two decimals of a degree, about a kilometer, before it is sent
+or kept. It is sent when the trip is under way, again only if the road is asked for again (after 180
+days, or from another service), and no other position of the truck ever is. The kept road is
+deleted with positions as old, by `POSITION_RETENTION_DAYS`. To send none, name the
+trip before (`previousTripId`), use the built-in map, or run the service yourself.
 
 Valhalla, OSRM and your own openrouteservice keep that on your machines. **With
-`ORS_API_KEY` alone, the coordinates of your stops go to HeiGIT in Germany.**
+`ORS_API_KEY` alone, the coordinates of your stops, and those rounded starts, go to HeiGIT in Germany.**
 
 ### openrouteservice's limits and terms
 
@@ -138,8 +148,11 @@ trips before its loads.
 
 The server waits 1.6 seconds between requests. When the allowance is used up it
 asks nothing more, for any company, and looks again every 15 minutes to an hour.
-Meanwhile known routes stay, new ones are straight
-lines with `issue` `waiting`, and trips and loads work as ever. Each instance waits
+Meanwhile known routes stay, new ones come from the built-in map (`provider`
+`highways`; straight lines with `issue` `waiting` where it has no road or is off), and trips and loads work as ever.
+When a quarter of the allowance is left, the server logs a warning, once unless it restarts,
+`openrouteservice's allowance is running out`, with what is left and until when: a line to set an alert on.
+Each instance waits
 by itself, so with several, let only one run jobs (`JOBS=off` on the rest).
 
 ### Not the public demonstration servers
@@ -160,7 +173,7 @@ Make an account and a key at <https://account.heigit.org>, then set
 Nothing else is needed: the log names the service at startup, and a small fleet's
 open trips have their roads within minutes. Its limits and terms are above.
 
-If routes stay straight, look at the job's `last_error` ("In `psql`" below).
+If routes stay straight, or keep saying `provider` `highways`, look at the job's `last_error` ("In `psql`" below).
 `HTTP 403` is a key it does not take, or the day's allowance used up; the account
 page shows what is left. After changing the key, restart, and ask at once with the
 `update job` line there instead of waiting up to an hour. An `ORS_URL` left at the
@@ -330,7 +343,11 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
 A trip's route goes to whoever reads its stops (`stops:read`, or
 `stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
 is not shown the legs' miles, only what is left to the next stop. The first leg starts where the trip before ended, even
-when another driver drove that one.
+when another driver drove that one. When no trip before is named, as on a truck's first, it starts
+where the truck was first seen after dispatch, or after a change of truck or driver, while
+the trip is dispatched or in transit. So there is a road and a time to the first
+stop a minute or two after that. Only callers shown the truck see that start, and deadhead is
+not filled in from it: it is paid, so a person enters it or names the trip before.
 
 ## Drive times
 
@@ -362,7 +379,9 @@ How legs are queued, retried and kept is in
 service, which drew straight lines, works out the roads of every open trip and load
 in the background, once, and shows `suggestedMiles`, which hours of service plans use
 where no miles are entered. No entered miles change. Set `HIGHWAY_MAP=off` first to
-stay as you were. A server that names a service sees no change.
+stay as you were. A server that names a service sees no change, but for the built-in map standing in while
+that service can't answer (`HIGHWAY_MAP=off` stops it), and that `MILES_FILL=all` then fills in
+only the service's miles.
 
 Migration 0082 adds two empty columns to `route_leg`, which are filled as legs are
 asked for again. With `VALHALLA_URL` set, that is every open trip's and load's
@@ -387,8 +406,8 @@ road is asked for again.
 
 | `issue` | Meaning | What to do |
 | --- | --- | --- |
-| `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
-| `no_previous_trip` | Where the truck comes from is not known | Name the trip this one follows (`previousTripId`) |
+| `waiting` | Not answered yet; while the service can't answer, a leg the built-in map has no road for either | Wait a minute. If it stays, look at the job, below, and the server's log |
+| `no_previous_trip` | Where the truck comes from is not known: the trip names none before it, and its truck sent no position between dispatch and its first stop, or the trip is delivered | Name the trip this one follows (`previousTripId`), or see that the truck's tablet or its driver's app sends positions |
 | `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
 | `no_route` | No truck route joins the two: a place more than 5 km from a road (10 miles from a main road on the built-in map), outside the map, or shut to trucks | Check the coordinates and the map's area |
 | `not_known` | The trip or load was closed before the road was known | Nothing |
@@ -399,7 +418,7 @@ In `psql`:
 -- As the server's own database role: see every company's rows (tenancy.md).
 select set_config('app.tenant_scope', 'all', false);
 -- Whether the service answers: the last error of the job.
-select status, attempts, run_after, last_error from job where kind = 'miles.route';
+select status, attempts, run_after, last_error from job where kind in ('miles.route', 'miles.standin');
 -- Ask now instead of when the wait is over.
 update job set run_after = now() where kind = 'miles.route' and status = 'queued';
 -- Who answered what is kept.

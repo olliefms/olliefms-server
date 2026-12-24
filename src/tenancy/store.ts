@@ -55,11 +55,11 @@ export async function lockTenantBySlug(tx: Tx, slug: string): Promise<TenantRow 
 
 export async function createTenant(
   tx: Tx | Db,
-  input: { slug: string; name: string; baseUrl?: string | null },
+  input: { slug: string; name: string; baseUrl?: string | null; demo?: boolean },
 ): Promise<TenantRow> {
   const [row] = await tx
     .insert(tenant)
-    .values({ slug: input.slug, name: input.name, baseUrl: input.baseUrl ?? null })
+    .values({ slug: input.slug, name: input.name, baseUrl: input.baseUrl ?? null, demo: input.demo ?? false })
     .returning();
   if (!row) throw new Error("tenant insert returned no row");
   return row;

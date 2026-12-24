@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, lt, or, sql } from "drizzle-orm";
 import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { CliError, errorChain, refused, sanitise } from "../cli/errors.js";
 import type { Db, Tx } from "../db/client.js";
@@ -116,10 +116,13 @@ export async function startImport(tx: Tx, by: Asker, trialId: string): Promise<R
   return queueRun(tx, by, { kind: "import", uploadDigest: trial.uploadDigest, options, trialId });
 }
 
+// Without the report, which can be megabytes: the list is asked for every few
+// seconds while a run is under way.
+const { report: _report, ...listed } = getTableColumns(v2ImportRun);
 const byName = { name: principal.displayName, username: principal.username };
 export async function listRuns(db: Pick<Db, "select">, id?: string) {
   return db
-    .select({ run: v2ImportRun, ...byName })
+    .select({ run: listed, ...byName })
     .from(v2ImportRun)
     .leftJoin(principal, eq(principal.id, v2ImportRun.createdBy))
     .where(id === undefined ? undefined : eq(v2ImportRun.id, id))

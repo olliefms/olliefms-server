@@ -238,7 +238,7 @@ Managing tenants themselves:
 | Command | What it does |
 | --- | --- |
 | `tenant list [--json]` | Every tenant: slug, name, status, base URL. |
-| `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
+| `tenant create <slug> --name N [--base-url https://...] [--demo]` | Add a tenant. `--demo`: a company of made-up records, for good ([demo company](demo-company.md)). A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
 | `tenant suspend <slug>` | Its requests answer 403 (on every instance within ten seconds) and its jobs wait. Nothing is deleted. `default` can't be suspended. |
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant close <slug> --reason canceled\|paused\|unpaid [--from TIME] [--records-kept-until TIME]` | Its people can only sign in and export its records, now or from a time to come ([below](#closing-a-company)). `default` can't be closed. |
@@ -246,6 +246,7 @@ Managing tenants themselves:
 | `tenant deletion schedule <slug> --reason requested\|year-over [--after TIME]` | Say from when a closed tenant may be deleted, and warn its owners ([below](#deleting-a-company)). Deletes nothing. |
 | `tenant deletion cancel <slug>` | Call that off. |
 | `tenant delete <slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]` | Delete a closed tenant for good. A trial run without `--confirm`. |
+| `demo code create\|show\|revoke` | The pairing code of a demo company; works in the `--tenant` one ([demo company](demo-company.md)). |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
 The operator can also list, add, suspend, resume, close and reopen tenants, schedule a
@@ -409,7 +410,7 @@ preferences, and a tenant may set its own value, which wins for that tenant:
 | `ATTENTION_SILENT_MINUTES` | time without word from a trip under way, or the tablet of a truck at work, before it [needs attention](attention.md) |
 | `ATTENTION_FREE_MINUTES` | time at a stop before a truck counts as held |
 | `ATTENTION_PICKUP_HOURS` | how long before a pickup a load or trip still missing something is listed |
-| `MILES_FILL` | `auto` fills in the miles nobody entered from a routing service, `all` from the built-in map too, `suggest` [only shows them](computed-miles.md) |
+| `MILES_FILL` | `auto` fills in the miles nobody entered from a routing service, `all` from the built-in map too where no service is named, `suggest` [only shows them](computed-miles.md) |
 
 ```bash
 olliefms --tenant acme tenant settings list            # its value and the instance's

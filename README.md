@@ -2043,7 +2043,8 @@ rules. For routes that do, or outside the US, name a routing service with one of
 `ORS_API_KEY` (openrouteservice, hosted: recommended for most, with a free key,
 2,000 routes a day) or `ORS_URL` (your own), `VALHALLA_URL` (your own Valhalla, for
 a large fleet or to keep stops on your machines) or `OSRM_URL` (your own OSRM, its map built
-with `deploy/osrm/truck.lua`). The service is sent coordinates of trips' and loads' stops,
+with `deploy/osrm/truck.lua`). The service is sent coordinates of trips' and loads' stops (and, to about a kilometer,
+of where a truck set off on a trip with none named before it),
 the truck's size and whether the freight is hazardous, and nothing else.
 Comparing them, running one (on a Mac too), egress and upgrade notes:
 [docs/operations/routing.md](docs/operations/routing.md).
@@ -2053,7 +2054,7 @@ load's miles before any trip carries it, wherever nobody entered them. They are
 marked `calculated`, follow the stops until the trip is completed or the load
 invoiced, and count for pay by the mile. Entered miles always win and are never
 changed. The built-in map only suggests miles (`suggestedMiles`), since they can reach
-driver pay and it can be 11% off: `MILES_FILL=all` fills in from it too, and
+driver pay and it can be 11% off: `MILES_FILL=all` fills in from it too where no service is named, and
 `suggest` never fills in, for the server or one tenant. Stop older servers before migrating to 0089. Upgrade notes, and how to look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 

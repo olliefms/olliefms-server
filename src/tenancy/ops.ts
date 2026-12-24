@@ -57,7 +57,7 @@ const serverHosts = (config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp
 export async function addTenant(
   tx: Tx,
   config: Pick<Config, "publicBaseUrl" | "apiResource" | "idp">,
-  input: { slug: string; name: string; baseUrl: string | null },
+  input: { slug: string; name: string; baseUrl: string | null; demo?: boolean },
 ): Promise<TenantRow> {
   await lockForTenant(tx, TENANT_CREATE_LOCK);
   if (await findTenantBySlug(tx, input.slug)) throw slugTaken();
@@ -184,6 +184,9 @@ export async function invitableTenant(tx: Tx, slug: string): Promise<TenantRow> 
   }
   if (tenant.status !== "active") throw refused("tenant-suspended", "the tenant is suspended");
   if (stateOf(tenant) === "closed") throw refused("tenant-closed", "the tenant is closed");
+  // Nobody's real company: no customer is let into it by mistake.
+  if (tenant.demo)
+    throw refused("demo-tenant", "the tenant is a demo; its owner is made on the server's host");
   // Its links would name the server's own address, where they can't work.
   if (!tenant.baseUrl) throw refused("no-base-url", "the tenant has no base URL for its links to name");
   return tenant;

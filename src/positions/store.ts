@@ -308,6 +308,39 @@ export async function endsOnTrip(db: Pick<Tx, "select">, t: OnTrip, since: Date)
   return first && last ? { first, last } : undefined;
 }
 
+// A phone's first fix may be by cell tower, miles off.
+const START_ACCURACY_METERS = 500;
+
+// Where a trip under way set off from, as its own positions show it: the first to
+// reach us since it was dispatched, and since it had this truck and these drivers.
+// The first to arrive, not the earliest taken: older ones sent late would move the
+// start each time, and the routing service would be asked again for each. None
+// taken after until (its first arrival at a stop): by then the leg was driven.
+export async function setOffFrom(
+  db: Pick<Tx, "select">,
+  t: OnTrip & Pick<typeof trip.$inferSelect, "status" | "dispatchedAt">,
+  until: Date | null,
+) {
+  const { truckId, dispatchedAt } = t;
+  if (!truckId || !dispatchedAt || !UNDER_WAY.includes(t.status)) return undefined;
+  const [row] = await db
+    .select({ lat: position.lat, lng: position.lng })
+    .from(position)
+    .where(
+      and(
+        onTrip({ ...t, truckId }),
+        gte(position.recordedAt, dispatchedAt),
+        // Says no more than the line above, but bounds a read by arrival.
+        gte(position.receivedAt, dispatchedAt),
+        until ? lte(position.recordedAt, until) : undefined,
+        or(isNull(position.accuracyMeters), lte(position.accuracyMeters, START_ACCURACY_METERS)),
+      ),
+    )
+    .orderBy(asc(position.receivedAt), asc(position.recordedAt), asc(position.id))
+    .limit(1);
+  return row;
+}
+
 // Where the truck of a trip under way is now, for its own drivers and its
 // truck's device.
 export async function latestOnTrip(db: Pick<Tx, "select">, t: OnTrip) {

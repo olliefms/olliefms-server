@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { jobHandlers } from "../../src/boot.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import { adminAudit, job, moduleState, user as userTable } from "../../src/db/schema/index.js";
@@ -545,8 +545,10 @@ describe("module host, guards", () => {
       // Idle (no attempt spent): moved to now.
       await m.queueDelivery(t.db, "hello", later);
       emit({ type: "terminal.created" } as EventRow);
-      await settle();
-      expect((await delivery())?.runAfter.getTime()).toBeLessThanOrEqual(Date.now());
+      await vi.waitFor(
+        async () => expect((await delivery())?.runAfter.getTime()).toBeLessThanOrEqual(Date.now()),
+        { timeout: 10_000 },
+      );
     } finally {
       unwatch();
       await t.db.delete(job).where(and(eq(job.dedupeKey, key), eq(job.status, "queued")));

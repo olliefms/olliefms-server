@@ -169,6 +169,9 @@ const Tenant = z
         "When it closes or closed; from is still to come while the company's paid time runs. null: open",
     }),
     baseUrl: z.string().nullable().openapi({ description: "null: the server's PUBLIC_BASE_URL" }),
+    demo: z.boolean().openapi({
+      description: "A made-up company for showing the apps, never a customer. Made on the server's host only",
+    }),
     createdAt: z.string().datetime(),
   })
   .openapi("InstanceTenant");
@@ -385,7 +388,7 @@ const inviteOwnerRoute = classifyRoute(
       404: problemResponse("No such tenant"),
       409: problemResponse(
         "The tenant has an owner (owner-exists), is the default one (default-tenant), suspended " +
-          "(tenant-suspended), closed (tenant-closed) or has no base URL (no-base-url), the username or address is another user's " +
+          "(tenant-suspended), closed (tenant-closed), a demo (demo-tenant) or has no base URL (no-base-url), the username or address is another user's " +
           "(username-taken, email-taken), the address is a reserved one (reserved-email), the " +
           "invited account was disabled (account-inactive), or the server trusts an outside identity " +
           "provider (external-accounts)",
@@ -501,6 +504,7 @@ const present = (t: TenantRow) => ({
   status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
+  demo: t.demo,
   createdAt: t.createdAt.toISOString(),
 });
 

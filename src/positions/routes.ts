@@ -4,6 +4,7 @@ import { reachOf } from "../core/auth/reach.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { POSITION_SOURCES } from "../db/schema/index.js";
+import { DEMO_POSITIONS_PER_HOUR, isDemoCompany } from "../demo/codes.js";
 import { authorityFor, caller, idField, keyResponses } from "../fleet/http.js";
 import { placeNearAgain } from "../geocoding/places.js";
 import { problemResponse } from "../http/fields.js";
@@ -225,6 +226,13 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         if (as.source === "integration" && positions.some((x) => !x.truckId && !x.driverId)) {
           throw subjectProblem("With positions:write every point names a truckId or a driverId");
         }
+        const { hourlyLimit } = deps.config.positions;
+        const limits = (await isDemoCompany(tx))
+          ? {
+              ...deps.config.positions,
+              hourlyLimit: Math.min(hourlyLimit || DEMO_POSITIONS_PER_HOUR, DEMO_POSITIONS_PER_HOUR),
+            }
+          : deps.config.positions;
         const recorded = await recordPositions(
           tx,
           current,
@@ -235,7 +243,7 @@ export function mountPositionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
             truckId: as.source === "integration" ? (x.truckId ?? null) : as.truckId,
             driverId: as.source === "integration" ? (x.driverId ?? null) : as.driverId,
           })),
-          deps.config.positions,
+          limits,
         );
         queued = await queueGeofenceChecks(tx, deps.config.positions, recorded);
         return { status: 200, body: { accepted: recorded.accepted, duplicates: recorded.duplicates } };

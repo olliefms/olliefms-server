@@ -116,6 +116,9 @@ import { companyShown, demoNow, noteUsed } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
+import { THEME_BODY_MAX } from "./themes/check.js";
+import { THEME_PATH } from "./themes/paths.js";
+import { mountThemeFiles, mountThemeRoutes } from "./themes/routes.js";
 import {
   mountTrackingRoutes,
   TRACKING_JSON_PATH,
@@ -239,15 +242,16 @@ function limitAuthenticatedBody() {
     },
   });
   // A document upload has its own, wider limit (limitDocumentUpload), and so
-  // has a v2 export (limitV2Export).
+  // has a v2 export and a theme with its files (limitWide).
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     if (c.req.method === "POST" && c.req.path === DOCUMENT_UPLOAD_PATH) return next();
     if (c.req.method === "PUT" && c.req.path.startsWith(`${V2_IMPORT_PATHS.state}/`)) return next();
+    if (c.req.method === "PUT" && c.req.path === THEME_PATH) return next();
     return limit(c, next);
   });
 }
 
-const limitV2Export = (maxBytes: number) =>
+const limitWide = (maxBytes: number) =>
   bodyLimit({
     maxSize: maxBytes,
     onError: () => {
@@ -518,8 +522,9 @@ export function buildApp(given: AppDeps) {
     if (!upload) throw tooManyRequests("Too many uploads at once in this demo", 5);
   });
   app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
-  app.put(V2_IMPORT_PATHS.upload, signedIn, limitV2Export(V2_MANIFEST_MAX));
-  app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitV2Export(PART_MAX));
+  app.put(V2_IMPORT_PATHS.upload, signedIn, limitWide(V2_MANIFEST_MAX));
+  app.put(honoPath(V2_IMPORT_PATHS.part), signedIn, limitWide(PART_MAX));
+  app.put(THEME_PATH, signedIn, limitWide(THEME_BODY_MAX));
   mountWriteLimit(app, deps);
   // Whoever uses a visitor's demo keeps it (src/demo/visitors.ts).
   app.use("/v1/*", async (c, next) => {
@@ -588,9 +593,11 @@ export function buildApp(given: AppDeps) {
   mountPrincipalAdmin(app, bound);
   mountModuleRoutes(app, bound);
   mountEmailRoutes(app, bound);
+  mountThemeRoutes(app, bound);
   mountTenancyRoutes(app, bound);
   mountFeatureRoutes(app, bound);
   mountBrandAssets(app, bound);
+  mountThemeFiles(app, bound);
   mountTrackingRoutes(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);

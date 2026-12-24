@@ -2037,6 +2037,260 @@
         },
         "additionalProperties": false
       },
+      "CompanyThemeSettings": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether this server lets a company have a theme (COMPANY_THEMES)"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/CompanyTheme"
+          },
+          "updatedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        },
+        "required": ["available", "theme", "updatedAt"]
+      },
+      "CompanyTheme": {
+        "type": ["object", "null"],
+        "properties": {
+          "format": {
+            "type": "number",
+            "enum": [1]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "What the theme is called, on the About screen"
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30
+          },
+          "brand": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "description": "The company's name for the app"
+              },
+              "logo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "For light backgrounds, shown up to 180 by 40 pixels"
+              },
+              "logoDark": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "For dark backgrounds"
+              },
+              "icon": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "The browser tab's icon"
+              }
+            },
+            "additionalProperties": false
+          },
+          "font": {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^[\\p{L}\\p{N} -]+$"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "src": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "weight": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,2}( [1-9]\\d{0,2})?$"
+                    },
+                    "style": {
+                      "type": "string",
+                      "enum": ["normal", "italic"]
+                    }
+                  },
+                  "required": ["src"],
+                  "additionalProperties": false
+                },
+                "maxItems": 4
+              }
+            },
+            "required": ["family"],
+            "additionalProperties": false
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 24,
+            "description": "How round corners are"
+          },
+          "density": {
+            "type": "string",
+            "enum": ["comfortable", "compact"]
+          },
+          "navigation": {
+            "type": "string",
+            "enum": ["side", "top"],
+            "description": "Where the menu is on a computer"
+          }
+        },
+        "required": ["format", "name"],
+        "description": "What the company's own theme sets, each file as a path on this server. What it leaves out is the app's own"
+      },
+      "CompanyThemePut": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "$ref": "#/components/schemas/CompanyThemeGiven"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "The theme's files by name, in base64: PNG or WebP images of at most 512 KB and 1024 pixels each way (no SVG), and WOFF2 fonts of at most 300 KB. At most 2 MB together, and none that the theme doesn't name"
+          }
+        },
+        "required": ["theme"],
+        "additionalProperties": false
+      },
+      "CompanyThemeGiven": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "number",
+            "enum": [1]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "What the theme is called, on the About screen"
+          },
+          "publisher": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 30
+          },
+          "brand": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "description": "The company's name for the app"
+              },
+              "logo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "For light backgrounds, shown up to 180 by 40 pixels"
+              },
+              "logoDark": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "For dark backgrounds"
+              },
+              "icon": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "The browser tab's icon"
+              }
+            },
+            "additionalProperties": false
+          },
+          "font": {
+            "type": "object",
+            "properties": {
+              "family": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "^[\\p{L}\\p{N} -]+$"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "src": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "weight": {
+                      "type": "string",
+                      "pattern": "^[1-9]\\d{0,2}( [1-9]\\d{0,2})?$"
+                    },
+                    "style": {
+                      "type": "string",
+                      "enum": ["normal", "italic"]
+                    }
+                  },
+                  "required": ["src"],
+                  "additionalProperties": false
+                },
+                "maxItems": 4
+              }
+            },
+            "required": ["family"],
+            "additionalProperties": false
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 24,
+            "description": "How round corners are"
+          },
+          "density": {
+            "type": "string",
+            "enum": ["comfortable", "compact"]
+          },
+          "navigation": {
+            "type": "string",
+            "enum": ["side", "top"],
+            "description": "Where the menu is on a computer"
+          }
+        },
+        "required": ["format", "name"],
+        "additionalProperties": false,
+        "description": "The office app's theme format, version 1, less colors and brand.manifest. Each file is named as in files"
+      },
       "FleetSetting": {
         "type": "object",
         "properties": {
@@ -2826,9 +3080,19 @@
               }
             },
             "required": ["name", "mainColor", "menuColor", "palette", "logoUrl"]
+          },
+          "theme": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CompanyTheme"
+              },
+              {
+                "description": "The company's own theme for its apps, whether or not it has a name. null: none"
+              }
+            ]
           }
         },
-        "required": ["brand"]
+        "required": ["brand", "theme"]
       },
       "LoadTracking": {
         "type": "object",
@@ -40890,6 +41154,391 @@
         "x-required-scopes": ["olliefms:system:admin"]
       }
     },
+    "/v1/system/brand/theme": {
+      "get": {
+        "tags": ["email"],
+        "operationId": "brand.theme",
+        "summary": "The company's own theme",
+        "responses": {
+          "200": {
+            "description": "The theme, null when it has none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyThemeSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      },
+      "put": {
+        "tags": ["email"],
+        "operationId": "brand.themeSet",
+        "summary": "Set the company's own theme",
+        "description": "Replaces the whole theme, files and all. A theme is data: nothing in it is run. Its files are public. Audited.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyThemePut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The theme",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyThemeSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field or a file that can't be used (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This server doesn't let companies have themes (themes-off)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "More than 3 MiB (payload-too-large)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      },
+      "delete": {
+        "tags": ["email"],
+        "operationId": "brand.themeRemove",
+        "summary": "Go back to the default look",
+        "description": "Removes the theme and its files. The logo and colors stay. Audited.",
+        "responses": {
+          "204": {
+            "description": "Removed, or there was none"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
     "/v1/settings/fleet": {
       "get": {
         "tags": ["settings"],
@@ -43594,7 +44243,7 @@
         "description": "Public, for an app's page before sign-in. brand is null until the company has a name of its own. logoUrl is a path on this server.",
         "responses": {
           "200": {
-            "description": "The company's name, colors and logo",
+            "description": "The company's name, colors, logo and theme",
             "content": {
               "application/json": {
                 "schema": {
@@ -113526,7 +114175,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^(page|invoice|statement|schedule|logo):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+              "pattern": "^(page|invoice|statement|schedule|logo|theme):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
             },
             "required": true,
             "name": "from",
@@ -113535,7 +114184,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^(page|invoice|statement|schedule|logo):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+              "pattern": "^(page|invoice|statement|schedule|logo|theme):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
             },
             "required": true,
             "name": "through",

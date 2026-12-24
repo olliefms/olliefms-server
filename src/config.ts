@@ -1245,6 +1245,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),
     email: emailConfig(env),
+    // Whether a company may have a theme of its own (docs/design/company-themes.md).
+    companyThemes: onOff("COMPANY_THEMES", env.COMPANY_THEMES),
     tracking: trackingConfig(env),
     maintenance: maintenanceConfig(env),
     hos: hosConfig(env),

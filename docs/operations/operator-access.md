@@ -20,6 +20,7 @@ Nothing needs setting up for that: the operator scopes are optional.
 | Fleet settings: geofence, late notices, compliance notice days, tracking link lifetimes, maintenance and hours of service defaults ([the list](tenancy.md#settings-per-tenant)) | Its own value: `/v1/settings/fleet` | The value a company follows until it sets its own (environment); `olliefms tenant settings` for support |
 | Which [features](feature-switches.md) the company uses | Yes: `/v1/settings/features` | When it makes the company, or `olliefms tenant features` for support |
 | Outbound email | Own SMTP server, display name, Reply-To, logo ([email and branding](email-and-branding.md)) | Default relay, and whether companies may bring their own (`EMAIL_TENANT_SMTP`) |
+| The look of its apps ([theme](email-and-branding.md#the-companys-own-theme)) | Yes: `/v1/system/brand/theme` | Whether companies may have one (`COMPANY_THEMES`) |
 | Modules | Turn on, set up and connect a loaded one (`/v1/modules`), but not one that [serves the whole server](modules.md#tenancy) | Which are loaded (`OLLIE_MODULES`), `MODULES_SECRET_KEY` |
 | Users, roles, owners, OAuth clients, service accounts | Its own | Break-glass commands (`olliefms user ...`, `create-owner`); `IDP_*` settings |
 | Everyone's webhooks | List and turn off its own people's | `WEBHOOKS=off` for all |

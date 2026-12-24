@@ -14,6 +14,8 @@ import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeCursor, decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { CompanyTheme } from "../themes/routes.js";
+import { shownTheme } from "../themes/store.js";
 import {
   brandPalette,
   clearLogo,
@@ -695,9 +697,12 @@ const companyRoute = classifyRoute(
                 logoUrl: z.string().nullable(),
               })
               .nullable(),
+            theme: CompanyTheme.nullable().openapi({
+              description: "The company's own theme for its apps, whether or not it has a name. null: none",
+            }),
           })
           .openapi("ShownBrand"),
-        "The company's name, colors and logo",
+        "The company's name, colors, logo and theme",
       ),
     },
   }),
@@ -708,7 +713,8 @@ const companyRoute = classifyRoute(
 // (outside /v1). The hash in the logo's path makes it cacheable for ever.
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(companyRoute, async (c) => {
-    return c.json({ brand: await shownBrand(deps.db) }, 200, { "cache-control": "no-cache" });
+    const theme = deps.config.companyThemes ? await shownTheme(deps.db) : null;
+    return c.json({ brand: await shownBrand(deps.db), theme }, 200, { "cache-control": "no-cache" });
   });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });
   app.get("/brand/logo/:file", async (c) => {

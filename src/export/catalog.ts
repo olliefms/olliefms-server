@@ -197,6 +197,8 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
     where: `t.key in (${SETTINGS_KEPT.map((k) => `'${k}'`).join(", ")}) or t.key like 'tunable:%'`,
   },
   tenant_brand: { about: "The company's name, color and logo in its emails and apps" },
+  tenant_theme: { about: "The look the company gave its apps" },
+  tenant_theme_file: { about: "The images and fonts of that look" },
   module_state: {
     about: "Add-on modules: which are on, and their settings",
     omit: ["secrets", "credentials"],

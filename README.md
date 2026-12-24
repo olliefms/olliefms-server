@@ -876,7 +876,7 @@ address refused for good is suppressed.
 
 | | Owner | Others |
 |---|---|---|
-| Own SMTP server, brand and logo, test message, email log, suppressions (`/v1/system/email`, `/v1/system/brand`) | yes (`system:admin`) | no |
+| Own SMTP server, brand, logo and [theme](docs/operations/email-and-branding.md#the-companys-own-theme) (`COMPANY_THEMES`), test message, email log, suppressions (`/v1/system/email`, `/v1/system/brand`) | yes (`system:admin`) | no |
 
 Settings, egress (SMTP is plain TCP, not through `HTTPS_PROXY`), upgrade
 notes and how to look into a message that did not arrive, with the

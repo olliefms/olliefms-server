@@ -7,7 +7,7 @@ import { CSV_START, csvLine } from "./csv.js";
 import type { StreamEntry } from "./zip.js";
 
 // The company's files, in parts a browser can take: the pages of its
-// documents, from the blob store, and the PDFs and the logo kept in the
+// documents, from the blob store, and the PDFs, the logo and the theme's files kept in the
 // database. A part is a range of the files in one fixed order, so nothing is
 // prepared or stored, and a part that failed is asked for again.
 
@@ -15,7 +15,7 @@ export const PART_BYTES = 250_000_000;
 export const PART_FILES = 2_000;
 
 // In the order they are exported.
-export const FILE_KINDS = ["page", "invoice", "statement", "schedule", "logo"] as const;
+export const FILE_KINDS = ["page", "invoice", "statement", "schedule", "logo", "theme"] as const;
 type FileKind = (typeof FILE_KINDS)[number];
 export type FileRef = { kind: FileKind; id: string };
 
@@ -41,6 +41,7 @@ const allFiles = sql`(
   union all select 2, id, octet_length(pdf) from customer_statement where tenant_id = ${HERE}
   union all select 3, id, octet_length(pdf) from factoring_schedule where tenant_id = ${HERE} and pdf is not null
   union all select 4, tenant_id, octet_length(logo) from tenant_brand where tenant_id = ${HERE} and logo is not null
+  union all select 5, id, octet_length(bytes) from tenant_theme_file where tenant_id = ${HERE}
 )`;
 
 export type FilePart = { from: FileRef; through: FileRef; files: number; bytes: number };
@@ -144,6 +145,11 @@ export async function filesOf(db: Pick<Db, "execute">, from: FileRef, through: F
         x.logo_media_type, false, null
       from (select b.*, b.tenant_id as id from tenant_brand b) x
       where x.tenant_id = ${HERE} and x.logo is not null and ${within(4, from, through)}
+      union all
+      select 5, x.id, octet_length(x.bytes), ${day(sql`x.created_at`)}, 'theme', null, null, null, x.sha256,
+        x.media_type, false, null
+      from tenant_theme_file x
+      where x.tenant_id = ${HERE} and ${within(5, from, through)}
     ) f order by n, id`);
   return (rows as FileRow[]).map((r) => ({ ...r, n: Number(r.n), size: Number(r.size) }));
 }
@@ -173,6 +179,7 @@ const EXTENSION: Record<string, string> = {
   "image/heic": "heic",
   "image/webp": "webp",
   "image/tiff": "tif",
+  "font/woff2": "woff2",
 };
 
 // Safe in a file name on every system, and never a path.
@@ -227,6 +234,7 @@ async function bytesOf(db: Db, store: BlobStore, f: FileRow): Promise<Uint8Array
     sql`select pdf as bytes from customer_statement where id = ${f.id}`,
     sql`select pdf as bytes from factoring_schedule where id = ${f.id}`,
     sql`select logo as bytes from tenant_brand where tenant_id = ${f.id}`,
+    sql`select bytes from tenant_theme_file where id = ${f.id}`,
   ][f.n];
   const { rows } = await db.execute<{ bytes: Buffer | null }>(from as ReturnType<typeof sql>);
   return rows[0]?.bytes ?? null;

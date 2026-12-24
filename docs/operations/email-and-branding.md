@@ -43,6 +43,7 @@ commands for support. Every other setting is split the same way:
 | `SMTP_USER` | none | Sign-in name, if the relay needs one. |
 | `SMTP_PASSWORD` or `SMTP_PASSWORD_FILE` | none | Its password, or a file holding it (read once, at the first send). Needs `SMTP_USER`. |
 | `EMAIL_TENANT_SMTP` | `on` | `off` refuses tenants their own SMTP server (`409 tenant-smtp-off`) and ignores any already stored: every tenant sends through the server's default. |
+| `COMPANY_THEMES` | `on` | `off` lets no company have a [theme of its own](#the-companys-own-theme) (`409 themes-off`), and hides any already stored without deleting it. Set the same on every instance. |
 | `EMAIL_LOG_RETENTION_DAYS` | 30 | Messages older than this are deleted from the log, daily (`email.prune`). |
 | `MODULES_SECRET_KEY` | none | Already used by modules. Also encrypts tenants' SMTP passwords and the secret of a company's [own sign-in server](company-sign-in.md); without it a tenant cannot store one (`409 secret-key-missing`). Losing it means each tenant re-enters its password. |
 
@@ -165,6 +166,27 @@ Email and the tracking page use the light palette, in dark mode too: a mail app
 doesn't say which it shows, and logos are made for white. PDFs (invoices,
 statements) stay black on white. Email templates are planned.
 
+## The company's own theme
+
+A company can give its apps a look of its own: the app's name, a logo for the menu, the tab's icon, a font, corners,
+spacing, and a menu at the side or along the top. Its administrator (`system:admin`) uploads it in the office app
+under Settings, Appearance. It is data in the office app's
+[theme format](https://github.com/olliefms/olliefms-app/blob/main/docs/themes.md), never code, and the decisions are in
+[company themes](../design/company-themes.md). For now the office app follows it.
+
+- `GET /v1/system/brand/theme` shows it, and whether this server allows themes (`available`).
+- `PUT /v1/system/brand/theme` replaces it whole: `{"theme": {...}, "files": {"logo.png": "<base64>"}}`. Images are PNG
+  or WebP of at most 512 KB and 1024 pixels each way, fonts are WOFF2 of at most 300 KB, four at most, and all files
+  together are at most 2 MB. A request can reach 3 MB, so a proxy in front has to let that through. If anything is
+  wrong, nothing changes. `colors` and `brand.manifest` are refused: colors are the brand's.
+- `DELETE /v1/system/brand/theme` goes back to the default look. The logo and colors stay.
+
+`GET /v1/brand` gives the theme to anyone, and its files are public at `/brand/theme/<sha256>.<ext>` on the company's
+own host, so a proxy that passes `/brand/*` needs nothing more. A company needs the right to serve its font on the
+web. The theme and its files are in the company's export.
+
+Migration 0105 adds two tables, `tenant_theme` and `tenant_theme_file`, both empty, and changes none.
+
 ## Looking into it
 
 - `GET /v1/system/email` (or `olliefms email show`): whether the tenant can
@@ -183,5 +205,6 @@ statements) stay black on white. Email templates are planned.
 
 Every change through the API or CLI writes an `admin_audit` row
 (`email smtp set`, `email smtp unset`, `email suppression remove`,
-`brand set`, `brand logo set`, `brand logo remove`) with the host, port,
+`brand set`, `brand logo set`, `brand logo remove`, `brand theme set`,
+`brand theme remove`) with the host, port,
 user and From address, never the password.

@@ -174,7 +174,7 @@ describe("role bundles", () => {
   // A scope added to the catalog and not to the owner list fails here.
   it("owner holds every scope a person can hold, :self forms included", () => {
     // The server operator's are no company role's (docs/operations/operator-access.md).
-    const withheld: Scope[] = ["positions:write", "instance:read", "instance:write"];
+    const withheld: Scope[] = ["positions:write", "instance:read", "instance:provision", "instance:write"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
     expect(roleScopes("owner")).toHaveLength(88);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));

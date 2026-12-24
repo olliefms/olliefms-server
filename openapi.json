@@ -40345,10 +40345,13 @@
             "bearer": []
           },
           {
+            "oidc": ["olliefms:instance:provision"]
+          },
+          {
             "oidc": ["olliefms:instance:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:instance:write"]
+        "x-required-scopes": ["olliefms:instance:provision", "olliefms:instance:write"]
       }
     },
     "/v1/instance/tenants/{slug}": {
@@ -40868,10 +40871,13 @@
             "bearer": []
           },
           {
+            "oidc": ["olliefms:instance:provision"]
+          },
+          {
             "oidc": ["olliefms:instance:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:instance:write"]
+        "x-required-scopes": ["olliefms:instance:provision", "olliefms:instance:write"]
       }
     },
     "/v1/instance/tenants/{slug}/suspension": {

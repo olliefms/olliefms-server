@@ -156,8 +156,8 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
       "[--auth-method client_secret_basic|client_secret_post]",
     summary:
       "Register a service account: an OAuth client using client_credentials, for exactly the scopes listed, " +
-      "and its principal, together. system:admin, users:write and the operator's instance:read and " +
-      "instance:write need --allow-privileged. The secret is " +
+      "and its principal, together. system:admin, users:write and the operator's instance:read, " +
+      "instance:provision and instance:write need --allow-privileged. The secret is " +
       "printed once.",
   },
   {

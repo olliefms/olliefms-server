@@ -172,7 +172,7 @@ describe("hours carried on by where the truck was", () => {
     expect(pause.estimate).toMatchObject({ rests: [], parked: { counted: "short" } });
   });
 
-  it("asks about a night at a pickup, and takes the answer as it was offered", async () => {
+  it("counts a night at a pickup as a rest unasked, and takes a correction as it was offered", async () => {
     const { truck, driver } = await seated();
     const load = await ok(
       send("POST", "/v1/loads", {
@@ -206,19 +206,20 @@ describe("hours carried on by where the truck was", () => {
     const skipped = (at: Date | null) =>
       t.db.update(tripStop).set({ skippedAt: at }).where(eq(tripStop.id, pickup.id));
     await skipped(new Date());
-    expect((await available(driver.id)).unusable).toBe("may_have_rested");
+    expect((await available(driver.id)).estimate?.parked?.atStop).toBe(true);
     await skipped(null);
     const asked = await available(driver.id);
     expect(asked).toMatchObject({
-      now: null,
-      unusable: "may_have_rested",
-      estimate: { rests: [], parked: { atStop: true, counted: "unconfirmed" } },
+      now: { driveMinutes: 660, windowMinutes: 840 },
+      unusable: null,
+      estimate: { parked: { atStop: true, counted: "rest" } },
     });
+    expect(asked.estimate?.rests).toHaveLength(1);
     const plan = await ok<{ verdict: string; warnings: Array<{ code: string }> }>(
       send("GET", `/v1/trips/${trip.id}/hours-plan`),
     );
-    expect(plan.verdict).not.toBe("on_time");
-    expect(plan.warnings.map((w) => w.code)).toContain("no_hours");
+    expect(plan.verdict).toBe("on_time");
+    expect(plan.warnings.map((w) => w.code)).toContain("rest_estimated");
 
     await ok(
       send("POST", "/v1/hos/hours", { driverId: driver.id, ...asked.estimate?.parked?.ifOffDuty }),
@@ -242,7 +243,7 @@ describe("hours carried on by where the truck was", () => {
     near(worked.now?.driveMinutes, 660 - 60);
   });
 
-  it("never plans on time on a rest nobody confirmed", async () => {
+  it("plans on a rest nobody confirmed, and says it is an estimate", async () => {
     const { truck, driver } = await seated();
     await enter(driver.id, 14);
     const road = drive(14, 11);
@@ -255,7 +256,7 @@ describe("hours carried on by where the truck was", () => {
         }),
       );
     const guessed = await plan();
-    expect(guessed.verdict).toBe("unknown");
+    expect(guessed.verdict).toBe("on_time");
     expect(guessed.warnings.map((w) => w.code)).toContain("rest_estimated");
     const { estimate } = await available(driver.id);
     await ok(send("POST", "/v1/hos/hours", { driverId: driver.id, ...estimate?.parked?.ifOffDuty }), 201);
@@ -333,7 +334,7 @@ describe("hours carried on by where the truck was", () => {
     const { truck, driver } = await seated();
     await enter(driver.id, 12, { status: "off_duty", driveMinutes: 60, windowMinutes: 60 });
     await post(truck.id, [{ at: 12.7, ...DALLAS }, ...drive(0.5, 0, DALLAS.lng - 5)]);
-    expect(await available(driver.id)).toMatchObject({ now: null, unusable: "may_have_rested" });
+    expect(await available(driver.id)).toMatchObject({ now: null, unusable: "too_old" });
   });
 
   it("does not count a rest saved again after driving as unbroken", async () => {

@@ -20,11 +20,11 @@ import {
 // A driver's clocks carried on from the hours entered by what their truck was
 // seen to do since (docs/design/parked-breaks.md). Pure: src/hos/track.ts reads
 // the positions. Hours a person entered always stand as of their asOf; only
-// what comes after is worked out, and whatever was not seen counts as driving,
-// the worst case. A parked truck proves the driver was not driving it, which is
-// all a 30-minute break needs. It does not prove they were off duty, which 10
-// hours need: those are counted, marked as an estimate, and never at a pickup
-// or delivery.
+// what comes after is worked out. Parked 30 minutes is a break and parked 10
+// hours a rest, wherever the truck stood: a parked truck does not prove its
+// driver was off duty, so the rest is marked as an estimate, and nobody has to
+// confirm it. A truck out of sight counts as driving, the worst case, unless it
+// is next seen where it was.
 
 // How long two positions of a truck in the same place may lie apart for it to
 // have stood there in between: a tablet off its charger sends one every 30
@@ -66,8 +66,8 @@ export type StopVisit = {
 
 export type Track = { chunks: Chunk[]; stops: StopVisit[] };
 
-type Part = { from: number; to: number; seen: boolean };
-type Stay = { kind: "stay"; from: number; to: number; box: Box; parts: Part[] };
+// quiet: the last known of the truck, which has not been heard from since.
+type Stay = { kind: "stay"; from: number; to: number; box: Box; quiet?: boolean };
 type Span = { from: number; to: number; box: Box | null };
 type Piece = Stay | ({ kind: "moving" } & Span) | ({ kind: "unseen" } & Span);
 
@@ -90,20 +90,17 @@ export function piecesOf(chunks: readonly Chunk[], since: number, now: number): 
       last.box = last.box && box ? around(last.box, box) : (last.box ?? box);
     } else out.push({ kind, from, to, box });
   };
-  const stand = (from: number, to: number, box: Box, seen: boolean) => {
+  const stand = (from: number, to: number, box: Box) => {
     const last = out.at(-1);
     if (last?.kind === "stay" && last.to === from) {
       const whole = around(last.box, box);
       if (across(whole) <= SAME_PLACE_MILES) {
-        const part = last.parts.at(-1) as Part;
-        if (part.seen === seen) part.to = to;
-        else last.parts.push({ from, to, seen });
         last.to = to;
         last.box = whole;
         return;
       }
     }
-    out.push({ kind: "stay", from, to, box, parts: [{ from, to, seen }] });
+    out.push({ kind: "stay", from, to, box });
   };
   for (const c of chunks) {
     const from = Math.max(c.from, at);
@@ -111,15 +108,18 @@ export function piecesOf(chunks: readonly Chunk[], since: number, now: number): 
     if (to <= from) continue;
     if (from > at) push("unseen", at, from, null);
     if (c.kind === "moving") push("moving", from, to, c);
-    else if (across(c) <= SAME_PLACE_MILES && !c.miles) stand(from, to, c, c.kind === "still");
+    else if (across(c) <= SAME_PLACE_MILES && !c.miles) stand(from, to, c);
     else push(c.kind === "still" ? "moving" : "unseen", from, to, c);
     at = to;
   }
   const last = out.at(-1);
   if (now > at) {
     const lately = now - at <= SEEN_EVERY;
-    if (last?.kind === "stay" && last.to === at) stand(at, now, last.box, lately);
-    else push(last?.kind === "moving" && lately ? "moving" : "unseen", at, now, null);
+    if (last?.kind === "stay" && lately) stand(at, now, last.box);
+    else {
+      if (last?.kind === "stay") last.quiet = true;
+      push(last?.kind === "moving" && lately ? "moving" : "unseen", at, now, null);
+    }
   }
   return out;
 }
@@ -138,6 +138,18 @@ function atStop(stay: { from: number; to: number; box: Box }, stops: readonly St
     return Math.min(stay.to, s.departed ?? stay.to) - Math.max(stay.from, s.arrived) > STOP_OVERLAP;
   });
 }
+
+// Seen in one place before and after a silence, but at a stop far from there in
+// between, by the times recorded for it: it went out and came back.
+const wentOut = (c: Chunk, stops: readonly StopVisit[]) =>
+  c.kind === "silent" &&
+  stops.some(
+    (s) =>
+      s.lat !== null &&
+      s.lng !== null &&
+      haversineMiles((c.south + c.north) / 2, (c.west + c.east) / 2, s.lat, s.lng) > SITE_MILES &&
+      [s.arrived, s.departed].some((at) => at !== null && at > c.from && at < c.to),
+  );
 
 // When a truck left where its driver was entered as at rest, going more than a
 // mile from there however slowly or often it halted; null when it did not. It
@@ -177,17 +189,15 @@ export type Clocked = {
   recap: number[];
 };
 
-// The time parked to ask about: the latest of 10 hours or more, else the latest
-// of 30 minutes or more.
+// The time parked a driver may correct: the latest of 10 hours or more, else the
+// latest of 30 minutes or more.
 export type ParkedStay = {
   from: number;
   // Null: still there.
   to: number | null;
   atStop: boolean;
-  // rest: 10 hours or more, counted as off duty; unconfirmed: as long, but
-  // where or how it was seen leaves it to the driver; short: under 10 hours,
-  // counted as on duty.
-  counted: "rest" | "unconfirmed" | "short";
+  // rest: 10 hours or more, counted as off duty; short: less, counted as on duty.
+  counted: "rest" | "short";
   // The hours at the end of it had the driver been off duty through it and the
   // estimated rests before it, or on duty through them all: neither passes a
   // guess on as something somebody said.
@@ -233,72 +243,65 @@ export function projectSeen(
     if (!clocks.midSplit) clocks.splitting(false);
     since = left;
   }
-  const pieces = piecesOf(seen, since, now);
+  const pieces = piecesOf(
+    seen.map((c) => (wentOut(c, track.stops) ? { ...c, miles: SITE_MILES } : c)),
+    since,
+    now,
+  );
   // The same with every estimated rest counted as on duty.
   const worst = clocks.copy();
   const seenAt = Math.min(now, Math.max(...seen.map((c) => c.to)));
   const estimate: Estimate = { seenAt, rests: [], stay: null };
-  // Hours that may have been a full rest: nothing is known until one is sure.
-  let doubt = false;
-  // Such hours in which the truck was nowhere to be seen: no time parked to ask about.
+  // Out of sight for 10 hours or more: nothing is known until the next rest.
   let lost = false;
   let unseenSince: number | null = null;
   const work = (from: number, to: number, how: "driving" | "standing" | "unseen") => {
     unseenSince = how === "unseen" ? (unseenSince ?? from) : null;
     for (const c of [clocks, worst]) c.work(from, to, how !== "standing");
   };
-  const ask = (from: number, to: number, here: boolean, counted: ParkedStay["counted"], going: boolean) => {
-    if (counted === "short" && (lost || (estimate.stay && estimate.stay.counted !== "short"))) return;
+  const offer = (p: Stay, counted: ParkedStay["counted"]) => {
+    if (counted === "short" && (lost || estimate.stay?.counted === "rest")) return;
+    // Still there, though perhaps not heard from for a while.
+    const going = p.to === now || p.quiet === true;
     const offDuty = clocks.copy();
-    offDuty.rest(from, to);
+    offDuty.rest(p.from, p.to);
     const onDuty = worst.copy();
-    onDuty.work(from, to, false);
+    onDuty.work(p.from, p.to, false);
     estimate.stay = {
-      from,
-      to: going ? null : to,
-      atStop: here,
+      from: p.from,
+      to: going ? null : p.to,
+      atStop: atStop(p, track.stops),
       counted,
       // One that is over is entered as back on duty: nothing else would say when
       // it ended, and a rest entered goes on until the truck is a mile away.
-      offDuty: clocked(offDuty, to, going ? from : null),
-      onDuty: clocked(onDuty, to, null),
+      offDuty: clocked(offDuty, p.to, going ? p.from : null),
+      onDuty: clocked(onDuty, p.to, null),
     };
   };
-  for (const p of pieces) {
+  for (const [i, p] of pieces.entries()) {
     if (p.kind !== "stay") {
       if (p.kind === "unseen" && p.to - p.from >= DAILY_REST) {
-        doubt = true;
         lost = true;
-        estimate.stay = null;
+        const before = pieces[i - 1];
+        if (!(before?.kind === "stay" && before.quiet)) estimate.stay = null;
       }
       work(p.from, p.to, p.kind === "moving" ? "driving" : "unseen");
-      continue;
-    }
-    const halt = p.to - p.from < SHORTEST_STAY;
-    const here = !halt && atStop(p, track.stops);
-    const sure = here ? [] : p.parts.filter((x) => x.seen && x.to - x.from >= DAILY_REST);
-    if (!halt && !sure.length) {
-      const long = p.to - p.from >= DAILY_REST;
-      ask(p.from, p.to, here, long ? "unconfirmed" : "short", p.to === now);
-      if (long) doubt = true;
-    }
-    for (const part of p.parts) {
-      if (!sure.includes(part)) {
-        work(part.from, part.to, !part.seen ? "unseen" : halt ? "driving" : "standing");
-        continue;
-      }
-      // Still there, though not heard from for a while.
-      ask(part.from, part.to, here, "rest", p.to === now);
+    } else if (p.to - p.from < SHORTEST_STAY) {
+      work(p.from, p.to, "driving");
+    } else if (p.to - p.from < DAILY_REST) {
+      offer(p, "short");
+      work(p.from, p.to, "standing");
+    } else {
+      offer(p, "rest");
       unseenSince = null;
-      clocks.rest(part.from, part.to);
+      clocks.rest(p.from, p.to);
       if (!clocks.midSplit) clocks.splitting(false);
-      worst.work(part.from, part.to, false);
-      estimate.rests.push({ from: part.from, to: part.to });
-      doubt = false;
+      worst.work(p.from, p.to, false);
+      estimate.rests.push({ from: p.from, to: p.to });
       lost = false;
     }
   }
-  if (doubt) return { projection: { usable: false, reason: "may_have_rested" }, estimate };
+  if (lost) return { projection: { usable: false, reason: "too_old" }, estimate };
   if (unseenSince !== null && now - unseenSince > ON_DUTY_USABLE) {
     return { projection: { usable: false, reason: "too_old" }, estimate };
   }

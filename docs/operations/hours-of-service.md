@@ -35,8 +35,7 @@ to `false` on day cabs (`PATCH /v1/trucks/{id}`).
 Since 2026-12-24 hours carry on by themselves from the truck's positions
 ([below](#hours-that-carry-on-by-themselves)). No migration and no new scope.
 It is on after the upgrade: to keep hours as they were, set
-`HOS_FROM_POSITIONS=off`. Another program reading `GET /v1/hos/available` meets
-one new value of `unusable`, `may_have_rested`.
+`HOS_FROM_POSITIONS=off`.
 
 ## Settings
 
@@ -120,20 +119,21 @@ those, the driver's own phone), the time since the entry is read from it:
 | --- | --- |
 | Drove, or halted under 30 minutes | Driving |
 | Stood 30 minutes or more | On duty, not driving: the 30-minute break is taken |
-| Stood 10 hours or more | A full rest, **as an estimate** |
-| Stood 10 hours or more at a pickup or delivery of the driver's trip | Not known: `unusable` is `may_have_rested`, ask the driver |
-| Was not seen | Driving, the worst case; 10 hours or more of it: `may_have_rested` |
+| Stood 10 hours or more, a pickup or delivery included | A full rest, **as an estimate** |
+| Was silent, and next seen in the same place | Parked there all along, unless its odometer turned or a stop far away has a time in between |
+| Was silent, and is still, or was next seen elsewhere | Driving, the worst case; 10 hours or more of it: not known (`unusable` is `too_old`) until its next rest or entry |
 
-A parked truck does not prove its driver was off duty. So a plan that counts on
-such a rest warns `rest_estimated` and never says `on_time` until it is
-confirmed. Hours somebody enters always win.
+Nobody is asked to confirm anything. A parked truck does not prove its driver
+was off duty, and ten hours waiting for a dock look like a night's sleep, so a
+plan that counts on such a rest carries the warning `rest_estimated`; its
+verdict is given all the same. A driver who worked through it corrects the
+hours, and hours somebody enters always win.
 
 `estimate` in `GET /v1/hos/available` shows the rests counted, and in `parked`
-the time to ask the driver about: the latest of 10 hours or more, else the
-latest of 30 minutes or more. Send its `ifOffDuty` or `ifOnDuty` to
-`POST /v1/hos/hours` with the `driverId` to confirm or correct it. "On duty"
-also takes back every other rest that was only estimated. Where `parked` is
-empty there is nothing to confirm: enter the hours.
+the time a driver may put right: the latest of 10 hours or more, else the
+latest of 30 minutes or more (`atStop`: at a pickup or delivery). Send its
+`ifOffDuty` or `ifOnDuty` to `POST /v1/hos/hours` with the `driverId`. "On duty"
+also takes back every other rest that was only estimated.
 
 It works for a driver alone in the truck, for 7 days after an entry. **Seat
 drivers in their trucks** ([drivers-and-assets.md](drivers-and-assets.md)); one
@@ -180,7 +180,7 @@ booked yet. Where a plan's figures come from:
   34-hour restart, whichever is less late.
 
 `verdict` is `on_time` only with usable hours for every driver, known miles
-and nothing guessed; `unknown` is not a yes. `leaveBy` is a late start, to a
+and nothing guessed but a rest while parked (`rest_estimated`); `unknown` is not a yes. `leaveBy` is a late start, to a
 quarter of an hour, that still makes every appointment. Now and then a later
 one exists, but the one given works.
 
@@ -250,13 +250,14 @@ never refuses a trip for hours.
   driver was entered as at rest. Enter the hours again.
 - A driver shown `moved_since` arrived at a stop after the rest they entered:
   enter their hours again.
-- A driver shown `may_have_rested`: ask whether they were off duty, and enter
-  their hours, or send `ifOffDuty` or `ifOnDuty` from `estimate.parked`. Give
-  facilities an address or coordinates: a stop without them is recognised only
-  by its recorded arrival.
-- A night's rest that was not counted: the truck was moved in between, at a
-  stop, silent for over 35 minutes (a tablet set to pause off its charger), or
-  another driver is still seated in it or on a trip of it left open.
+- A driver shown `too_old` soon after an entry: their truck was out of sight for
+  10 hours or more. It ends with the next rest, or enter their hours.
+- A night's rest that was not counted: the truck was moved in between, has been
+  silent since (a tablet set to pause off its charger: it counts once the truck
+  is heard from again in the same place), or another driver is still seated in
+  it or on a trip of it left open.
+- A rest counted that was none, such as ten hours of loading: enter the hours,
+  or send `ifOnDuty` from `estimate.parked`.
 - `restBroken` on a driver, or in the answer to hours just entered: the entry
   repeats the start of an earlier rest, but the driver drove in between. The rest
   counts from the entry's `asOf`. If a later rest began before that, enter the

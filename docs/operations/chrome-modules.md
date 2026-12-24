@@ -4,6 +4,8 @@ For whoever runs an olliefms server for several companies, and their administrat
 draws the office app's menu and bars for one company. What it can do, and how to write one, is in the office app's
 [guide](https://github.com/olliefms/olliefms-app/blob/main/docs/chrome.md).
 
+The office app has to be a version that reads it: one whose guide names this page.
+
 **With one company, you don't need this:** name the module in the office app's own `OLLIEFMS_CHROME` setting.
 
 ## Give a company a module
@@ -13,14 +15,15 @@ draws the office app's menu and bars for one company. What it can do, and how to
 2. **Put its files on the office app's host,** under `/extensions/` in a folder for that version, such as
    `/extensions/acme/2/`. Leave approved files as they are: a new version is a new folder. Anyone who knows the
    address can read them, other companies too, so there can be no secrets in them.
-3. **Set it for the company.** It is on at once, for whoever opens the app next:
+3. **Set it for the company.** Whoever opens the app next sees it:
 
    ```bash
    olliefms --tenant acme tenant chrome set /extensions/acme/2/chrome.json
    ```
 
-`olliefms --tenant acme tenant chrome show` says which one it has and whether it is on. The path has to be under
-`/extensions/`, in lowercase letters, digits, `.`, `-` and `_`. The server doesn't check that the files are there:
+`olliefms --tenant acme tenant chrome show` says which one it has and whether it is on. The path is
+that of a `.json` file in a folder under `/extensions/`, in lowercase letters, digits, `.`, `-` and `_`, and at most
+200 characters. If the company's administrators have switched theirs off, a new version stays off. The server doesn't check that the files are there:
 without them, the app shows its standard layout and its About screen says why.
 
 ## Take it away, or go back
@@ -30,7 +33,8 @@ without them, the app shows its standard layout and its About screen says why.
 - **By the company itself:** an administrator (`system:admin`) switches it off and on with
   `PATCH /v1/settings/chrome` `{"on": false}`. They can't choose another module.
 
-A change shows the next time somebody opens the app, within five seconds on every instance. Each change is in
+A change shows the next time somebody opens the app, normally within five seconds on every instance. While the
+database can't be reached, an instance goes on giving the last path it read. Each change is in
 `admin_audit`: `tenant chrome set`, `tenant chrome remove` and `tenant chrome switch`.
 
 `GET /v1/brand` gives the path to anyone, as the office app needs it before sign-in. It is kept in `tenant_setting`

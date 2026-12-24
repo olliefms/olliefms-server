@@ -36,14 +36,14 @@ export const forgetChrome = shown.forget;
 
 const CHROME_LOCK = 0x6f6368726f6d;
 
-/** Names the company's module and switches it on, or takes it away. */
+/** Names the company's module, or takes it away. A new version stays off where the company switched the last one off. */
 export async function setChrome(tx: Tx, path: string | null): Promise<CompanyChrome | null> {
   await lockForTenant(tx, CHROME_LOCK);
   if (path === null) {
     await tx.delete(tenantSetting).where(eq(tenantSetting.key, CHROME_KEY));
     return null;
   }
-  const chrome = { path, on: true };
+  const chrome = { path, on: (await getChrome(tx))?.on ?? true };
   await setTenantSetting(tx, CHROME_KEY, chrome);
   return chrome;
 }

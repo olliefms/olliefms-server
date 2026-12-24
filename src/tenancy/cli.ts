@@ -1,4 +1,4 @@
-import { getChrome, isChromePath, setChrome } from "../chrome/store.js";
+import { CHROME_PATH_MAX, getChrome, isChromePath, setChrome } from "../chrome/store.js";
 import { type AuditDraft, audited } from "../cli/audit.js";
 import { notFound, refused, usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
@@ -519,16 +519,22 @@ const chromeSet: Command = {
   name: "tenant chrome set",
   synopsis: "<path>",
   summary:
-    "Set the chrome module that draws a tenant's menu and bars, and switch it on. The path is its description's " +
+    "Set the chrome module that draws a tenant's menu and bars. It is on unless its administrators switched the " +
+    "last one off. The path is its description's " +
     "on the office app's host, such as /extensions/acme/2/chrome.json.",
   args: [1, 1],
   prepare(input) {
     const path = input.positionals[0] ?? "";
     if (!isChromePath(path))
-      throw usage("give a path under /extensions/, in lowercase, such as /extensions/acme/2/chrome.json");
+      throw usage(
+        "give the path of a .json file in a folder under /extensions/, in lowercase and at most " +
+          `${CHROME_PATH_MAX} characters, such as /extensions/acme/2/chrome.json`,
+      );
     return async ({ db }) => {
-      await audited(db, "tenant chrome set", { target: path, detail: { path } }, (tx) => setChrome(tx, path));
-      return { data: { chrome: { path, on: true } }, text: [`${path} is on`] };
+      const draft: AuditDraft = { target: path, detail: { path } };
+      const chrome = await audited(db, "tenant chrome set", draft, (tx) => setChrome(tx, path));
+      const off = `${path} is set, and off: the company's administrators switched theirs off`;
+      return { data: { chrome }, text: [chrome?.on ? `${path} is on` : off] };
     };
   },
 };

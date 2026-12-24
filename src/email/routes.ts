@@ -725,9 +725,12 @@ const companyRoute = classifyRoute(
 // (outside /v1). The hash in the logo's path makes it cacheable for ever.
 export function mountBrandAssets(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(companyRoute, async (c) => {
-    const theme = deps.config.companyThemes ? await shownTheme(deps.db) : null;
-    const brand = await shownBrand(deps.db);
-    const chrome = await shownChrome(deps.db);
+    const [brand, theme, chrome] = await Promise.all([
+      shownBrand(deps.db),
+      deps.config.companyThemes ? shownTheme(deps.db) : null,
+      // Without it the app draws its own menu, which is no reason to leave out the rest.
+      shownChrome(deps.db).catch(() => null),
+    ]);
     return c.json({ brand, theme, chrome }, 200, { "cache-control": "no-cache" });
   });
   const route = classifyRoute({ method: "get", path: "/brand/logo/{file}" }, { kind: "public" });

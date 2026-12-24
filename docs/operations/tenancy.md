@@ -248,6 +248,8 @@ Managing tenants themselves:
 | `tenant deletion cancel <slug>` | Call that off. |
 | `tenant delete <slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]` | Delete a closed tenant for good. A trial run without `--confirm`. |
 | `demo code create\|show\|revoke` | The pairing code of a demo company; works in the `--tenant` one ([demo company](demo-company.md)). |
+| `tenant chrome show\|set\|remove` | The module that draws a company's own menu and bars ([chrome modules](chrome-modules.md)); works in the `--tenant` one. |
+| `tenant features list\|set` | The features a company uses ([feature switches](feature-switches.md)); works in the `--tenant` one. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
 The operator can also list, add, suspend, resume, close and reopen tenants, schedule a

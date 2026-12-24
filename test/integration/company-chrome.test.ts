@@ -89,6 +89,11 @@ describe("a company's chrome module", () => {
     expect((await run("set", "/extensions/other/1/chrome.json")).code).toBe(0);
     expect(await now()).toEqual({ path: "/extensions/other/1/chrome.json", on: true });
     expect(await (await get()).json()).toEqual({ chrome: { path: MODULE, on: false } });
+    // A new version doesn't undo what the company's administrators chose.
+    expect((await cli(t, ["tenant", "chrome", "set", "/extensions/acme/3/chrome.json"])).code).toBe(0);
+    expect(await (await get()).json()).toEqual({
+      chrome: { path: "/extensions/acme/3/chrome.json", on: false },
+    });
     expect((await run("remove")).code).toBe(0);
     expect(await now()).toBeNull();
     expect((await run("remove")).code).toBe(0);

@@ -7,6 +7,7 @@ import { mountAccountingRoutes } from "./accounting/routes.js";
 import { mountActions } from "./actions/registry.js";
 import { mountAgentLinkRoutes } from "./agentLinks/routes.js";
 import { mountAttentionRoutes } from "./attention/routes.js";
+import { mountChromeRoutes } from "./chrome/routes.js";
 import { mountPermitBookRoutes } from "./compliance/bookRoutes.js";
 import type { Config } from "./config.js";
 import { BUILTIN_ISSUER } from "./core/auth/directory.js";
@@ -596,6 +597,7 @@ export function buildApp(given: AppDeps) {
   mountThemeRoutes(app, bound);
   mountTenancyRoutes(app, bound);
   mountFeatureRoutes(app, bound);
+  mountChromeRoutes(app, bound);
   mountBrandAssets(app, bound);
   mountThemeFiles(app, bound);
   mountTrackingRoutes(app, bound);

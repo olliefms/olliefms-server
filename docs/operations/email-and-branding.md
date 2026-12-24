@@ -159,8 +159,10 @@ display name is set, whatever else is; any other tenant has a name from the
 start. A server with `OIDC_ISSUER` set has its sign-in page elsewhere.
 
 `GET /v1/brand` gives the same name, colors, palette and logo address to anyone, with no
-sign-in, so that an app's own page before sign-in can match. Nothing else about
-the company is public: Reply-To is not in it.
+sign-in, so that an app's own page before sign-in can match. It also gives the
+company's [theme](#the-companys-own-theme) and the path of its
+[chrome module](chrome-modules.md), if it has them. Nothing else about the company
+is public: Reply-To is not in it.
 
 Email and the tracking page use the light palette, in dark mode too: a mail app
 doesn't say which it shows, and logos are made for white. PDFs (invoices,

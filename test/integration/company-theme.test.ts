@@ -59,7 +59,7 @@ describe("a company's theme", () => {
     expect(theme.brand.icon).toBe(theme.brand.logo);
     expect(theme).toMatchObject({ radius: 4, navigation: "top", font: { files: [{ style: "normal" }] } });
     // Though this company has no name of its own yet.
-    expect(await shown()).toEqual({ brand: null, theme });
+    expect(await shown()).toEqual({ brand: null, theme, chrome: null });
 
     const file = await t.app.request(theme.font.files[0]?.src ?? "");
     expect(file.status).toBe(200);

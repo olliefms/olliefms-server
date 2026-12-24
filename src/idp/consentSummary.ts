@@ -1,9 +1,9 @@
 import { SCOPE, type Scope } from "../core/auth/public.js";
 
 // What a program is asking for, in a few plain words, for the consent page: short
-// enough to be read. The page lists every scope too, folded, so this must name
-// everything the list holds, never more than it holds, and give what could do
-// lasting harm a line of its own.
+// enough to be read. What could do lasting harm always has a line of its own; the
+// everyday rest may be cut to examples (inBrief), as the page lists every scope
+// too, folded.
 
 export type ConsentSummary = {
   // Each a line: "Manage people and their sign-ins".
@@ -174,4 +174,31 @@ export function summarize(scopes: readonly string[]): ConsentSummary {
     remove: [...remove],
     see: [...see].filter((name) => !change.has(name)),
   };
+}
+
+// Longer lists than this are not read: three examples stand for them, and the
+// page's full list has the rest.
+const LISTED = 4;
+const EXAMPLES: readonly string[] = [BOOKS.all, PAY.all, TRIPS.all, "loads", "drivers"];
+
+function examples(names: readonly string[]): string {
+  const known = EXAMPLES.filter((name) => names.includes(name));
+  return inWords([...known, ...names.filter((name) => !known.includes(name))].slice(0, 3));
+}
+
+// The everyday records in part of a sentence, "It can ...", or null for none.
+export function inBrief({ change, remove, see }: Pick<ConsentSummary, "change" | "remove" | "see">) {
+  const some = remove.length > 0 && remove.every((name) => change.includes(name));
+  // Said of what can only be seen, too: more than it holds, never less.
+  if (change.length > LISTED) {
+    return `see and change ${change.every((name) => name.startsWith("your ")) ? "" : "other "}records, such as ${examples(change)}${
+      remove.length ? ", and delete some" : ""
+    }`;
+  }
+  const parts = [
+    ...(change.length ? [`change ${inWords(change)}${some ? ", and delete some of them" : ""}`] : []),
+    ...(remove.length && !some ? [`delete ${inWords(remove)}`] : []),
+    ...(see.length ? [`see ${see.length > LISTED ? `records such as ${examples(see)}` : inWords(see)}`] : []),
+  ];
+  return parts.length ? parts.join("; ") : null;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ALL_SCOPES, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
-import { reachesFar, summarize } from "../../src/idp/consentSummary.js";
+import { inBrief, reachesFar, summarize } from "../../src/idp/consentSummary.js";
 import { ROLES, roleScopes } from "../../src/idp/roles.js";
 
 describe("the consent page's summary", () => {
@@ -277,5 +277,26 @@ describe("the consent page's summary", () => {
         },
       }
     `);
+  });
+
+  it("says the everyday rest in a sentence, short for each built-in role", () => {
+    const said = Object.fromEntries(ROLES.map((role) => [role, inBrief(summarize(roleScopes(role)))]));
+    expect(said).toMatchInlineSnapshot(`
+      {
+        "billing": "change customers, fuel tax, documents and your own account; see records such as trips, loads and facilities",
+        "dispatcher": "see and change other records, such as trips, loads and drivers",
+        "driver": "see and change records, such as your own trips, your truck's location and your truck",
+        "fleet_manager": "see and change other records, such as trips, loads and drivers, and delete some",
+        "owner": "see and change other records, such as trips, loads and drivers, and delete some",
+        "safety": "see and change other records, such as drivers, trucks, trailers and hours of service",
+      }
+    `);
+    expect(inBrief(summarize([SCOPE.tripsDelete, SCOPE.loadsRead]))).toBe("delete trips; see loads");
+    expect(inBrief(summarize([SCOPE.usersWrite]))).toBeNull();
+  });
+
+  it("speaks of all records only when their export or import is asked for", () => {
+    const rest = roleScopes("owner").filter((scope) => !scope.startsWith("company:"));
+    expect(summarize(rest).far.join()).not.toContain("all records");
   });
 });

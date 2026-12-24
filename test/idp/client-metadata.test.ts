@@ -333,8 +333,9 @@ describe("a sign-in by a program nobody registered", () => {
       "Change money records",
     ])
       expect(view).toContain(`<li>${line}</li>`);
-    expect(view).toContain("It can also change trips, ");
-    expect(view).toContain(" and your own account, and delete some of them; see ");
+    expect(view).toContain(
+      "It can also see and change other records, such as trips, loads and drivers, and delete some.",
+    );
     expect(view).toContain("It stays connected while you are away.");
     expect(view).not.toContain("<code>olliefms:");
     expect(folded).toContain("olliefms:system:admin</code>");

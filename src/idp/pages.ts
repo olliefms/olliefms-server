@@ -29,7 +29,7 @@ import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE } from "./authSe
 import type { Logo } from "./branding.js";
 import { isStranger } from "./clients.js";
 import { colorStyle } from "./company.js";
-import { inWords, reachesFar, summarize } from "./consentSummary.js";
+import { inBrief, reachesFar, summarize } from "./consentSummary.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
@@ -477,15 +477,9 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   // Deny stay near.
   const scopeSummary = (names: readonly string[]) => {
     const { far, change, remove, see } = summarize(names.map(shortScope));
-    // Which ones is in the full list.
-    const someOfThem = remove.length > 0 && remove.every((name) => change.includes(name));
-    const everyday = [
-      ...(change.length ? [`change ${inWords(change)}${someOfThem ? ", and delete some of them" : ""}`] : []),
-      ...(remove.length && !someOfThem ? [`delete ${inWords(remove)}`] : []),
-      ...(see.length ? [`see ${inWords(see)}`] : []),
-    ];
+    const everyday = inBrief({ change, remove, see });
     const sentences = [
-      ...(everyday.length ? [`It can ${far.length ? "also " : ""}${everyday.join("; ")}.`] : []),
+      ...(everyday ? [`It can ${far.length ? "also " : ""}${everyday}.`] : []),
       ...(names.includes("offline_access") ? ["It stays connected while you are away."] : []),
     ];
     const reach = (name: string) => Number(reachesFar(shortScope(name)));

@@ -30,8 +30,12 @@ export type PairingRecord = typeof devicePairing.$inferSelect;
 export type PairingStatus = "waiting" | "used" | "cancelled" | "expired";
 
 // 256 is a multiple of 32, so every character is as likely as another.
-const newCode = () => Array.from(randomBytes(LENGTH), (b) => ALPHABET[b & 31]).join("");
+export const newCode = () => Array.from(randomBytes(LENGTH), (b) => ALPHABET[b & 31]).join("");
 export const showCode = (code: string) => `${code.slice(0, 5)}-${code.slice(5)}`;
+
+// What the tablet app opens. Its server is where the app then sends everything.
+export const pairingLink = (server: string, code: string) =>
+  `olliefms-cab://pair?server=${encodeURIComponent(server)}&code=${code}`;
 
 // A code as typed: any case, spaces and hyphens anywhere, and the letters
 // people read into digits. Null for what cannot be a code.

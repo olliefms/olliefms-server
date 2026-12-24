@@ -484,7 +484,7 @@ export function mountMeRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(availableRoute, async (c) => {
     const q = c.req.valid("query");
-    const rows = await availableTrailers(deps.db, q.unit, q.limit);
+    const rows = await availableTrailers(deps.db, caller(c).principalId, q.unit, q.limit);
     return c.json(
       {
         items: rows.map((r) => ({

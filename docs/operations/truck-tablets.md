@@ -120,6 +120,8 @@ one waiting, and `DELETE /v1/devices/pairing-codes/{id}` cancels it by hand.
 The tablet's long secret goes straight from the server to the tablet; nobody
 sees or copies it.
 
+A code that works many times exists only for a [demo company](demo-company.md).
+
 **Replacing or resetting a tablet.** Ask for a code with `deviceId` instead of
 the truck. The tablet that uses it takes over that device, and the old
 tablet stops working at that moment, not before. If the old tablet was lost or

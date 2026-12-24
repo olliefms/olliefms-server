@@ -32,6 +32,7 @@ const EVENT_PATTERN = /^(\*|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*(\.\*)?)$/;
 // Names a module may not take: the core's own words in the CLI, job kinds and
 // routes, and schema names Postgres or the host use.
 export const RESERVED_NAMES = new Set([
+  "demo",
   "email",
   "brand",
   "module",

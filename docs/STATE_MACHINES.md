@@ -2098,6 +2098,16 @@ Invariants:
 - **PC3.** `code_hash` is null exactly when the code is used or cancelled (a check). The code itself is in the creating response only.
 - **PC4.** A code grants nothing its maker could not grant at the moment it is used.
 
+### A demo company's code
+
+Since migration 0100. One `demo_code` row a code, one `demo_truck` for each tablet it paired. Code: `src/demo/`. Working while `revoked_at` is null and `expires_at > now`. `POST /v1/devices/pair` tries it when no one-time code matches, and only in a tenant whose `demo` is true. A use makes a truck with its crew, trailer, places, trip and device; while five have `retired_at` null, the one with the oldest `paired_at` is retired first: its device revoked. Revoking, replacing or expiry (seen by `demo.refresh`) retires all. `demo.refresh` archives what a retired one had and deletes its row.
+
+Locks: the code's row, then the fleet lock, then the device's principal and row.
+
+- **PC5.** Only a tenant with `demo` true has a `demo_code` row (a trigger), and `tenant.demo` never changes (a trigger); `default` is never a demo (a check).
+- **PC6.** At most one code of a tenant is not revoked (a partial unique index), and none lives more than 367 days (a check).
+- **PC7.** At most five `demo_truck` rows have `retired_at` null, and only their devices are live of those a code paired.
+
 ## 55. What a trip's crew was told, and who confirmed it
 
 Since migration 0092. `trip_plan` holds the versions of what a trip's crew is told (`planOf`, src/trips/planChanges.ts), numbered from 1; `trip_plan_driver` one row for each driver the trip was sent to: `known_version`, the version they know, and their last confirmation. Code: src/trips/plans.ts, src/trips/planJob.ts, routes in src/trips/changeRoutes.ts. Decisions: docs/design/trip-changes.md.

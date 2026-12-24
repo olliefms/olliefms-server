@@ -28,6 +28,8 @@ const TABLE: [LimitClass, { tokens: number; windowMs: number; burst: number }, n
   ["tracking-signup", { tokens: 10, windowMs: HOUR, burst: 5 }, 360],
   ["register", { tokens: 5, windowMs: HOUR, burst: 2 }, 720],
   ["write", { tokens: 300, windowMs: MINUTE, burst: 150 }, 1],
+  ["write-demo", { tokens: 30, windowMs: MINUTE, burst: 60 }, 2],
+  ["read-demo", { tokens: 120, windowMs: MINUTE, burst: 120 }, 1],
   ["write-service", { tokens: 1200, windowMs: MINUTE, burst: 600 }, 1],
 ];
 

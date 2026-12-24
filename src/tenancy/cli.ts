@@ -51,6 +51,7 @@ const shown = (t: TenantRow) => ({
   status: shownState(t),
   closing: closingOf(t),
   baseUrl: t.baseUrl,
+  demo: t.demo,
   createdAt: t.createdAt,
 });
 
@@ -90,29 +91,31 @@ const list: Command = {
 
 const create: Command = {
   name: "tenant create",
-  synopsis: "<slug> --name NAME [--base-url URL]",
+  synopsis: "<slug> --name NAME [--base-url URL] [--demo]",
   summary:
     "Add a tenant: an empty fleet with no users. Only a tenancy provider (a module) serves it over HTTP; " +
-    "without one, use --tenant <slug> with other commands to work in it.",
+    "without one, use --tenant <slug> with other commands to work in it. --demo makes it a demo company, for " +
+    "made-up records only (demo code create); no company can be made a demo later, nor a demo a real one.",
   args: [1, 1],
-  options: { name: { type: "string" }, "base-url": { type: "string" } },
+  options: { name: { type: "string" }, "base-url": { type: "string" }, demo: { type: "boolean" } },
   prepare(input, { config }) {
     const slug = slugArg(input.positionals[0]);
     const name = input.string("name")?.trim();
     if (!name || name.length > TENANT_NAME_MAX)
       throw usage(`--name must be 1 to ${TENANT_NAME_MAX} characters`);
     const baseUrl = baseUrlArg(input.string("base-url"));
+    const demo = input.flag("demo");
     return async ({ db }) => {
-      const draft: AuditDraft = { target: slug, detail: { slug, name, baseUrl } };
+      const draft: AuditDraft = { target: slug, detail: { slug, name, baseUrl, demo } };
       // System work: the audit row belongs to no tenant.
       const row = await asSystem(() =>
         audited(db, "tenant create", draft, async (tx) => {
-          const made = await addTenant(tx, config, { slug, name, baseUrl });
+          const made = await addTenant(tx, config, { slug, name, baseUrl, demo });
           Object.assign(draft.detail, { tenantId: made.id });
           return made;
         }),
       );
-      return { data: shown(row), text: [`tenant ${row.slug} created (${row.id})`] };
+      return { data: shown(row), text: [`${demo ? "demo " : ""}tenant ${row.slug} created (${row.id})`] };
     };
   },
 };

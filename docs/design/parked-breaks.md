@@ -66,6 +66,17 @@ duty unless the carrier relieved the driver.
   never where.
 - **PB14. Open core.** It uses the positions the core already has. Live clocks
   from an ELD stay a premium module, and win over an estimate as any entry does.
+- **PB15. A rest saved again after driving is not unbroken.** An app that fills in
+  the last entry sends its old start back with the one number a driver put right,
+  though they have driven since. Where the start is that of an earlier entry, the
+  clocks are less than that rest would have left, and the truck's positions, a
+  trip stop or an entry on duty show driving in between, the rest counts from the
+  new entry's `asOf` only, and `restBroken` says so. A driver who enters the
+  clocks of an unbroken rest, or a start of their own, is believed (PB1). The
+  entry is kept as sent, and the question is asked when it is read, so positions
+  sent late still count. `HOS_FROM_POSITIONS` stays on by default: with it off an
+  app could repeat an old start just as well, and then only a trip stop or an
+  entry shows it.
 
 **Better than what is sold today.** Samsara and Motive have the clocks from
 their own ELD; a dispatch system beside another maker's ELD needs a connection

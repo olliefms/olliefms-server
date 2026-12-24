@@ -143,7 +143,7 @@ function atStop(stay: { from: number; to: number; box: Box }, stops: readonly St
 // mile from there however slowly or often it halted; null when it did not. It
 // may be moved about within the mile: it left when it last stood 30 minutes.
 // Gone from where it was not seen to rest, it is not known to have rested.
-function leftAt(chunks: readonly Chunk[], since: number): number | null {
+export function leftAt(chunks: readonly Chunk[], since: number): number | null {
   let rested: Box | null = null;
   let away: number | null = null;
   let spot: { from: number; box: Box } | null = null;

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -11,7 +11,8 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { driverUnavailable, Problem } from "../http/problems.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { CARRY_LOOKS_BACK, carried } from "./carry.js";
-import { type Estimate, projectSeen } from "./parked.js";
+import { type Estimate, leftAt, projectSeen } from "./parked.js";
+import { type Repeated, repeatedRest } from "./repeated.js";
 import {
   ACTIVITY_SLACK,
   type Activity,
@@ -42,6 +43,9 @@ const LONGEST_REST_MS = 60 * 24 * HOUR;
 const US_ZONES = ["America/New_York", "America/Los_Angeles"];
 // A first part this old is no use: the second would have to be under way.
 const SPLIT_OLDEST_MS = 48 * HOUR;
+
+// How many entries back the first to tell of a rest is looked for.
+const REST_LOOKS_BACK = 200;
 
 export type HoursRow = typeof driverHours.$inferSelect;
 
@@ -330,7 +334,58 @@ export type DriverHours = {
   projection: Projection;
   // What the truck's positions added since the hours were entered; null: nothing.
   estimate: Estimate | null;
+  // The rest entered began before driving seen since: it counts from asOf only.
+  restBroken: boolean;
 };
+
+// The drivers whose latest entry goes on with a rest from an earlier one though
+// they drove in between, by the truck's positions, a trip stop or an entry. Asked
+// when hours are read, so that positions sent late still count.
+async function brokenRests(
+  db: Pick<Tx, "select" | "execute">,
+  latest: HoursRow[],
+  rule: { limit: number; days: number },
+  daysFor: (driverId: string) => number[],
+  positions: boolean,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  const suspects: Repeated[] = [];
+  for (const row of latest) {
+    if (!isResting(row.status) || !row.restingSince || row.restingSince >= row.asOf) continue;
+    const earlier = await db
+      .select()
+      .from(driverHours)
+      .where(
+        and(
+          eq(driverHours.driverId, row.driverId),
+          lt(driverHours.asOf, row.asOf),
+          gte(driverHours.asOf, new Date(row.restingSince.getTime() - MINUTE)),
+        ),
+      )
+      .orderBy(desc(driverHours.asOf), desc(driverHours.id))
+      .limit(REST_LOOKS_BACK);
+    const found = repeatedRest(row, earlier, statementOf, rule, daysFor(row.driverId));
+    if (found?.worked) out.add(row.driverId);
+    else if (found) suspects.push(found);
+  }
+  if (!suspects.length) return out;
+  const activity = await activityAfter(db, suspects);
+  for (const s of suspects) {
+    const until = s.until.getTime();
+    const seen = activity.get(s.driverId);
+    let left = seen !== undefined && seen.at < until;
+    if (!left && positions) {
+      const chunks = (await tracksOf(db, [s], until)).get(s.driverId)?.chunks ?? [];
+      left =
+        leftAt(
+          chunks.filter((c) => c.from < until),
+          s.since.getTime(),
+        ) !== null;
+    }
+    if (left) out.add(s.driverId);
+  }
+  return out;
+}
 
 // Each driver's hours now, in the order asked for; an unknown driver is left out.
 export async function hoursNow(
@@ -352,6 +407,22 @@ export async function hoursNow(
       .filter((r) => isResting(r.status))
       .map((r) => ({ driverId: r.driverId, since: r.asOf })),
   );
+  const fallback = await fleetZone(db);
+  const daysOf = new Map<string, number[]>();
+  const zoneOf = (id: string) => drivers.find((d) => d.id === id)?.zone ?? fallback;
+  const daysFor = (id: string) => {
+    const zone = zoneOf(id);
+    const days = daysOf.get(zone) ?? planDays(now, zone);
+    daysOf.set(zone, days);
+    return days;
+  };
+  const broken = await brokenRests(
+    db,
+    [...latest.values()].filter((r) => now - r.asOf.getTime() <= RESTING_USABLE),
+    CYCLES[hosCycle],
+    daysFor,
+    hosFromPositions === "on",
+  );
   const tracks =
     hosFromPositions === "on"
       ? await tracksOf(
@@ -362,22 +433,21 @@ export async function hoursNow(
           now,
         )
       : new Map<string, never>();
-  const fallback = await fleetZone(db);
-  const daysOf = new Map<string, number[]>();
   const out: DriverHours[] = [];
   for (const id of driverIds) {
     const d = drivers.find((x) => x.id === id);
     if (!d) continue;
-    const zone = d.zone ?? fallback;
-    const days = daysOf.get(zone) ?? planDays(now, zone);
-    daysOf.set(zone, days);
+    const zone = zoneOf(id);
+    const days = daysFor(id);
     const row = latest.get(id) ?? null;
-    const statement = row ? statementOf(row) : null;
+    const restBroken = broken.has(id);
+    const statement = row ? statementOf(restBroken ? { ...row, restingSince: null } : row) : null;
     out.push({
       driver: { id: d.id, name: d.name },
       zone,
       days,
       statement: row,
+      restBroken,
       ...projectSeen(
         statement,
         activity.get(id) ?? null,

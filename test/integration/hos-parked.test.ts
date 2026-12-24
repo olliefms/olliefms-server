@@ -13,6 +13,8 @@ type H = Record<string, string>;
 type Rec = { id: string; [k: string]: unknown };
 type Entry = { status: string; driveMinutes: number; windowMinutes: number; cycleMinutes: number };
 type Item = {
+  entered: { asOf: string; restingSince: string | null; status: string; cycleMinutes: number } | null;
+  restBroken: boolean;
   driver: { id: string };
   now: { driveMinutes: number; windowMinutes: number; cycleMinutes: number; breakMinutes: number } | null;
   unusable: string | null;
@@ -332,6 +334,85 @@ describe("hours carried on by where the truck was", () => {
     await enter(driver.id, 12, { status: "off_duty", driveMinutes: 60, windowMinutes: 60 });
     await post(truck.id, [{ at: 12.7, ...DALLAS }, ...drive(0.5, 0, DALLAS.lng - 5)]);
     expect(await available(driver.id)).toMatchObject({ now: null, unusable: "may_have_rested" });
+  });
+
+  it("does not count a rest saved again after driving as unbroken", async () => {
+    const { truck, driver } = await seated();
+    // Off duty for the night, then two hours on the road, and just parked.
+    await enter(driver.id, 14, { status: "off_duty", driveMinutes: 120, windowMinutes: 60 });
+    const road = drive(3, 1);
+    const night = park(14, 3, DALLAS);
+    await post(truck.id, [...night, ...road.slice(1), ...park(1, 0, road.at(-1) as P)]);
+    const { now, entered } = await available(driver.id);
+    near(now?.driveMinutes, 660 - 120, 8);
+    // What Cab sends when one number is put right: the start it was given.
+    const save = async (over: object = {}) =>
+      ok<Rec & { restBroken: boolean }>(
+        send("POST", "/v1/hos/hours", {
+          driverId: driver.id,
+          status: entered?.status,
+          restingSince: entered?.restingSince ?? entered?.asOf,
+          driveMinutes: now?.driveMinutes,
+          windowMinutes: now?.windowMinutes,
+          cycleMinutes: 2800,
+          ...over,
+        }),
+        201,
+      );
+    expect((await save()).restBroken).toBe(true);
+    // Kept as sent, but read as a rest begun when it was saved. And saved again, the same.
+    for (let i = 0; i < 2; i++) {
+      const read = await available(driver.id);
+      expect(read).toMatchObject({ restBroken: true, entered: { cycleMinutes: 2800 - i } });
+      near(read.now?.driveMinutes, now?.driveMinutes ?? 0, 1);
+      near(read.now?.windowMinutes, now?.windowMinutes ?? 0, 1);
+      if (!i) expect((await save({ cycleMinutes: 2799 })).restBroken).toBe(true);
+    }
+    // A driver who says the clocks of a whole rest is believed.
+    expect((await save({ driveMinutes: 660, windowMinutes: 840, cycleMinutes: 3000 })).restBroken).toBe(
+      false,
+    );
+    expect((await available(driver.id)).now).toMatchObject({ driveMinutes: 660, windowMinutes: 840 });
+
+    // Never moved: a correction goes on with the rest.
+    const still = await seated();
+    await enter(still.driver.id, 14, { status: "off_duty", driveMinutes: 120, windowMinutes: 60 });
+    await post(still.truck.id, park(14, 0, DALLAS));
+    const kept = await ok<{ restBroken: boolean }>(
+      send("POST", "/v1/hos/hours", {
+        driverId: still.driver.id,
+        status: "off_duty",
+        restingSince: (await available(still.driver.id)).entered?.asOf,
+        driveMinutes: 650,
+        windowMinutes: 840,
+        cycleMinutes: 2900,
+      }),
+      201,
+    );
+    expect(kept.restBroken).toBe(false);
+    expect((await available(still.driver.id)).now).toMatchObject({ driveMinutes: 660 });
+  });
+
+  it("finds out later that a rest saved again was broken, when the positions come late", async () => {
+    const { truck, driver } = await seated();
+    await enter(driver.id, 14, { status: "off_duty", driveMinutes: 120, windowMinutes: 60 });
+    const start = (await available(driver.id)).entered?.asOf;
+    const saved = await ok<{ restBroken: boolean }>(
+      send("POST", "/v1/hos/hours", {
+        driverId: driver.id,
+        status: "off_duty",
+        restingSince: start,
+        driveMinutes: 500,
+        windowMinutes: 700,
+        cycleMinutes: 2800,
+      }),
+      201,
+    );
+    expect(saved.restBroken).toBe(false);
+    await post(truck.id, [...park(14, 3, DALLAS), ...drive(3, 1).slice(1)], null, true);
+    const read = await available(driver.id);
+    expect(read.restBroken).toBe(true);
+    near(read.now?.driveMinutes, 500, 1);
   });
 
   it("says in the needs-attention list that the hours were carried on", async () => {

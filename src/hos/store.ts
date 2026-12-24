@@ -11,6 +11,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { driverUnavailable, Problem } from "../http/problems.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { CARRY_LOOKS_BACK, carried } from "./carry.js";
+import { type Estimate, projectSeen } from "./parked.js";
 import {
   ACTIVITY_SLACK,
   type Activity,
@@ -22,10 +23,11 @@ import {
   midnights,
   ON_DUTY_USABLE,
   type Projection,
-  project,
+  RESTING_USABLE,
   SPLIT_BERTH,
   type Statement,
 } from "./rules.js";
+import { tracksOf } from "./track.js";
 
 // Every write to driver_hours, and what is read back from it: the hours each
 // driver has now, worked out from the last ones entered. Entries are a log,
@@ -326,6 +328,8 @@ export type DriverHours = {
   days: number[];
   statement: HoursRow | null;
   projection: Projection;
+  // What the truck's positions added since the hours were entered; null: nothing.
+  estimate: Estimate | null;
 };
 
 // Each driver's hours now, in the order asked for; an unknown driver is left out.
@@ -335,7 +339,7 @@ export async function hoursNow(
   now: number,
 ): Promise<DriverHours[]> {
   if (!driverIds.length) return [];
-  const { hosCycle } = await tenantTunables(db);
+  const { hosCycle, hosFromPositions } = await tenantTunables(db);
   const drivers = await db
     .select({ id: driver.id, name: driver.name, zone: terminal.timezone })
     .from(driver)
@@ -348,6 +352,16 @@ export async function hoursNow(
       .filter((r) => isResting(r.status))
       .map((r) => ({ driverId: r.driverId, since: r.asOf })),
   );
+  const tracks =
+    hosFromPositions === "on"
+      ? await tracksOf(
+          db,
+          [...latest.values()]
+            .filter((r) => r.asOf.getTime() < now && now - r.asOf.getTime() <= RESTING_USABLE)
+            .map((r) => ({ driverId: r.driverId, since: r.asOf })),
+          now,
+        )
+      : new Map<string, never>();
   const fallback = await fleetZone(db);
   const daysOf = new Map<string, number[]>();
   const out: DriverHours[] = [];
@@ -364,7 +378,14 @@ export async function hoursNow(
       zone,
       days,
       statement: row,
-      projection: project(statement, activity.get(id) ?? null, now, CYCLES[hosCycle], days),
+      ...projectSeen(
+        statement,
+        activity.get(id) ?? null,
+        tracks.get(id) ?? null,
+        now,
+        CYCLES[hosCycle],
+        days,
+      ),
     });
   }
   return out;

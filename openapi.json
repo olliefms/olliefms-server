@@ -1731,6 +1731,7 @@
               "HOS_SERVICE_MINUTES",
               "HOS_PRE_TRIP_MINUTES",
               "HOS_SPLIT_SLEEPER",
+              "HOS_FROM_POSITIONS",
               "ATTENTION_SILENT_MINUTES",
               "ATTENTION_FREE_MINUTES",
               "ATTENTION_PICKUP_HOURS",
@@ -1832,6 +1833,11 @@
             "type": ["string", "null"],
             "maxLength": 200,
             "description": "suggest a split sleeper berth where it makes a plan on time that is late without: suggest or off. null follows the server's value again"
+          },
+          "HOS_FROM_POSITIONS": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "carry hours entered on from what the driver's truck was seen to do since: on or off. null follows the server's value again"
           },
           "ATTENTION_SILENT_MINUTES": {
             "type": ["string", "null"],
@@ -15930,11 +15936,14 @@
           },
           "unusable": {
             "type": ["string", "null"],
-            "enum": ["none", "too_old", "moved_since", null],
-            "description": "Why now is null: none entered; entered on duty over 14 hours ago or at rest over 7 days ago; or a trip stop was reached since a rest was entered"
+            "enum": ["none", "too_old", "moved_since", "may_have_rested", null],
+            "description": "Why now is null: none entered; entered on duty over 14 hours ago or at rest over 7 days ago; or a trip stop was reached since a rest was entered; or the truck was parked or not seen for 10 hours or more, and nobody said whether the driver was off duty"
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/HosEstimate"
           }
         },
-        "required": ["driver", "entered", "now", "unusable"]
+        "required": ["driver", "entered", "now", "unusable", "estimate"]
       },
       "HosHoursLeft": {
         "type": ["object", "null"],
@@ -15957,7 +15966,121 @@
           }
         },
         "required": ["driveMinutes", "windowMinutes", "cycleMinutes", "breakMinutes", "drivableMinutes"],
-        "description": "What is left now. A driver at rest is counted as resting since, one on duty as driving since. Null when the hours entered can't be used"
+        "description": "What is left now, carried on from the hours entered by what the driver's truck was seen to do (estimate). What was not seen counts as resting for a driver entered at rest, and as driving for one on duty. Null when the hours can't be used"
+      },
+      "HosEstimate": {
+        "type": ["object", "null"],
+        "properties": {
+          "seenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The last position used"
+          },
+          "rests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "to": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": ["from", "to"]
+            },
+            "description": "Times since the hours were entered that the truck was parked 10 hours or more, counted as off duty though nobody said so"
+          },
+          "parked": {
+            "type": ["object", "null"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": ["string", "null"],
+                "format": "date-time",
+                "description": "Null: still parked"
+              },
+              "atStop": {
+                "type": "boolean",
+                "description": "At a pickup or delivery of the driver's trip"
+              },
+              "counted": {
+                "type": "string",
+                "enum": ["rest", "unconfirmed", "short"],
+                "description": "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty"
+              },
+              "ifOffDuty": {
+                "$ref": "#/components/schemas/HosHoursReady"
+              },
+              "ifOnDuty": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/HosHoursReady"
+                  },
+                  {
+                    "description": "What to enter when the driver was on duty then (and through every one of `rests`)"
+                  }
+                ]
+              }
+            },
+            "required": ["from", "to", "atStop", "counted", "ifOffDuty", "ifOnDuty"],
+            "description": "The time parked to ask about: the latest of 10 hours or more, else the latest of 30 minutes or more. Null when there is none that would settle the hours: enter them. To confirm or correct it, send ifOffDuty or ifOnDuty, with the driverId, to POST /v1/hos/hours"
+          }
+        },
+        "required": ["seenAt", "rests", "parked"],
+        "description": "What the truck's positions added since the hours were entered. Null when nothing: no positions since, a driver still at rest as entered, two drivers aboard, or HOS_FROM_POSITIONS off"
+      },
+      "HosHoursReady": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["off_duty", "sleeper", "driving", "on_duty"]
+          },
+          "driveMinutes": {
+            "type": "integer"
+          },
+          "windowMinutes": {
+            "type": "integer"
+          },
+          "cycleMinutes": {
+            "type": "integer"
+          },
+          "breakMinutes": {
+            "type": "integer"
+          },
+          "restingSince": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "recapMinutes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "asOf",
+          "status",
+          "driveMinutes",
+          "windowMinutes",
+          "cycleMinutes",
+          "breakMinutes",
+          "restingSince",
+          "recapMinutes"
+        ],
+        "description": "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)"
       },
       "HosPlan": {
         "type": "object",
@@ -16124,6 +16247,7 @@
                   "enum": [
                     "no_driver",
                     "no_hours",
+                    "rest_estimated",
                     "hours_aged",
                     "miles_unknown",
                     "miles_estimated",
@@ -22855,6 +22979,10 @@
           "splitHelps": {
             "type": "boolean",
             "description": "trip_hours_short: resting in a split sleeper berth would make every appointment"
+          },
+          "hoursEstimated": {
+            "type": "boolean",
+            "description": "With basis plan: whether a driver's hours were carried on since they were entered by what the truck was seen to do, instead of being only as entered"
           },
           "lastReportAt": {
             "type": "string",

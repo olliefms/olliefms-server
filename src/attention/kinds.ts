@@ -100,6 +100,7 @@ export type Facts = {
   minutesLate?: number;
   rest?: "break" | "split_rest" | "rest" | "recap" | "restart";
   splitHelps?: boolean;
+  hoursEstimated?: boolean;
   lastReportAt?: string;
   minutesSilent?: number;
   // The truck's tablet as it last was.

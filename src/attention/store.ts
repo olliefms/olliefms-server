@@ -450,7 +450,11 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       }));
       const short = shortfalls.get(t.id);
       const planned = expected(short, "plan", (s, facts) => {
-        const late = { ...facts, minutesLate: Math.ceil((short?.lateBy ?? 0) / MINUTE) };
+        const late = {
+          ...facts,
+          minutesLate: Math.ceil((short?.lateBy ?? 0) / MINUTE),
+          hoursEstimated: short?.estimated ?? false,
+        };
         return {
           kind: short?.rest ? "trip_hours_short" : "trip_late",
           facts: short?.rest

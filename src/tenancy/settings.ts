@@ -4,8 +4,10 @@ import {
   GEOFENCE_MODES,
   type GeofenceMode,
   HOS_CYCLES,
+  HOS_POSITION_MODES,
   HOS_SPLIT_MODES,
   type HosCycle,
+  type HosPositionMode,
   type HosSplitMode,
   MILES_FILL_MODES,
   type MilesFillMode,
@@ -38,6 +40,7 @@ export type Tunables = {
   hosServiceMinutes: number;
   hosPreTripMinutes: number;
   hosSplitSleeper: HosSplitMode;
+  hosFromPositions: HosPositionMode;
   attentionSilentMinutes: number;
   attentionFreeMinutes: number;
   attentionPickupHours: number;
@@ -173,6 +176,15 @@ export const TENANT_TUNABLES = {
         : { error: "must be suggest or off" },
     show: (v: HosSplitMode) => v,
   },
+  HOS_FROM_POSITIONS: {
+    field: "hosFromPositions",
+    summary: "carry hours entered on from what the driver's truck was seen to do since: on or off",
+    parse: (raw) =>
+      (HOS_POSITION_MODES as readonly string[]).includes(raw)
+        ? { value: raw as HosPositionMode }
+        : { error: "must be on or off" },
+    show: (v: HosPositionMode) => v,
+  },
   ATTENTION_SILENT_MINUTES: {
     field: "attentionSilentMinutes",
     summary:
@@ -228,6 +240,7 @@ let instance: Tunables = {
   hosServiceMinutes: 120,
   hosPreTripMinutes: 15,
   hosSplitSleeper: "suggest",
+  hosFromPositions: "on",
   attentionSilentMinutes: 240,
   attentionFreeMinutes: 120,
   attentionPickupHours: 48,
@@ -269,6 +282,7 @@ export function setInstanceTunablesFrom(config: {
     hosServiceMinutes: h.serviceMinutes ?? instance.hosServiceMinutes,
     hosPreTripMinutes: h.preTripMinutes ?? instance.hosPreTripMinutes,
     hosSplitSleeper: h.splitSleeper ?? instance.hosSplitSleeper,
+    hosFromPositions: h.fromPositions ?? instance.hosFromPositions,
     attentionSilentMinutes: a.silentMinutes ?? instance.attentionSilentMinutes,
     attentionFreeMinutes: a.freeMinutes ?? instance.attentionFreeMinutes,
     attentionPickupHours: a.pickupHours ?? instance.attentionPickupHours,

@@ -89,6 +89,14 @@ const FactsBody = z
     splitHelps: z.boolean().optional().openapi({
       description: "trip_hours_short: resting in a split sleeper berth would make every appointment",
     }),
+    hoursEstimated: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          "With basis plan: whether a driver's hours were carried on since they were entered by what the truck was " +
+          "seen to do, instead of being only as entered",
+      }),
     lastReportAt: z
       .string()
       .datetime()

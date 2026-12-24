@@ -732,7 +732,8 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
     const actor = apiActor(caller(c));
     const command = "tenant support look";
-    const draft: AuditDraft = { target: slug, detail: { slug, by, reason } };
+    // Who and why go only into the company's history, which ends with the company.
+    const draft: AuditDraft = { target: slug, detail: { slug } };
     const view = await adminWrite(c, SCOPE.instanceSupport, [{ command, draft }], async (tx) => {
       const row = await findTenantBySlug(tx, slug);
       if (!row) throw notFound("Tenant not found");

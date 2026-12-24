@@ -195,10 +195,10 @@ describe("a look at how a company is set up", () => {
     // The operator's record of the look isn't a look at the operator's own company.
     expect(await runInTenant(DEFAULT_TENANT_ID, () => supportLooks(t.db))).toEqual([]);
     const own = await runInTenant(DEFAULT_TENANT_ID, () => t.db.select().from(adminAudit));
-    expect(own.filter((r) => r.command === "tenant support look").at(-1)).toMatchObject({
-      target: "acme",
-      detail: { slug: "acme", tenantId: acme, by: "Sam" },
-    });
+    const kept = own.filter((r) => r.command === "tenant support look").at(-1);
+    expect(kept?.target).toBe("acme");
+    // It is never deleted, so who looked and why are not in it.
+    expect(Object.keys(kept?.detail ?? {}).sort()).toEqual(["credentialKind", "slug", "tenantId"]);
   });
 
   it("needs its own scope, a reason and a name, and records nothing without", async () => {

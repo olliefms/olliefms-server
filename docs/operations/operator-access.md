@@ -145,8 +145,9 @@ Whatever is in `reason` they will see; email addresses in it are left out. The
 server can't check `by`: the tool that calls must sign its people in and pass on
 the right one. Tell your customers in your privacy policy that support may look.
 
-The rows are `admin_audit` rows (`tenant support look`), in the company and in
-the default tenant.
+The rows are `admin_audit` rows (`tenant support look`). The company's has `by` and
+`reason`, and is deleted with the company. The one in the default tenant, which is
+never deleted, has only the company, the time and the service account.
 
 ### Counting trucks
 

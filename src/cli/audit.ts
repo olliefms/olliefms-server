@@ -100,7 +100,7 @@ const DETAIL_FIELDS = {
     "expiresAt",
     "credentialKind",
   ],
-  // In the operator's own tenant with the slug, and in the company looked at.
+  // In the operator's own tenant with the slug, in the company looked at with by and reason.
   "tenant support look": ["slug", "tenantId", "by", "reason", "credentialKind"],
   "tenant suspend": ["slug", "tenantId", "previousStatus", "credentialKind"],
   "tenant resume": ["slug", "tenantId", "previousStatus", "credentialKind"],

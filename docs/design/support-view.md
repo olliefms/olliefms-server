@@ -31,7 +31,11 @@ guide is
 - **SV5. The person's name is what the calling tool says.** The server knows only
   the tool's service account. It refuses an email address, which the history would
   mask, leaving a look by nobody. The tool signs its people in and must pass the
-  right name on; the operator's own record keeps the account beside it.
+  right name on.
+- **SV7. The operator's own history says only that there was a look** (2026-12-24): the
+  company, the time and the service account. It never expires, so who looked and
+  why are left to the company's history, which is deleted with the company. A tool
+  that needs them longer keeps its own record, with an end.
 - **SV6. No approval by the customer first.** Someone whose sign-in or email is
   broken can't press "allow". What is shown is little enough, and told
   afterwards. Anything more (records, or acting for them) would need asking

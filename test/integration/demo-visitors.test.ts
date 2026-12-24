@@ -96,6 +96,7 @@ beforeAll(async () => {
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
     RATE_LIMIT: "off",
+    VAPID_SUBJECT: "mailto:ops@example.com",
     DEMO_VISITOR_URL: "https://{tenant}.fleet.test",
     OFFICE_APP_URL: "{base_url}/sign-in",
     DRIVER_APP_URL: "https://{tenant}.driver.fleet.test/sign-in",
@@ -323,6 +324,11 @@ describe("a demo of the visitor's own", () => {
     expect(pair.status).toBe(200);
     const { device } = (await pair.json()) as { device: { id: string } };
     expect((await owner("POST", `/v1/devices/${device.id}/revoke`)).status).toBeLessThan(300);
+    // Apps ask nobody for alerts that would never come.
+    expect(await owner("GET", "/v1/push/key")).toMatchObject({
+      status: 404,
+      body: { type: expect.stringContaining("push-off"), detail: expect.stringContaining("demo") },
+    });
     for (const [method, path] of [
       ["POST", "/v1/idp/users"],
       ["POST", "/v1/idp/clients"],

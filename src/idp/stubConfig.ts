@@ -25,6 +25,7 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       bootstrapOwner: null,
       dcr: null,
       cimd: null,
+      companySignInCidrs: [],
     },
     trustedProxies: [],
     trustedProxySecret: null,

@@ -116,7 +116,8 @@ With an external issuer (`OIDC_ISSUER`) there is one issuer and one API
 resource (`API_RESOURCE`, `OIDC_AUDIENCE`) for the whole server, whatever the
 tenant; principals are still per tenant, so the same outside user is a
 different principal in each tenant they are registered or provisioned in. A
-separate external issuer per tenant is not offered yet. Its tokens don't say
+separate external issuer per tenant is not offered; in built-in mode each company
+can let its people sign in at [its own server](company-sign-in.md) instead. Its tokens don't say
 which tenant they are for: **a scope it grants counts in every tenant where that
 user has a principal**, `system:admin` included. So:
 
@@ -287,6 +288,7 @@ reopen. Both can be repeated. A `PUT` replaces the reason and both times; withou
 | --- | --- | --- |
 | For | A company that cancelled, paused or did not pay | Abuse, or a security problem |
 | Sign-in and the export | Work | 403 `tenant-suspended` |
+| Who of the operator's staff looked at the set-up | Works | 403 `tenant-suspended` |
 | Everything else | 403 `company-closed`, within ten seconds on every instance | 403 `tenant-suspended` |
 | An owner cutting off an account or an app | Works | No |
 | Emails and webhooks already queued | Sent | Wait |

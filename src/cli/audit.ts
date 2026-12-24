@@ -100,6 +100,8 @@ const DETAIL_FIELDS = {
     "expiresAt",
     "credentialKind",
   ],
+  // In the operator's own tenant with the slug, and in the company looked at.
+  "tenant support look": ["slug", "tenantId", "by", "reason", "credentialKind"],
   "tenant suspend": ["slug", "tenantId", "previousStatus", "credentialKind"],
   "tenant resume": ["slug", "tenantId", "previousStatus", "credentialKind"],
   "tenant close": [
@@ -160,6 +162,30 @@ const DETAIL_FIELDS = {
   "idp client disable": ["clientId", "changed", "refreshTokens", "codes", "credentialKind"],
   "idp client enable": ["clientId", "changed", "codes", "credentialKind"],
   "idp client rotate-secret": ["clientId", "credentialKind"],
+  // issuer and clientId are the provider's public names. Never the secret.
+  "company sign-in set": [
+    "issuer",
+    "clientId",
+    "secretChanged",
+    "enabled",
+    "required",
+    "matchEmail",
+    "recheckDays",
+    "disconnected",
+    "signedOut",
+    "credentialKind",
+  ],
+  "company sign-in remove": ["issuer", "disconnected", "signedOut", "credentialKind"],
+  "company sign-in off": ["issuer", "changed", "signedOut"],
+  "user company sign-in connect": ["userId", "linkedBy", "issuer"],
+  "user company sign-in disconnect": [
+    "userId",
+    "username",
+    "issuer",
+    "sessions",
+    "refreshTokens",
+    "credentialKind",
+  ],
   // Never a secret, and never the description, which is free text.
   "idp service-account create": [
     "name",

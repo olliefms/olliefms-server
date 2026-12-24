@@ -6,6 +6,7 @@ import type { Db, Tx } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
 import { oauthClient } from "../db/schema/idp.js";
 import { findActiveAccount } from "./account.js";
+import { companySignInOwed } from "./companySignIn/rule.js";
 import { usableIdpSession } from "./idpSession.js";
 import { entitledScopes } from "./roles.js";
 
@@ -108,7 +109,12 @@ export async function clientScopesOf(
   return { allowed: row.scopes ?? null };
 }
 
-export type Refusal = "account_inactive" | "session_unusable" | "client_unusable" | "no_api_scope";
+export type Refusal =
+  | "account_inactive"
+  | "company_sign_in_owed"
+  | "session_unusable"
+  | "client_unusable"
+  | "no_api_scope";
 export type Assessment = { ok: true; grant: Grant } | { ok: false; refusal: Refusal };
 
 // The rule for one user grant. sessionId is checked when given; clientId
@@ -120,6 +126,7 @@ export async function assessUserGrant(
 ): Promise<Assessment> {
   const entitled = await entitlementOf(store, input.userId);
   if (!entitled) return { ok: false, refusal: "account_inactive" };
+  if (await companySignInOwed(store, input.userId)) return { ok: false, refusal: "company_sign_in_owed" };
   if (input.sessionId !== undefined) {
     if (input.sessionId === null || !(await fullSessionOf(store, input.sessionId, input.userId))) {
       return { ok: false, refusal: "session_unusable" };

@@ -61,6 +61,9 @@ export function problemOf(err: CliError): Problem {
     case "public-client":
     case "service-account":
     case "service-principal-missing":
+    case "secret-key-missing":
+    case "company-sign-in-unproven":
+    case "administrator-needs-own-sign-in":
       return refusalProblem(409, reason, "Conflict", err.message);
     case "reserved-email":
     case "owner-only-scope":
@@ -68,6 +71,8 @@ export function problemOf(err: CliError): Problem {
     case "privileged-scope":
     case "operator-scope":
     case "no-scope":
+    case "company-sign-in-off":
+    case "client-secret-needed":
       return refusalProblem(422, reason, "Unprocessable Content", err.message);
     default:
       return conflict(err.message);

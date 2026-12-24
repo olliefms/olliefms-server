@@ -206,6 +206,26 @@
           "signIns": {
             "type": "integer",
             "description": "Live sign-ins: sessions, and each app sign-in that can still renew its access though the session it was made in is over. 0: signed in nowhere, except that an access token already issued works until it expires (15 minutes by default). idp.users.get only"
+          },
+          "companySignIn": {
+            "type": ["object", "null"],
+            "properties": {
+              "linkedBy": {
+                "type": "string",
+                "enum": ["email", "sign-in"],
+                "description": "email: the company's sign-in server said the account's address is theirs; sign-in: they also signed in here, once"
+              },
+              "linkedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastSignInAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["linkedBy", "linkedAt", "lastSignInAt"],
+            "description": "The person the account is connected to at the company's own sign-in server; null for none. idp.users.get only"
           }
         },
         "required": [
@@ -311,6 +331,83 @@
           "createdAt",
           "lastUsedAt"
         ]
+      },
+      "CompanySignInState": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/CompanySignIn"
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "The redirect address to register at the provider, exactly"
+          },
+          "canStoreSecret": {
+            "type": "boolean",
+            "description": "False while the server has no MODULES_SECRET_KEY: only a public client can be used"
+          },
+          "connected": {
+            "type": "integer",
+            "description": "Accounts connected to somebody at the provider"
+          },
+          "withoutOwnSignIn": {
+            "type": "integer",
+            "description": "Accounts, not disabled, with neither a password nor a passkey here"
+          }
+        },
+        "required": ["settings", "redirectUri", "canStoreSecret", "connected", "withoutOwnSignIn"]
+      },
+      "CompanySignIn": {
+        "type": ["object", "null"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "As the provider itself writes it"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "hasSecret": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "matchEmail": {
+            "type": "boolean"
+          },
+          "recheckDays": {
+            "type": "integer"
+          },
+          "provenAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When somebody first got in through this issuer and client; null for not yet. required needs it"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "name",
+          "issuer",
+          "clientId",
+          "hasSecret",
+          "enabled",
+          "required",
+          "matchEmail",
+          "recheckDays",
+          "provenAt",
+          "updatedAt"
+        ],
+        "description": "Null: the company has none"
       },
       "Device": {
         "type": "object",
@@ -2176,6 +2273,292 @@
           }
         },
         "required": ["from", "to", "trucks"]
+      },
+      "SupportLooks": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": ["at", "by", "reason"]
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "InstanceSupportView": {
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "object",
+            "properties": {
+              "accounts": {
+                "type": "integer",
+                "description": "Active accounts, drivers' own included"
+              },
+              "lastSeenAt": {
+                "type": ["string", "null"],
+                "format": "date-time",
+                "description": "When any of them last used it"
+              },
+              "drivers": {
+                "type": "integer"
+              }
+            },
+            "required": ["accounts", "lastSeenAt", "drivers"]
+          },
+          "equipment": {
+            "type": "object",
+            "properties": {
+              "trucks": {
+                "type": "integer"
+              },
+              "trailers": {
+                "type": "integer"
+              }
+            },
+            "required": ["trucks", "trailers"]
+          },
+          "use": {
+            "type": "object",
+            "properties": {
+              "tripsLast30Days": {
+                "type": "integer"
+              },
+              "documentBytes": {
+                "type": "integer"
+              }
+            },
+            "required": ["tripsLast30Days", "documentBytes"]
+          },
+          "email": {
+            "type": "object",
+            "properties": {
+              "sender": {
+                "type": "string",
+                "enum": ["server", "company"],
+                "description": "company: through its own mail server"
+              },
+              "lastSentAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "waiting": {
+                "type": "integer",
+                "description": "Failed at least once and to be tried again"
+              },
+              "failedLast7Days": {
+                "type": "integer"
+              },
+              "problem": {
+                "type": ["string", "null"],
+                "enum": ["sign-in", "unreachable", "refused", "settings", "attachment", "off", "other", null],
+                "description": "Since the last message that was sent. sign-in: the mail server refuses the password. unreachable: no answer from it. refused: it answered no, perhaps to one recipient. settings: the company's mail server can't be used as entered. attachment: a document couldn't be attached. off: this server sends no email. other: something else, see the server's log. null: none"
+              }
+            },
+            "required": ["sender", "lastSentAt", "waiting", "failedLast7Days", "problem"]
+          },
+          "tablets": {
+            "type": "object",
+            "properties": {
+              "paired": {
+                "type": "integer"
+              },
+              "quiet": {
+                "type": "integer",
+                "description": "Not heard from for a day"
+              },
+              "quietest": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "unitNumber": {
+                      "type": "string"
+                    },
+                    "lastSeenAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": ["unitNumber", "lastSeenAt"]
+                }
+              }
+            },
+            "required": ["paired", "quiet", "quietest"]
+          },
+          "jobsFailed": {
+            "type": "integer",
+            "description": "Background jobs given up on"
+          },
+          "webhooks": {
+            "type": "object",
+            "properties": {
+              "active": {
+                "type": "integer"
+              },
+              "failing": {
+                "type": "integer"
+              },
+              "givenUp": {
+                "type": "integer",
+                "description": "Switched off by the server after failing"
+              }
+            },
+            "required": ["active", "failing", "givenUp"],
+            "description": "People's own webhooks, not those of customers' tracking pages"
+          },
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["interactive", "service", "dynamic", "metadata"]
+                },
+                "site": {
+                  "type": ["string", "null"]
+                },
+                "lastUsedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": ["kind", "site", "lastUsedAt"]
+            },
+            "description": "Programs that have been used, the last used first, at most 20. Their names are free text, so not given: site is the host a program is known by, if it has one. Always empty with an outside identity provider"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "connection": {
+                  "type": "string",
+                  "enum": ["not_connected", "connected", "error"]
+                }
+              },
+              "required": ["name", "connection"]
+            }
+          },
+          "features": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "off": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["on", "off"]
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "own": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": ["name", "summary", "own", "server"]
+            },
+            "description": "The fleet settings the company set itself"
+          },
+          "brand": {
+            "type": "object",
+            "properties": {
+              "colors": {
+                "type": "boolean"
+              },
+              "logo": {
+                "type": "boolean"
+              }
+            },
+            "required": ["colors", "logo"]
+          },
+          "v2Import": {
+            "type": ["object", "null"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["queued", "running", "succeeded", "failed"]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["status", "at"]
+          }
+        },
+        "required": [
+          "people",
+          "equipment",
+          "use",
+          "email",
+          "tablets",
+          "jobsFailed",
+          "webhooks",
+          "programs",
+          "modules",
+          "features",
+          "settings",
+          "brand",
+          "v2Import"
+        ]
+      },
+      "InstanceSupportLook": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why. The company's administrators read it"
+          },
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The name of whoever is looking, not an email address"
+          }
+        },
+        "required": ["reason", "by"],
+        "additionalProperties": false
       },
       "InstanceTenantCreate": {
         "type": "object",
@@ -26044,7 +26427,7 @@
         "tags": ["idp"],
         "operationId": "idp.users.create",
         "summary": "Create a user",
-        "description": "Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. The roles and extra scopes are judged as the account's after side. A password is refused while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link. Accepts Idempotency-Key.",
+        "description": "Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. The roles and extra scopes are judged as the account's after side. A password is refused while AUTH_LOCAL_SIGNIN is false (409 local-sign-in-disabled); without one, issue a link. Where the company has its own sign-in server with matchEmail on (idp.companySignIn.get), no link is needed: whoever that server says has verified the account's email address gets in at once, unless the account is an administrator's. So check the address. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27058,6 +27441,237 @@
           },
           "409": {
             "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/idp/users/{id}/company-sign-in": {
+      "delete": {
+        "tags": ["idp"],
+        "operationId": "idp.users.disconnectCompanySignIn",
+        "summary": "Disconnect a user from the company's own sign-in server",
+        "description": "For an account connected to the wrong person. Signs the user out everywhere. Whoever next comes from the company's sign-in server is matched afresh: while matchEmail is on, somebody with the account's address there is connected again. Somebody with no password or passkey here (hasPassword, passkeys) who can't be matched, as an administrator never is, is locked out until they get a link to set one (idp.users.issueLink). Refused for an administrator while none has a password or passkey here. Nothing happens to an account that is not connected. Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user, and what was signed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "$ref": "#/components/schemas/IdpUser"
+                    },
+                    "revoked": {
+                      "type": "object",
+                      "properties": {
+                        "sessions": {
+                          "type": "integer"
+                        },
+                        "refreshTokens": {
+                          "type": "integer"
+                        },
+                        "consents": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": ["sessions", "refreshTokens"]
+                    }
+                  },
+                  "required": ["user", "revoked"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming the scope, or a device credential (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "administrator-needs-own-sign-in or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29459,6 +30073,472 @@
           }
         ],
         "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
+    "/v1/idp/company-sign-in": {
+      "get": {
+        "tags": ["idp"],
+        "operationId": "idp.companySignIn.get",
+        "summary": "Read the company's own sign-in server",
+        "responses": {
+          "200": {
+            "description": "The settings, never the secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySignInState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming system:admin or a scope the caller lacks, or a device credential (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      },
+      "put": {
+        "tags": ["idp"],
+        "operationId": "idp.companySignIn.set",
+        "summary": "Let people sign in at the company's own OpenID Connect provider",
+        "description": "Replaces every setting; an absent one takes its default, but an absent clientSecret keeps the stored one. The provider is asked for its discovery document when the issuer is new or enabled is turned on. Another issuer or client id disconnects everybody, as the provider's ids for people mean nothing to another. Accounts are never made: somebody nobody knows is asked to sign in here once. The caller needs system:admin and every scope a person's account can have. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "description": "What the button says after \"Sign in with\""
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "The provider's https address (its issuer), or the address of its discovery document"
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "pattern": "^[\\x21-\\x7e]+$"
+                  },
+                  "clientSecret": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "description": "Absent: the stored one stays, for the same issuer and client id. Null: a public client, with none"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "required": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Everyone but administrators signs in at the provider, and is signed out recheckDays after they last did. Needs provenAt and an administrator with a password or passkey here"
+                  },
+                  "matchEmail": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Connect a person the first time by an email address the provider says it verified, when exactly one account has it. Never an administrator's account. Otherwise they sign in here once"
+                  },
+                  "recheckDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90,
+                    "default": 7
+                  }
+                },
+                "required": ["name", "issuer", "clientId", "enabled"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings, never the secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySignInState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming system:admin or a scope the caller lacks, or a device credential (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "secret-key-missing (the server has no MODULES_SECRET_KEY), company-sign-in-unproven (required before anybody got in through it), administrator-needs-own-sign-in, demo-company, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "provider-unusable (detail says why), company-sign-in-off (required but not enabled), client-secret-needed (another issuer or client id), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": ["idp"],
+        "operationId": "idp.companySignIn.remove",
+        "summary": "Remove the company's own sign-in server, and who is connected to it",
+        "description": "Accounts stay, and so do their sign-ins. Whoever has no password or passkey needs a link to set one (idp.users.issueLink). Accepts Idempotency-Key.",
+        "responses": {
+          "200": {
+            "description": "The settings, never the secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySignInState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope naming system:admin or a scope the caller lacks, or a device credential (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The company has none (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/devices": {
@@ -40676,6 +41756,309 @@
           }
         ],
         "x-required-scopes": ["olliefms:instance:read"]
+      }
+    },
+    "/v1/settings/support-access": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.supportAccess.list",
+        "summary": "When the server's operator looked at how the company is set up, and why",
+        "description": "The latest 100, newest first; the export has them all. They see settings and usage, never loads, pay or documents.",
+        "responses": {
+          "200": {
+            "description": "The latest looks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportLooks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
+    "/v1/instance/tenants/{slug}/support-look": {
+      "post": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.supportLook",
+        "summary": "See how a tenant is set up, to help it",
+        "description": "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or people's names; the only text the company wrote is the unit numbers of trucks whose tablet is quiet. A POST because each call is recorded, with who and why, in the tenant's own history (settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceSupportLook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How it is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSupportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason or no name (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant was deleted (tenant-deleted)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:support"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:support"]
       }
     },
     "/v1/instance/tenants/{slug}/owner-invitation": {

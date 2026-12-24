@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as authSchema from "../../src/db/schema/auth.js";
+import * as companySignInSchema from "../../src/db/schema/companySignIn.js";
 import * as idpSchema from "../../src/db/schema/idp.js";
 
 // The module boundary of docs/adr/0001-auth.md, read from the source itself:
@@ -16,12 +17,13 @@ const COMPOSITION_ROOTS = ["src/app.ts", "src/boot.ts", "src/cli/index.ts", "src
 
 // The only core files that may read the IdP's tables (src/db/schema/auth.ts):
 // the schema index that assembles the database's schema, the authorization
-// server's own tables (src/db/schema/idp.ts) that reference users and sessions,
+// server's own tables (src/db/schema/idp.ts, companySignIn.ts) that reference users and sessions,
 // the role-free residue that locks and signs out a built-in account in either
 // mode, and a type-only list of sensitive user fields. Adding a file here is a
 // design change.
 const AUTH_SCHEMA_IMPORTERS = [
   "src/db/schema/index.ts",
+  "src/db/schema/companySignIn.ts",
   "src/db/schema/idp.ts",
   "src/core/auth/builtinAccount.ts",
   "src/policy/sensitive.ts",
@@ -41,7 +43,7 @@ const IDP_MAY_IMPORT = [
 const ROLE_LITERAL = /(["'`])(owner|fleet_manager|dispatcher|driver)\1/;
 const AUTH_TABLES = new Set(Object.keys(authSchema));
 // The authorization server's tables: no core file reads them at all.
-const IDP_TABLES = new Set(Object.keys(idpSchema));
+const IDP_TABLES = new Set([...Object.keys(idpSchema), ...Object.keys(companySignInSchema)]);
 
 type Import = { spec: string; dynamic: boolean; names: string[] };
 
@@ -149,7 +151,7 @@ describe("the module boundary", () => {
       for (const i of importsOf(f.text)) {
         if (!i.spec.startsWith(".")) continue;
         const to = target(f.path, i.spec);
-        if (to === "src/db/schema/idp.ts") readers.add(f.rel);
+        if (to === "src/db/schema/idp.ts" || to === "src/db/schema/companySignIn.ts") readers.add(f.rel);
         if (to === "src/db/schema/index.ts" && i.names.some((n) => IDP_TABLES.has(n))) readers.add(f.rel);
       }
     }

@@ -10,9 +10,12 @@ import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { findUser } from "../../src/idp/cli/accounts.js";
 import { registerClient } from "../../src/idp/clients.js";
+import { putCompanySignIn, removeCompanySignIn } from "../../src/idp/companySignIn/store.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { issueLink, type LinkPurpose } from "../../src/idp/links.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { type CompanyProvider, companyProvider } from "../helpers/companyProvider.js";
 import { createUser } from "../helpers/fixtures.js";
 import { pkce } from "../helpers/oauth.js";
 
@@ -41,6 +44,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
   let officeApp: string;
   let config: Config;
   let officeClient = "";
+  let acme: CompanyProvider;
   const servers: Server[] = [];
 
   beforeAll(async () => {
@@ -99,7 +103,8 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
       DRIVER_APP_URL: `${client}/driver`,
     });
     const authServer = createAuthServer(t.db, config);
-    const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
+    acme = await companyProvider({ issuer: "https://id.acme.test", clientId: "ollie", clientSecret: null });
+    const builtin = createBuiltinAccounts({ db: t.db, config, authServer, fetchProvider: acme.fetch });
     await builtin.prepare();
     app = buildApp({
       db: t.db,
@@ -321,6 +326,82 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
       expect(await page.locator("main a").count(), app).toBe(0);
     }
     await page.context().close();
+  });
+
+  it("goes to the company's own sign-in server and back, connecting an account on the way", async () => {
+    const { clientId } = await register(true);
+    const draft = () => ({ target: null, detail: {} });
+    await t.db.transaction((tx) =>
+      putCompanySignIn(
+        tx,
+        { key: null, tenantId: DEFAULT_TENANT_ID, localSignIn: true },
+        {
+          name: "Acme",
+          issuer: acme.issuer,
+          clientId: acme.clientId,
+          clientSecret: null,
+          enabled: true,
+          required: false,
+          matchEmail: true,
+          recheckDays: 7,
+        },
+        draft(),
+      ),
+    );
+    const visit = async (path: string) => {
+      const context = await browser.newContext();
+      // Another site, where the person presses a link once they are signed in.
+      await context.route(`${acme.issuer}/**`, (route) => {
+        const back = acme.signIn(route.request().url(), { sub: "u-olive", preferred_username: "olive.o" });
+        const body = `<a href="${back.replaceAll("&", "&amp;")}">Yes, it's me</a>`;
+        return route.fulfill({ contentType: "text/html", body });
+      });
+      const page = await context.newPage();
+      const complaints: string[] = [];
+      page.on("console", (message) => {
+        if (message.text().includes("Content Security Policy")) complaints.push(message.text());
+      });
+      await page.goto(
+        `${at}/idp/oauth2/authorize?${new URLSearchParams({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: `${client}${path}`,
+          scope: "openid olliefms:me:read",
+          state: "s",
+          code_challenge: pkce().challenge,
+          code_challenge_method: "S256",
+          resource: at,
+        })}`,
+      );
+      const shoot = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+      };
+      await shoot("sign-in");
+      expect(await page.locator("#username").isVisible()).toBe(false);
+      await page.getByRole("button", { name: "Sign in with Acme" }).click();
+      await page.getByRole("link", { name: "Yes, it's me" }).click();
+      return { page, complaints, shoot };
+    };
+    try {
+      const first = await visit("/cb");
+      await first.page.getByText("olive.o").waitFor();
+      await first.shoot("connect");
+      await first.page.fill("#username", "olive");
+      await first.page.fill("#password", PASSWORD);
+      await first.page.getByRole("button", { name: "Connect and sign in" }).click();
+      await arrived(first.page);
+      expect(new URL(first.page.url()).searchParams.get("code")).toBeTruthy();
+      expect(first.complaints).toEqual([]);
+      await first.page.context().close();
+
+      const next = await visit("/cb");
+      await arrived(next.page);
+      expect(new URL(next.page.url()).searchParams.get("code")).toBeTruthy();
+      expect(next.complaints).toEqual([]);
+      await next.page.context().close();
+    } finally {
+      await t.db.transaction((tx) => removeCompanySignIn(tx, draft()));
+    }
   });
 
   it("leads a driver to the driver app", async () => {

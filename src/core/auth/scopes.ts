@@ -7,6 +7,7 @@ export const SCOPE = {
   companyImport: "company:import",
   instanceRead: "instance:read",
   instanceProvision: "instance:provision",
+  instanceSupport: "instance:support",
   instanceWrite: "instance:write",
   usersRead: "users:read",
   usersWrite: "users:write",
@@ -160,6 +161,13 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   [SCOPE.instanceProvision]: {
     description:
       "Add tenants to this server and invite the first owner of one nobody has set up, and nothing else",
+    reach: "instance",
+    operatorOnly: true,
+  },
+  [SCOPE.instanceSupport]: {
+    description:
+      "See how a tenant is set up and whether it works: settings, counts and times, never its records. " +
+      "Each look is recorded where the tenant's administrators see it",
     reach: "instance",
     operatorOnly: true,
   },

@@ -29,6 +29,8 @@ export const OPEN_WHEN_CLOSED: ReadonlyArray<readonly [method: string, path: str
   // Who I am, and that the company is closed.
   ["GET", "/v1/me"],
   ["POST", "/v1/me/sign-out-everywhere"],
+  // Who of the operator's staff looked, also since it closed.
+  ["GET", "/v1/settings/support-access"],
   ["GET", "/v1/system/version"],
   ["GET", "/v1/system/health"],
   // Whoever left must not keep a year's access to the export, and whoever

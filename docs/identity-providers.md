@@ -1,5 +1,8 @@
 # Identity providers
 
+To keep OllieFMS's own accounts and let one company's people sign in at their
+provider, see [a company's own sign-in server](operations/company-sign-in.md).
+
 How to connect olliefms-server to an identity provider (IdP), and what each
 tested provider needs. The settings themselves are in the README's
 [External identity provider](../README.md#external-identity-provider) section;
@@ -74,7 +77,7 @@ paste. With an `OIDC_SCOPE_PREFIX` other than `olliefms:`, replace the prefix.
 
 The truck-device bundle (`T` in `docs/scopes.md`) is not provider
 configuration: devices get it from the server when they are enrolled. No bundle
-holds the operator's `instance:read`, `instance:provision` and `instance:write`: grant them to a
+holds the operator's `instance:read`, `instance:provision`, `instance:support` and `instance:write`: grant them to a
 control plane's machine client only, if at all
 ([operator access](operations/operator-access.md)). A
 service account holds no role; give each integration's client an explicit

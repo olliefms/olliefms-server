@@ -15,6 +15,7 @@ export {
 } from "../../demo/visitors.js";
 // What a company shows before anyone signs in, for the sign-in pages.
 export { lastShownBrand, type PublicBrand, publicBrand, shownBrand } from "../../email/brand.js";
+export { type SecretBox, secretBox } from "../../modules/secrets.js";
 export {
   type AccountView,
   assertCanChangeAccount,
@@ -30,7 +31,7 @@ export {
   assertCanWriteUser,
 } from "../../policy/users.js";
 export { advertisedScopeNames, supportedScopeNames } from "../../system/scopeList.js";
-export { inDefaultTenant } from "../../tenancy/context.js";
+export { inDefaultTenant, requireTenantId } from "../../tenancy/context.js";
 export { demoNow } from "../../tenancy/service.js";
 // Each tenant's addresses (docs/operations/tenancy.md, "Addresses and sign-in").
 export {
@@ -49,7 +50,7 @@ export {
 } from "../http/clientAddress.js";
 export type { LimitClass } from "../http/limiter.js";
 export { assertStillHolds, withEntitlement } from "./authority.js";
-export type { BuiltinAccounts, LimitedRoute, OwnerGuard } from "./builtin.js";
+export type { BuiltinAccounts, ConnectedProgram, LimitedRoute, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {
   BUILTIN_ISSUER,

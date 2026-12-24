@@ -213,8 +213,8 @@ there and map their scopes as `docs/identity-providers.md` shows.
 `system:admin` administers one company: its settings, email, brand, modules,
 clients and owners. What reaches the whole server (adding or suspending
 tenants) is the operator's: the CLI on the host, or the separate
-`instance:read`, `instance:provision` and `instance:write` scopes, which no
-role holds.
+`instance:read`, `instance:provision`, `instance:support` and `instance:write`
+scopes, which no role holds.
 [docs/operations/operator-access.md](docs/operations/operator-access.md) lists
 who controls what.
 
@@ -406,6 +406,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
 | `POST /v1/devices/pairing-codes` | `devices:write` | A one-time code that pairs a tablet within 15 minutes: `{truckId, name}` for a new device, `{deviceId}` for a new secret on one that exists. `GET` (`devices:read`) and `DELETE` `/v1/devices/pairing-codes/{id}` watch and cancel it. |
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
+| `GET /v1/settings/support-access` | `system:admin` | When the server's operator looked at how the company is set up, and why ([guide](docs/operations/operator-access.md#helping-a-company)). |
 | `GET`, `PATCH /v1/settings/features` | `system:admin` | Which features the company uses ([guide](docs/operations/feature-switches.md)). |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
@@ -1281,7 +1282,7 @@ process, so install only modules you trust. None ships with the server;
 | Setting | Default | |
 |---|---|---|
 | `OLLIE_MODULES` | empty | Comma list of package names or absolute paths to load. A module that does not load fails boot. |
-| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`), the same on every instance. Encrypts secret settings and connect credentials; required when a loaded module has either. |
+| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`), the same on every instance. Encrypts secret settings and connect credentials; required when a loaded module has either. Also tenants' SMTP passwords and the secret of a [company's own sign-in server](docs/operations/company-sign-in.md). |
 
 Migration 0045 adds the `module_state` and `module_connect_state` tables and
 changes nothing without modules. Installing, connecting, event delivery and
@@ -1393,6 +1394,7 @@ page.
 | `IDP_CIMD` | `off` | `on` lets a program sign people in with an https address as its client id, as Claude does ([Programs known by an address](#programs-known-by-an-address)) |
 | `IDP_CIMD_HOSTS` | any | The hosts such an address may be on (`claude.ai`), comma- or space-separated; `*` for any |
 | `IDP_CIMD_SCOPES` | any | The most such a program may be given; unset or `*` is what its person holds |
+| `IDP_COMPANY_SIGN_IN_CIDRS` | empty | Private networks a company's own sign-in server may be on, comma-separated CIDRs; otherwise public addresses only ([A company's own sign-in server](docs/operations/company-sign-in.md)) |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -1467,7 +1469,7 @@ olliefms idp service-account delete <client>
 `--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
 no OpenID Connect scope, and no deferred (backlog) or retired scope.
 `system:admin`, `users:write` and the operator's `instance:read`,
-`instance:provision` and `instance:write` ([operator access](docs/operations/operator-access.md)) need
+`instance:provision`, `instance:support` and `instance:write` ([operator access](docs/operations/operator-access.md)) need
 `--allow-privileged`. The secret is
 printed once and only its hash is stored; the audit row holds neither the
 secret nor the description. The account gets a token with

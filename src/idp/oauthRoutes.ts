@@ -68,6 +68,9 @@ export const END_SESSION_PATH = "/idp/oauth2/end-session";
 export const END_SESSION_CONFIRM_PATH = "/idp/oauth2/end-session/confirm";
 export const ERROR_PAGE = "/idp/error";
 export const PASSKEY_OPTIONS_PAGE = "/idp/sign-in/passkey-options";
+// Where a company's own sign-in server sends its people back to
+// (src/idp/companySignIn/). Registered there by hand, so it never changes.
+export const COMPANY_RETURN_PAGE = "/idp/sign-in/company/callback";
 export const ASSET_PATHS = {
   script: "/idp/assets/passkey.js",
   style: "/idp/assets/idp.css",
@@ -93,6 +96,7 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: LOGIN_PAGE },
   { method: "POST", path: LOGIN_PAGE },
   { method: "POST", path: PASSKEY_OPTIONS_PAGE },
+  { method: "GET", path: COMPANY_RETURN_PAGE },
   { method: "GET", path: CONSENT_PAGE },
   { method: "POST", path: CONSENT_PAGE },
   { method: "GET", path: DENIED_PAGE },
@@ -120,6 +124,7 @@ const PAGE_PATHS = [
   END_SESSION_PATH,
   END_SESSION_CONFIRM_PATH,
   LOGIN_PAGE,
+  COMPANY_RETURN_PAGE,
   CONSENT_PAGE,
   DENIED_PAGE,
   ERROR_PAGE,
@@ -569,7 +574,9 @@ export function mountAuthorizationServer(
       });
     }
     const headers =
-      current.state === "none" ? withoutCookie(c.req.raw.headers, cookies().session) : c.req.raw.headers;
+      current.state === "none" || current.state === "owed"
+        ? withoutCookie(c.req.raw.headers, cookies().session)
+        : c.req.raw.headers;
     params.delete("claims");
     params.delete("dpop_jkt");
     // A client known by the address of its document is made or refreshed first.

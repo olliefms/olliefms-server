@@ -25,6 +25,7 @@ describe("the built-in identity provider's settings", () => {
       bootstrapOwner: null,
       dcr: null,
       cimd: null,
+      companySignInCidrs: [],
     });
   });
 

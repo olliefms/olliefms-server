@@ -44,7 +44,7 @@ commands for support. Every other setting is split the same way:
 | `SMTP_PASSWORD` or `SMTP_PASSWORD_FILE` | none | Its password, or a file holding it (read once, at the first send). Needs `SMTP_USER`. |
 | `EMAIL_TENANT_SMTP` | `on` | `off` refuses tenants their own SMTP server (`409 tenant-smtp-off`) and ignores any already stored: every tenant sends through the server's default. |
 | `EMAIL_LOG_RETENTION_DAYS` | 30 | Messages older than this are deleted from the log, daily (`email.prune`). |
-| `MODULES_SECRET_KEY` | none | Already used by modules. Also encrypts tenants' SMTP passwords; without it a tenant cannot store one (`409 secret-key-missing`). Losing it means each tenant re-enters its password. |
+| `MODULES_SECRET_KEY` | none | Already used by modules. Also encrypts tenants' SMTP passwords and the secret of a company's [own sign-in server](company-sign-in.md); without it a tenant cannot store one (`409 secret-key-missing`). Losing it means each tenant re-enters its password. |
 
 ### Google Workspace's relay, by network address
 

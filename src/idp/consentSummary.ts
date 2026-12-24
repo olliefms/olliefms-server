@@ -81,6 +81,7 @@ const ALL_MONEY = "Change money records";
 
 const LINES: ReadonlyArray<readonly [string, readonly Scope[]]> = [
   ["Add and suspend companies on this server", [SCOPE.instanceWrite, SCOPE.instanceProvision]],
+  ["See how companies on this server are set up", [SCOPE.instanceSupport]],
   ["Run the company: settings, owners, connected programs", [SCOPE.systemAdmin]],
   ["Manage people and their sign-ins", [SCOPE.usersWrite]],
   ["Download all records", [SCOPE.companyExport]],

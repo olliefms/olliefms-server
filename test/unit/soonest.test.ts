@@ -1,58 +1,139 @@
 import { describe, expect, it } from "vitest";
+import { type CertainTrip, certaintyOf } from "../../src/attention/certain.js";
 import { HOUR } from "../../src/hos/rules.js";
-import { BEST_MPH, leastTime, type Step, soonest } from "../../src/hos/soonest.js";
+import { leastTime, soonest } from "../../src/hos/soonest.js";
+import type { TripStopRecord } from "../../src/trips/store.js";
 
-// The soonest a truck could be anywhere: never later than what could happen.
+// Calling a trip certainly late: never one that somebody could make.
 
-const hours = (ms: number) => Math.round((ms / HOUR) * 100) / 100;
-const step = (miles: number | null, opens: number | null = null, at: Step["at"] = null): Step => ({
-  at,
-  miles,
-  opens: opens === null ? null : opens * HOUR,
-});
-const run = (miles: Array<Step>, first: number | null, rests = true, time = 0) =>
-  soonest([{ at: null, time: time * HOUR, miles: first }], miles, { rests }).map(hours);
+const hours = (ms: number) => Math.round((ms / HOUR) * 10) / 10;
+const DALLAS = { lat: 32.78, lng: -96.8, state: "TX" };
+const PHOENIX = { lat: 33.45, lng: -112.07, state: "AZ" };
+const SHERIDAN = { lat: 44.8, lng: -106.96, state: "WY" };
+const SUWANEE = { lat: 34.05, lng: -84.07, state: "GA" };
+const CALGARY = { lat: 51.05, lng: -114.07, state: "AB" };
+const HOUSTON = { lat: 29.76, lng: -95.37, state: "TX" };
 
 describe("the least time to drive", () => {
-  it("rests ten hours for each eleven driven, and half an hour after eight", () => {
-    expect([0, 8, 8.5, 11, 11.5, 22, 22.5, 33].map((h) => hours(leastTime(h * HOUR, true)))).toEqual([
-      0, 8, 9, 11.5, 21.5, 32, 42.5, 53,
+  it("rests ten hours between stretches of thirteen, and half an hour after eight", () => {
+    expect([0, 8, 8.5, 13, 13.5, 26, 26.5].map((h) => hours(leastTime(h * HOUR, true)))).toEqual([
+      0, 8, 9, 13.5, 23.5, 36, 46.5,
     ]);
     expect(hours(leastTime(30 * HOUR, false))).toBe(30);
   });
 });
 
 describe("the soonest arrivals", () => {
-  it("counts from where the truck was, and from each appointment", () => {
-    expect(run([step(null), step(BEST_MPH * 4)], BEST_MPH * 2)).toEqual([2, 6]);
-    expect(run([step(null, 10), step(BEST_MPH * 4)], BEST_MPH * 2)).toEqual([2, 14]);
-    // The wait for the first is a rest: only what is driven after it counts.
-    expect(run([step(null, 20), step(BEST_MPH * 8)], BEST_MPH * 8)).toEqual([8, 28]);
-    // The same drive with no wait takes one.
-    expect(run([step(null), step(BEST_MPH * 8)], BEST_MPH * 8)).toEqual([8, 26]);
-    // An older place counts from its own time.
-    expect(run([step(null)], BEST_MPH * 2, true, -5)).toEqual([-3]);
+  const start = { at: DALLAS, time: 0, offBy: 0, rests: true };
+  it("goes straight through each place, and past one not placed", () => {
+    const [phoenix, sheridan] = soonest(start, [PHOENIX, SHERIDAN]) as [number, number];
+    // 885 miles, then 830 more.
+    expect(hours(phoenix)).toBe(12.3);
+    expect(hours(sheridan)).toBeGreaterThan(32);
+    expect(soonest(start, [null, PHOENIX])).toEqual([0, phoenix]);
+    expect(soonest({ ...start, offBy: 2_000 }, [PHOENIX])).toEqual([0]);
+    expect(soonest({ ...start, at: null }, [PHOENIX])).toEqual([0]);
+  });
+});
+
+const NOW = new Date("2026-06-01T12:00:00Z");
+const at = (h: number) => new Date(NOW.getTime() + h * HOUR);
+type Place = typeof DALLAS;
+const stop = (id: string, place: Place, o: Partial<TripStopRecord> & { due?: number } = {}) =>
+  ({
+    id,
+    place: { state: place.state },
+    directions: { at: place },
+    plannedStart: o.due === undefined ? null : at(o.due),
+    plannedEnd: null,
+    unscheduled: false,
+    actualArrival: null,
+    actualDeparture: null,
+    skippedAt: null,
+    ...o,
+  }) as unknown as TripStopRecord;
+const trip = (stops: TripStopRecord[], o: Partial<CertainTrip> = {}): CertainTrip => ({
+  id: "t",
+  truckId: "k",
+  coDriverId: null,
+  crewSince: at(-100),
+  stops,
+  ...o,
+});
+const fix = (place: { lat: number; lng: number }, h: number, accuracyMeters: number | null = null) => ({
+  lat: place.lat,
+  lng: place.lng,
+  accuracyMeters,
+  recordedAt: at(h),
+});
+const late = (t: CertainTrip, ...fixes: ReturnType<typeof fix>[]) => {
+  const found = certaintyOf(t, fixes, NOW, 30);
+  return found && [found.stopId, hours(found.lateBy)];
+};
+
+describe("trips certain to be late", () => {
+  const wyoming = trip([stop("p", SHERIDAN, { due: 18 }), stop("d", PHOENIX, { due: 200 })]);
+
+  it("knows a pickup across the country, but not where the truck is unknown", () => {
+    // 1,450 miles: 19.4 hours of driving and a rest.
+    const found = late(wyoming, fix(SUWANEE, 0)) as [string, number];
+    expect(found[0]).toBe("p");
+    expect(found[1]).toBeGreaterThan(10);
+    expect(late(wyoming)).toBeNull();
+    // Two drivers go on without one: 1.4 hours late.
+    const team = late({ ...wyoming, coDriverId: "b" }, fix(SUWANEE, 0)) as [string, number];
+    expect(team[1]).toBeLessThan(2);
   });
 
-  it("takes the straight line where no road is known, and nothing where a place is not", () => {
-    const a = { lat: 32.78, lng: -96.8 };
-    const b = { lat: 35.15, lng: -90.05 };
-    const time = 0;
-    const direct = soonest([{ at: a, time, miles: null }], [step(null, null, b)], { rests: true })[0];
-    expect(hours(direct as number)).toBeGreaterThan(5.4);
-    expect(hours(direct as number)).toBeLessThan(5.8);
-    // Through a stop nobody has placed.
-    const through = soonest([{ at: a, time, miles: null }], [step(null), step(null, null, b)], {
-      rests: true,
-    });
-    expect(through).toEqual([0, direct]);
-    const near = soonest([{ at: a, time, miles: null, offBy: 1000 }], [step(null, null, b)], {
-      rests: true,
-    });
-    expect(near).toEqual([0]);
+  it("needs its latest signs to agree, so a stray position says nothing", () => {
+    expect(late(wyoming, fix(SUWANEE, 0), fix(SHERIDAN, -0.1))).toBeNull();
+    expect(
+      late(wyoming, fix(SUWANEE, 0), fix(SUWANEE, -1), fix(SUWANEE, -2), fix(SHERIDAN, -30)),
+    ).not.toBeNull();
+    // Nor one that may be anywhere, nor one so old that the truck may be there by now.
+    expect(late(wyoming, fix(SUWANEE, 0, 2_000_000))).toBeNull();
+    expect(late(wyoming, fix(SUWANEE, -20))).toBeNull();
   });
 
-  it("says nothing with nothing known", () => {
-    expect(soonest([], [step(100), step(100)], { rests: true })).toEqual([-Infinity, -Infinity]);
+  it("counts from the last stop reached, but charges a new driver no rest of the last one's", () => {
+    // Dallas to Sheridan, some 980 miles straight: 13.1 hours and a rest.
+    const left = [
+      stop("p", DALLAS, { due: -12, actualArrival: at(-11), actualDeparture: at(-10) }),
+      stop("d", SHERIDAN, { due: 7 }),
+    ];
+    expect(late(trip(left))?.[0]).toBe("d");
+    expect(late(trip(left, { crewSince: at(-1) }))).toBeNull();
+    // No departure: it may have left as soon as it came.
+    const early = [stop("p", DALLAS, { due: 0, actualArrival: at(-20) }), stop("d", PHOENIX, { due: 5 })];
+    expect(late(trip(early))).toBeNull();
+  });
+
+  it("counts no rests where other rules may let a driver go on", () => {
+    // Some 1,220 miles straight to Calgary: 16 hours of driving.
+    const from = fix(PHOENIX, 0);
+    const abroad = trip([stop("p", CALGARY, { due: 18 }), stop("d", DALLAS, { due: 300 })]);
+    expect(late(abroad, from)).toBeNull();
+    const one = trip([
+      stop("a", HOUSTON, { due: 100 }),
+      stop("b", DALLAS, { due: 100 }),
+      stop("c", HOUSTON, { due: 100 }),
+      stop("d", DALLAS, { due: 100 }),
+      stop("e", HOUSTON, { due: 16 }),
+    ]);
+    expect(late(one, fix(DALLAS, 0))).toBeNull();
+    const out = trip([stop("p", DALLAS, { due: 22 }), stop("d", PHOENIX, { due: 300 })]);
+    expect(late(out, fix(CALGARY, 0))).toBeNull();
+  });
+
+  it("leaves out stops skipped, not yet booked, and late by less than counts", () => {
+    const near = fix(DALLAS, 0);
+    expect(late(trip([stop("p", PHOENIX, { due: 1 }), stop("d", DALLAS)]), near)?.[0]).toBe("p");
+    expect(
+      late(trip([stop("p", PHOENIX, { due: 1, skippedAt: at(-1) }), stop("d", DALLAS)]), near),
+    ).toBeNull();
+    expect(
+      late(trip([stop("p", PHOENIX, { due: 1, unscheduled: true }), stop("d", DALLAS)]), near),
+    ).toBeNull();
+    expect(late(trip([stop("p", PHOENIX, { due: 12 }), stop("d", DALLAS)]), near)).toBeNull();
   });
 });

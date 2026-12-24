@@ -6,7 +6,13 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { problemResponse } from "../http/fields.js";
 import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
-import { type AttentionItem, mayHaveSection, presentAttention, tripsInReach } from "../policy/attention.js";
+import {
+  type AttentionItem,
+  mayHaveSection,
+  mayPlanHours,
+  presentAttention,
+  tripsInReach,
+} from "../policy/attention.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { TO_CONFIRM } from "../trips/planChanges.js";
 import {
@@ -64,7 +70,7 @@ const FactsBody = z
         description:
           "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past " +
           "it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, " +
-          "driving from where the truck was last known to be, can't make it (the hours are not known)",
+          "driving straight there from where the truck was last known to be, can't make it",
       }),
     minutesLate: count.optional().openapi({
       description:
@@ -296,6 +302,7 @@ async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | und
   const sections = ATTENTION_SECTIONS.filter((s) => (!only || s === only) && mayHaveSection(p, s));
   const found = await needsAttention(deps.db, sections, {
     now,
+    planHours: mayPlanHours(p),
     trips: tripsInReach(p),
   });
   // Loads and billing are read together: keep only the sections asked for.

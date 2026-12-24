@@ -301,26 +301,25 @@ describe("trips", () => {
   });
 
   it("lists a trip nobody could make on time, with no hours entered, and none that somebody could", async () => {
-    const [{ id: reporter } = { id: "" }] = await t.db
-      .select({ id: principal.id })
-      .from(principal)
-      .where(eq(principal.username, "at-owner"));
-    const seenAt = (truckId: string, lat: number, lng: number, recordedAt: string) =>
+    const [reporter] = await t.db.select().from(principal).where(eq(principal.username, "at-owner"));
+    const seenAt = (trip: Rec, lat: number, lng: number, o: Partial<typeof position.$inferInsert> = {}) =>
       t.db.insert(position).values({
-        truckId,
-        recordedAt: new Date(recordedAt),
+        truckId: (trip.truck as Rec).id,
+        recordedAt: new Date(),
         lat,
         lng,
         source: "device",
-        reportedBy: reporter,
+        reportedBy: reporter?.id as string,
+        ...o,
       });
     // Near Atlanta, 720 miles straight from Dallas: 10.1 hours at best, with a break.
     const trip = await crewed(await loadFor({ pickup: ahead(8), delivery: ahead(40) }), danId);
     await dispatch(trip);
-    // Nothing is known of where the truck is, and Dallas to Memphis can be made.
+    // Nothing is known of where the truck is, or only from the phone of someone not on the trip.
     expect(await about(as.dispatcher, trip.id)).toEqual([]);
-    await seenAt((trip.truck as Rec).id, 33.95, -84.4, new Date().toISOString());
-    forgetPlans();
+    await seenAt(trip, 33.95, -84.4, { source: "driver", driverId: (await newDriver()).id });
+    expect(await about(as.dispatcher, trip.id)).toEqual([]);
+    await seenAt(trip, 33.95, -84.4);
     const item = await one(as.dispatcher, trip.id, "trip_late");
     expect(item).toMatchObject({
       key: `trip_late:${(trip.stops as Rec[])[0]?.id}`,
@@ -339,7 +338,7 @@ describe("trips", () => {
     expect(await list(as.other)).toEqual([]);
     // Merely likely to be late (the same drive, due in 10 hours): not listed.
     const maybe = await crewed(await loadFor({ pickup: ahead(10), delivery: ahead(40) }));
-    await seenAt((maybe.truck as Rec).id, 33.95, -84.4, new Date().toISOString());
+    await seenAt(maybe, 33.95, -84.4);
     expect(await about(as.dispatcher, maybe.id)).toEqual([]);
     // Hours entered take over: what they say is more exact.
     await ok(
@@ -352,7 +351,9 @@ describe("trips", () => {
       }),
       201,
     );
-    expect(await one(as.dispatcher, trip.id, "trip_late")).toMatchObject({
+    const byHours = (await about(as.dispatcher, trip.id)).filter((i) => i.section === "trips");
+    expect(byHours).toHaveLength(1);
+    expect(byHours[0]).toMatchObject({
       facts: { basis: "plan" },
       operations: ["trips.update", "hos.hours.create", "loads.updateStop"],
     });
@@ -360,57 +361,6 @@ describe("trips", () => {
     await ok(
       send(as.dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "no_driver_available" }),
     );
-  });
-
-  it("knows two appointments too far apart before the truck sets off, but not for a team or once left", async () => {
-    // Dallas to Memphis is 420 miles straight: 5.6 hours.
-    const load = await loadFor({ pickup: ahead(20), delivery: ahead(24) });
-    const trip = await crewed(load);
-    expect(await one(as.dispatcher, trip.id, "trip_late")).toMatchObject({
-      urgency: "today",
-      facts: { basis: "best_case", stopType: "delivery" },
-      operations: ["trips.update", "loads.updateStop", "trips.updateStop"],
-    });
-    // Left early after all.
-    await dispatch(trip);
-    await stop(trip, 0, { actualArrival: ago(0.5), actualDeparture: ago(0.2) });
-    expect(await one(as.dispatcher, trip.id, "trip_late")).toBeUndefined();
-  });
-
-  it("gives a team no rests, and a driver alone the ones the law asks for", async () => {
-    // To Seattle: some 1,680 miles straight, 22.4 hours of driving, 42.4 with two rests.
-    const seattle = (
-      await ok(
-        send(as.owner, "POST", "/v1/facilities", {
-          name: "Seattle",
-          address: { line1: "1 Main St", city: "Seattle", state: "WA" },
-          timezone: "America/Los_Angeles",
-          lat: 47.6,
-          lng: -122.33,
-        }),
-        201,
-      )
-    ).id;
-    const far = () =>
-      ok(
-        send(as.owner, "POST", "/v1/loads", {
-          customerId,
-          stops: [
-            { type: "pickup", facilityId: dallas, appointmentStart: ahead(6) },
-            { type: "delivery", facilityId: seattle, appointmentStart: ahead(40) },
-          ],
-          rateItems: [{ type: "linehaul", amount: 1000 }],
-        }),
-        201,
-      );
-    const solo = await crewed(await far());
-    expect(await one(as.dispatcher, solo.id, "trip_late")).toMatchObject({ facts: { basis: "best_case" } });
-    const team = await tripFor(await far(), {
-      truckId: (await newTruck()).id,
-      driverId: (await newDriver()).id,
-      coDriverId: (await newDriver()).id,
-    });
-    expect(await about(as.dispatcher, team.id)).toEqual([]);
   });
 
   it("notices a trip gone quiet, and a truck held", async () => {

@@ -190,4 +190,6 @@ export type Candidate = {
   // The key of an item that says the same and more: whoever is given that one
   // is not given this.
   unless?: string;
+  // Given in its place to a caller who may not be given this one.
+  otherwise?: Candidate;
 };

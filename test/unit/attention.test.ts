@@ -59,6 +59,22 @@ describe("who is told", () => {
     // An item that says nothing of whose it is belongs to nobody.
     expect(presentAttention(driver, candidate("trip_late", ["trips.updateStop"]))).toBeNull();
   });
+  it("tells who may not read hours of a trip nobody could make, and where trucks are only to who may know", () => {
+    const certain = candidate("trip_late", ["trips.update"], {
+      facts: { basis: "best_case" },
+      reads: ["trip", "positions"],
+    });
+    const planned = candidate("trip_hours_short", ["trips.update"], {
+      facts: { basis: "plan" },
+      reads: ["trip", "hours"],
+      otherwise: certain,
+    });
+    const basis = (...more: Scope[]) =>
+      presentAttention(who("trips:read", "trips:write", ...more), planned)?.facts.basis;
+    expect(basis("hos:read", "positions:read")).toBe("plan");
+    expect(basis("positions:read")).toBe("best_case");
+    expect(basis()).toBeUndefined();
+  });
   it("keeps money from a caller who may not read rates", () => {
     const bill = candidate("invoice_overdue", ["invoices.send"], {
       reads: ["load"],

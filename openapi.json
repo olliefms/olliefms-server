@@ -22725,7 +22725,7 @@
           "basis": {
             "type": "string",
             "enum": ["passed", "eta", "plan", "best_case"],
-            "description": "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, driving from where the truck was last known to be, can't make it (the hours are not known)"
+            "description": "How it is known to be late. passed: the appointment has gone by with no arrival; eta: the ETA is past it; plan: driving from now, by the hours entered, gets there late; best_case: even a fully rested driver, driving straight there from where the truck was last known to be, can't make it"
           },
           "minutesLate": {
             "type": "integer",

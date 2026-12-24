@@ -11,30 +11,36 @@ the open core. How it is used: [operations/attention.md](../operations/attention
   a trip *likely* to be late, by live traffic, live ELD hours or prediction.
 - **CL2. A bound, not a plan.** The hours planner guesses fairly (50 mph, usual
   times at the dock). The check here is a separate, small calculation
-  (`src/hos/soonest.ts`) of the soonest arrival possible, with every doubt in
-  the trip's favour: 75 mph, no time at stops, the shortest rests. For driving
-  time D alone in the lower 48 states that is D plus 10 hours for each full 11
-  before the last, or half an hour past 8. Splitting the sleeper berth can't
-  beat it: any two rests that pair up make 10 hours, and at most 11 hours of
-  driving lie around each.
-- **CL3. A team, or another country's rules, gets no rests.** Two drivers can
-  take turns, and Canada, Mexico, Alaska and Hawaii allow longer days.
-- **CL4. Known roads, else the straight line, else nothing.** A position counts
-  from when it was taken, so an old one is not wrong, only weaker. Miles typed in are
-  not used: they may be the miles paid.
-- **CL5. Appointments as booked.** A truck loaded early can leave early, but
-  two appointments that can't both be kept need a call, and sooner is better.
+  (`src/hos/soonest.ts`) of the soonest arrival possible: a straight line at 75
+  mph, no time at stops, the fewest rests. For driving time D that is D plus 10
+  hours between stretches of 13 (the 11 the rules allow, and the two more for
+  adverse conditions), or half an hour past 8. Splitting the sleeper berth can't
+  beat it: any two rests that pair up make 10 hours, and what is driven around
+  each is one stretch at most.
+- **CL3. No rests where they might not be needed.** Two drivers, together or one after
+  the other, can take turns; Canada, Mexico, Alaska and Hawaii allow longer days;
+  and a state may, for a trip that never leaves it.
+- **CL4. The straight line, not the road.** A route is the best one for a truck,
+  not the shortest: the built-in map's were up to 23% longer than its shortest,
+  and a little too far can add a whole rest that isn't needed. Miles typed in may be the
+  miles paid.
+- **CL5. Appointments hold nobody up.** Trucks are loaded before their time.
+  Two bookings too close together are worth knowing of, but not certain, so
+  they are not said here.
 - **CL6. The same item, with a new `basis`.** `trip_late` with `best_case`,
   not a new kind: an app that doesn't know it still says how late and where. The key
   is that of the stop's other late items.
-- **CL7. Entered hours win.** The plan by them is more exact. Where it can't
-  say (miles unknown, hours too old), this check does.
-- **CL8. Who sees it.** Whoever sees the trip's other late items, except that one
-  that rests on the truck's position needs `positions:read`. Hours are not shown,
-  so `hos:read` is not asked for. A driver sees their own trips'.
+- **CL7. Hours entered say more.** Where the plan by them is late, it stands
+  instead; a caller who may not read hours still gets this one.
+- **CL8. Signs of where the truck is.** The latest three, of its positions and
+  the last stop's time, must agree. Each counts from when it was taken, so an
+  old one is not wrong, only weaker. One item can rest on a position only for
+  those with `positions:read`; hours are not shown, so `hos:read` is not asked for.
 
 **Not done.** Dispatch doesn't warn of it, and no notification is sent. An
-earlier trip the truck must finish first is not counted.
+earlier trip the truck must finish first is not counted. A driver flying to a
+truck they are already seated in, on a trip already dispatched, counts by road
+from their phone.
 
 **Better than what is sold today.** McLeod's Driver Feasibility judges a load by
 the driver's position, windows and

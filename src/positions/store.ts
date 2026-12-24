@@ -288,6 +288,48 @@ const onTrip = (t: OnTrip & { truckId: string }) => {
   );
 };
 
+// The latest few of them for each of many trips, by trip id, newest first: the
+// same rule as onTrip, asked once.
+export async function latestOnTrips(db: Pick<Tx, "execute">, tripIds: string[], count: number) {
+  const out = new Map<
+    string,
+    Array<{ lat: number; lng: number; accuracyMeters: number | null; recordedAt: Date }>
+  >();
+  if (!tripIds.length) return out;
+  const result = await db.execute(sql`
+    select t.id as trip_id, p.*
+    from ${trip} t
+    cross join lateral (
+      select id, lat, lng, accuracy_meters, recorded_at
+      from ${position}
+      where truck_id = t.truck_id and recorded_at >= t.crew_since
+        and (source <> ${DRIVER_KIND} or driver_id in (t.driver_id, t.co_driver_id))
+      order by recorded_at desc, id desc limit ${count}
+    ) p
+    where t.id in (${sql.join(
+      tripIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )})
+    order by t.id, p.recorded_at desc, p.id desc`);
+  for (const r of result.rows as Array<{
+    trip_id: string;
+    lat: number;
+    lng: number;
+    accuracy_meters: number | null;
+    recorded_at: Date | string;
+  }>) {
+    const own = out.get(r.trip_id) ?? [];
+    out.set(r.trip_id, own);
+    own.push({
+      lat: r.lat,
+      lng: r.lng,
+      accuracyMeters: r.accuracy_meters,
+      recordedAt: new Date(r.recorded_at),
+    });
+  }
+  return out;
+}
+
 // The first and the last of them since a moment.
 export async function endsOnTrip(db: Pick<Tx, "select">, t: OnTrip, since: Date) {
   const { truckId } = t;

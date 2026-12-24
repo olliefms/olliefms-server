@@ -1,22 +1,12 @@
 import { inArray, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { driver, driverHours, SERVICE_STOP_KINDS } from "../db/schema/index.js";
-import { type Start, soonest } from "../hos/soonest.js";
-import { FEDERAL, planTrip } from "../hos/trip.js";
+import { driver, driverHours } from "../db/schema/index.js";
+import { planTrip } from "../hos/trip.js";
 import { Problem } from "../http/problems.js";
-import { haversineMiles } from "../ifta/distance.js";
-import { latestOnTrip } from "../positions/store.js";
-import { alongLeg } from "../routing/route.js";
-import { METERS_PER_MILE } from "../routing/router.js";
-import { routesOf } from "../routing/store.js";
 import { currentTenantId } from "../tenancy/context.js";
-import { tenantTunables } from "../tenancy/settings.js";
-import { findTrips, type TripRecord, type TripStopRecord } from "../trips/store.js";
+import { findTrips, type TripStopRecord } from "../trips/store.js";
 
-// Which trips can't get there on time: by their drivers' hours, as entered, or,
-// where those aren't known, by what even a fully rested driver could do. That
-// second one says only what is certain (docs/design/certainly-late.md): a trip
-// merely likely to be late is not listed. A plan takes some
+// Which trips their drivers' hours can't get there on time. A plan takes some
 // twenty queries, and the list and its counts are asked for all day by everyone
 // signed in, so plans are shared: an answer is kept while what it was worked
 // out from is the same, renewed behind the scenes once it is ten minutes old,
@@ -25,10 +15,6 @@ import { findTrips, type TripRecord, type TripStopRecord } from "../trips/store.
 // until it is.
 
 export type Shortfall = {
-  // plan: by the hours entered. best_case: whatever the hours are.
-  basis: "plan" | "best_case";
-  // Worked out from where the truck was last seen.
-  seen: boolean;
   stopId: string;
   lateBy: number;
   // The longest rest the plan needs before that stop; null: the miles alone
@@ -80,27 +66,15 @@ async function shortfallOf(
   db: Pick<Tx, "select" | "execute">,
   tripId: string,
   now: Date,
-  entered: boolean,
 ): Promise<Shortfall | null> {
   const [row] = await findTrips(db, [tripId]);
   if (!row) return null;
-  const planned = entered ? await plannedShortfall(db, row, now) : undefined;
-  return planned === undefined ? certainShortfall(db, row, now) : planned;
-}
-
-// By the drivers' hours; undefined when they, or the miles, don't say.
-async function plannedShortfall(
-  db: Pick<Tx, "select" | "execute">,
-  row: TripRecord,
-  now: Date,
-): Promise<Shortfall | null | undefined> {
   try {
     const planned = await planTrip(db, { trip: row }, { now, leave: false });
-    if (planned.verdict === "on_time") return null;
-    if (planned.verdict !== "late" || planned.crew.some((m) => m.assumed)) return undefined;
+    if (planned.verdict !== "late" || planned.crew.some((m) => m.assumed)) return null;
     const index = planned.result.stops.findIndex((s) => s.lateBy > 0);
     const stop = planned.refs[index];
-    if (!stop) return undefined;
+    if (!stop) return null;
     const lateBy = planned.result.stops[index]?.lateBy ?? 0;
     const rests = planned.result.events.filter(
       (e) => e.stop <= index && (RESTS as readonly string[]).includes(e.type),
@@ -108,106 +82,26 @@ async function plannedShortfall(
     // Late even without stopping for hours: the miles are what it can't make.
     const rested = rests.reduce((sum, e) => sum + (e.to - e.from), 0);
     return {
-      basis: "plan",
-      seen: false,
       stopId: stop.id,
       lateBy,
       splitHelps: planned.suggestion !== null,
       rest: rested < lateBy ? null : (RESTS.findLast((r) => rests.some((e) => e.type === r)) ?? null),
     };
   } catch (err) {
-    // The miles or the hours give no plan.
-    if (err instanceof Problem) return undefined;
+    // The miles or the hours give no plan: nothing to say.
+    if (err instanceof Problem) return null;
     throw err;
   }
 }
 
-// A truck this near a stop it reached is still there, and one this near its
-// route is on it: farther off, only the straight line is certain.
-const THERE_MILES = 2;
-const ON_ROUTE_MILES = 1;
-
-// The first stop even a fully rested driver would reach late, by what is known
-// of where the truck is and the appointments as booked (src/hos/soonest.ts).
-// Miles entered by hand are not looked at: they may be paid miles.
-async function certainShortfall(
-  db: Pick<Tx, "select" | "execute">,
-  row: TripRecord,
-  now: Date,
-): Promise<Shortfall | null> {
-  const live = row.stops.filter((s) => s.skippedAt === null);
-  const last = live.findLastIndex((s) => s.actualArrival !== null || s.actualDeparture !== null);
-  const reached = live[last];
-  const ahead = live.slice(last + 1);
-  const next = ahead[0];
-  if (!next) return null;
-  const legs = new Map(
-    ((await routesOf(db, [row], { lines: true, seen: [row] })).get(row.id) ?? []).map((l) => [l.stopId, l]),
-  );
-  const opensOf = (s: TripStopRecord) =>
-    SERVICE_STOP_KINDS.includes(s.type) && !s.unscheduled ? (s.plannedStart?.getTime() ?? null) : null;
-
-  const starts: Start[] = [];
-  const fix = (await latestOnTrip(db, row))?.position;
-  const fixAt = fix ? Math.min(fix.recordedAt.getTime(), now.getTime()) : 0;
-  const left = (reached?.actualDeparture ?? reached?.actualArrival)?.getTime();
-  const byFix = !!fix && (left === undefined || fixAt >= left);
-  if (byFix) {
-    const leg = legs.get(next.id);
-    const along = leg ? alongLeg(leg, fix) : null;
-    starts.push({
-      at: fix,
-      time: fixAt,
-      miles: along && along.off <= ON_ROUTE_MILES ? along.miles : null,
-      offBy: (fix.accuracyMeters ?? 0) / METERS_PER_MILE,
-    });
-  }
-  if (reached && left !== undefined) {
-    const at = reached.directions.at;
-    const miles = legs.get(next.id)?.miles ?? null;
-    // Its departure may only be missing, so it counts from its arrival, or its
-    // appointment when it came early, unless the truck was since seen elsewhere.
-    const opens = reached.actualDeparture ? null : opensOf(reached);
-    const there = byFix && at !== null && haversineMiles(fix.lat, fix.lng, at.lat, at.lng) <= THERE_MILES;
-    if (!byFix) starts.push({ at, time: Math.max(left, opens ?? left), miles });
-    else if (there && opens !== null) starts.push({ at, time: opens, miles });
-  }
-
-  const arrivals = soonest(
-    starts,
-    ahead.map((s) => ({
-      at: s.directions.at,
-      miles: legs.get(s.id)?.miles ?? null,
-      opens: opensOf(s),
-    })),
-    // Rests are the federal rules' of the lower 48 states; others let a driver go on for longer.
-    { rests: row.coDriverId === null && live.every((s) => FEDERAL.has(s.place.state.toUpperCase())) },
-  );
-  const { runningLateMinutes } = await tenantTunables(db);
-  for (const [i, s] of ahead.entries()) {
-    const due = s.unscheduled ? null : (s.plannedEnd ?? s.plannedStart);
-    if (!due) continue;
-    const lateBy = (arrivals[i] as number) - due.getTime();
-    if (lateBy < runningLateMinutes * 60_000) continue;
-    return { basis: "best_case", seen: byFix, stopId: s.id, lateBy, rest: null, splitHelps: false };
-  }
-  return null;
-}
-
-function planOnce(
-  db: Pick<Tx, "select" | "execute">,
-  key: string,
-  seen: string,
-  tripId: string,
-  entered: boolean,
-) {
+function planOnce(db: Pick<Tx, "select" | "execute">, key: string, seen: string, tripId: string) {
   const name = `${key} ${seen}`;
   const already = working.get(name);
   if (already) return already;
   const job = inTurn(async () => {
     // Planned as of its turn, which may come well after it was asked for.
     const at = Date.now();
-    const answer = await shortfallOf(db, tripId, new Date(at), entered);
+    const answer = await shortfallOf(db, tripId, new Date(at));
     kept.delete(key);
     kept.set(key, { seen, at, fresh: at + FRESH_MS * (1 + Math.random() / 5), answer });
     for (const oldest of kept.keys()) {
@@ -220,7 +114,8 @@ function planOnce(
   return job;
 }
 
-// By trip id, only the trips that fall short.
+// By trip id, only the trips that fall short. A trip with a driver whose hours
+// were never entered, or are no use any more, says nothing.
 export async function hoursShortfalls(
   db: Pick<Tx, "select" | "execute">,
   trips: HoursTrip[],
@@ -248,6 +143,7 @@ export async function hoursShortfalls(
   const waiting: Array<Promise<void>> = [];
   for (const t of trips) {
     const crew = t.driverIds.map((id) => entered.get(id));
+    if (!crew.length || crew.some((entry) => !entry)) continue;
     if (!t.stops.some((s) => !s.actualArrival && !s.skippedAt && s.plannedStart)) continue;
     const key = `${currentTenantId()}:${t.id}`;
     const seen = JSON.stringify([
@@ -269,7 +165,7 @@ export async function hoursShortfalls(
     const usable = had?.seen === seen && now.getTime() - had.at < KEEP_MS ? had : undefined;
     if (usable?.answer) out.set(t.id, usable.answer);
     if (usable && now.getTime() < usable.fresh) continue;
-    const job = planOnce(db, key, seen, t.id, crew.length > 0 && crew.every(Boolean));
+    const job = planOnce(db, key, seen, t.id);
     if (usable) job.catch(() => {});
     else
       waiting.push(

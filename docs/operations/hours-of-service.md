@@ -259,8 +259,10 @@ never refuses a trip for hours.
   another driver is still seated in it or on a trip of it left open.
 - `restBroken` on a driver, or in the answer to hours just entered: the entry
   repeats the start of an earlier rest, but the driver drove in between. The rest
-  counts from the entry's `asOf`. If they were off duty since earlier, enter the
-  hours again with when that rest really began.
+  counts from the entry's `asOf`. If a later rest began before that, enter the
+  hours again with when it did. If they really were off duty all along (personal
+  use of the truck, or a shop moved it), enter all three clocks just as their log
+  shows them: those of an unbroken rest are believed.
 - `estimate` always null: no positions since the entry, a team, the driver still
   at rest as entered, or `HOS_FROM_POSITIONS=off`.
 - An entry with a wrong, too late `asOf` counts until a later one is entered.

@@ -49,6 +49,15 @@ describe("a rest entered again", () => {
     const later = row(35, { restingSince: h(0), driveMinutes: 660, windowMinutes: 840, cycleMinutes: 1700 });
     expect(ask(later, evening)).not.toBeNull();
     expect(ask({ ...later, cycleMinutes: 4200 }, evening)).toBeNull();
+    // Back from eight days at home.
+    const home = { ...later, asOf: h(8 * 24), cycleMinutes: 4200 };
+    expect(ask(home, evening)).toBeNull();
+  });
+
+  it("is looked into when a clock was put up too, short of a restart it would soon claim", () => {
+    const up = row(23.5, { restingSince: h(0), driveMinutes: 660, windowMinutes: 840, cycleMinutes: 2060 });
+    expect(ask(up, evening)).not.toBeNull();
+    expect(ask({ ...up, cycleMinutes: 2000 }, evening)).toBeNull();
   });
 
   it("goes back to the first entry of it, and sees one on duty in between", () => {

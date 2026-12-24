@@ -30,7 +30,8 @@ const NO_TRUCK_METERS_PER_SECOND = 49;
 // A truck swapped on the trip and in its seat a little apart.
 const SWAP = 15 * MINUTE;
 
-type Asked = { driverId: string; since: Date };
+// until: now when left out.
+type Asked = { driverId: string; since: Date; until?: Date };
 type Ride = { driverId: string; truckId: string; from: number; to: number };
 
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) =>
@@ -92,10 +93,11 @@ async function ridesOf(db: Pick<Tx, "select">, asked: Asked[], now: number) {
   }));
   const rides: Ride[] = [];
   const tripsOf = new Map<string, string[]>();
-  for (const { driverId, since } of asked) {
+  for (const { driverId, since, until } of asked) {
     const clip = <T extends { from: number; to: number }>(x: T): T[] => {
       const from = Math.max(x.from, since.getTime());
-      return x.to > from ? [{ ...x, from }] : [];
+      const to = Math.min(x.to, until?.getTime() ?? now);
+      return to > from ? [{ ...x, from, to }] : [];
     };
     const mine = trips.filter((t) => t.crew.includes(driverId)).flatMap(clip);
     const sat = seats.filter((s) => s.driverId === driverId).flatMap(clip);

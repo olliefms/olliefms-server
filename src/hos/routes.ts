@@ -126,8 +126,8 @@ const EstimateView = z
   .openapi("HosEstimate");
 
 const REST_BROKEN =
-  "True when the entry goes on with a rest from an earlier entry (the same start), its clocks are less than that rest " +
-  "would have left, and the driver drove in between, by the truck's positions, a trip stop or an entry on duty. " +
+  "True when the entry goes on with a rest from an earlier entry (the same start), its clocks are not what that " +
+  "rest would have left, and the driver drove in between, by the truck's positions, a trip stop or an entry on duty. " +
   "The rest then counts from asOf only";
 // Entered hours as answered to whoever entered them.
 const HoursEntered = Hours.extend({

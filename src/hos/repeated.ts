@@ -1,4 +1,4 @@
-import { hoursLeft, isResting, MINUTE, project, type Statement } from "./rules.js";
+import { DRIVE_LIMIT, hoursLeft, isResting, MINUTE, project, type Statement, WINDOW_LIMIT } from "./rules.js";
 import type { HoursRow } from "./store.js";
 
 // An entry whose rest began long ago may only repeat it from the entry before:
@@ -21,7 +21,7 @@ export type Repeated = {
 };
 
 // The rest this entry goes on with, since the first entry that told of it, when
-// its clocks are less than that rest would have left: a driver who enters the
+// its clocks are not what that rest would have left: a driver who enters the
 // clocks of an unbroken rest is believed, whatever the truck did meanwhile.
 // earlier: the driver's entries since it began, the latest first.
 export function repeatedRest(
@@ -42,17 +42,18 @@ export function repeatedRest(
   );
   const first = earlier[at];
   if (!first) return null;
+  // What an unbroken rest would have left. Past a week it has given all back.
   const rested = project(statementOf(first), null, asOf, rule, days);
-  if (rested.usable) {
-    const left = hoursLeft(rested.clocks, asOf);
-    const said = (minutes: number, most: number) => minutes * MINUTE >= most - ROUNDED;
-    if (
-      said(row.driveMinutes, left.drive) &&
-      said(row.windowMinutes, left.window) &&
-      said(row.cycleMinutes, left.cycle)
-    ) {
-      return null;
-    }
+  const left = rested.usable
+    ? hoursLeft(rested.clocks, asOf)
+    : { drive: DRIVE_LIMIT, window: WINDOW_LIMIT, cycle: rule.limit };
+  const said = (minutes: number, whole: number) => Math.abs(minutes * MINUTE - whole) <= ROUNDED;
+  if (
+    said(row.driveMinutes, left.drive) &&
+    said(row.windowMinutes, left.window) &&
+    said(row.cycleMinutes, left.cycle)
+  ) {
+    return null;
   }
   return {
     driverId: row.driverId,

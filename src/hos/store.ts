@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -11,7 +11,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { driverUnavailable, Problem } from "../http/problems.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { CARRY_LOOKS_BACK, carried } from "./carry.js";
-import { type Estimate, leftAt, projectSeen } from "./parked.js";
+import { type Estimate, leftAt, projectSeen, type Track } from "./parked.js";
 import { type Repeated, repeatedRest } from "./repeated.js";
 import {
   ACTIVITY_SLACK,
@@ -43,9 +43,6 @@ const LONGEST_REST_MS = 60 * 24 * HOUR;
 const US_ZONES = ["America/New_York", "America/Los_Angeles"];
 // A first part this old is no use: the second would have to be under way.
 const SPLIT_OLDEST_MS = 48 * HOUR;
-
-// How many entries back the first to tell of a rest is looked for.
-const REST_LOOKS_BACK = 200;
 
 export type HoursRow = typeof driverHours.$inferSelect;
 
@@ -347,42 +344,45 @@ async function brokenRests(
   rule: { limit: number; days: number },
   daysFor: (driverId: string) => number[],
   positions: boolean,
+  now: number,
 ): Promise<Set<string>> {
   const out = new Set<string>();
   const suspects: Repeated[] = [];
-  for (const row of latest) {
-    if (!isResting(row.status) || !row.restingSince || row.restingSince >= row.asOf) continue;
-    const earlier = await db
-      .select()
-      .from(driverHours)
-      .where(
-        and(
-          eq(driverHours.driverId, row.driverId),
-          lt(driverHours.asOf, row.asOf),
-          gte(driverHours.asOf, new Date(row.restingSince.getTime() - MINUTE)),
+  const going = latest.flatMap((row) =>
+    isResting(row.status) && row.restingSince && row.restingSince < row.asOf
+      ? [{ row, began: row.restingSince }]
+      : [],
+  );
+  if (!going.length) return out;
+  const before = await db
+    .select()
+    .from(driverHours)
+    .where(
+      or(
+        ...going.map(({ row, began }) =>
+          and(
+            eq(driverHours.driverId, row.driverId),
+            lt(driverHours.asOf, row.asOf),
+            gte(driverHours.asOf, new Date(began.getTime() - MINUTE)),
+          ),
         ),
-      )
-      .orderBy(desc(driverHours.asOf), desc(driverHours.id))
-      .limit(REST_LOOKS_BACK);
+      ),
+    )
+    .orderBy(desc(driverHours.asOf), desc(driverHours.id));
+  for (const { row } of going) {
+    const earlier = before.filter((e) => e.driverId === row.driverId);
     const found = repeatedRest(row, earlier, statementOf, rule, daysFor(row.driverId));
     if (found?.worked) out.add(row.driverId);
     else if (found) suspects.push(found);
   }
   if (!suspects.length) return out;
   const activity = await activityAfter(db, suspects);
+  const tracks = positions ? await tracksOf(db, suspects, now) : new Map<string, Track>();
   for (const s of suspects) {
     const until = s.until.getTime();
-    const seen = activity.get(s.driverId);
-    let left = seen !== undefined && seen.at < until;
-    if (!left && positions) {
-      const chunks = (await tracksOf(db, [s], until)).get(s.driverId)?.chunks ?? [];
-      left =
-        leftAt(
-          chunks.filter((c) => c.from < until),
-          s.since.getTime(),
-        ) !== null;
-    }
-    if (left) out.add(s.driverId);
+    const stop = activity.get(s.driverId);
+    const chunks = tracks.get(s.driverId)?.chunks.filter((c) => c.from < until) ?? [];
+    if ((stop && stop.at < until) || leftAt(chunks, s.since.getTime()) !== null) out.add(s.driverId);
   }
   return out;
 }
@@ -422,6 +422,7 @@ export async function hoursNow(
     CYCLES[hosCycle],
     daysFor,
     hosFromPositions === "on",
+    now,
   );
   const tracks =
     hosFromPositions === "on"

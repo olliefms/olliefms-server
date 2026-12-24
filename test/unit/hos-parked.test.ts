@@ -340,6 +340,23 @@ describe("hours carried on from what the truck did", () => {
     }
   });
 
+  it("offers a rest as still going on while the truck is there, heard from or not", () => {
+    const quiet = track().drive(5).park(11);
+    const back = track().drive(5).park(11).silent(1).park(1);
+    for (const [t, now] of [
+      [quiet, h(17)],
+      [back, h(18)],
+    ] as const) {
+      const e = seen(entered(), t.chunks, now);
+      expect(e.estimate?.stay).toMatchObject({ counted: "rest", from: h(5), to: null });
+      expect(asEntry(e.estimate?.stay?.offDuty as never, rule.limit)).toMatchObject({
+        status: "off_duty",
+        asOf: new Date(h(16)).toISOString(),
+        restingSince: new Date(h(5)).toISOString(),
+      });
+    }
+  });
+
   it("stops asking about a time parked once the truck was lost for 10 hours", () => {
     const t = track().drive(2).park(1).silent(11, 3).park(1);
     const e = seen(entered(), t.chunks, h(15));

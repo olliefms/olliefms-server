@@ -393,6 +393,51 @@ describe("hours carried on by where the truck was", () => {
     expect((await available(still.driver.id)).now).toMatchObject({ driveMinutes: 660 });
   });
 
+  it("knows a rest saved again was broken by a stop's times, with two aboard and no positions", async () => {
+    const { truck, driver } = await seated(2);
+    await enter(driver.id, 12, { status: "off_duty", driveMinutes: 300, windowMinutes: 400 });
+    const load = await ok(
+      send("POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: dallas, appointmentStart: ago(2) },
+          { type: "delivery", facilityId: memphis, appointmentStart: ago(-60) },
+        ],
+      }),
+      201,
+    );
+    const trip = await ok(
+      send("POST", "/v1/trips", {
+        truckId: truck.id,
+        stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+        loadedMiles: 450,
+        deadheadMiles: 0,
+      }),
+      201,
+    );
+    await ok(send("PUT", `/v1/trips/${trip.id}/dispatch`));
+    await t.db
+      .update(tripStop)
+      .set({ actualDeparture: new Date(ago(2)) })
+      .where(eq(tripStop.id, ((trip.stops as Rec[])[0] as Rec).id));
+    const before = await available(driver.id);
+    expect(before.estimate).toBeNull();
+    near(before.now?.driveMinutes, 660 - 120);
+    const saved = await ok<{ restBroken: boolean }>(
+      send("POST", "/v1/hos/hours", {
+        driverId: driver.id,
+        status: "off_duty",
+        restingSince: before.entered?.asOf,
+        driveMinutes: before.now?.driveMinutes,
+        windowMinutes: before.now?.windowMinutes,
+        cycleMinutes: 2700,
+      }),
+      201,
+    );
+    expect(saved.restBroken).toBe(true);
+    near((await available(driver.id)).now?.driveMinutes, 660 - 120);
+  });
+
   it("finds out later that a rest saved again was broken, when the positions come late", async () => {
     const { truck, driver } = await seated();
     await enter(driver.id, 14, { status: "off_duty", driveMinutes: 120, windowMinutes: 60 });

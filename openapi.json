@@ -2177,6 +2177,282 @@
         },
         "required": ["from", "to", "trucks"]
       },
+      "SupportLooks": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "by": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": ["at", "by", "reason"]
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "InstanceSupportView": {
+        "type": "object",
+        "properties": {
+          "people": {
+            "type": "object",
+            "properties": {
+              "office": {
+                "type": "integer",
+                "description": "Active accounts that are no driver's"
+              },
+              "officeLastSeenAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "drivers": {
+                "type": "integer"
+              }
+            },
+            "required": ["office", "officeLastSeenAt", "drivers"]
+          },
+          "equipment": {
+            "type": "object",
+            "properties": {
+              "trucks": {
+                "type": "integer"
+              },
+              "trailers": {
+                "type": "integer"
+              }
+            },
+            "required": ["trucks", "trailers"]
+          },
+          "use": {
+            "type": "object",
+            "properties": {
+              "tripsLast30Days": {
+                "type": "integer"
+              },
+              "documentBytes": {
+                "type": "integer"
+              }
+            },
+            "required": ["tripsLast30Days", "documentBytes"]
+          },
+          "email": {
+            "type": "object",
+            "properties": {
+              "sender": {
+                "type": "string",
+                "enum": ["server", "company"],
+                "description": "company: through its own mail server"
+              },
+              "lastSentAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              },
+              "waiting": {
+                "type": "integer",
+                "description": "Failed at least once and to be tried again"
+              },
+              "failedLast7Days": {
+                "type": "integer"
+              },
+              "problem": {
+                "type": ["string", "null"],
+                "enum": ["sign-in", "unreachable", "refused", null],
+                "description": "Since the last message that was sent. sign-in: the mail server refuses the password. unreachable: no answer from it. refused: it answered no. null: none"
+              }
+            },
+            "required": ["sender", "lastSentAt", "waiting", "failedLast7Days", "problem"]
+          },
+          "tablets": {
+            "type": "object",
+            "properties": {
+              "paired": {
+                "type": "integer"
+              },
+              "quiet": {
+                "type": "integer",
+                "description": "Not heard from for a day"
+              },
+              "quietest": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "unitNumber": {
+                      "type": "string"
+                    },
+                    "lastSeenAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": ["unitNumber", "lastSeenAt"]
+                }
+              }
+            },
+            "required": ["paired", "quiet", "quietest"]
+          },
+          "jobsFailed": {
+            "type": "integer",
+            "description": "Background jobs given up on"
+          },
+          "webhooks": {
+            "type": "object",
+            "properties": {
+              "active": {
+                "type": "integer"
+              },
+              "failing": {
+                "type": "integer"
+              }
+            },
+            "required": ["active", "failing"]
+          },
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "lastUsedAt": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                }
+              },
+              "required": ["name", "lastUsedAt"]
+            },
+            "description": "Connected programs, the last used first, at most 20"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "connection": {
+                  "type": "string",
+                  "enum": ["not_connected", "connected", "error"]
+                }
+              },
+              "required": ["name", "connection"]
+            }
+          },
+          "features": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "off": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["on", "off"]
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "own": {
+                  "type": "string"
+                },
+                "server": {
+                  "type": "string"
+                }
+              },
+              "required": ["name", "summary", "own", "server"]
+            },
+            "description": "The fleet settings the company set itself"
+          },
+          "brand": {
+            "type": "object",
+            "properties": {
+              "colors": {
+                "type": "boolean"
+              },
+              "logo": {
+                "type": "boolean"
+              }
+            },
+            "required": ["colors", "logo"]
+          },
+          "v2Import": {
+            "type": ["object", "null"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["queued", "running", "succeeded", "failed"]
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["status", "at"]
+          }
+        },
+        "required": [
+          "people",
+          "equipment",
+          "use",
+          "email",
+          "tablets",
+          "jobsFailed",
+          "webhooks",
+          "programs",
+          "modules",
+          "features",
+          "settings",
+          "brand",
+          "v2Import"
+        ]
+      },
+      "InstanceSupportLook": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why. The company's administrators read it"
+          },
+          "by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The name of whoever is looking. An email address is masked"
+          }
+        },
+        "required": ["reason", "by"],
+        "additionalProperties": false
+      },
       "InstanceTenantCreate": {
         "type": "object",
         "properties": {
@@ -40676,6 +40952,309 @@
           }
         ],
         "x-required-scopes": ["olliefms:instance:read"]
+      }
+    },
+    "/v1/settings/support-access": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.supportAccess.list",
+        "summary": "When the server's operator looked at how the company is set up, and why",
+        "description": "The latest 100, newest first. They see settings and usage, never loads, pay or documents.",
+        "responses": {
+          "200": {
+            "description": "Every look",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportLooks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:system:admin"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:system:admin"]
+      }
+    },
+    "/v1/instance/tenants/{slug}/support-look": {
+      "post": {
+        "tags": ["instance"],
+        "operationId": "instance.tenants.supportLook",
+        "summary": "See how a tenant is set up, to help it",
+        "description": "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or people's names. A POST because each call is recorded, with who and why, in the tenant's own history (settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceSupportLook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How it is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceSupportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason or no name (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such tenant",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The tenant was deleted (tenant-deleted)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:support"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:support"]
       }
     },
     "/v1/instance/tenants/{slug}/owner-invitation": {

@@ -1,0 +1,34 @@
+# Seeing how a company is set up: decisions
+
+What was chosen on 2026-12-24, and why. The owner asked for the people who run a
+hosted server to see how a company is set up when it needs support, and
+confirmed: settings and usage, not loads or pay, and every look recorded. The
+guide is
+[../operations/operator-access.md](../operations/operator-access.md#helping-a-company).
+
+- **SV1. An answer made for the purpose, not a key to the company.** Most
+  products let support sign in as the customer, and then everything is open.
+  Here the server puts together one fixed answer, field by field
+  (`src/tenancy/supportView.ts`): counts, times, settings the company set
+  itself, which features are on, and what isn't working. No load, pay,
+  document, customer, or person's name or address is in it, so there is nothing
+  to look away from.
+- **SV2. A failure is given as a kind.** A mail server's own words often name
+  the recipient. `sign-in`, `unreachable` and `refused` say what to do next.
+- **SV3. The company sees who looked and why.** Each look needs a name and a
+  reason, and writes them in the company's own history in the same transaction
+  that reads: no record, no answer. Its administrators read them at
+  `GET /v1/settings/support-access`, also once the company is closed, and they
+  are in its export. Salesforce and Zendesk have the customer grant access and
+  keep a log on their side; Samsara and Motive publish no such log. Showing every look to
+  the customer without being asked is where this goes further.
+- **SV4. A permission of its own, `instance:support`.** `instance:read` is held
+  by programs that face strangers (sign-up) or only count trucks (billing).
+  Neither should learn how a company is set up.
+- **SV5. The person's name is what the calling tool says.** The server knows only
+  the tool's service account. The tool signs its people in and must pass the
+  right name on; the operator's own record keeps the account beside it.
+- **SV6. No approval by the customer first.** Someone whose sign-in or email is
+  broken can't press "allow". What is shown is little enough, and told
+  afterwards. Anything more (records, or acting for them) would need asking
+  first, and is not built.

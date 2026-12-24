@@ -213,8 +213,8 @@ there and map their scopes as `docs/identity-providers.md` shows.
 `system:admin` administers one company: its settings, email, brand, modules,
 clients and owners. What reaches the whole server (adding or suspending
 tenants) is the operator's: the CLI on the host, or the separate
-`instance:read`, `instance:provision` and `instance:write` scopes, which no
-role holds.
+`instance:read`, `instance:provision`, `instance:support` and `instance:write`
+scopes, which no role holds.
 [docs/operations/operator-access.md](docs/operations/operator-access.md) lists
 who controls what.
 
@@ -406,6 +406,7 @@ device holds a 256-bit secret.
 | `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
 | `POST /v1/devices/pairing-codes` | `devices:write` | A one-time code that pairs a tablet within 15 minutes: `{truckId, name}` for a new device, `{deviceId}` for a new secret on one that exists. `GET` (`devices:read`) and `DELETE` `/v1/devices/pairing-codes/{id}` watch and cancel it. |
 | `POST /v1/devices/pair` | public | `{code}` gives the tablet `{device, truck, secret}`, once. |
+| `GET /v1/settings/support-access` | `system:admin` | When the server's operator looked at how the company is set up, and why ([guide](docs/operations/operator-access.md#helping-a-company)). |
 | `GET`, `PATCH /v1/settings/features` | `system:admin` | Which features the company uses ([guide](docs/operations/feature-switches.md)). |
 | `GET`, `PATCH /v1/settings/truck-tablets` | `devices:read`, `devices:write` | What the company's tablets may do, and how often they send their location. |
 | `GET`, `PATCH /v1/trucks/{id}/tablet-settings` | `devices:read`, `devices:write` | One truck's own choices over the company's. |
@@ -1467,7 +1468,7 @@ olliefms idp service-account delete <client>
 `--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
 no OpenID Connect scope, and no deferred (backlog) or retired scope.
 `system:admin`, `users:write` and the operator's `instance:read`,
-`instance:provision` and `instance:write` ([operator access](docs/operations/operator-access.md)) need
+`instance:provision`, `instance:support` and `instance:write` ([operator access](docs/operations/operator-access.md)) need
 `--allow-privileged`. The secret is
 printed once and only its hash is stored; the audit row holds neither the
 secret nor the description. The account gets a token with

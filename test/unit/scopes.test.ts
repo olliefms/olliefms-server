@@ -5,9 +5,9 @@ import { ALL_SCOPES, hasScope, isScope, SCOPE, SCOPE_CATALOG } from "../../src/c
 const NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 describe("scope catalog", () => {
-  it("holds exactly 92 names, each declared once", () => {
-    expect(ALL_SCOPES).toHaveLength(92);
-    expect(new Set(ALL_SCOPES).size).toBe(92);
+  it("holds exactly 93 names, each declared once", () => {
+    expect(ALL_SCOPES).toHaveLength(93);
+    expect(new Set(ALL_SCOPES).size).toBe(93);
     expect(Object.values(SCOPE).sort()).toEqual([...ALL_SCOPES].sort());
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });
@@ -60,7 +60,12 @@ describe("scope catalog", () => {
       ALL_SCOPES.filter((s) => SCOPE_CATALOG[s][flag]);
     expect(flagged("backlog")).toEqual([]);
     expect(flagged("serviceAccountsOnly")).toEqual(["positions:write"]);
-    expect(flagged("operatorOnly")).toEqual(["instance:read", "instance:provision", "instance:write"]);
+    expect(flagged("operatorOnly")).toEqual([
+      "instance:read",
+      "instance:provision",
+      "instance:support",
+      "instance:write",
+    ]);
     expect(flagged("heldByNone")).toEqual([]);
     expect(flagged("retired")).toEqual([]);
     for (const scope of flagged("backlog")) expect(SCOPE_CATALOG[scope].reserved).toBeUndefined();

@@ -6,8 +6,8 @@ it. Two different jobs, kept apart since issue #78:
 | | Company administrator | Server operator |
 | --- | --- | --- |
 | Who | A person in the company with the `owner` role | Whoever runs the server |
-| Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read`, `instance:provision` or `instance:write` |
-| Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list, and how many of its trucks ran; no company's records |
+| Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read`, `instance:provision`, `instance:support` or `instance:write` |
+| Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list, how many of its trucks ran and, to help it, how it is set up; no company's records |
 | Works through | The API and any app built on it | The environment, `olliefms ...` on the host, and `/v1/instance/tenants` |
 
 On a self-hosted server with one company the same person usually does both.
@@ -25,6 +25,7 @@ Nothing needs setting up for that: the operator scopes are optional.
 | Everyone's webhooks | List and turn off its own people's | `WEBHOOKS=off` for all |
 | Tenants: add, invite the first owner, suspend, resume, close, reopen, schedule a deletion | No | `olliefms tenant ...` or `/v1/instance/tenants` |
 | The company's own copy of everything ([export](company-export.md)) | Yes, with `company:export` | No |
+| Who of the operator's staff looked at how the company is set up ([below](#helping-a-company)) | Reads it: `/v1/settings/support-access` | Looks, with a name and a reason |
 | Rate limits, retention, storage, jobs, signing and push keys, IFTA rate table | No | Environment and CLI only |
 
 ## Upgrading
@@ -41,6 +42,7 @@ changes:
   with `instance:read` and `instance:provision`, give it the new id and secret,
   and then disable the old account. The new one can't suspend a company: if
   your sign-up service does that too, move it to a separate staff tool first.
+- `instance:support` (2026-12-24) is new, and nobody holds it after the upgrade.
 - `instance:read` and `instance:write` are new, and nobody holds them after the
   upgrade: not the owner role, not an account with `system:admin`, and not a
   token issued earlier. Discovery (`scopes_supported`) leaves them out, so no
@@ -82,7 +84,8 @@ Give each program the least it needs, and an account of its own:
   one out and read what was loaded into it beforehand. Load records after the
   owner's first sign-in, or keep the time in between short;
 - what your own staff manage companies with: `instance:read` and
-  `instance:write`. Keep it away from the public.
+  `instance:write`, and `instance:support` to see how a company is set up. Keep
+  it away from the public.
 
 `instance:write` does everything `instance:provision` does, and neither includes
 reading.
@@ -93,6 +96,7 @@ the default tenant's address, and call:
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleting`, `deleted`), closing, base URL, and whether it is a [demo](demo-company.md), which nobody should be charged for |
 | `GET /v1/instance/tenants/{slug}/truck-activity?from=&to=` | `instance:read` | How many of the company's trucks ran in a period of up to 400 days, for charging by the truck ([below](#counting-trucks)) |
+| `POST /v1/instance/tenants/{slug}/support-look` `{by, reason}` | `instance:support` | How the company is set up and what isn't working, and a record of the look that the company sees ([below](#helping-a-company)) |
 | `POST /v1/instance/tenants` `{slug, name, baseUrl?, features?}` | `instance:provision` or `instance:write` | As `olliefms tenant create`. `features` such as `{"ifta": false}` switches [features](feature-switches.md) off from the start. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
 | `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:provision` or `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up, `demo-tenant` for a demo |
 | `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
@@ -121,6 +125,25 @@ What the server enforces:
 - By itself it opens no company's records, other than through that first
   owner's link: `system:admin`, loads, users and the rest are
   separate scopes. Keep them off the operator's account.
+
+### Helping a company
+
+`support-look` answers how a company is set up: how many people, drivers, trucks
+and tablets, which tablets went quiet, whether its email gets out, failed
+background jobs, connected programs, webhooks and modules, which features are
+on, the fleet settings it changed, and its last v2 import. Never a load, pay, a
+document, a customer or anyone's name or address
+([why](../design/support-view.md)).
+
+Every call needs `by` (who is looking, as the company should know them) and
+`reason`. Both are written into the company's own history before the answer is
+given, and its administrators read them at `GET /v1/settings/support-access`.
+Whatever is in `reason` they will see; email addresses in it are left out. The
+server can't check `by`: the tool that calls must sign its people in and pass on
+the right one. Tell your customers in your privacy policy that support may look.
+
+The rows are `admin_audit` rows (`tenant support look`), in the company and in
+the default tenant.
 
 ### Counting trucks
 

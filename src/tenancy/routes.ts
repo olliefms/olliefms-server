@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { UNSAFE_NAME } from "../cli/args.js";
-import type { AuditDraft } from "../cli/audit.js";
+import { type AuditDraft, apiActor, recordAudit } from "../cli/audit.js";
 import { refused } from "../cli/errors.js";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
@@ -42,6 +42,7 @@ import {
 } from "./settings.js";
 import { closingOf, closureAudit, deletionAudit, shownState } from "./state.js";
 import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
+import { EMAIL_PROBLEMS, supportLooks, supportView } from "./supportView.js";
 import { noteTenant } from "./urls.js";
 import { inTenantOf } from "./within.js";
 
@@ -50,8 +51,8 @@ import { inTenantOf } from "./within.js";
 // - a company's own fleet settings, /v1/settings/fleet, for its administrator
 //   (system:admin), who reaches that tenant only;
 // - the list of tenants, /v1/instance/tenants, for the server's operator
-//   (instance:read, instance:provision and instance:write), who reaches every tenant's entry here
-//   and no tenant's records.
+//   (the instance:* scopes), who reaches every tenant's entry here and no
+//   tenant's records; with instance:support also how a tenant is set up.
 //
 // The operator's scopes count only in the default tenant (scopesHere), so these
 // routes answer 403 on any other tenant's address. The tenant table has no
@@ -227,6 +228,68 @@ const OwnerInvited = z
   })
   .openapi("InstanceOwnerInvited");
 
+const LookInput = z
+  .object({
+    reason: singleLine(300).openapi({ description: "Why. The company's administrators read it" }),
+    by: singleLine(100).openapi({
+      description: "The name of whoever is looking. An email address is masked",
+    }),
+  })
+  .strict()
+  .openapi("InstanceSupportLook");
+const when = z.string().datetime().nullable();
+const SupportView = z
+  .object({
+    people: z.object({
+      office: z.number().int().openapi({ description: "Active accounts that are no driver's" }),
+      officeLastSeenAt: when,
+      drivers: z.number().int(),
+    }),
+    equipment: z.object({ trucks: z.number().int(), trailers: z.number().int() }),
+    use: z.object({ tripsLast30Days: z.number().int(), documentBytes: z.number().int() }),
+    email: z.object({
+      sender: z.enum(["server", "company"]).openapi({ description: "company: through its own mail server" }),
+      lastSentAt: when,
+      waiting: z.number().int().openapi({ description: "Failed at least once and to be tried again" }),
+      failedLast7Days: z.number().int(),
+      problem: z
+        .enum(EMAIL_PROBLEMS)
+        .nullable()
+        .openapi({
+          description:
+            "Since the last message that was sent. sign-in: the mail server refuses the password. unreachable: no " +
+            "answer from it. refused: it answered no. null: none",
+        }),
+    }),
+    tablets: z.object({
+      paired: z.number().int(),
+      quiet: z.number().int().openapi({ description: "Not heard from for a day" }),
+      quietest: z.array(z.object({ unitNumber: z.string(), lastSeenAt: when })),
+    }),
+    jobsFailed: z.number().int().openapi({ description: "Background jobs given up on" }),
+    webhooks: z.object({ active: z.number().int(), failing: z.number().int() }),
+    programs: z
+      .array(z.object({ name: z.string(), lastUsedAt: when }))
+      .openapi({ description: "Connected programs, the last used first, at most 20" }),
+    modules: z.array(
+      z.object({ name: z.string(), connection: z.enum(["not_connected", "connected", "error"]) }),
+    ),
+    features: z.object({ on: z.array(z.string()), off: z.array(z.string()) }),
+    settings: z
+      .array(z.object({ name: z.string(), summary: z.string(), own: z.string(), server: z.string() }))
+      .openapi({ description: "The fleet settings the company set itself" }),
+    brand: z.object({ colors: z.boolean(), logo: z.boolean() }),
+    v2Import: z
+      .object({ status: z.enum(["queued", "running", "succeeded", "failed"]), at: z.string().datetime() })
+      .nullable(),
+  })
+  .openapi("InstanceSupportView");
+const SupportLooks = z
+  .object({
+    items: z.array(z.object({ at: z.string().datetime(), by: z.string(), reason: z.string() })),
+  })
+  .openapi("SupportLooks");
+
 const PERIOD_MAX_DAYS = 400;
 const Period = z
   .object({
@@ -344,6 +407,41 @@ const truckActivityRoute = classifyRoute(
     },
   }),
   scoped(SCOPE.instanceRead),
+);
+const supportLookRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/instance/tenants/{slug}/support-look",
+    tags: ["instance"],
+    operationId: "instance.tenants.supportLook",
+    summary: "See how a tenant is set up, to help it",
+    description:
+      "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or " +
+      "people's names. A POST because each call is recorded, with who and why, in the tenant's own history " +
+      "(settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
+    middleware: [requireScope(SCOPE.instanceSupport)],
+    request: { params: slugParam, ...body(LookInput) },
+    responses: {
+      200: json(SupportView, "How it is set up"),
+      400: problemResponse("No reason or no name (validation)"),
+      404: problemResponse("No such tenant"),
+      409: problemResponse("The tenant was deleted (tenant-deleted)"),
+    },
+  }),
+  scoped(SCOPE.instanceSupport),
+);
+const supportAccessRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/settings/support-access",
+    tags: ["settings"],
+    operationId: "settings.supportAccess.list",
+    summary: "When the server's operator looked at how the company is set up, and why",
+    description: "The latest 100, newest first. They see settings and usage, never loads, pay or documents.",
+    middleware: [requireScope(SCOPE.systemAdmin)],
+    responses: { 200: json(SupportLooks, "Every look") },
+  }),
+  scoped(SCOPE.systemAdmin),
 );
 const createTenantRoute = classifyRoute(
   createRoute({
@@ -596,6 +694,32 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       inTenantOf(tx, row.id, () => trucksThatRan(tx, from, to)),
     );
     return c.json({ from: from.toISOString(), to: to.toISOString(), trucks }, 200);
+  });
+
+  app.openapi(supportAccessRoute, async (c) => {
+    caller(c);
+    return c.json({ items: await supportLooks(deps.db) }, 200);
+  });
+
+  app.openapi(supportLookRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const { by, reason } = c.req.valid("json") as z.infer<typeof LookInput>;
+    if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+    const actor = apiActor(caller(c));
+    const command = "tenant support look";
+    const draft: AuditDraft = { target: slug, detail: { slug, by, reason } };
+    const view = await adminWrite(c, SCOPE.instanceSupport, [{ command, draft }], async (tx) => {
+      const row = await findTenantBySlug(tx, slug);
+      if (!row) throw notFound("Tenant not found");
+      if (["deleting", "deleted"].includes(shownState(row)))
+        throw refused("tenant-deleted", "the tenant was deleted");
+      draft.detail.tenantId = row.id;
+      return inTenantOf(tx, row.id, async () => {
+        await recordAudit(tx, command, { target: null, detail: { by, reason } }, { result: "ok" }, actor);
+        return supportView(tx);
+      });
+    });
+    return c.json(view, 200, { "cache-control": "no-store" });
   });
 
   app.openapi(createTenantRoute, async (c) => {

@@ -223,6 +223,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/me": any(SCOPE.meWrite),
   "GET /v1/me/equipment": any(SCOPE.meRead),
   "GET /v1/me/permit-book": any(SCOPE.meRead),
+  "GET /v1/me/apps": any(SCOPE.meRead),
   "GET /v1/me/changes": any(SCOPE.meRead),
   "GET /v1/me/changes/stream": any(SCOPE.meRead),
   "PUT /v1/me/health": any(SCOPE.positionsWriteSelf),

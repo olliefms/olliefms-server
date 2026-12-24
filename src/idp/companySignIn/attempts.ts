@@ -2,7 +2,12 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { isRealEmail } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import { user as userTable } from "../../db/schema/auth.js";
-import { companyIdentity, companySignIn, companySignInAttempt } from "../../db/schema/companySignIn.js";
+import {
+  type CompanyApp,
+  companyIdentity,
+  companySignIn,
+  companySignInAttempt,
+} from "../../db/schema/companySignIn.js";
 import { findActiveAccount } from "../account.js";
 import { idpNow } from "../idpClock.js";
 import { hashSecret } from "../secrets.js";
@@ -34,7 +39,13 @@ const held = ({ state, browser }: Holder, stage: "sent" | "unknown" | "matched")
 
 const usable = ({ state, browser }: Holder) => STATE_RE.test(state) && STATE_RE.test(browser);
 
-export async function beginAttempt(db: Db, server: CompanySignIn, browser: string, oauthQuery: string) {
+export async function beginAttempt(
+  db: Db,
+  server: CompanySignIn,
+  browser: string,
+  oauthQuery: string,
+  appsAsked: boolean,
+) {
   const now = idpNow();
   const expired = db
     .select({ id: table.id })
@@ -52,6 +63,7 @@ export async function beginAttempt(db: Db, server: CompanySignIn, browser: strin
     nonce,
     codeVerifier,
     oauthQuery,
+    appsAsked,
     expiresAt: new Date(now.getTime() + ATTEMPT_SECONDS * 1000),
   });
   return { state, nonce, codeVerifier };
@@ -84,7 +96,7 @@ export async function identify(
         const stage = userId === null ? "unknown" : "matched";
         await tx
           .update(table)
-          .set({ stage, userId, subject: person.subject, shownAs: person.shownAs })
+          .set({ stage, userId, subject: person.subject, shownAs: person.shownAs, apps: person.apps })
           .where(eq(table.id, attempt.id));
         return stage;
       };
@@ -145,16 +157,22 @@ export const stillConnected = (db: Db, userId: string): Promise<boolean> =>
     { isolationLevel: "read committed" },
   );
 
+// What came with a person let in: the apps the provider listed, and from which
+// provider and client.
+export type Sent = { configId: string; apps: CompanyApp[] | null };
+
 // The account a matched attempt lets in, once: null when there is none.
-export async function enterMatched(db: Db, holder: Holder): Promise<string | null> {
+export async function enterMatched(db: Db, holder: Holder): Promise<(Sent & { userId: string }) | null> {
   if (!usable(holder)) return null;
   const entered = await db.transaction(
     async (tx) => {
       const server = await lockCompanySignIn(tx, "share");
-      const [row] = await tx
-        .delete(table)
-        .where(held(holder, "matched"))
-        .returning({ userId: table.userId, configId: table.configId, subject: table.subject });
+      const [row] = await tx.delete(table).where(held(holder, "matched")).returning({
+        userId: table.userId,
+        configId: table.configId,
+        subject: table.subject,
+        apps: table.apps,
+      });
       if (!row?.userId || !server?.enabled || server.configId !== row.configId) return null;
       if (!(await findActiveAccount(tx, row.userId))) return null;
       // Still connected: an administrator may have just ended it.
@@ -169,12 +187,12 @@ export async function enterMatched(db: Db, holder: Holder): Promise<string | nul
           ),
         )
         .returning({ id: companyIdentity.id });
-      return seen ? { userId: row.userId, configId: row.configId } : null;
+      return seen ? { userId: row.userId, configId: row.configId, apps: row.apps } : null;
     },
     { isolationLevel: "read committed" },
   );
   if (entered) await noteProven(db, entered.configId);
-  return entered?.userId ?? null;
+  return entered;
 }
 
 // For the connecting page: how the provider names the person.
@@ -185,14 +203,14 @@ export async function unknownPerson(db: Db, holder: Holder): Promise<{ shownAs: 
 }
 
 // The person just signed in here with their own password or passkey, so the two
-// are the same. False: it can't be done, and they are not signed in.
-export async function connectUnknown(db: Db, holder: Holder, userId: string): Promise<boolean> {
-  if (!usable(holder)) return false;
-  const configId = await db.transaction(
+// are the same. Null: it can't be done, and they are not signed in.
+export async function connectUnknown(db: Db, holder: Holder, userId: string): Promise<Sent | null> {
+  if (!usable(holder)) return null;
+  const sent = await db.transaction(
     async (tx) => {
       const server = await lockCompanySignIn(tx, "share");
       const [row] = await tx
-        .select({ id: table.id, configId: table.configId, subject: table.subject })
+        .select({ id: table.id, configId: table.configId, subject: table.subject, apps: table.apps })
         .from(table)
         .where(held(holder, "unknown"))
         .for("update");
@@ -207,13 +225,12 @@ export async function connectUnknown(db: Db, holder: Holder, userId: string): Pr
       });
       // Kept when it failed: the person may have meant another account.
       if (made) await tx.delete(table).where(eq(table.id, row.id));
-      return made ? row.configId : null;
+      return made ? { configId: row.configId, apps: row.apps } : null;
     },
     { isolationLevel: "read committed" },
   );
-  if (configId === null) return false;
-  await noteProven(db, configId);
-  return true;
+  if (sent) await noteProven(db, sent.configId);
+  return sent;
 }
 
 // Someone got in through it, so it works: it may be required from now on.

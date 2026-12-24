@@ -3,6 +3,7 @@ import { accountingTickHandler, queueAccountingTick } from "./accounting/job.js"
 import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
 import type { BuiltinAccounts } from "./core/auth/builtin.js";
+import { appsPruneHandler, queueAppsPrune } from "./core/auth/companyAppsPrune.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { limitWarnings } from "./core/http/clientAddress.js";
 import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
@@ -97,6 +98,7 @@ export function jobHandlers(
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),
+    appsPruneHandler(db),
     fanoutHandler(db, {
       config: n,
       ...(entitlement ? { entitlement } : {}),
@@ -229,6 +231,8 @@ export async function boot(
   if (config.positions.retentionDays > 0) await queuePrune(db);
   // Document access log rows older than DOCUMENT_ACCESS_LOG_RETENTION_DAYS, likewise.
   if (config.documents.accessLogRetentionDays > 0) await queueAccessPrune(db);
+  // Daily: the lists of apps kept with company sign-ins that ran out.
+  await queueAppsPrune(db);
   // Hourly, and daily: compliance notices and the notifications prune.
   await queueComplianceScan(db);
   await queueNotificationsPrune(db);

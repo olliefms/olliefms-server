@@ -385,6 +385,10 @@
           "recheckDays": {
             "type": "integer"
           },
+          "appsScope": {
+            "type": ["string", "null"],
+            "description": "The scope that makes the provider list a person's apps (me.apps); null: not asked for"
+          },
           "provenAt": {
             "type": ["string", "null"],
             "format": "date-time",
@@ -404,10 +408,42 @@
           "required",
           "matchEmail",
           "recheckDays",
+          "appsScope",
           "provenAt",
           "updatedAt"
         ],
         "description": "Null: the company has none"
+      },
+      "CompanyApps": {
+        "type": "object",
+        "properties": {
+          "apps": {
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/CompanyApp"
+            },
+            "description": "Up to 30, in the server's order. Null: none was sent, as for a sign-in with a password or passkey, or that sign-in has ended"
+          }
+        },
+        "required": ["apps"]
+      },
+      "CompanyApp": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Plain text, up to 40 characters"
+          },
+          "url": {
+            "type": "string",
+            "description": "An https address in its normal form, once in the list"
+          },
+          "icon": {
+            "type": ["string", "null"],
+            "description": "A data:image/png or data:image/webp address"
+          }
+        },
+        "required": ["name", "url", "icon"]
       },
       "Device": {
         "type": "object",
@@ -30205,7 +30241,7 @@
         "tags": ["idp"],
         "operationId": "idp.companySignIn.set",
         "summary": "Let people sign in at the company's own OpenID Connect provider",
-        "description": "Replaces every setting; an absent one takes its default, but an absent clientSecret keeps the stored one. The provider is asked for its discovery document when the issuer is new or enabled is turned on. Another issuer or client id disconnects everybody, as the provider's ids for people mean nothing to another. Accounts are never made: somebody nobody knows is asked to sign in here once. The caller needs system:admin and every scope a person's account can have. Accepts Idempotency-Key.",
+        "description": "Replaces every setting; an absent one takes its default, but an absent clientSecret or appsScope keeps the stored one. The provider is asked for its discovery document when the issuer is new or enabled is turned on. Another issuer or client id disconnects everybody, as the provider's ids for people mean nothing to another. Accounts are never made: somebody nobody knows is asked to sign in here once. The caller needs system:admin and every scope a person's account can have. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -30255,6 +30291,11 @@
                     "minimum": 1,
                     "maximum": 90,
                     "default": 7
+                  },
+                  "appsScope": {
+                    "type": ["string", "null"],
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,100}$",
+                    "description": "One scope more to ask the provider for, such as apps, so that it lists the person's apps in an apps claim (me.apps). Allow it for the client there first. Absent: the stored one stays, for the same issuer and client id. Null: none, and the lists kept are deleted"
                   }
                 },
                 "required": ["name", "issuer", "clientId", "enabled"],
@@ -30580,6 +30621,110 @@
             }
           }
         ]
+      }
+    },
+    "/v1/me/apps": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.apps",
+        "summary": "Your apps at your company",
+        "description": "The list the company's own sign-in server sent when you signed in through it, for a menu of links. It belongs to that sign-in: it never changes meanwhile, and is deleted when you sign out. A link lets nobody in anywhere. Built-in sign-in only: with an external identity provider this route does not exist.",
+        "responses": {
+          "200": {
+            "description": "Your apps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyApps"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
       }
     },
     "/v1/devices": {

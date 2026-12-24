@@ -10,6 +10,7 @@ const SRC = join(ROOT, "src");
 
 const SYSTEM_CALLERS = [
   "src/accounting/job.ts", // queues the instance accounting.tick job
+  "src/core/auth/companyAppsPrune.ts", // queues the instance prune job
   "src/db/migrate.ts", // migrations and the module table check
   "src/demo/jobs.ts", // queues the instance jobs for visitors' demos
   "src/demo/visitors.ts", // queues the one that makes them ready

@@ -5,20 +5,27 @@ import { and, eq, sql } from "drizzle-orm";
 import { SignJWT, UnsecuredJWT } from "jose";
 import Provider from "oidc-provider";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { appsPruneHandler } from "../../src/core/auth/companyAppsPrune.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import {
   account as accountTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/auth.js";
-import { companyIdentity, companySignIn, companySignInAttempt } from "../../src/db/schema/companySignIn.js";
+import {
+  companyIdentity,
+  companySessionApps,
+  companySignIn,
+  companySignInAttempt,
+} from "../../src/db/schema/companySignIn.js";
 import { principal } from "../../src/db/schema/index.js";
 import { DocumentFetchError } from "../../src/http/publicDocument.js";
+import { appsFrom } from "../../src/idp/companySignIn/apps.js";
 import type { ProviderFetch } from "../../src/idp/companySignIn/oidc.js";
 import { authorizationUrl, newVerifier, Providers, providerFetch } from "../../src/idp/companySignIn/oidc.js";
 import { putCompanySignIn } from "../../src/idp/companySignIn/store.js";
 import { setIdpSessionClock } from "../../src/idp/idpClock.js";
-import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
+import { asSystem, DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli } from "../helpers/cli.js";
 import { type CompanyProvider, companyProvider } from "../helpers/companyProvider.js";
@@ -797,6 +804,219 @@ describe("required", () => {
   });
 });
 
+describe("the person's apps", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgo=";
+  const board = { name: "Board", url: "https://board.acme.test/", icon: PNG };
+  const fuel = { name: "Fuel cards", url: "https://fuel.acme.test/a?b=1#c", icon: null };
+  const sent = [
+    { ...board, current: true },
+    { name: fuel.name, url: fuel.url },
+  ];
+  const appsWith = async (token: unknown) => {
+    const res = await call("GET", "/v1/me/apps", undefined, { authorization: `Bearer ${token}` });
+    expect(res.status, res.text).toBe(200);
+    return res.body.apps;
+  };
+  const enter = async (person: Json = dana) => {
+    const b = new Browser();
+    const back = await b.through(person);
+    expect(signedIn(back), back.text).toBe(true);
+    const { body } = await b.tokens(back.to);
+    return { b, body, apps: () => appsWith(body.access_token) };
+  };
+  const refresh = async (body: Json) =>
+    (
+      await oauthKit(t).tokenRequest({
+        grant_type: "refresh_token",
+        refresh_token: String(body.refresh_token),
+        client_id: clientId,
+        resource: RESOURCE,
+      })
+    ).body;
+
+  beforeEach(async () => {
+    await t.db.delete(companySessionApps);
+    await configure({ appsScope: "apps" });
+    acme.userinfo = { sub: dana.sub, apps: sent };
+  });
+
+  it("are asked for with one more scope, and kept for that sign-in alone", async () => {
+    const first = await enter();
+    expect(acme.seen.get("scope")).toBe("openid email profile apps");
+    expect(await first.apps()).toEqual([board, fuel]);
+    // A refreshed token is from the same sign-in.
+    expect(await appsWith((await refresh(first.body)).access_token)).toEqual([board, fuel]);
+
+    // Another sign-in has the list sent with it, and none by password.
+    acme.userinfo = { sub: dana.sub, apps: [] };
+    const second = await enter();
+    expect(await second.apps()).toEqual([]);
+    expect(await first.apps()).toEqual([board, fuel]);
+    expect(await appsWith((await accessTokenFor(t, "dana")).token)).toBeNull();
+  });
+
+  it("are read from the ID token when they are there, and only when asked for", async () => {
+    acme.claims = { apps: [{ name: "In the token", url: "https://a.test" }] };
+    expect(await (await enter()).apps()).toEqual([
+      { name: "In the token", url: "https://a.test/", icon: null },
+    ]);
+    await configure({ appsScope: null });
+    acme.asked = [];
+    expect(await (await enter()).apps()).toBeNull();
+    expect(acme.seen.get("scope")).toBe("openid email profile");
+    expect(acme.asked.some((url) => url.endsWith("/me"))).toBe(false);
+  });
+
+  it("never fail a sign-in, and are nobody else's", async () => {
+    for (const userinfo of [null, { sub: "u-other", apps: sent }, { sub: dana.sub, apps: "x" }]) {
+      acme.userinfo = userinfo;
+      expect(await (await enter()).apps()).toBeNull();
+    }
+  });
+
+  it("don't let userinfo vouch for the address in the ID token", async () => {
+    acme.userinfo = { sub: "u-x", email: "x@else.test", email_verified: true, apps: sent };
+    const page = await new Browser().through({ sub: "u-x", email: "drew@acme.test" });
+    expect(page.text).toContain("Connect your account");
+  });
+
+  it("come with the sign-in that connects the two", async () => {
+    acme.userinfo = { sub: "u-olive", apps: sent };
+    const b = new Browser();
+    const page = await b.through({ sub: "u-olive" });
+    const joined = await b.press(page.text, {
+      method: "password",
+      username: "olive",
+      password: PASSWORD,
+      connecting: field(page.text, "connecting"),
+    });
+    expect(signedIn(joined), joined.text).toBe(true);
+    expect(await appsWith((await b.tokens(joined.to)).body.access_token)).toEqual([board, fuel]);
+  });
+
+  it("go when the person signs out, and a token that lasts longer finds none", async () => {
+    const { b, body, apps } = await enter();
+    await b.send(`/idp/oauth2/end-session?${new URLSearchParams({ id_token_hint: String(body.id_token) })}`);
+    expect(await whoIs(b)).toBeNull();
+    expect(await apps()).toBeNull();
+    expect(await t.db.$count(companySessionApps)).toBe(0);
+  });
+
+  it("go when the company stops asking, or changes or removes its server", async () => {
+    const ways = [
+      () => configure({ appsScope: null }),
+      () => configure({ appsScope: "apps", clientId: "another" }),
+      () => call("DELETE", PATH),
+    ];
+    for (const way of ways) {
+      await configure({ appsScope: "apps" });
+      const { apps } = await enter();
+      expect(await apps()).not.toBeNull();
+      await way();
+      expect(await t.db.$count(companySessionApps)).toBe(0);
+      expect(await apps()).toBeNull();
+    }
+    // Turned off, they are not given out meanwhile.
+    await configure({ appsScope: "apps" });
+    const { apps } = await enter();
+    await configure({ enabled: false });
+    expect(await apps()).toBeNull();
+    await configure();
+    expect(await apps()).toHaveLength(2);
+  });
+
+  it("keep the setting when a change doesn't mention it, and take one scope only", async () => {
+    expect((await configure({ name: "Acme two" })).appsScope).toBe("apps");
+    for (const appsScope of ["", "two scopes", 'a"b', "a".repeat(101)]) {
+      expect((await call("PUT", PATH, settings({ appsScope }))).status, appsScope).toBe(400);
+    }
+  });
+
+  it("are done without when the provider refuses the scope, once", async () => {
+    const b = new Browser();
+    const refuse = (address: string) => {
+      const asked = new URL(address).searchParams;
+      return `${asked.get("redirect_uri")}?${new URLSearchParams({
+        error: "invalid_scope",
+        state: asked.get("state") ?? "",
+        iss: ISSUER,
+      })}`;
+    };
+    const again = await b.send(refuse(await b.leave()));
+    expect(again.res.status).toBe(200);
+    expect(new URL(again.to).searchParams.get("scope")).toBe("openid email profile");
+    const back = await b.send(acme.signIn(again.to, dana));
+    expect(signedIn(back), back.text).toBe(true);
+    expect(await appsWith((await b.tokens(back.to)).body.access_token)).toBeNull();
+
+    const other = new Browser();
+    const second = await other.send(refuse(await other.leave()));
+    const third = await other.send(refuse(second.to));
+    expect(third.res.status).toBe(502);
+  });
+
+  it("are deleted once the sign-in has run out, though nobody comes back", async () => {
+    const old = await enter();
+    const live = await enter();
+    const token = decodeURIComponent(old.b.jar.get("olliefms-idp.session_token") ?? "").split(".")[0] ?? "";
+    await t.db
+      .update(sessionTable)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(sessionTable.token, token));
+    expect(await old.apps()).toBeNull();
+    await t.db.delete(companySignInAttempt);
+    const left = new Browser();
+    await left.through({ sub: "u-stranger" });
+    await new Browser().leave();
+    await t.db
+      .update(companySignInAttempt)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(companySignInAttempt.stage, "unknown"));
+    await asSystem(() => appsPruneHandler(t.db).run({}, {} as never));
+    expect(await t.db.$count(companySessionApps)).toBe(1);
+    expect(await t.db.$count(companySignInAttempt)).toBe(1);
+    expect(await live.apps()).toHaveLength(2);
+  });
+
+  it("are taken entry by entry, leaving out what can't be used", () => {
+    const url = "https://a.test/";
+    const only = (entry: Json) => appsFrom([{ name: "A", url, ...entry }]);
+    expect(only({ name: "  A  ", url: "https://A.test" })).toEqual([{ name: "A", url, icon: null }]);
+    expect(only({ name: "\u{1F69A}".repeat(40) })).toHaveLength(1);
+    for (const name of [undefined, 7, " ", "a".repeat(41), "a\u202Eb", "a\u0000", "a\ud800"]) {
+      expect(only({ name }), String(name)).toEqual([]);
+    }
+    for (const bad of [
+      undefined,
+      "/a",
+      "http://a.test/",
+      "javascript:alert(1)",
+      "https://me@a.test/",
+      "https://me:pw@a.test/",
+      `https://a.test/${"a".repeat(2000)}`,
+      // Longer once written out in full.
+      `https://a.test/${"\u00e9".repeat(1000)}`,
+    ]) {
+      expect(only({ url: bad }), String(bad)).toEqual([]);
+    }
+    for (const icon of [
+      "https://a.test/i.png",
+      "data:image/svg+xml;base64,PHN2Zz4=",
+      "data:image/png;base64,",
+      'data:image/png;base64,AAAA"',
+      `data:image/png;base64,${"A".repeat(6000)}`,
+    ]) {
+      expect(only({ icon })).toEqual([{ name: "A", url, icon: null }]);
+    }
+    expect(appsFrom([null, 1, [], {}, { name: "A", url }, { name: "B", url: "https://A.test" }])).toEqual([
+      { name: "A", url, icon: null },
+    ]);
+    const many = Array.from({ length: 40 }, (_, i) => ({ name: `${i}`, url: `https://a.test/${i}` }));
+    expect(appsFrom(many)?.map((a) => a.name)).toEqual(many.slice(0, 30).map((a) => a.name));
+    for (const none of [undefined, null, {}, "x"]) expect(appsFrom(none)).toBeNull();
+  });
+});
+
 describe("what it is built on", () => {
   it("takes Google's word for its own addresses and a Workspace's only", async () => {
     const id = { issuer: "https://accounts.google.com", clientId: "g", clientSecret: null };
@@ -806,14 +1026,24 @@ describe("what it is built on", () => {
       const provider = await providers.of(id.issuer);
       const [state, nonce, codeVerifier] = [newVerifier(), newVerifier(), newVerifier()];
       const redirectUri = RETURN;
-      const input = { clientId: "g", redirectUri, state, nonce, codeVerifier, prompt: null, maxAge: null };
+      const input = {
+        clientId: "g",
+        redirectUri,
+        state,
+        nonce,
+        codeVerifier,
+        prompt: null,
+        maxAge: null,
+        appsScope: null,
+      };
       const back = google.signIn(authorizationUrl(provider, input), {
         sub: "1",
         email_verified: true,
         ...person,
       });
       const code = queryOf(back).get("code") ?? "";
-      return (await providers.personOf(id, { code, codeVerifier, redirectUri, nonce })).verifiedEmail;
+      return (await providers.personOf(id, { code, codeVerifier, redirectUri, nonce, appsAsked: false }))
+        .verifiedEmail;
     };
     expect(await addressOf({ email: "Dana@acme.test" })).toBeNull();
     expect(await addressOf({ email: "Dana@acme.test", hd: "acme.test" })).toBe("dana@acme.test");

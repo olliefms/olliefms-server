@@ -8,6 +8,7 @@ import { loadConfig } from "../../src/config.js";
 // fails until it is one or the other.
 const INSIDE = [
   "accounting.tick",
+  "auth.company-apps-prune",
   "compliance.scan",
   "demo.refresh",
   "documents.access-prune",

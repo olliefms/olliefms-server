@@ -1,12 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createLocalJWKSet, decodeProtectedHeader, errors, type JWK, jwtVerify } from "jose";
 import { tenantAddressKey } from "../../core/auth/public.js";
+import type { CompanyApp } from "../../db/schema/companySignIn.js";
 import {
   DocumentFetchError,
   type DocumentRequest,
   fetchPublicDocument,
   type PublicDocument,
 } from "../../http/publicDocument.js";
+import { appsFrom } from "./apps.js";
 
 // The OpenID Connect client this server is at a company's own provider: the
 // authorization code flow with PKCE, a state and a nonce. The company gives the
@@ -77,6 +79,8 @@ export type Person = {
   shownAs: string;
   // When they last proved themselves there, if it says.
   signedInAt: Date | null;
+  // Their apps at the company. Null when not asked for, or not sent.
+  apps: CompanyApp[] | null;
 };
 
 // Lowercasing turns some other letters into plain ones (the Kelvin sign into k).
@@ -193,6 +197,8 @@ export function authorizationUrl(
     // The application asked for a fresh sign-in.
     prompt: "login" | null;
     maxAge: string | null;
+    // One scope more, for the list of the person's apps.
+    appsScope: string | null;
   },
 ): string {
   const url = new URL(provider.authorizationEndpoint);
@@ -200,7 +206,7 @@ export function authorizationUrl(
   set("response_type", "code");
   set("client_id", input.clientId);
   set("redirect_uri", input.redirectUri);
-  set("scope", SCOPE);
+  set("scope", input.appsScope ? `${SCOPE} ${input.appsScope}` : SCOPE);
   set("state", input.state);
   set("nonce", input.nonce);
   set("code_challenge", createHash("sha256").update(input.codeVerifier).digest("base64url"));
@@ -273,7 +279,7 @@ export class Providers {
   // Trades the code for the person it was given for.
   async personOf(
     client: Client,
-    input: { code: string; codeVerifier: string; redirectUri: string; nonce: string },
+    input: { code: string; codeVerifier: string; redirectUri: string; nonce: string; appsAsked: boolean },
   ): Promise<Person> {
     const provider = await this.of(client.issuer);
     const form = new URLSearchParams({
@@ -299,8 +305,10 @@ export class Providers {
     const claims = await this.verified(tokens.id_token, client, provider, input.nonce);
     const subject = claims.sub as string;
     let profile: Record<string, unknown> = claims;
+    let apps = input.appsAsked ? claims.apps : undefined;
+    const wanted = { email: claims.email === undefined, apps: input.appsAsked && apps === undefined };
     if (
-      claims.email === undefined &&
+      (wanted.email || wanted.apps) &&
       provider.userinfoEndpoint &&
       typeof tokens.access_token === "string" &&
       /^[\x21-\x7e]{1,16384}$/.test(tokens.access_token)
@@ -313,7 +321,11 @@ export class Providers {
         throw err;
       });
       // OpenID Connect Core 5.3.2: one about somebody else is not used.
-      if (more?.sub === subject) profile = { ...more, ...claims };
+      if (more?.sub === subject) {
+        // The address and whether it was checked come from one answer, never half from each.
+        if (wanted.email) profile = { ...more, ...claims };
+        if (wanted.apps) apps = more.apps;
+      }
     }
     const email =
       typeof profile.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(profile.email)
@@ -336,6 +348,7 @@ export class Providers {
         .replace(/[\p{C}\s]+/gu, " ")
         .trim()
         .slice(0, 100),
+      apps: appsFrom(apps),
     };
   }
 

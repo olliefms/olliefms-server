@@ -46,6 +46,9 @@ const Settings = z
     required: z.boolean(),
     matchEmail: z.boolean(),
     recheckDays: z.number().int(),
+    appsScope: z.string().nullable().openapi({
+      description: "The scope that makes the provider list a person's apps (me.apps); null: not asked for",
+    }),
     provenAt: z.string().datetime().nullable().openapi({
       description:
         "When somebody first got in through this issuer and client; null for not yet. required needs it",
@@ -110,6 +113,18 @@ const PutBody = z
           "account has it. Never an administrator's account. Otherwise they sign in here once",
       }),
     recheckDays: z.number().int().min(RECHECK_DAYS.min).max(RECHECK_DAYS.max).default(RECHECK_DAYS.default),
+    appsScope: z
+      .string()
+      // One scope as RFC 6749 section 3.3 writes it.
+      .regex(/^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/, "must be one scope, up to 100 characters")
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "One scope more to ask the provider for, such as apps, so that it lists the person's apps in an apps " +
+          "claim (me.apps). Allow it for the client there first. Absent: the stored one stays. Null: none, and " +
+          "the lists kept are deleted",
+      }),
   })
   .strict();
 
@@ -143,8 +158,8 @@ const putRoute = classifyRoute(
     operationId: "idp.companySignIn.set",
     summary: "Let people sign in at the company's own OpenID Connect provider",
     description:
-      "Replaces every setting; an absent one takes its default, but an absent clientSecret keeps the stored " +
-      "one. The provider is asked for its discovery document when the issuer is new or enabled is turned on. " +
+      "Replaces every setting; an absent one takes its default, but an absent clientSecret or appsScope " +
+      "keeps the stored one. The provider is asked for its discovery document when the issuer is new or enabled is turned on. " +
       "Another issuer or client id disconnects everybody, as the provider's ids for people mean nothing to " +
       "another. Accounts are never made: somebody nobody knows is asked to sign in here once. The caller " +
       "needs system:admin and every scope a person's account can have. Accepts Idempotency-Key.",
@@ -206,6 +221,7 @@ export function mountCompanySignIn(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps
       required: row.required,
       matchEmail: row.matchEmail,
       recheckDays: row.recheckDays,
+      appsScope: row.appsScope,
       provenAt: row.provenAt?.toISOString() ?? null,
       updatedAt: row.updatedAt.toISOString(),
     },
@@ -268,6 +284,7 @@ export function mountCompanySignIn(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps
         required: body.required,
         matchEmail: body.matchEmail,
         recheckDays: body.recheckDays,
+        appsScope: body.appsScope,
       },
     };
     const result = await adminChange(
@@ -283,7 +300,7 @@ export function mountCompanySignIn(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps
         const row = await putCompanySignIn(
           tx,
           { key: config.modules.secretKey, tenantId: requireTenantId(), localSignIn: config.authLocalSignIn },
-          { ...body, issuer, clientSecret: body.clientSecret },
+          { ...body, issuer, clientSecret: body.clientSecret, appsScope: body.appsScope },
           draft,
         );
         return { status: 200, body: await view(tx, row) };

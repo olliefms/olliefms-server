@@ -9,7 +9,7 @@ import {
 } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
-import { companyIdentity, companySignIn } from "../../db/schema/companySignIn.js";
+import { companyIdentity, companySessionApps, companySignIn } from "../../db/schema/companySignIn.js";
 import { principal as principalTable } from "../../db/schema/index.js";
 import { uuidv7 } from "../../ids.js";
 import { accountActive } from "../account.js";
@@ -77,6 +77,8 @@ export type CompanySignInInput = {
   required: boolean;
   matchEmail: boolean;
   recheckDays: number;
+  // undefined: the stored one. null: no list of apps is asked for.
+  appsScope: string | null | undefined;
 };
 
 // Judged and written in the caller's transaction, which holds the owner lock.
@@ -130,6 +132,8 @@ export async function putCompanySignIn(
   // A subject means nothing at another issuer, and at some providers nothing to
   // another client.
   const disconnected = before && !same ? await disconnectEveryone(tx) : 0;
+  const appsScope = input.appsScope === undefined ? (before?.appsScope ?? null) : input.appsScope;
+  if (before && (!same || appsScope === null)) await tx.delete(companySessionApps);
   const values = {
     name: input.name,
     issuer: input.issuer,
@@ -139,6 +143,7 @@ export async function putCompanySignIn(
     required: input.required,
     matchEmail: input.matchEmail,
     recheckDays: input.recheckDays,
+    appsScope,
     configId: same ? before.configId : uuidv7(),
     provenAt: same ? before.provenAt : null,
     updatedAt: new Date(),
@@ -201,6 +206,7 @@ export async function removeCompanySignIn(tx: Tx, draft: AuditDraft): Promise<bo
   if (!row) return false;
   const signedOut = await signOutOwed(tx);
   const disconnected = await disconnectEveryone(tx);
+  await tx.delete(companySessionApps);
   await tx.delete(companySignIn);
   Object.assign(draft.detail, { issuer: row.issuer, disconnected, signedOut });
   return true;

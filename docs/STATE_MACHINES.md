@@ -823,22 +823,24 @@ A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page t
 
 ### Sign-in at the company's own server
 
-A `company_sign_in_attempt` row, one browser's way to the company's OpenID Connect provider and back. Explicit: `stage`. Implicit: gone after ten minutes (`expires_at`). Code: `src/idp/companySignIn/attempts.ts`, `src/idp/pages.ts`; decisions in [design/company-sign-in.md](design/company-sign-in.md).
+A `company_sign_in_attempt` row, one browser's way to the company's OpenID Connect provider and back. Explicit: `stage`. Implicit: of no use after ten minutes (`expires_at`). Code: `src/idp/companySignIn/attempts.ts`, `src/idp/pages.ts`; decisions in [design/company-sign-in.md](design/company-sign-in.md).
 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
 | (none) | the button on the sign-in page [the company has a provider, on and answering] | `sent` | a page leads to the provider, with a state, a nonce and a PKCE challenge |
 | `sent` | `GET /idp/sign-in/company/callback` with its state, in the browser that left | `spent` | before anything is asked of the provider; every refusal after this starts over |
 | `spent` | the ID token is good, and its subject is connected, or its checked address is one unconnected account's that is no administrator's | `matched` | connected first in the second case, audited `user company sign-in connect` |
-| `matched` | at once, in process | (none) | an IdP session; `last_sign_in_at` moves |
+| `sent` | the provider answers `invalid_scope` [`apps_asked`] | `spent` | a new attempt that doesn't ask for the apps, and the provider again |
+| `matched` | at once, in process | (none) | an IdP session, with the list of apps if one was sent; `last_sign_in_at` moves |
 | `spent` | the ID token is good, and nobody is matched | `unknown` | the connecting page |
-| `unknown` | a password or passkey sign-in on that page [neither side connected yet] | (none) | connected, and an IdP session |
+| `unknown` | a password or passkey sign-in on that page [neither side connected yet] | (none) | connected, and an IdP session, with the list |
 | any | another issuer or client id, or the provider turned off | same | of no use: `config_id` no longer matches |
 
 - **C1.** Every step names the state and the browser's CSRF cookie, both stored as SHA-256, so an answer opened in another browser does nothing.
 - **C2.** While `company_sign_in.required`, an account without `system:admin` is refused its own password or passkey (403, said only once it proved right), and its IdP sessions, codes and refresh tokens stop working `recheck_days` after `company_identity.last_sign_in_at`. They work again after the next sign-in there. Access tokens already issued run out. `BuiltinAccounts.entitlement` is null meanwhile, so nothing is pushed or posted to them. Turning `required` off, raising `recheck_days` or removing the provider first ends the grants of everyone it keeps out (`detail.signedOut`).
 - **C3.** An account with `system:admin` is let in only by a connection with `linked_by = 'sign-in'`; one made by an address goes to `unknown`, and signing in on that page upgrades it.
 - **C4.** Whoever connects a person holds a share lock on `company_sign_in`; a change of it holds an update lock.
+- **C5.** `company_session_apps` holds the apps the provider listed at one sign-in, by its session: never changed, and deleted with the session (cascade), with `apps_scope`, the issuer, the client or the provider, and by the daily `auth.company-apps-prune` once the session has run out. That job also deletes attempts past `expires_at`. `GET /v1/me/apps` finds the row by the access token's `sid`. Pinned by test/idp/company-sign-in.test.ts.
 
 ### Sign-out
 
@@ -1067,7 +1069,7 @@ Invariants:
 - **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
 - **J6.** Of a tenant's jobs with a `concurrency_key` (`group|key`, since migration 0071), at most two of one key (`MAX_RUNNING_PER_KEY`) and three of one group (`MAX_RUNNING_PER_GROUP`) hold a live lease at a time over all instances: the group is a webhook's owner, a tracking webhook's customer, or every tracking page sign-up together, and the key the webhook. A lane's claims take turns under an advisory lock, so none counts a stale number. Jobs of other keys, or none, are claimed past the waiting ones.
 - **J5.** A kind without a registered handler is never claimed; its jobs wait.
-- **J7.** A recurring kind (`recurring` on its handler: `compliance.scan`, `tracking.tick`, `accounting.tick`, `miles.tick`, `positions.prune`, `documents.access-prune`, `notifications.prune`, `email.prune`) queues its own next run and is never `failed`: nothing else would queue it before the next boot. One that visits each tenant catches a tenant's error and goes on with the next; `compliance.scan` does so for each of its checks. Pinned by test/integration/jobs.recurring.test.ts.
+- **J7.** A recurring kind (`recurring` on its handler: `compliance.scan`, `tracking.tick`, `accounting.tick`, `miles.tick`, `positions.prune`, `documents.access-prune`, `notifications.prune`, `email.prune`, `auth.company-apps-prune`) queues its own next run and is never `failed`: nothing else would queue it before the next boot. One that visits each tenant catches a tenant's error and goes on with the next; `compliance.scan` does so for each of its checks. Pinned by test/integration/jobs.recurring.test.ts.
 
 ---
 

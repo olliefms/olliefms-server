@@ -1,7 +1,17 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
-import { user } from "./auth.js";
+import { session, user } from "./auth.js";
 import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
 // A company's own sign-in server, an OpenID Connect provider its people may
@@ -28,6 +38,8 @@ export const companySignIn = pgTable(
     required: boolean("required").notNull(),
     matchEmail: boolean("match_email").notNull(),
     recheckDays: integer("recheck_days").notNull(),
+    // The scope that makes the provider list a person's apps. Null: not asked.
+    appsScope: text("apps_scope"),
     // When someone first got in through this issuer and client.
     provenAt: timestamp("proven_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -65,6 +77,17 @@ export const companyIdentity = pgTable(
   ],
 );
 
+// One of a person's apps at the company, checked (src/idp/companySignIn/apps.ts).
+export type CompanyApp = { name: string; url: string; icon: string | null };
+
+// The apps the provider listed at a sign-in, for as long as its session is there.
+export const companySessionApps = pgTable("company_session_apps", {
+  sessionId: uuid("session_id")
+    .primaryKey()
+    .references(() => session.id, { onDelete: "cascade" }),
+  apps: jsonb("apps").$type<CompanyApp[]>().notNull(),
+});
+
 // One sign-in on its way to the provider and back, for ten minutes. The state
 // and the browser's value are stored as hashes.
 //   sent: the browser went to the provider
@@ -88,6 +111,9 @@ export const companySignInAttempt = pgTable(
     subject: text("subject"),
     // How the provider names the person, for the page that connects them.
     shownAs: text("shown_as"),
+    // Whether the list of apps was asked for, and what came.
+    appsAsked: boolean("apps_asked").notNull().default(false),
+    apps: jsonb("apps").$type<CompanyApp[]>(),
     userId: uuid("user_id").references(() => user.id, { onDelete: "cascade" }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   },

@@ -418,6 +418,7 @@ ${body}
 
   const startCompany = async (
     input: Omit<Pending, "company"> & { company: CompanySignIn | null; query: URLSearchParams },
+    askApps = true,
   ) => {
     const { company, query, ...rest } = input;
     if (!company) return fail("invalid_request", "sign-in post: no sign-in server of the company's own");
@@ -426,13 +427,15 @@ ${body}
       const provider = await providers.of(company.issuer);
       // Nobody is sent off for an answer that can't be checked.
       clientOf(config.modules.secretKey, company);
-      const attempt = await beginAttempt(db, company, rest.csrfValue, rest.oauthQuery);
+      const appsScope = askApps ? company.appsScope : null;
+      const attempt = await beginAttempt(db, company, rest.csrfValue, rest.oauthQuery, appsScope !== null);
       const url = authorizationUrl(provider, {
         ...attempt,
         clientId: company.clientId,
         redirectUri: returnAddress(),
         prompt: wantsLogin(query) ? "login" : null,
         maxAge: maxAgeOf(query),
+        appsScope,
       });
       // A page, not a redirect: a form led here (leavingPage).
       return leavingPage(branding, url, []);
@@ -470,6 +473,12 @@ ${body}
       if (from === null ? provider.namesItself : from !== company.issuer)
         return companyFailed(pending, "the answer names another issuer, or none");
       const refusal = params.get("error");
+      // Nobody is kept out by a mistyped scope for the list of apps: once more,
+      // without it.
+      if (refusal === "invalid_scope" && attempt.appsAsked) {
+        console.warn(`idp: company sign-in: ${tenantSlug()}: the provider refused the scope for apps`);
+        return startCompany({ ...pending, query }, false);
+      }
       if (refusal !== null) {
         const known = /^[a-z_]{1,40}$/.test(refusal) ? refusal : "an error";
         return companyFailed(pending, `the provider answered ${known}`);
@@ -479,6 +488,7 @@ ${body}
         codeVerifier: attempt.codeVerifier,
         nonce: attempt.nonce,
         redirectUri: returnAddress(),
+        appsAsked: attempt.appsAsked,
       });
       if (!freshEnough(query, person.signedInAt, attempt.expiresAt))
         return companyFailed(pending, "the provider did not ask for the fresh sign-in the app wants");

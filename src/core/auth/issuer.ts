@@ -66,6 +66,8 @@ export type VerifiedToken = {
   scopes: Scope[];
   // iat, when the token has one.
   issuedAt?: Date;
+  // sid: the sign-in it came from. An issuer may leave it out.
+  sessionId?: string;
   expiresAt: Date;
   profile: TokenProfile;
 };
@@ -77,6 +79,8 @@ export type VerifyResult =
   // set is young enough. The token was not judged.
   | { ok: false; error: "unavailable"; retryAfterSeconds: number };
 
+// What a session's id is here, so that nothing else reaches a query.
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const B64URL_OR_EMPTY = /^[A-Za-z0-9_-]*$/;
 
@@ -613,6 +617,7 @@ export class IssuerVerifier {
         scopes: allScopes().filter((scope) => held.has(scope)),
         expiresAt,
         ...(typeof payload.iat === "number" ? { issuedAt: new Date(payload.iat * 1000) } : {}),
+        ...(typeof payload.sid === "string" && UUID.test(payload.sid) ? { sessionId: payload.sid } : {}),
         profile: {
           email: payload.email,
           emailVerified: payload.email_verified,

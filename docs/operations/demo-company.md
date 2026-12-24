@@ -92,6 +92,7 @@ itself sign in under *Sign in with an account*. The page to link to from a websi
 | --- | --- |
 | `DEMO_VISITOR_URL` | Where visitors' companies are, such as `https://{tenant}.example.com`. Unset: there are none. Needs a tenancy module and the built-in sign-in, else the server doesn't start |
 | `DEMO_VISITORS_MAX` | How many there may be at a time, 1 to 500. Default 40 |
+| `DEMO_PRIVACY_URL` | Your privacy policy, an https address. The pages with the three buttons link to it. Unset: no link. Strangers use these pages, many of them sent by an app store, so set it on a public server |
 
 Visitors are led to the apps at `OFFICE_APP_URL` and `DRIVER_APP_URL` ([settings](../../.env.example)), such as `https://{tenant}.driver.example.com/sign-in`: with `{tenant}` or `{base_url}` in them, and `/sign-in`, where the apps start the sign-in at once and let the visitor change from one role to another. Unset, it is `/sign-in` at the demo's own address.
 
@@ -109,6 +110,10 @@ One network has at most a fifth of the places, and at least four. That goes by t
 **What doesn't work in them.** Nothing is sent: emails show as sent in the app and go nowhere, and there are no pushes or webhooks. Accounts, connected programs, modules,
 the company's name and the export can't be changed or used (403 `demo-blocked`). A demo holds 60 files and 40 MB (403
 `demo-full`), none over 6 MB. The limits on requests are in [the rate limiter's design](../design/rate-limiter.md).
+
+**What is kept about a visitor**, for your privacy policy: a cookie at the front door, for a week, that leads back to their demo. With the demo, and deleted
+with it: what they put in (a paired tablet's positions too), their sessions, which may hold their internet address and browser, and a hash of their network's address. Your
+database's backups and your proxy's logs keep theirs for as long as you set.
 
 **What they cost.** Three are kept ready, and each is a few MB in the database. The trucks of those in use move every 30 seconds. The address of a demo is all anyone needs to look
 into it, so the page asks visitors to put nothing real there.

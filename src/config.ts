@@ -205,7 +205,10 @@ function demoVisitorsConfig(env: NodeJS.ProcessEnv) {
   const max = wholeIn("DEMO_VISITORS_MAX", env.DEMO_VISITORS_MAX, 1, 500, 40);
   if (url !== null && isSet(env.OIDC_ISSUER))
     fail("DEMO_VISITOR_URL", "needs the built-in identity provider, which is off when OIDC_ISSUER is set");
-  return url === null ? null : { url, max };
+  const privacy = env.DEMO_PRIVACY_URL?.trim() || null;
+  if (privacy !== null && !(/^https:\/\/[^\s{}]+$/i.test(privacy) && URL.canParse(privacy)))
+    fail("DEMO_PRIVACY_URL", "must be an https URL, such as https://example.com/privacy");
+  return url === null ? null : { url, max, privacyUrl: privacy };
 }
 export type DemoVisitorsConfig = NonNullable<ReturnType<typeof demoVisitorsConfig>>;
 // OFFICE_APP_URL and DRIVER_APP_URL: where people open each app, for the "Sign

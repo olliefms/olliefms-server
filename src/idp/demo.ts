@@ -94,6 +94,12 @@ const NONE = {
   },
 } as const;
 
+// For people who came from an app store and never saw the operator's website.
+export function demoPrivacy(config: Config): Html | "" {
+  const url = config.demoVisitors?.privacyUrl;
+  return url ? html`<p class="reference"><a href="${url}">Privacy policy</a></p>` : "";
+}
+
 const visitCookie = (secure: boolean) => `${secure ? "__Host-" : ""}olliefms-demo`;
 
 export type DemoPagesDeps = {
@@ -119,7 +125,8 @@ export function demoDoor({ db, config }: Pick<DemoPagesDeps, "db" | "config">): 
       const begun = await visitAt(db, readCookie(headers, visitCookie(secure)));
       const token = html`<input type="hidden" name="csrf" value="${csrfToken}">`;
       const rules = html`<p class="reference">Everything in it is made up, and nothing is sent to anyone: no
-email, no messages. Please don't put real names or papers in it. It is deleted a day after you last used it.</p>`;
+email, no messages. Please don't put real names or papers in it. It is deleted a day after you last used it.</p>
+${demoPrivacy(config)}`;
       if (!begun)
         return html`<p>Look around a sample trucking company, with trucks on the road. You get one of your own, to
 change as you like. Who do you want to be?</p>

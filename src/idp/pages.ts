@@ -31,7 +31,7 @@ import { isStranger } from "./clients.js";
 import { colorStyle } from "./company.js";
 import { inBrief, reachesFar, summarize } from "./consentSummary.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
-import { demoDoor, isVisitorRole, roleButtons, type VisitorRole } from "./demo.js";
+import { demoDoor, demoPrivacy, isVisitorRole, roleButtons, type VisitorRole } from "./demo.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
 import { type Branding, type Html, html, layout, leavingPage, pageResponse } from "./html.js";
@@ -262,7 +262,8 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
 <input type="hidden" name="oauth_query" value="${input.oauthQuery}">
 <input type="hidden" name="csrf" value="${csrf.preSessionToken(input.csrfValue)}">
 <input type="hidden" name="method" value="demo">
-${roleButtons()}</form>`,
+${roleButtons()}</form>
+${demoPrivacy(config)}`,
       input,
     );
 

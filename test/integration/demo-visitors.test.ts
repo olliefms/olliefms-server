@@ -101,6 +101,7 @@ beforeAll(async () => {
     OFFICE_APP_URL: "{base_url}/sign-in",
     DRIVER_APP_URL: "https://{tenant}.driver.fleet.test/sign-in",
     DEMO_VISITORS_MAX: "3",
+    DEMO_PRIVACY_URL: "https://fleet.test/privacy",
   });
   app = buildApp({
     db: t.db,
@@ -247,6 +248,7 @@ describe("a demo of the visitor's own", () => {
   it("starts at a press on the front door, with trucks at work and books behind them", async () => {
     const page = await (await get("https://demo.fleet.test/idp/demo")).text();
     for (const role of ["owner", "dispatcher", "driver"]) expect(page).toContain(`value="${role}"`);
+    expect(page).toContain('href="https://fleet.test/privacy"');
     first = await start("owner");
     expect(first.slug).toMatch(/^demo-[a-z2-7]{12}$/);
     await runInTenant(first.id, async () => {
@@ -283,6 +285,7 @@ describe("a demo of the visitor's own", () => {
     const jar = cookiesOf(page);
     const text = await page.text();
     expect(text).not.toContain("password");
+    expect(text).toContain('href="https://fleet.test/privacy"');
     const query = new URL(location, base).search.slice(1);
     const form = { csrf: csrfOf(text), oauth_query: query };
     const wrong = await post(
@@ -529,7 +532,7 @@ describe("the reset", () => {
 describe("room for visitors", () => {
   const room = (max: number): Config => ({
     ...config,
-    demoVisitors: { url: "https://{tenant}.fleet.test", max },
+    demoVisitors: { url: "https://{tenant}.fleet.test", max, privacyUrl: null },
   });
   const from = (network: string | null, max = 3) => asSystem(() => startVisit(t.db, room(max), network));
 

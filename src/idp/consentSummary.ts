@@ -1,16 +1,16 @@
 import { SCOPE, type Scope } from "../core/auth/public.js";
 
 // What a program is asking for, in a few plain words, for the consent page: short
-// enough that a person reads it and that Allow and Deny are in view beside it on
-// a phone. The page lists every scope too, folded, so this must name everything
-// the list holds, and give what could do lasting harm a line of its own.
+// enough to be read. The page lists every scope too, folded, so this must name
+// everything the list holds, never more than it holds, and give what could do
+// lasting harm a line of its own.
 
 export type ConsentSummary = {
   // Each a line: "Manage people and their sign-ins".
   far: readonly string[];
-  // Everyday records: to change (and delete), and to look at only.
+  // Everyday records.
   change: readonly string[];
-  deletes: boolean;
+  remove: readonly string[];
   see: readonly string[];
 };
 
@@ -19,6 +19,8 @@ type Area = { all: string; own?: string };
 const TRIPS: Area = { all: "trips", own: "your own trips" };
 const MONEY: Area = { all: "money records", own: "your own expenses" };
 const PAY: Area = { all: "driver pay", own: "your own pay" };
+const LOCATIONS: Area = { all: "live locations", own: "your truck's location" };
+const BOOKS: Area = { all: "the books (driver pay included)" };
 const YOU: Area = { all: "your own account" };
 const COMPANY: Area = { all: "company settings" };
 const FACILITIES: Area = { all: "facilities" };
@@ -27,29 +29,30 @@ const MODULES: Area = {
   own: "your part of features added to this server",
 };
 
-// By the scope's resource, in the order they are named.
+// By the scope's resource, in the order they are named. A name says what a person
+// would mind: licenses and live locations, not "compliance" and "trips".
 const AREAS: ReadonlyMap<string, Area> = new Map([
   ["trips", TRIPS],
   ["stops", TRIPS],
   ["check-calls", TRIPS],
-  ["positions", TRIPS],
-  ["scale-tickets", TRIPS],
+  ["positions", LOCATIONS],
   ["loads", { all: "loads", own: "the loads on your trips" }],
   ["customers", { all: "customers" }],
   ["facilities", FACILITIES],
   ["terminals", FACILITIES],
-  ["assets", { all: "trucks", own: "your truck" }],
+  ["assets", { all: "trucks, trailers", own: "your truck" }],
   ["drivers", { all: "drivers" }],
-  ["hos", { all: "hours", own: "your own hours" }],
+  ["hos", { all: "hours of service", own: "your own hours of service" }],
+  ["scale-tickets", { all: "scale tickets", own: "your own scale tickets" }],
   ["maintenance", { all: "maintenance", own: "your truck's maintenance" }],
-  ["compliance", { all: "permits" }],
+  ["compliance", { all: "permits, insurance, drivers' licenses" }],
   ["ifta", { all: "fuel tax" }],
   ["blobs", { all: "documents", own: "your own documents" }],
-  ["devices", { all: "tablets" }],
+  ["devices", { all: "truck tablets" }],
   ["rates", MONEY],
   ["revenue-settlements", MONEY],
-  ["accounting", MONEY],
   ["expenses", MONEY],
+  ["accounting", BOOKS],
   ["pay", PAY],
   ["driver-settlements", PAY],
   ["users", { all: "who has an account" }],
@@ -64,39 +67,49 @@ const AREAS: ReadonlyMap<string, Area> = new Map([
   ["events", { all: "the change history" }],
 ]);
 
-// What could do lasting harm. Money's parts are named while they are few.
+// What could do lasting harm: administration, credentials and sendings that
+// outlive the grant, every record at once, and money.
 const MONEY_PARTS: ReadonlyArray<readonly [string, readonly Scope[]]> = [
   ["load rates", [SCOPE.ratesWrite]],
   ["invoices", [SCOPE.loadsInvoice]],
   ["payments", [SCOPE.revenueSettlementsWrite]],
-  ["expenses", [SCOPE.expensesWrite, SCOPE.expensesReview, SCOPE.expensesDelete]],
+  ["expenses", [SCOPE.expensesWrite, SCOPE.expensesReview]],
   ["the books", [SCOPE.accountingWrite]],
-  ["driver pay", [SCOPE.payWrite, SCOPE.driverSettlementsWrite]],
 ];
 const MONEY_NAMED = 3;
+const ALL_MONEY = "Change money records";
 
-const FAR_SCOPES: ReadonlySet<string> = new Set([
-  SCOPE.instanceWrite,
-  SCOPE.systemAdmin,
+const LINES: ReadonlyArray<readonly [string, readonly Scope[]]> = [
+  ["Add and suspend companies on this server", [SCOPE.instanceWrite]],
+  ["Run the company: settings, owners, connected programs", [SCOPE.systemAdmin]],
+  ["Manage people and their sign-ins", [SCOPE.usersWrite]],
+  ["Download all records", [SCOPE.companyExport]],
+  ["Replace all records", [SCOPE.companyImport]],
+  ["Set driver pay", [SCOPE.payWrite]],
+  ["Approve and pay drivers' statements", [SCOPE.driverSettlementsWrite]],
+  ["Pair truck tablets, which stay paired", [SCOPE.devicesWrite]],
+  ["Send your notifications elsewhere", [SCOPE.webhooksWrite]],
+];
+// Two held together read as one line.
+const TOGETHER: ReadonlyArray<readonly [string, string, string]> = [
+  ["Download all records", "Replace all records", "Download or replace all records"],
+  ["Set driver pay", "Approve and pay drivers' statements", "Set driver pay and pay drivers"],
+];
+
+const FAR_SCOPES: ReadonlySet<string> = new Set([...LINES, ...MONEY_PARTS].flatMap(([, of]) => of));
+
+// Whoever may change these sees them, and the line says so well enough. Not
+// loads beside invoices, nor the books' readings beside another money line.
+const SEEN_WITH_LINE: ReadonlySet<string> = new Set([
   SCOPE.usersWrite,
-  SCOPE.companyExport,
-  SCOPE.companyImport,
-  ...MONEY_PARTS.flatMap(([, of]) => of),
+  SCOPE.devicesWrite,
+  SCOPE.webhooksWrite,
+  SCOPE.payWrite,
+  SCOPE.driverSettlementsWrite,
+  SCOPE.ratesWrite,
+  SCOPE.revenueSettlementsWrite,
+  SCOPE.expensesWrite,
 ]);
-
-function farLines(held: ReadonlySet<string>): string[] {
-  const lines: string[] = [];
-  if (held.has(SCOPE.instanceWrite)) lines.push("Add and suspend companies on this server");
-  if (held.has(SCOPE.systemAdmin)) lines.push("Change company settings and owners");
-  if (held.has(SCOPE.usersWrite)) lines.push("Manage people and their sign-ins");
-  const [out, into] = [held.has(SCOPE.companyExport), held.has(SCOPE.companyImport)];
-  if (out || into) lines.push(`${out ? (into ? "Download or replace" : "Download") : "Replace"} all records`);
-  const money = MONEY_PARTS.filter(([, of]) => of.some((scope) => held.has(scope))).map(([text]) => text);
-  if (money.length > MONEY_NAMED) {
-    lines.push(`Change money records${money.includes("driver pay") ? " and driver pay" : ""}`);
-  } else if (money.length) lines.push(`Change ${inWords(money)}`);
-  return lines;
-}
 
 // "a", "a and b", "a, b and c".
 export const inWords = (items: readonly string[]): string =>
@@ -104,50 +117,61 @@ export const inWords = (items: readonly string[]): string =>
 
 export const reachesFar = (scope: string): boolean => scope === "offline_access" || FAR_SCOPES.has(scope);
 
+function farLines(held: ReadonlySet<string>): string[] {
+  const holds = ([, of]: readonly [string, readonly Scope[]]) => of.some((scope) => held.has(scope));
+  let lines = LINES.filter(holds).map(([line]) => line);
+  for (const [first, second, both] of TOGETHER) {
+    if (!lines.includes(first) || !lines.includes(second)) continue;
+    lines = lines.filter((line) => line !== second).map((line) => (line === first ? both : line));
+  }
+  const money = MONEY_PARTS.filter(holds).map(([part]) => part);
+  if (money.length) lines.push(money.length > MONEY_NAMED ? ALL_MONEY : `Change ${inWords(money)}`);
+  return lines;
+}
+
 // scopes: without the deployment's prefix.
 export function summarize(scopes: readonly string[]): ConsentSummary {
-  const farResources = new Set(scopes.filter((s) => FAR_SCOPES.has(s)).map((s) => s.split(":")[0]));
+  const seenWithLine = new Set(scopes.filter((s) => SEEN_WITH_LINE.has(s)).map((s) => s.split(":")[0]));
   const order = [...AREAS.keys()];
   const change = new Set<string>();
+  const remove = new Set<string>();
   const see = new Set<string>();
-  const everyones = new Set<Area>();
-  let deletes = false;
   const everyday = scopes
     .filter((scope) => scope !== "openid" && scope !== "offline_access" && !FAR_SCOPES.has(scope))
     .map((scope) => {
       const [resource = "", action, self] = scope.split(":");
       const area = AREAS.get(resource) ?? MODULES;
       const at = AREAS.has(resource) ? order.indexOf(resource) : order.length;
-      // OpenID Connect's profile and email have no action, and only tell.
-      return {
-        resource,
-        area,
-        at,
-        own: self === "self",
-        reads: action === undefined || action === "read",
-        action,
-      };
+      return { scope, resource, area, at, action, own: self === "self" };
     })
     .sort((a, b) => a.at - b.at);
-  for (const { area, own } of everyday) if (!own) everyones.add(area);
-  for (const { resource, area, own, reads, action } of everyday) {
-    // One's own goes without saying beside everyone's, once everyone's can be
-    // changed; a change of one's own beside a look at everyone's is said.
+  for (const { scope, resource, area, action, own } of everyday) {
     const name = own ? (area.own ?? area.all) : area.all;
-    if (reads) {
-      if (!farResources.has(resource) && !(own && everyones.has(area))) see.add(name);
-    } else {
-      change.add(name);
-      if (action === "delete") deletes = true;
+    if (scope === SCOPE.expensesDelete) {
+      if (!scopes.includes(SCOPE.expensesWrite)) remove.add("expenses nobody has reviewed");
     }
+    // A document is archived, not erased.
+    else if (action === "delete" && scope !== SCOPE.blobsDelete) remove.add(name);
+    // OpenID Connect's profile and email have no action, and only tell.
+    else if (action !== undefined && action !== "read") change.add(name);
+    else if (!seenWithLine.has(resource)) see.add(name);
   }
-  for (const area of everyones) if (area.own && change.has(area.all)) change.delete(area.own);
-  // Changing anyone's expenses covers one's own.
-  if (farResources.has("expenses") && MONEY.own) for (const set of [change, see]) set.delete(MONEY.own);
+  // One's own goes without saying beside everyone's.
+  for (const { all, own } of new Set(AREAS.values())) {
+    if (!own) continue;
+    if (change.has(all)) change.delete(own);
+    if (change.has(all) || see.has(all)) see.delete(own);
+  }
+  if (scopes.includes(SCOPE.expensesWrite)) change.delete(MONEY.own ?? "");
+  // Whoever changes any trip enters where its truck is, too.
+  if (change.has(TRIPS.all)) change.delete(LOCATIONS.own ?? "");
+  const far = farLines(new Set(scopes));
+  // Said by two lines already.
+  if (far.includes(ALL_MONEY) && scopes.includes(SCOPE.driverSettlementsWrite)) see.delete(BOOKS.all);
   return {
-    far: farLines(new Set(scopes)),
+    far,
     change: [...change],
-    deletes,
-    see: [...see].filter((n) => !change.has(n)),
+    remove: [...remove],
+    see: [...see].filter((name) => !change.has(name)),
   };
 }

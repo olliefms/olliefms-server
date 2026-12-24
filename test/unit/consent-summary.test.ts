@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ALL_SCOPES, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { reachesFar, summarize } from "../../src/idp/consentSummary.js";
+import { ROLES, roleScopes } from "../../src/idp/roles.js";
 
 describe("the consent page's summary", () => {
   it("has words for every scope", () => {
     for (const scope of ALL_SCOPES) {
-      const { far, change, see } = summarize([scope]);
-      expect(far.length + change.length + see.length, scope).toBe(1);
+      const { far, change, remove, see } = summarize([scope]);
+      expect(far.length + change.length + remove.length + see.length, scope).toBe(1);
       // A module's words are only for what this doesn't know.
       expect([...change, ...see].join(), scope).not.toContain("features added");
     }
@@ -21,8 +22,6 @@ describe("the consent page's summary", () => {
       [
         "me:write",
         "notifications:write",
-        "devices:write",
-        "webhooks:write",
         "loads:write",
         "loads:delete",
         "loads:cancel",
@@ -41,6 +40,7 @@ describe("the consent page's summary", () => {
         "terminals:write",
         "blobs:write",
         "blobs:delete",
+        "expenses:delete",
         "maintenance:write",
         "maintenance:delete",
         "compliance:write",
@@ -56,7 +56,7 @@ describe("the consent page's summary", () => {
     expect(own).toEqual({
       far: [],
       change: ["your own documents"],
-      deletes: false,
+      remove: [],
       see: ["your own trips", "your own pay"],
     });
   });
@@ -66,8 +66,8 @@ describe("the consent page's summary", () => {
     expect(summarize(held)).toEqual({
       far: ["Change expenses"],
       change: [],
-      deletes: false,
-      see: ["trips", "money records"],
+      remove: [],
+      see: ["trips", "the books (driver pay included)"],
     });
   });
 
@@ -79,9 +79,203 @@ describe("the consent page's summary", () => {
   });
 
   it("names the parts of money while they are few", () => {
-    expect(summarize([SCOPE.payWrite, SCOPE.ratesWrite]).far).toEqual(["Change load rates and driver pay"]);
+    expect(summarize([SCOPE.payWrite, SCOPE.ratesWrite]).far).toEqual([
+      "Set driver pay",
+      "Change load rates",
+    ]);
     const most = [SCOPE.ratesWrite, SCOPE.loadsInvoice, SCOPE.expensesReview, SCOPE.accountingWrite];
     expect(summarize(most).far).toEqual(["Change money records"]);
     expect(summarize([SCOPE.companyImport]).far).toEqual(["Replace all records"]);
+  });
+
+  it("still says what can be seen beside a line about the same records", () => {
+    expect(summarize([SCOPE.loadsRead, SCOPE.loadsInvoice])).toMatchObject({
+      far: ["Change invoices"],
+      see: ["loads"],
+    });
+    expect(summarize([SCOPE.accountingRead, SCOPE.accountingWrite]).see).toEqual([
+      "the books (driver pay included)",
+    ]);
+  });
+
+  it("deletes only what can be deleted", () => {
+    expect(summarize([SCOPE.meWrite, SCOPE.tripsDelete, SCOPE.blobsDelete, SCOPE.expensesDelete])).toEqual({
+      far: [],
+      change: ["documents", "your own account"],
+      remove: ["trips", "expenses nobody has reviewed"],
+      see: [],
+    });
+  });
+
+  it("reads, for each built-in role", () => {
+    const said = Object.fromEntries(ROLES.map((role) => [role, summarize(roleScopes(role))]));
+    expect(said).toMatchInlineSnapshot(`
+      {
+        "billing": {
+          "change": [
+            "customers",
+            "fuel tax",
+            "documents",
+            "your own account",
+          ],
+          "far": [
+            "Approve and pay drivers' statements",
+            "Send your notifications elsewhere",
+            "Change money records",
+          ],
+          "remove": [],
+          "see": [
+            "trips",
+            "loads",
+            "facilities",
+            "money records",
+            "the change history",
+          ],
+        },
+        "dispatcher": {
+          "change": [
+            "trips",
+            "loads",
+            "customers",
+            "facilities",
+            "trucks, trailers",
+            "drivers",
+            "hours of service",
+            "scale tickets",
+            "maintenance",
+            "documents",
+            "your own account",
+          ],
+          "far": [
+            "Send your notifications elsewhere",
+            "Change load rates, invoices and expenses",
+          ],
+          "remove": [],
+          "see": [
+            "live locations",
+            "permits, insurance, drivers' licenses",
+            "truck tablets",
+            "the change history",
+          ],
+        },
+        "driver": {
+          "change": [
+            "your own trips",
+            "your truck's location",
+            "your truck",
+            "your own hours of service",
+            "your own scale tickets",
+            "your truck's maintenance",
+            "your own documents",
+            "your own expenses",
+            "your own account",
+          ],
+          "far": [
+            "Send your notifications elsewhere",
+          ],
+          "remove": [],
+          "see": [
+            "the loads on your trips",
+            "your own pay",
+          ],
+        },
+        "fleet_manager": {
+          "change": [
+            "trips",
+            "loads",
+            "customers",
+            "facilities",
+            "trucks, trailers",
+            "drivers",
+            "hours of service",
+            "scale tickets",
+            "maintenance",
+            "permits, insurance, drivers' licenses",
+            "fuel tax",
+            "documents",
+            "your own account",
+          ],
+          "far": [
+            "Manage people and their sign-ins",
+            "Set driver pay and pay drivers",
+            "Pair truck tablets, which stay paired",
+            "Send your notifications elsewhere",
+            "Change money records",
+          ],
+          "remove": [
+            "trips",
+            "loads",
+            "facilities",
+            "trucks, trailers",
+            "drivers",
+            "maintenance",
+          ],
+          "see": [
+            "live locations",
+            "the change history",
+          ],
+        },
+        "owner": {
+          "change": [
+            "trips",
+            "loads",
+            "customers",
+            "facilities",
+            "trucks, trailers",
+            "drivers",
+            "hours of service",
+            "scale tickets",
+            "maintenance",
+            "permits, insurance, drivers' licenses",
+            "fuel tax",
+            "documents",
+            "your own account",
+          ],
+          "far": [
+            "Run the company: settings, owners, connected programs",
+            "Manage people and their sign-ins",
+            "Download or replace all records",
+            "Set driver pay and pay drivers",
+            "Pair truck tablets, which stay paired",
+            "Send your notifications elsewhere",
+            "Change money records",
+          ],
+          "remove": [
+            "trips",
+            "loads",
+            "facilities",
+            "trucks, trailers",
+            "drivers",
+            "maintenance",
+          ],
+          "see": [
+            "live locations",
+            "the change history",
+          ],
+        },
+        "safety": {
+          "change": [
+            "trucks, trailers",
+            "drivers",
+            "hours of service",
+            "scale tickets",
+            "maintenance",
+            "permits, insurance, drivers' licenses",
+            "fuel tax",
+            "documents",
+            "your own account",
+          ],
+          "far": [
+            "Send your notifications elsewhere",
+          ],
+          "remove": [],
+          "see": [
+            "facilities",
+            "truck tablets",
+            "the change history",
+          ],
+        },
+      }
+    `);
   });
 });

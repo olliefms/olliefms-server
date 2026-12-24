@@ -62,10 +62,11 @@ IDP_CIMD_HOSTS=claude.ai
 ```
 
 **What people see.** The consent page, every time a program signs in: the host
-the program is published at, the host the answer goes to when that is another,
-and what it could do, in plain words. What could do lasting harm has a line of
-its own (company settings and owners, people, all records, money and driver
-pay); **Show details** lists every permission by name. A program on the person's own computer (Claude Code) is called that, since
+the program is published at in the heading, the name the program gives itself
+in quotation marks, the host the answer goes to when that is another, and what
+it could do, in plain words. What could do lasting harm has a line of
+its own (the company's settings, people, all records, money and driver pay,
+tablets, webhooks); **Show details** lists every permission by name. A program on the person's own computer (Claude Code) is called that, since
 any program there could use the same address; the page says to allow it only
 after starting the sign-in oneself. A program's name is its own word: one that
 reads as this server, as a client you registered or as a web address is not

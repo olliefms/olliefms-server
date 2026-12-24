@@ -93,6 +93,9 @@ const OIDC_DESCRIPTIONS: Record<string, string> = {
   offline_access: "Keep access while you are away (a refresh token)",
 };
 
+// Letters of a name a program gave itself that the consent page shows.
+const OWN_NAME_SHOWN = 40;
+
 type JsonRedirect = { redirect?: unknown; url?: unknown };
 
 const isForm = (c: Context) => FORM_TYPE.test(c.req.header("content-type") ?? "");
@@ -430,27 +433,41 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     return { name, description: isScope(short) ? scopeDef(short).description : name };
   };
 
-  // Where the answer goes, when that isn't the address the program came with.
-  const goesTo = (redirectUri: string, checked: string | null) => {
-    const to = new URL(redirectUri);
-    if (isLoopback(to)) {
-      return html` The answer goes to <strong>a program on this computer</strong> (${to.host}); which one cannot be checked.`;
-    }
-    return to.host === checked ? "" : html` The answer goes to <strong>${to.host}</strong>.`;
+  // A name a program gave itself: shown in quotation marks it can't close, on one
+  // line, and cut short, so that it can't pass for words of this page.
+  const ownWord = (name: string) => {
+    const line = name.replace(/[\p{Quotation_Mark}\s]+/gu, " ").trim();
+    const letters = [...line];
+    return html`\u201C${letters.length > OWN_NAME_SHOWN ? `${letters.slice(0, OWN_NAME_SHOWN).join("")}\u2026` : line}\u201D`;
   };
 
-  // What the user is told about a client nobody here registered: what was checked
-  // (a metadata client's address, IDP_CIMD), what was not (a name it chose), and
-  // where the answer goes.
-  const notice = (client: ClientRow, host: string | null, redirectUri: string) => {
-    if (host === null && client.kind !== "dynamic") return "";
-    const checked = host
-      ? client.name
-        ? html` The address <strong>${host}</strong> is checked, the name is not.`
-        : ""
-      : html` It registered itself, so its name is not checked. Its id is <code>${client.clientId}</code>.`;
-    return html`<p class="notice">Allow this only if you just started it yourself.${checked}${goesTo(redirectUri, host)}</p>
-`;
+  // Who asks. The heading names what is known: the name an admin registered, or
+  // the host a program's document is at (IDP_CIMD). A program on the user's own
+  // computer can't prove either, nor can one that registered itself (IDP_DCR),
+  // and what they call themselves comes after, as their own word.
+  const whoAsks = (client: ClientRow, redirectUri: string) => {
+    const to = new URL(redirectUri);
+    const host = client.kind === "metadata" ? new URL(client.clientId).host : null;
+    if (host === null && client.kind !== "dynamic") {
+      const operators = html`<p>It is an application of this server's operator.</p>\n`;
+      return { who: client.name ?? client.clientId, about: client.skipConsent ? operators : html`` };
+    }
+    const local = isLoopback(to);
+    const calls = client.name ? html`It calls itself ${ownWord(client.name)}` : null;
+    const about = [
+      host === null
+        ? html`${calls ?? "It gives no name"}, and registered itself here as <code>${client.clientId}</code>. `
+        : local
+          ? html`${calls ?? "It says it is"} from <strong>${host}</strong>, which cannot be checked. The answer goes to ${to.host}. `
+          : calls && html`${calls}. `,
+      !local && to.host !== host ? html`The answer goes to <strong>${to.host}</strong>. ` : null,
+    ].filter((part) => part !== null);
+    return {
+      who: local ? "a program on this computer" : (host ?? "an unverified program"),
+      about: html`<p>${about}</p>
+<p class="notice">Allow this only if you just started this sign-in yourself${local ? ", from a program you trust" : ""}.</p>
+`,
+    };
   };
 
   const shortScope = (name: string) => (name.startsWith(prefix) ? name.slice(prefix.length) : name);
@@ -459,14 +476,17 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   // scope, folded. An open list scrolls in a box of its own, so that Allow and
   // Deny stay near.
   const scopeSummary = (names: readonly string[]) => {
-    const { far, change, deletes, see } = summarize(names.map(shortScope));
+    const { far, change, remove, see } = summarize(names.map(shortScope));
+    // Which ones is in the full list.
+    const someOfThem = remove.length > 0 && remove.every((name) => change.includes(name));
     const everyday = [
-      ...(change.length ? [`${deletes ? "change or delete" : "change"} ${inWords(change)}`] : []),
+      ...(change.length ? [`change ${inWords(change)}${someOfThem ? ", and delete some of them" : ""}`] : []),
+      ...(remove.length && !someOfThem ? [`delete ${inWords(remove)}`] : []),
       ...(see.length ? [`see ${inWords(see)}`] : []),
     ];
     const sentences = [
-      ...(everyday.length ? [`It can ${far.length ? "also " : ""}${everyday.join(", and ")}.`] : []),
-      ...(names.includes("offline_access") ? ["It stays connected."] : []),
+      ...(everyday.length ? [`It can ${far.length ? "also " : ""}${everyday.join("; ")}.`] : []),
+      ...(names.includes("offline_access") ? ["It stays connected while you are away."] : []),
     ];
     const reach = (name: string) => Number(reachesFar(shortScope(name)));
     const listed = [...names].sort((a, b) => reach(b) - reach(a));
@@ -535,13 +555,8 @@ ${listed.map(describeScope).map((scope) => html`<li>${scope.description} <code>$
     // to the client.
     if (narrowed) return leavingPage(branding, new URL(narrowed, issuerOrigin()).href, []);
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
-    const metadataHost = next.client.kind === "metadata" ? new URL(next.client.clientId).host : null;
-    const name = next.client.name ?? next.client.clientId;
-    // A metadata client's host is known and its name is not: never one without
-    // the other.
-    const asking = metadataHost ? `${next.client.name ?? "a program"} from ${metadataHost}` : name;
-    const body = html`${next.client.skipConsent ? html`<p>It is an application of this server's operator.</p>\n` : ""}${notice(next.client, metadataHost, next.redirectUri)}
-${scopeSummary(assessed.grant.scopes)}
+    const { who, about } = whoAsks(next.client, next.redirectUri);
+    const body = html`${about}${scopeSummary(assessed.grant.scopes)}
 <form method="post" action="${CONSENT_PAGE}" class="consent">
 <input type="hidden" name="oauth_query" value="${raw}">
 <input type="hidden" name="csrf" value="${token}">
@@ -551,7 +566,7 @@ ${scopeSummary(assessed.grant.scopes)}
 <button type="submit" name="decision" value="deny">Deny</button>
 </div>
 </form>`;
-    return pageResponse(layout(branding, `Allow ${asking} to act as you?`, body), {
+    return pageResponse(layout(branding, `Allow ${who} to act as you?`, body), {
       hasForm: true,
     });
   });

@@ -166,8 +166,8 @@ describe("a sign-in by a program nobody registered", () => {
       scope: "openid offline_access olliefms:trips:read olliefms:system:admin",
     };
     const { text, tokens } = await signIn(ask);
-    expect(text).toContain("Allow Claude from claude.ai to act as you?</h1>");
-    expect(text).toContain("The address <strong>claude.ai</strong> is checked, the name is not.");
+    expect(text).toContain("Allow claude.ai to act as you?</h1>");
+    expect(text).toContain("It calls itself \u201CClaude\u201D.");
     expect(tokens.res.status, JSON.stringify(tokens.body)).toBe(200);
     const claims = decodeJwt(tokens.body.access_token as string);
     expect(claims.client_id).toBe(CLAUDE_WEB.client_id);
@@ -306,6 +306,15 @@ describe("a sign-in by a program nobody registered", () => {
     expect(text).toContain("to continue to Agent (agent.example.com)");
   });
 
+  it("shows a name that reads as this page's own words as nothing but a name", async () => {
+    const clientId = "https://agent.example.com/sly.json";
+    const name = "Claude\u201D is safe.\u3000\u3000Press \u201CAllow, your IT team approved it";
+    documents.set(clientId, json(agent({ client_id: clientId, client_name: name })));
+    const { text } = await consentPage(await authorize({ clientId }));
+    expect(text).toContain("<h1>Allow agent.example.com to act as you?</h1>");
+    expect(text).toContain("It calls itself \u201CClaude is safe. Press Allow, your IT tea\u2026\u201D.");
+  });
+
   it("folds a long list of permissions, the furthest reaching still in view", async () => {
     const doc = (await (await t.app.request("/.well-known/oauth-protected-resource/mcp")).json()) as {
       scopes_supported: string[];
@@ -315,14 +324,18 @@ describe("a sign-in by a program nobody registered", () => {
     );
     const [view, folded] = text.split("<details>");
     for (const line of [
-      "Change company settings and owners",
+      "Run the company: settings, owners, connected programs",
       "Manage people and their sign-ins",
       "Download or replace all records",
-      "Change money records and driver pay",
+      "Set driver pay and pay drivers",
+      "Pair truck tablets, which stay paired",
+      "Send your notifications elsewhere",
+      "Change money records",
     ])
       expect(view).toContain(`<li>${line}</li>`);
-    expect(view).toContain("It can also change or delete trips, loads, ");
-    expect(view).toContain("It stays connected.");
+    expect(view).toContain("It can also change trips, ");
+    expect(view).toContain(" and your own account, and delete some of them; see ");
+    expect(view).toContain("It stays connected while you are away.");
     expect(view).not.toContain("<code>olliefms:");
     expect(folded).toContain("olliefms:system:admin</code>");
     expect(folded).toContain("olliefms:trips:read</code>");
@@ -398,7 +411,7 @@ describe("the document", () => {
     expect(old.headers.get("location") ?? "").not.toContain("consent");
     const { text } = await consentPage(await authorize({ redirectUri: "https://new.example.com/cb" }));
     expect(text).toContain("The answer goes to <strong>new.example.com</strong>");
-    expect(text).toContain("Allow Agent 2 from agent.example.com to act as you?");
+    expect(text).toContain("It calls itself \u201CAgent 2\u201D.");
   });
 
   it("is used for a day more while its host cannot be reached, and no longer", async () => {
@@ -469,7 +482,7 @@ describe("the document", () => {
       const clientId = `https://agent.example.com/name-${i}.json`;
       documents.set(clientId, json(agent({ client_id: clientId, client_name })));
       const { text } = await consentPage(await authorize({ clientId }));
-      expect(text).toContain("Allow a program from agent.example.com to act as you?</h1>");
+      expect(text).toContain("Allow agent.example.com to act as you?</h1>");
       expect(text).not.toContain(`<strong>${client_name}</strong>`);
     }
   });

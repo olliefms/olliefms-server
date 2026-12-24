@@ -54,7 +54,10 @@ without an administrator registering each program.
   address's host, which it cannot choose, and one that registered itself by
   `(unverified)`; only a name an administrator gave stands alone. This is in the
   text itself and not a flag beside it, so that an app which just prints it is
-  safe. Drivers and tablets are not told who in the office did what.
+  safe. Drivers and tablets are not told who in the office did what. The consent
+  page follows the rule too: its heading names the checked address, "an
+  unverified program" or "a program on this computer", and the program's own
+  name comes after that, quoted and cut short.
 
 Where the draft is not followed to the letter: up to 10 KiB is read, not the 5
 it recommends; and an address that failed is left alone for 10 seconds, so that

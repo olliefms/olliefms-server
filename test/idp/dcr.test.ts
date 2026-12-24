@@ -364,7 +364,7 @@ describe("a dynamic client end to end", () => {
     expect(consentAt.startsWith("/idp/consent?"), consentAt).toBe(true);
     const page = await t.app.request(`${ORIGIN}${consentAt}`, { headers: { cookie, accept: "text/html" } });
     const text = await page.text();
-    expect(text).toContain("It registered itself, so its name is not checked");
+    expect(text).toContain("Allow an unverified program to act as you?</h1>");
     expect(text).toContain(clientId);
     expect(text).toContain("notes.example.com");
     expect(text).toContain("Notes &lt;b&gt;app&lt;/b&gt;");

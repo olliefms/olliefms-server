@@ -15,7 +15,7 @@ The office app has to be a version that reads it: one whose guide names this pag
 2. **Put its files on the office app's host,** under `/extensions/` in a folder for that version, such as
    `/extensions/acme/2/`. Leave approved files as they are: a new version is a new folder. Anyone who knows the
    address can read them, other companies too, so there can be no secrets in them.
-3. **Set it for the company.** Whoever opens the app next sees it:
+3. **Set it for the company.** Its people see it within about five minutes, or when they next open the app:
 
    ```bash
    olliefms --tenant acme tenant chrome set /extensions/acme/2/chrome.json
@@ -31,9 +31,9 @@ without them, the app shows its standard layout and its About screen says why.
 - **To the version before:** set that version's path again.
 - **Altogether:** `olliefms --tenant acme tenant chrome remove`.
 - **By the company itself:** an administrator (`system:admin`) switches it off and on with
-  `PATCH /v1/settings/chrome` `{"on": false}`. They can't choose another module.
+  the office app, under Settings, Appearance, or with `PATCH /v1/settings/chrome` `{"on": false}`. They can't choose another module.
 
-A change shows the next time somebody opens the app, normally within five seconds on every instance. While the
+Every instance gives the new path within about five seconds. An open app asks every five minutes. While the
 database can't be reached, an instance goes on giving the last path it read. Each change is in
 `admin_audit`: `tenant chrome set`, `tenant chrome remove` and `tenant chrome switch`.
 

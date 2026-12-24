@@ -49,7 +49,7 @@ const patchRoute = classifyRoute(
     tags: ["settings"],
     operationId: "settings.chrome.update",
     summary: "Switch the company's own menu and bars off, or on again",
-    description: "People see it the next time they open the office app. Audited.",
+    description: "People see it within about five minutes, or when they next open the office app. Audited.",
     middleware: [requireScope(SCOPE.systemAdmin)],
     request: {
       body: {

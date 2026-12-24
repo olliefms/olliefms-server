@@ -16019,14 +16019,7 @@
                 "$ref": "#/components/schemas/HosHoursReady"
               },
               "ifOnDuty": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/HosHoursReady"
-                  },
-                  {
-                    "description": "What to enter when the driver was on duty then (and through every one of `rests`)"
-                  }
-                ]
+                "$ref": "#/components/schemas/HosHoursReady"
               }
             },
             "required": ["from", "to", "atStop", "counted", "ifOffDuty", "ifOnDuty"],
@@ -16080,7 +16073,7 @@
           "restingSince",
           "recapMinutes"
         ],
-        "description": "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)"
+        "description": "Hours to enter as they are, with the driverId. ifOffDuty: when the driver was off duty all the time parked (and through the rests in `rests` before it). ifOnDuty: when they were on duty then (and through every one of `rests`)"
       },
       "HosPlan": {
         "type": "object",

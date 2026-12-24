@@ -81,5 +81,5 @@ on your server.
 
 ## Upgrading
 
-Migration 0099 adds two empty tables and a column to `tenant`. No company you have
+Migration 0100 adds two empty tables and a column to `tenant`. No company you have
 becomes a demo, there are no environment variables, and nothing else changes.

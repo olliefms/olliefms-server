@@ -8,7 +8,7 @@ import { TENANT_COLUMN } from "./tenant.js";
 import { trip } from "./trip.js";
 
 // A demo company's pairing code, which works many times and for up to a year
-// (src/demo/codes.ts). Only its SHA-256 is stored. Migration 0099 refuses a row
+// (src/demo/codes.ts). Only its SHA-256 is stored. Migration 0100 refuses a row
 // for a company that was not made as a demo.
 export const demoCode = pgTable(
   "demo_code",

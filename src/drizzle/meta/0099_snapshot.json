@@ -1,5 +1,5 @@
 {
-  "id": "3655a396-01e8-4afd-acbd-2d8376c785f0",
+  "id": "ff3148d4-2a29-4f51-a290-8355bf8b8ea7",
   "prevId": "bd88f087-91b3-41d2-9f4c-b71dc2a79645",
   "version": "7",
   "dialect": "postgresql",
@@ -5553,212 +5553,6 @@
           "value": "\"customer\".\"dot_number\" ~ '^[0-9]{1,8}$'"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.demo_code": {
-      "name": "demo_code",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revoked_at": {
-          "name": "revoked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "uses": {
-          "name": "uses",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "demo_code_live": {
-          "name": "demo_code_live",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"demo_code\".\"revoked_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "demo_code_lifetime": {
-          "name": "demo_code_lifetime",
-          "value": "\"demo_code\".\"expires_at\" > \"demo_code\".\"created_at\" and \"demo_code\".\"expires_at\" <= \"demo_code\".\"created_at\" + interval '367 days'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.demo_truck": {
-      "name": "demo_truck",
-      "schema": "",
-      "columns": {
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "driver_id": {
-          "name": "driver_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trailer_id": {
-          "name": "trailer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trip_id": {
-          "name": "trip_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "facility_ids": {
-          "name": "facility_ids",
-          "type": "uuid[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "device_id": {
-          "name": "device_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "paired_at": {
-          "name": "paired_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "retired_at": {
-          "name": "retired_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "demo_truck_truck_id_truck_id_fk": {
-          "name": "demo_truck_truck_id_truck_id_fk",
-          "tableFrom": "demo_truck",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "demo_truck_driver_id_driver_id_fk": {
-          "name": "demo_truck_driver_id_driver_id_fk",
-          "tableFrom": "demo_truck",
-          "tableTo": "driver",
-          "columnsFrom": [
-            "driver_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "demo_truck_trailer_id_trailer_id_fk": {
-          "name": "demo_truck_trailer_id_trailer_id_fk",
-          "tableFrom": "demo_truck",
-          "tableTo": "trailer",
-          "columnsFrom": [
-            "trailer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "demo_truck_trip_id_trip_id_fk": {
-          "name": "demo_truck_trip_id_trip_id_fk",
-          "tableFrom": "demo_truck",
-          "tableTo": "trip",
-          "columnsFrom": [
-            "trip_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "demo_truck_device_id_device_id_fk": {
-          "name": "demo_truck_device_id_device_id_fk",
-          "tableFrom": "demo_truck",
-          "tableTo": "device",
-          "columnsFrom": [
-            "device_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.device": {
@@ -24119,13 +23913,6 @@
           "notNull": true,
           "default": "'active'"
         },
-        "demo": {
-          "name": "demo",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "base_url": {
           "name": "base_url",
           "type": "text",
@@ -24248,10 +24035,6 @@
         "tenant_delete_scheduled": {
           "name": "tenant_delete_scheduled",
           "value": "(\"tenant\".\"delete_after\" is null) = (\"tenant\".\"delete_reason\" is null)\n        and (\"tenant\".\"delete_after\" is null or \"tenant\".\"closed_from\" is not null)\n        and (\"tenant\".\"delete_after\" is not null\n          or (\"tenant\".\"delete_noticed_at\" is null and \"tenant\".\"delete_warned_at\" is null and \"tenant\".\"delete_reminded_at\" is null and \"tenant\".\"deleted_at\" is null))\n        and (\"tenant\".\"deleted_at\" is null or (\"tenant\".\"deleted_at\" >= \"tenant\".\"delete_after\" and \"tenant\".\"deleted_at\" >= \"tenant\".\"closed_from\"))\n        and (\"tenant\".\"deleted_at\" is not null or \"tenant\".\"deletion_finished_at\" is null)"
-        },
-        "tenant_default_real": {
-          "name": "tenant_default_real",
-          "value": "not \"tenant\".\"demo\" or \"tenant\".\"slug\" <> 'default'"
         },
         "tenant_default_open": {
           "name": "tenant_default_open",
@@ -27783,6 +27566,368 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.v2_import_run": {
+      "name": "v2_import_run",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "upload_digest": {
+          "name": "upload_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "options": {
+          "name": "options",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trial_id": {
+          "name": "trial_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failure": {
+          "name": "failure",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "summary": {
+          "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "report": {
+          "name": "report",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_client_id": {
+          "name": "created_client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "v2_import_run_tenant_idx": {
+          "name": "v2_import_run_tenant_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "v2_import_run_active": {
+          "name": "v2_import_run_active",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"v2_import_run\".\"status\" in ('queued', 'running')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "v2_import_run_tenant_id_tenant_id_fk": {
+          "name": "v2_import_run_tenant_id_tenant_id_fk",
+          "tableFrom": "v2_import_run",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "v2_import_run_created_by_principal_id_fk": {
+          "name": "v2_import_run_created_by_principal_id_fk",
+          "tableFrom": "v2_import_run",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "v2_import_run_kind_known": {
+          "name": "v2_import_run_kind_known",
+          "value": "\"v2_import_run\".\"kind\" in ('trial', 'import')"
+        },
+        "v2_import_run_status_known": {
+          "name": "v2_import_run_status_known",
+          "value": "\"v2_import_run\".\"status\" in ('queued', 'running', 'succeeded', 'failed')"
+        },
+        "v2_import_run_ended": {
+          "name": "v2_import_run_ended",
+          "value": "(\"v2_import_run\".\"status\" in ('succeeded', 'failed')) = (\"v2_import_run\".\"finished_at\" is not null) and (\"v2_import_run\".\"status\" = 'failed') = (\"v2_import_run\".\"failure\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.v2_upload": {
+      "name": "v2_upload",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "manifest": {
+          "name": "manifest",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "v2_upload_one": {
+          "name": "v2_upload_one",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "v2_upload_tenant_id_tenant_id_fk": {
+          "name": "v2_upload_tenant_id_tenant_id_fk",
+          "tableFrom": "v2_upload",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "v2_upload_created_by_principal_id_fk": {
+          "name": "v2_upload_created_by_principal_id_fk",
+          "tableFrom": "v2_upload",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.v2_upload_part": {
+      "name": "v2_upload_part",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size": {
+          "name": "size",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "media_type": {
+          "name": "media_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dropped_at": {
+          "name": "dropped_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "v2_upload_part_tenant_id_tenant_id_fk": {
+          "name": "v2_upload_part_tenant_id_tenant_id_fk",
+          "tableFrom": "v2_upload_part",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "v2_upload_part_tenant_id_sha256_pk": {
+          "name": "v2_upload_part_tenant_id_sha256_pk",
+          "columns": [
+            "tenant_id",
+            "sha256"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "v2_upload_part_sha256_form": {
+          "name": "v2_upload_part_sha256_form",
+          "value": "\"v2_upload_part\".\"sha256\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
       "isRLSEnabled": false
     }
   },

@@ -354,11 +354,12 @@ export function hostWithinRpId(host: string, rpId: string): boolean {
 }
 
 // IDP_DCR and IDP_DCR_SCOPES. A self-registered client is a stranger's: it
-// may never ask a person for system:admin, company:export or users:write, nor for a scope no
+// may never ask a person for system:admin, company:export, company:import or users:write, nor for a scope no
 // person holds or none may be given.
 const DCR_NEVER = new Set<string>([
   SCOPE.systemAdmin,
   SCOPE.companyExport,
+  SCOPE.companyImport,
   SCOPE.usersWrite,
   SCOPE.devicesWrite,
   SCOPE.webhooksWrite,

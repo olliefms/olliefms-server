@@ -100,6 +100,7 @@ const ALWAYS_IN_VIEW: ReadonlySet<string> = new Set([
   "offline_access",
   SCOPE.systemAdmin,
   SCOPE.companyExport,
+  SCOPE.companyImport,
   SCOPE.usersWrite,
   SCOPE.devicesWrite,
   SCOPE.webhooksWrite,

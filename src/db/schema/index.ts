@@ -43,3 +43,4 @@ export * from "./tracking.js";
 export * from "./trip.js";
 export * from "./tripPlan.js";
 export * from "./v2Import.js";
+export * from "./v2Upload.js";

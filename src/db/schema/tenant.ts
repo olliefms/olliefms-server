@@ -46,7 +46,7 @@ export const tenant = pgTable(
       .default("active"),
     // A made-up company that anyone with its demo code may look around in
     // (src/demo). Said when it is made and never changed: a trigger refuses it
-    // (migration 0099), so a real company cannot become one.
+    // (migration 0100), so a real company cannot become one.
     demo: boolean("demo").notNull().default(false),
     // The tenant's own public URL, where a multi-tenant provider serves it.
     // Null: PUBLIC_BASE_URL.

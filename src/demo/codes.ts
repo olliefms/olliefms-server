@@ -17,7 +17,7 @@ import { queueDemoRefresh } from "./jobs.js";
 // What keeps it harmless is the company. Only one made as a demo can have a
 // code: that is said when the company is made, on the server's host, and
 // triggers in the database refuse to change it, or a code for another company
-// (migration 0099). It is looked for again on every use. Making and revoking a
+// (migration 0100). It is looked for again on every use. Making and revoking a
 // code are commands on the host; no API makes one.
 //
 // Each use makes a truck with its own crew, places and trip (src/demo/data.ts)

@@ -13,6 +13,7 @@ import {
 import type { Db } from "../db/client.js";
 import { tenantSetting } from "../db/schema/index.js";
 import { currentTenantId } from "./context.js";
+import { onTenantGone } from "./urls.js";
 
 // Fleet-level tunables a tenant may set for itself (decision T15,
 // docs/operations/tenancy.md "Settings per tenant"). Each one is an
@@ -282,6 +283,7 @@ export function instanceTunables(): Tunables {
 // overrides for ten seconds: a change reaches every instance within that.
 const TTL_MS = 10_000;
 const cache = new Map<string, { at: number; overrides: Partial<Tunables> }>();
+onTenantGone(({ id }) => cache.delete(id));
 
 export function forgetTunables(): void {
   cache.clear();

@@ -71,6 +71,7 @@ export function factoringHandlers(
 ): JobHandler[] {
   const submit: JobHandler = {
     kind: SUBMIT_JOB,
+    outside: { inDemo: "skip" },
     lane: "delivery",
     maxAttempts: SUBMIT_ATTEMPTS,
     backoff: { baseMs: 60_000, capMs: 4 * 3_600_000 },
@@ -212,6 +213,7 @@ export function factoringHandlers(
 
   const report: JobHandler = {
     kind: REPORT_JOB,
+    outside: { inDemo: "skip" },
     // Asked for again each day the company is open.
     heldWhenClosed: true,
     lane: "delivery",

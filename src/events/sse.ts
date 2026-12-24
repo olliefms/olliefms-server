@@ -10,6 +10,7 @@ import {
 } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { invalidToken, Problem } from "../http/problems.js";
+import { currentTenantId } from "../tenancy/context.js";
 import { servedInFull } from "../tenancy/service.js";
 import { DeliveredSet } from "./dedup.js";
 
@@ -42,6 +43,7 @@ export const PENDING_WRITE_LIMIT = 100;
 const DRAIN_MS = 5_000;
 // Open streams per principal on this instance when the config says nothing.
 export const DEFAULT_STREAMS_PER_PRINCIPAL = 20;
+const STREAMS_PER_DEMO = 40;
 
 // How to end each of a principal's open streams, oldest first, per app (keyed
 // by its deps object, so apps in one process, as tests build them, count apart).
@@ -142,27 +144,35 @@ export function serveStream<R extends { id: number }>(
   // oldest. A proxy in front (Cloud Run's does) may not say that a client has
   // gone, so the oldest is likely a closed page, and refusing the new one
   // would keep a live page out until the dead streams' tokens expire.
-  const limit = deps.config?.streamsPerPrincipal ?? DEFAULT_STREAMS_PER_PRINCIPAL;
+  // In a visitor's demo also so many in all, since its tablets are callers too.
   let byPrincipal = openStreams.get(deps);
   if (!byPrincipal) {
     byPrincipal = new Map();
     openStreams.set(deps, byPrincipal);
   }
-  const open = byPrincipal.get(principal.principalId) ?? new Set<() => void>();
-  for (const endOldest of open) {
-    if (open.size < limit) break;
-    endOldest();
-  }
-  // Set after the loop: ending the last one drops the emptied set.
-  byPrincipal.set(principal.principalId, open);
+  const all = byPrincipal;
+  const limits: Array<[string, number]> = [
+    [principal.principalId, deps.config?.streamsPerPrincipal ?? DEFAULT_STREAMS_PER_PRINCIPAL],
+  ];
+  if (c.get("visitorDemo")) limits.push([`demo ${currentTenantId()}`, STREAMS_PER_DEMO]);
+  const groups = limits.map(([key, limit]) => {
+    const open = all.get(key) ?? new Set<() => void>();
+    for (const endOldest of open) {
+      if (open.size < limit) break;
+      endOldest();
+    }
+    // Set after the loop: ending the last one drops the emptied set.
+    all.set(key, open);
+    return { key, open };
+  });
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     if (single && holders.get(single) === replace) holders.delete(single);
-    open.delete(replace);
-    if (open.size === 0 && byPrincipal.get(principal.principalId) === open) {
-      byPrincipal.delete(principal.principalId);
+    for (const { key, open } of groups) {
+      open.delete(replace);
+      if (open.size === 0 && all.get(key) === open) all.delete(key);
     }
   };
   // Ended for a newer stream, maybe before the callback below has run.
@@ -173,7 +183,7 @@ export function serveStream<R extends { id: number }>(
     release();
     endNow?.();
   };
-  open.add(replace);
+  for (const { open } of groups) open.add(replace);
   if (single) holders.set(single, replace);
   const writeFrame = (stream: SSEStreamingApi, r: R) => stream.write(src.frame(r));
 

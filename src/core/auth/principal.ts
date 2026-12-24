@@ -93,6 +93,8 @@ export type PrincipalEnv = {
     scopePrefix: string;
     resourceMetadata?: string;
     authError?: Problem;
+    // The company is a demo made for a visitor (src/app.ts).
+    visitorDemo?: true;
   };
 };
 

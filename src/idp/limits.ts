@@ -4,6 +4,7 @@ import { foreignOrigin } from "../http/cors.js";
 import { CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
 import { originAllowed, unwantedPageFetch } from "./csrf.js";
 import { REGISTER_PATH } from "./dcr.js";
+import { DEMO_ENTER_PATH, DEMO_PAGE, DEMO_RETURN_PATH, DEMO_START_PATH } from "./demo.js";
 import { errorPage } from "./errors.js";
 import type { Branding } from "./html.js";
 import { ENROL_OPTIONS_PATH, ENROL_PAGE, RESET_ACCOUNT_PATH, RESET_PAGE } from "./links.js";
@@ -104,6 +105,22 @@ export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRou
     { method: "POST", path: RESET_ACCOUNT_PATH, limitClass: "reset", spends: sameOrigin, refusal: json },
     { method: "POST", path: ENROL_OPTIONS_PATH, limitClass: "reset", spends: sameOrigin, refusal: json },
   ];
+  if (config.demoVisitors) {
+    const demo = page("demo");
+    routes.push(
+      { method: "GET", path: DEMO_PAGE, limitClass: "authorize", spends: navigable, refusal: demo },
+      // It makes a company: a few an hour. Going back to one costs nothing much.
+      {
+        method: "POST",
+        path: DEMO_START_PATH,
+        limitClass: "demo-start",
+        spends: sameOrigin,
+        refusal: () => errorPage(branding, "demo_limited", { detail: "demo-start limit" }),
+      },
+      { method: "POST", path: DEMO_RETURN_PATH, limitClass: "sign-in", spends: sameOrigin, refusal: demo },
+      { method: "GET", path: DEMO_ENTER_PATH, limitClass: "authorize", spends: navigable, refusal: demo },
+    );
+  }
   if (idp.dcr) {
     // A body of another media type spends no token: the route refuses it anyway.
     routes.push({

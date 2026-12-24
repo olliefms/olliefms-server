@@ -13,6 +13,7 @@ import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
 import { tenantNow } from "./service.js";
 import { stateOf } from "./state.js";
 import { findTenantBySlug, listTenants, type TenantRow } from "./store.js";
+import { onTenantGone } from "./urls.js";
 
 // Which tenant a request is for (ADR 0002 section 5, docs/operations/tenancy.md).
 // Without a provider from a module the server serves its one tenant, `default`,
@@ -93,6 +94,7 @@ const suspended = new WeakSet<Request>();
 // built-in identity provider readies the tenant's signing key there.
 export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promise<void>): MiddlewareHandler {
   const prepared = new Map<string, Promise<void>>();
+  onTenantGone(({ id }) => prepared.delete(id));
   const prepareOnce = (id: string) => {
     if (!prepare || id === DEFAULT_TENANT_ID) return undefined;
     let p = prepared.get(id);

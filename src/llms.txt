@@ -225,7 +225,7 @@ was missed. A truck device holds no `notifications:*` scope, so these routes ans
 ## Web Push
 
 GET /v1/push/key (`notifications:read`) answers the server's VAPID `publicKey` (404 `push-off` while the server has
-no VAPID_SUBJECT). POST /v1/push/subscriptions (`notifications:write`) registers a browser's PushSubscription
+no VAPID_SUBJECT, and in a demo company). POST /v1/push/subscriptions (`notifications:write`) registers a browser's PushSubscription
 (`{endpoint, keys: {p256dh, auth}}`; the endpoint must be https on a known push service, else 400); the same endpoint
 again replaces its keys; at most 10 a caller, the oldest dropped. Signing out everywhere (by the person or an
 administrator) removes them all, and an access token from before it is answered 401 `invalid_token` here and on webhook writes; when signing

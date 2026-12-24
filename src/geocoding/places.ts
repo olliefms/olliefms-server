@@ -148,3 +148,13 @@ export function placeNearAgain(lat: number, lng: number): string | null {
   }
   return near;
 }
+
+// The middle of a town in the bundled data by its name and state ("jackson",
+// "TN"), or null when it is not there: one of fewer than a thousand people.
+export function townNamed(name: string, state: string): { label: string; lat: number; lng: number } | null {
+  const wanted = `${name.trim()}, ${state.trim()}`.toLowerCase();
+  const p = load().places.find((x) => x.country === "US" && x.label.toLowerCase() === wanted);
+  if (!p) return null;
+  const to5 = (v: number) => Math.round(v * 1e5) / 1e5;
+  return { label: p.label, lat: to5((p.minY + p.maxY) / 2), lng: to5((p.minX + p.maxX) / 2) };
+}

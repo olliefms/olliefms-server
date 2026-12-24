@@ -12,6 +12,7 @@ import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { refreshAudience } from "../notifications/audience.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { demoNow } from "../tenancy/service.js";
 import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 
 // Web Push for the caller's own notifications (R25, decisions N8 and N9): the
@@ -127,7 +128,12 @@ const caller = (c: Context<PrincipalEnv>): SignedIn => {
 };
 
 const pushOff = () =>
-  new Problem(404, "push-off", "Web Push Off", "Web Push is not set up on this server (VAPID_SUBJECT)");
+  new Problem(
+    404,
+    "push-off",
+    "Web Push Off",
+    "This server sends no Web Push here: VAPID_SUBJECT is unset, or this is a demo",
+  );
 
 const view = (r: typeof pushSubscription.$inferSelect) => ({
   id: r.id,
@@ -142,7 +148,8 @@ export function mountPushRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(keyRoute, async (c) => {
     await refreshAudience(deps.db, caller(c));
-    if (!cfg.vapidSubject) throw pushOff();
+    // A demo sends none (src/demo/gate.ts), so apps should not ask people for them.
+    if (!cfg.vapidSubject || (await demoNow(deps.db))) throw pushOff();
     return c.json({ publicKey: (await vapidKeys(deps.db)).publicKey }, 200);
   });
 

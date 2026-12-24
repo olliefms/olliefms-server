@@ -31,9 +31,10 @@ import { isStranger } from "./clients.js";
 import { colorStyle } from "./company.js";
 import { inBrief, reachesFar, summarize } from "./consentSummary.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
+import { demoDoor, demoPrivacy, isVisitorRole, roleButtons, type VisitorRole } from "./demo.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
-import { type Branding, html, layout, leavingPage, pageResponse } from "./html.js";
+import { type Branding, type Html, html, layout, leavingPage, pageResponse } from "./html.js";
 import {
   clearCookie,
   type IdpSessionState,
@@ -60,7 +61,12 @@ import {
   sessionLookup,
   trustedRedirect,
 } from "./oauthRoutes.js";
-import { SIGN_IN_PASSKEY_OPTIONS_PATH, SIGN_IN_PASSKEY_PATH, SIGN_IN_PASSWORD_PATH } from "./signInPlugin.js";
+import {
+  SIGN_IN_DEMO_PATH,
+  SIGN_IN_PASSKEY_OPTIONS_PATH,
+  SIGN_IN_PASSKEY_PATH,
+  SIGN_IN_PASSWORD_PATH,
+} from "./signInPlugin.js";
 
 // The IdP's browser pages: sign-in (password and passkey), consent, sign-out
 // confirmation and the error page, plus their script, stylesheet and logo.
@@ -139,6 +145,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   const lookup = sessionLookup(authServer);
   const session = (headers: Headers) => resolveIdpSession(db, lookup, headers);
   const prefix = config.scopePrefix;
+  const door = demoDoor({ db, config });
 
   const fail = (code: Parameters<typeof errorPage>[1], detail: string, headers?: Headers) =>
     errorPage(branding, code, { detail, ...(headers ? { headers } : {}) });
@@ -226,6 +233,40 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     return client.name ? html`<p>to continue to ${client.name}</p>` : "";
   };
 
+  // What a page answers a form with, and the CSRF cookie when it is new.
+  const signInResponse = (
+    title: string,
+    body: Html,
+    input: { csrfValue: string; setCsrfCookie: boolean; status?: number },
+  ) => {
+    const headers = new Headers();
+    if (input.setCsrfCookie) headers.append("set-cookie", csrfCookieLine(input.csrfValue));
+    return pageResponse(layout(branding, title, body, { script: true }), {
+      status: input.status ?? 200,
+      hasForm: true,
+      headers,
+    });
+  };
+
+  // A visitor's own demo: three buttons and no password (src/idp/demo.ts).
+  const renderDemoSignIn = (input: {
+    oauthQuery: string;
+    csrfValue: string;
+    setCsrfCookie: boolean;
+    status?: number;
+  }) =>
+    signInResponse(
+      "Who do you want to be?",
+      html`<p>This is a demo. Everything in it is made up.</p>
+<form method="post" action="${LOGIN_PAGE}" class="roles">
+<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
+<input type="hidden" name="csrf" value="${csrf.preSessionToken(input.csrfValue)}">
+<input type="hidden" name="method" value="demo">
+${roleButtons()}</form>
+${demoPrivacy(config)}`,
+      input,
+    );
+
   const renderSignIn = (input: {
     oauthQuery: string;
     client: ClientRow;
@@ -234,6 +275,8 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     message?: string;
     username?: string;
     status?: number;
+    // A demo's front door: what comes before the form for those with an account.
+    demo?: Html;
   }) => {
     const token = csrf.preSessionToken(input.csrfValue);
     const local = config.authLocalSignIn;
@@ -262,13 +305,13 @@ ${
 <p id="passkey-status" role="status"></p>
 </form>
 ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript>`}`;
-    const headers = new Headers();
-    if (input.setCsrfCookie) headers.append("set-cookie", csrfCookieLine(input.csrfValue));
-    return pageResponse(layout(branding, "Sign in", body, { script: true }), {
-      status: input.status ?? 200,
-      hasForm: true,
-      headers,
-    });
+    if (!input.demo) return signInResponse("Sign in", body, input);
+    const folded = html`${input.demo}
+<details${input.message ? html` open` : ""}>
+<summary>Sign in with an account</summary>
+${body}
+</details>`;
+    return signInResponse("Try the demo", folded, input);
   };
 
   // The CSRF cookie's value, made when the browser has none.
@@ -286,11 +329,13 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     const next = await nextStop(query);
     if (!next) return fail("invalid_redirect", "sign-in page: no trusted redirect");
     const value = csrfValueOf(c.req.raw.headers);
+    const shown = { oauthQuery: raw, csrfValue: value.value, setCsrfCookie: value.fresh };
+    const demo = await door.kind();
+    if (demo === "visitor") return renderDemoSignIn(shown);
     return renderSignIn({
-      oauthQuery: raw,
+      ...shown,
       client: next.client,
-      csrfValue: value.value,
-      setCsrfCookie: value.fresh,
+      ...(demo ? { demo: await door.frontDoor(c.req.raw.headers, csrf.preSessionToken(value.value)) } : {}),
     });
   });
 
@@ -323,8 +368,23 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     if (!query) return fail("invalid_request", "sign-in post: signature");
     const next = await nextStop(query);
     if (!next) return fail("invalid_redirect", "sign-in post: no trusted redirect");
+    const method = form.get("method");
+    const kind = await door.kind();
+    if (kind === "visitor" || method === "demo") {
+      const role = form.get("role");
+      if (kind !== "visitor" || method !== "demo" || !isVisitorRole(role))
+        return fail("invalid_request", "sign-in post: method");
+      const res = await callInstance(SIGN_IN_DEMO_PATH, { role, oauth_query: oauthQuery }, headers);
+      const location = await redirectOf(res);
+      if (location) return continueTo(location, res.headers.getSetCookie(), next.client);
+      if (res.status === 401)
+        return renderDemoSignIn({ oauthQuery, csrfValue, setCsrfCookie: false, status: 401 });
+      return fail("server_error", `demo sign-in: instance answered ${res.status}`);
+    }
+    const demo = kind ? await door.frontDoor(headers, csrf.preSessionToken(csrfValue)) : undefined;
     const again = (message: string, status: number, username?: string) =>
       renderSignIn({
+        ...(demo ? { demo } : {}),
         oauthQuery,
         client: next.client,
         csrfValue,
@@ -334,7 +394,6 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
         ...(username !== undefined ? { username } : {}),
       });
 
-    const method = form.get("method");
     if (method === "password") {
       // Before any limiter write or hash, and the same whatever was sent.
       if (!config.authLocalSignIn) return again("Password sign-in is turned off. Use a passkey.", 403);
@@ -882,4 +941,12 @@ ${listed.map(describeScope).map((scope) => html`<li>${scope.description} <code>$
   app.get(ASSET_PATHS.logo, (c) =>
     logo ? asset(logo.bytes, logo.contentType) : c.body(null, 404, { "cache-control": "no-store" }),
   );
+
+  // Signs a visitor's demo's account in, for the way in from the front door.
+  return {
+    async demoSignIn(role: VisitorRole, headers: Headers): Promise<string[] | null> {
+      const res = await callInstance(SIGN_IN_DEMO_PATH, { role }, headers);
+      return res.status === 200 ? res.headers.getSetCookie() : null;
+    },
+  };
 }

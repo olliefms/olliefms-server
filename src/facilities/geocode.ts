@@ -14,7 +14,9 @@ import { addressQueryOf, applyGeocode, GEOCODE_JOB, GEOCODE_JOB_ATTEMPTS } from 
 // No match from every geocoder is an answer, written at once as not_found:
 // asking again would not change it. A geocoder that could not answer is retried
 // with backoff, about three hours in all, and then the facility is failed.
-export function facilityGeocodeHandler(db: Db, geocoder: Geocoder): JobHandler {
+// demo: what a demo company's addresses are looked up in instead, which asks
+// nobody (docs/design/demo-company.md, DM14).
+export function facilityGeocodeHandler(db: Db, geocoder: Geocoder, demo?: Geocoder): JobHandler {
   const idOf = (payload: Record<string, unknown>) => {
     const id = payload.facilityId;
     if (typeof id !== "string") throw new Error("facility.geocode: payload has no facilityId");
@@ -23,6 +25,7 @@ export function facilityGeocodeHandler(db: Db, geocoder: Geocoder): JobHandler {
   return {
     kind: GEOCODE_JOB,
     lane: "geocode",
+    outside: { inDemo: demo ? facilityGeocodeHandler(db, demo).run : "skip" },
     maxAttempts: GEOCODE_JOB_ATTEMPTS,
     // 30s, 1m, 2m, ... capped at an hour.
     backoff: { baseMs: 30_000, capMs: 60 * 60_000 },

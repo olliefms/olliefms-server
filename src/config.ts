@@ -190,6 +190,27 @@ function accountUrl(value: string | undefined): string | null {
   return written;
 }
 
+// Demos made for each visitor (docs/operations/demo-company.md), where they are
+// and at most how many at a time. Null, the default: nobody can start one.
+function demoVisitorsConfig(env: NodeJS.ProcessEnv) {
+  const pattern = (name: string): string | null => {
+    const value = env[name]?.trim();
+    if (!value) return null;
+    const written = /^(https?):\/\/\{tenant\}\.([a-z0-9.-]+)(:\d+)?\/?$/i.exec(value);
+    if (!written || (written[1] === "http" && !/(^|\.)localhost$/.test(written[2] as string)))
+      return fail(name, "must be https://{tenant}. and a host name, with nothing after it");
+    return value.replace(/\/$/, "");
+  };
+  const url = pattern("DEMO_VISITOR_URL");
+  const max = wholeIn("DEMO_VISITORS_MAX", env.DEMO_VISITORS_MAX, 1, 500, 40);
+  if (url !== null && isSet(env.OIDC_ISSUER))
+    fail("DEMO_VISITOR_URL", "needs the built-in identity provider, which is off when OIDC_ISSUER is set");
+  const privacy = env.DEMO_PRIVACY_URL?.trim() || null;
+  if (privacy !== null && !(/^https:\/\/[^\s{}]+$/i.test(privacy) && URL.canParse(privacy)))
+    fail("DEMO_PRIVACY_URL", "must be an https URL, such as https://example.com/privacy");
+  return url === null ? null : { url, max, privacyUrl: privacy };
+}
+export type DemoVisitorsConfig = NonNullable<ReturnType<typeof demoVisitorsConfig>>;
 // OFFICE_APP_URL and DRIVER_APP_URL: where people open each app, for the "Sign
 // in" links on the pages an account link ends on (src/idp/waysIn.ts). As
 // written: tenantConfig (src/tenancy/urls.ts) fills the placeholders in.
@@ -1168,6 +1189,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     corsOrigins: corsOrigins(env.CORS_ORIGINS),
     // Null: this server has no such place.
     accountUrl: accountUrl(env.ACCOUNT_URL),
+    // Null: no demos for visitors.
+    demoVisitors: demoVisitorsConfig(env),
     // Null: this server doesn't know where the app is.
     officeAppUrl: appUrl("OFFICE_APP_URL", env.OFFICE_APP_URL),
     driverAppUrl: appUrl("DRIVER_APP_URL", env.DRIVER_APP_URL),

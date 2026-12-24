@@ -3,8 +3,8 @@
 For whoever runs a server and has to let someone try the tablet app
 (OllieFMS Cab) with no truck and nobody to help: Google Play's reviewers, a trade
 show, a prospect. A demo company has made-up trucks, crews and trips, and a pairing
-code that works for up to a year and any number of times. The decisions are DM1 to
-DM10 in [../design/demo-company.md](../design/demo-company.md).
+code that works for up to a year and any number of times. It can also be the front door
+to [demos that visitors start themselves](#demos-that-visitors-start-themselves), for the office and driver apps. The decisions are in [../design/demo-company.md](../design/demo-company.md).
 
 It needs a server that serves several companies (a [tenancy module](tenancy.md)). On a
 server with one company, that company is the real one and can't be a demo.
@@ -36,7 +36,8 @@ fresh.
 
 The server's address and the code, and how to use them: *open the app, choose to type
 the code, enter the server and the code*. In Google Play Console that is under **App
-content > App access**. The code doesn't open the office or driver apps.
+content > App access**. The code doesn't open the office or driver apps; for those, give the
+address of the [front door](#demos-that-visitors-start-themselves).
 
 ## The code
 
@@ -79,7 +80,55 @@ What tablets may do in the demo is set as for any company
 ([truck tablets](truck-tablets.md)). Leave `photos` off, or strangers can store files
 on your server.
 
+## Demos that visitors start themselves
+
+With `DEMO_VISITOR_URL` set, the sign-in page of a demo company (made as above) offers three buttons: **Owner**, **Dispatcher** and
+**Driver**. A press gives the visitor a company of their own, with twelve trucks at work, six weeks of invoices and
+expenses, and no password. They can change anything in it, add trucks and pair a real tablet from the office app. People with an account in the front door
+itself sign in under *Sign in with an account*. The page to link to from a website is
+`https://demo.example.com/idp/demo`.
+
+| Variable | |
+| --- | --- |
+| `DEMO_VISITOR_URL` | Where visitors' companies are, such as `https://{tenant}.example.com`. Unset: there are none. Needs a tenancy module and the built-in sign-in, else the server doesn't start |
+| `DEMO_VISITORS_MAX` | How many there may be at a time, 1 to 500. Default 40 |
+| `DEMO_PRIVACY_URL` | Your privacy policy, an https address. The pages with the three buttons link to it. Unset: no link. Strangers use these pages, many of them sent by an app store, so set it on a public server |
+
+Visitors are led to the apps at `OFFICE_APP_URL` and `DRIVER_APP_URL` ([settings](../../.env.example)), such as `https://{tenant}.driver.example.com/sign-in`: with `{tenant}` or `{base_url}` in them, and `/sign-in`, where the apps start the sign-in at once and let the visitor change from one role to another. Unset, it is `/sign-in` at the demo's own address.
+
+`{tenant}` is the company's slug, `demo-` and twelve random characters. So the name server, the certificate, the tenancy module,
+`CORS_ORIGINS` and `IDP_TENANT_CLIENTS_FILE` must take any slug, as they do when customers sign up by themselves
+([tenancy](tenancy.md)). **Don't let a customer take a slug that starts with `demo-`.** Set the variables on every server process, and leave `JOBS` on for
+at least one.
+
+**When they end.** A day after it was last used, or seven days after it was made, a demo is deleted with everything in it. No
+other company is ever deleted by the server. A visitor who comes back earlier to the front door, in the same browser, finds
+the same demo. When all places are taken, the one unused for longest is ended early, but not within two hours of its last use (20 minutes, if it was only
+opened), and then one of a network that has more than three. If there is none, the visitor is asked to try later: raise `DEMO_VISITORS_MAX` if that happens.
+One network has at most a fifth of the places, and at least four. That goes by the visitor's address, so set `TRUSTED_PROXIES` right: behind a proxy the server doesn't know, everyone is one network.
+
+**What doesn't work in them.** Nothing is sent: emails show as sent in the app and go nowhere, and there are no pushes or webhooks. Accounts, connected programs, modules,
+the company's name and the export can't be changed or used (403 `demo-blocked`). A demo holds 60 files and 40 MB (403
+`demo-full`), none over 6 MB. The limits on requests are in [the rate limiter's design](../design/rate-limiter.md).
+
+**What is kept about a visitor**, for your privacy policy: a cookie at the front door, for a week, that leads back to their demo. With the demo, and deleted
+with it: what they put in (a paired tablet's positions too), their sessions, which may hold their internet address and browser, and a hash of their network's address. Your
+database's backups and your proxy's logs keep theirs for as long as you set.
+
+**What they cost.** Three are kept ready, and each is a few MB in the database. The trucks of those in use move every 30 seconds. The address of a demo is all anyone needs to look
+into it, so the page asks visitors to put nothing real there.
+
+**Switching them off.** Take `DEMO_VISITOR_URL` away and restart. Nobody can start or enter one then, and those there are end as above. In
+`olliefms tenant list` they have slugs that start with `demo-`; there is nothing to do for them.
+
 ## Upgrading
 
+**Upgrade every server first, then set `DEMO_VISITOR_URL`.** A server from before it, on the same database, knows nothing of
+these limits: it would send a stranger's emails and webhooks for real. For the same reason, before going back to an older version, take `DEMO_VISITOR_URL` away, restart, and wait until
+`olliefms tenant list` shows no slug that starts with `demo-`: up to seven days, or a day after the last visitor.
+
+Migration 0101 adds five empty columns to `tenant` and two triggers. No company you have changes, and the server deletes no
+company but visitors' demos.
+
 Migration 0100 adds two empty tables and a column to `tenant`. No company you have
-becomes a demo, there are no environment variables, and nothing else changes.
+becomes a demo, it has no environment variables, and nothing else changes.

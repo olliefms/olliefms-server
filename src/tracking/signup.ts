@@ -203,6 +203,7 @@ export async function verifySignupWebhook(db: Db, deps: VerifyDeps, webhookId: s
 export function trackingVerifyHandler(db: Db, deps: VerifyDeps): JobHandler {
   return {
     kind: TRACKING_VERIFY_JOB,
+    outside: { inDemo: "skip" },
     lane: "delivery",
     maxAttempts: VERIFY_ATTEMPTS,
     // About 1, 5 and 25 minutes apart.

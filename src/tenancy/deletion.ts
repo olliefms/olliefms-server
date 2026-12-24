@@ -5,11 +5,12 @@ import { blob, job, tenant } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { DEFAULT_TENANT_ID, requireTenantId, runInTenant } from "./context.js";
 import { stateOf } from "./state.js";
-import type { TenantRow } from "./store.js";
+import { isVisitorDemo, type TenantRow } from "./store.js";
 
 // Deleting a closed company for good (docs/design/closed-companies.md, DC1 to
 // DC10). Only `olliefms tenant delete`, run on the server's host, comes here:
-// no job and no request deletes a company. In three steps, each of which can be
+// no job and no request deletes a company. The one exception is a demo made for
+// a visitor, which ends by itself (endVisitorDemo; src/demo/visitors.ts). In three steps, each of which can be
 // run again after a failure:
 //
 // 1. begin: the tenant row says deleted, and every process answers 404 for it;
@@ -157,6 +158,28 @@ export async function beginDeletion(tx: Tx, t: TenantRow): Promise<void> {
   notDefault(t.id);
   if (t.deletedAt !== null) return;
   await tx.update(tenant).set({ deletedAt: sql`now()`, name: "(deleted)" }).where(eq(tenant.id, t.id));
+}
+
+// Step 1 for a demo made for a visitor, without notice or waiting: nobody's
+// records are in it. The conditions are in the statement itself, so that no
+// other tenant can be deleted from here, whatever the caller believes. False:
+// it was not one, or its deletion had begun.
+export async function endVisitorDemo(tx: Tx | Db, id: string): Promise<boolean> {
+  notDefault(id);
+  const ended = await tx
+    .update(tenant)
+    .set({
+      name: "(deleted)",
+      closedFrom: sql`now()`,
+      closedReason: "canceled",
+      recordsKeptUntil: null,
+      deleteAfter: sql`now()`,
+      deleteReason: "requested",
+      deletedAt: sql`now()`,
+    })
+    .where(and(eq(tenant.id, id), isVisitorDemo, isNull(tenant.deletedAt)))
+    .returning({ id: tenant.id });
+  return ended.length > 0;
 }
 
 // Step 3, all or nothing. The row lock waits for whoever is still writing to

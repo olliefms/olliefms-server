@@ -490,3 +490,6 @@ export function highwayRouter(read: () => Promise<Highways> = readMap): TruckRou
 }
 
 const readMap = async () => decodeHighways(await unpack(await readFile(MAP)));
+
+// The one the whole server shares, so that the map is kept once.
+export const ownMap = highwayRouter();

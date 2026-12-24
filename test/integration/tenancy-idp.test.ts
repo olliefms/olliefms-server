@@ -5,6 +5,7 @@ import { loadConfig } from "../../src/config.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { oauthClient } from "../../src/db/schema/idp.js";
 import { setBrandText } from "../../src/email/brand.js";
+import { paletteOf } from "../../src/email/palette.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { perTenantAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -213,7 +214,13 @@ describe("the built-in identity provider per tenant", () => {
     const shown = async (host: string) =>
       (await (await app.request(`http://${host}/v1/brand`)).json()) as { brand: unknown };
     expect(await shown("b.test")).toEqual({
-      brand: { name: "Fleet B", mainColor: "#0a7b55", logoUrl: null },
+      brand: {
+        name: "Fleet B",
+        mainColor: "#0a7b55",
+        menuColor: null,
+        palette: paletteOf("#0a7b55"),
+        logoUrl: null,
+      },
     });
     expect(await shown("localhost")).toEqual({ brand: null });
     const page = async (host: string) => (await app.request(`http://${host}/idp/error`)).text();

@@ -131,7 +131,7 @@ describe("a real provider's tokens", () => {
         effectiveTimeZone: "UTC",
         effectiveTimeZoneSource: "default",
       },
-      brand: { name: "Default", mainColor: null, logoUrl: null },
+      brand: { name: "Default", mainColor: null, menuColor: null, palette: null, logoUrl: null },
       features: FEATURE_NAMES,
       company: { status: "active", closing: null, accountUrl: null },
     });

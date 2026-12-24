@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { emailMessage, principal, trip as tripTable } from "../../src/db/schema/index.js";
+import { paletteOf } from "../../src/email/palette.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -207,6 +209,24 @@ describe("tracking links", () => {
       near: "Lexington, TN",
     });
 
+    // In the company's colors, by a stylesheet the page's own policy lets in.
+    const drawn = async (
+      brand: Record<string, string | null>,
+      paths = [pathOf(link.url), `${pathOf(link.url)}/updates`, `${pathOf(link.url)}/confirm/none`],
+    ) => {
+      await ok(send(owner, "PATCH", "/v1/system/brand", brand));
+      for (const path of paths) {
+        const res = await send({}, "GET", path);
+        const sheet = /<style>([^<]*)<\/style>/.exec(await res.text())?.[1] as string;
+        const hash = createHash("sha256").update(sheet).digest("base64");
+        expect(res.headers.get("content-security-policy")).toContain(`style-src 'sha256-${hash}'`);
+        const button = brand.mainColor ? paletteOf(brand.mainColor).light.button : "#1f5fbf";
+        expect(sheet).toContain(`--button:${button}`);
+      }
+    };
+    await drawn({ mainColor: "#ffc20e" });
+    await drawn({ mainColor: null });
+
     // Never the driver, the truck, the rate, notes or instructions.
     const page = await send({}, "GET", pathOf(link.url));
     expect(page.status).toBe(200);
@@ -229,6 +249,8 @@ describe("tracking links", () => {
     expect(revoked.state).toBe("revoked");
     await refused(send({}, "GET", json), 410, "link-gone");
     expect((await send({}, "GET", pathOf(link.url))).status).toBe(410);
+    await drawn({ mainColor: "#ffc20e" }, [pathOf(link.url)]);
+    await drawn({ mainColor: null }, [pathOf(link.url)]);
   });
 
   it("expires every link when the load is cancelled", async () => {

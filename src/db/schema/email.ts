@@ -132,8 +132,8 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 });
 
 // A tenant's brand (decision B18): its display name and logo for the public
-// tracking page and email. One row per tenant at most. Colours and email
-// templates come later as more columns here. The logo is small (512 KB at
+// tracking page and email. One row per tenant at most. Every other color is
+// worked out from its two (src/email/palette.ts), never stored. The logo is small (512 KB at
 // most) and changes rarely, so its bytes are kept in the row.
 export const tenantBrand = pgTable(
   "tenant_brand",
@@ -145,6 +145,8 @@ export const tenantBrand = pgTable(
     replyTo: text("reply_to"),
     // Main color, #rrggbb in lowercase. Null: each app's own.
     mainColor: text("main_color"),
+    // The menu's color beside it, the same way. Null: a deep shade of the main one.
+    menuColor: text("menu_color"),
     logo: bytea("logo"),
     logoMediaType: text("logo_media_type", { enum: ["image/png", "image/jpeg", "image/webp"] }),
     logoSha256: text("logo_sha256"),
@@ -164,6 +166,7 @@ export const tenantBrand = pgTable(
         and (${t.logo} is null) = (${t.logoHeight} is null)`,
     ),
     check("tenant_brand_main_color", sql`${t.mainColor} ~ '^#[0-9a-f]{6}$'`),
+    check("tenant_brand_menu_color", sql`${t.menuColor} ~ '^#[0-9a-f]{6}$'`),
     check("tenant_brand_logo_size", sql`${t.logo} is null or octet_length(${t.logo}) <= 524288`),
   ],
 );

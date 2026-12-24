@@ -3,11 +3,11 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { tenant, tenantBrand } from "../db/schema/index.js";
 import { currentTenantId, inDefaultTenant, requireTenantId } from "../tenancy/context.js";
+import { type Palette, paletteOf } from "./palette.js";
 
 // A tenant's brand (decision B18): display name, Reply-To and logo, for the
 // public tracking page and email. Every page and email is rendered from one
-// Brand value, so colours and templates can be added here later. Written only
-// here.
+// Brand value. Written only here.
 
 // The default tenant's name as migration 0046 made it.
 const UNNAMED = "Default";
@@ -20,6 +20,7 @@ export type Brand = {
   name: string;
   replyTo: string | null;
   mainColor: string | null;
+  menuColor: string | null;
   logo: { sha256: string; mediaType: LogoMediaType; width: number; height: number } | null;
 };
 
@@ -94,6 +95,7 @@ async function rowOf(db: Pick<Db, "select">) {
       displayName: tenantBrand.displayName,
       replyTo: tenantBrand.replyTo,
       mainColor: tenantBrand.mainColor,
+      menuColor: tenantBrand.menuColor,
       logoMediaType: tenantBrand.logoMediaType,
       logoSha256: tenantBrand.logoSha256,
       logoWidth: tenantBrand.logoWidth,
@@ -113,6 +115,7 @@ export async function getBrand(db: Pick<Db, "select">): Promise<Brand & { displa
     displayName: row?.displayName ?? null,
     replyTo: row?.replyTo ?? null,
     mainColor: row?.mainColor ?? null,
+    menuColor: row?.menuColor ?? null,
     logo:
       row?.logoSha256 && row.logoMediaType && row.logoWidth && row.logoHeight
         ? {
@@ -144,18 +147,28 @@ const upsert = (db: Pick<Db, "insert">, set: Partial<BrandRow>) =>
     .values(set)
     .onConflictDoUpdate({ target: tenantBrand.tenantId, set: { ...set, updatedAt: new Date() } });
 
+// The main color, which nobody else can clear until the transaction ends.
+export async function lockMainColor(tx: Pick<Db, "select">): Promise<string | null> {
+  const [row] = await tx.select({ mainColor: tenantBrand.mainColor }).from(tenantBrand).for("update");
+  return row?.mainColor ?? null;
+}
+
 export async function setBrandText(
   db: Pick<Db, "insert">,
   patch: {
     displayName?: string | null | undefined;
     replyTo?: string | null | undefined;
     mainColor?: string | null | undefined;
+    menuColor?: string | null | undefined;
   },
 ): Promise<void> {
   const set: Partial<BrandRow> = {};
   if (patch.displayName !== undefined) set.displayName = patch.displayName;
   if (patch.replyTo !== undefined) set.replyTo = patch.replyTo;
   if (patch.mainColor !== undefined) set.mainColor = patch.mainColor;
+  if (patch.menuColor !== undefined) set.menuColor = patch.menuColor;
+  // A menu color goes with a main one and never stands alone.
+  if (patch.mainColor === null) set.menuColor = null;
   if (Object.keys(set).length) await upsert(db, set);
   forgetShown();
 }
@@ -198,12 +211,45 @@ export const logoPath = (logo: NonNullable<Brand["logo"]>) =>
 // sign-in pages (src/idp/company.ts) and GET /v1/brand, for the apps' own
 // signed-out pages. Null until it has a name of its own: the default tenant is
 // called "Default" until somebody names it, and that name says nothing.
-export type PublicBrand = { name: string; mainColor: string | null; logoUrl: string | null };
+export type PublicBrand = {
+  name: string;
+  mainColor: string | null;
+  menuColor: string | null;
+  palette: Palette | null;
+  logoUrl: string | null;
+};
+
+// Everything the company's colors come to, for every app, page and email. Kept,
+// as every tablet's changes are looked at every few seconds.
+const PALETTES_MAX = 1_000;
+const palettes = new Map<string, Palette>();
+export function brandPalette({
+  mainColor,
+  menuColor,
+}: Pick<Brand, "mainColor" | "menuColor">): Palette | null {
+  if (!mainColor) return null;
+  const key = `${mainColor}${menuColor ?? ""}`;
+  let palette = palettes.get(key);
+  if (!palette) {
+    if (palettes.size >= PALETTES_MAX) palettes.clear();
+    palette = paletteOf(mainColor, menuColor);
+    palettes.set(key, palette);
+  }
+  return palette;
+}
+
+const shownOf = (brand: Brand): PublicBrand => ({
+  name: brand.name,
+  mainColor: brand.mainColor,
+  menuColor: brand.menuColor,
+  palette: brandPalette(brand),
+  logoUrl: brand.logo ? logoPath(brand.logo) : null,
+});
 
 export async function publicBrand(db: Pick<Db, "select">): Promise<PublicBrand | null> {
-  const { name, displayName, mainColor, logo } = await getBrand(db);
-  if (displayName === null && inDefaultTenant() && name === UNNAMED) return null;
-  return { name, mainColor, logoUrl: logo ? logoPath(logo) : null };
+  const brand = await getBrand(db);
+  if (brand.displayName === null && inDefaultTenant() && brand.name === UNNAMED) return null;
+  return shownOf(brand);
 }
 
 // The same for pages anyone may load as often as they like: read at most once
@@ -268,7 +314,4 @@ export async function shownBrand(db: Pick<Db, "select">): Promise<PublicBrand | 
 
 // What every app shows of the company, to anyone signed in to it. The path is
 // on the server the app talks to.
-export async function brandShown(db: Pick<Db, "select">) {
-  const { name, mainColor, logo } = await getBrand(db);
-  return { name, mainColor, logoUrl: logo ? logoPath(logo) : null };
-}
+export const brandShown = async (db: Pick<Db, "select">) => shownOf(await getBrand(db));

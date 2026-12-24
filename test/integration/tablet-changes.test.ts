@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { paletteOf } from "../../src/email/palette.js";
 import type { ChangePart, Versions } from "../../src/me/changes.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
@@ -315,9 +316,37 @@ describe("the company's look", () => {
     for (const bad of ["red", "#fff", "#12345g", "#1234567"])
       expect((await send(owner, "PATCH", "/v1/system/brand", { mainColor: bad })).status).toBe(400);
     expect((await send(driver, "PATCH", "/v1/system/brand", { mainColor: "#000000" })).status).toBe(403);
+    const colors = { mainColor: "#d3202f", menuColor: "#1d2f66" };
+    const palette = paletteOf(colors.mainColor, colors.menuColor);
+    const tried = await ok(
+      send(owner, "GET", "/v1/system/brand/palettes?mainColor=%23D3202F&menuColor=%231d2f66"),
+    );
+    expect(tried.palette).toEqual(palette);
+    expect((tried.schemes as Rec[]).map((s) => s.name)).toEqual([
+      "deep",
+      "same",
+      "charcoal",
+      "navy",
+      "contrast",
+    ]);
+    expect((tried.schemes as Rec[])[0]?.palette).toEqual(paletteOf(colors.mainColor));
+    expect((await send(owner, "GET", "/v1/system/brand/palettes")).status).toBe(400);
+    expect((await send(driver, "GET", "/v1/system/brand/palettes?mainColor=%23d3202f")).status).toBe(403);
+    expect(
+      await ok(send(owner, "PATCH", "/v1/system/brand", { menuColor: colors.menuColor.toUpperCase() })),
+    ).toMatchObject({ mainColor: "#0a7b55", menuColor: colors.menuColor });
+    expect(await ok(send(owner, "PATCH", "/v1/system/brand", colors))).toMatchObject({ ...colors, palette });
+    for (const h of [me.headers, driver, owner])
+      expect((await ok(send(h, "GET", "/v1/me"))).brand).toMatchObject({ ...colors, palette });
+    expect((await ok(t.app.request("/v1/brand"))).brand).toMatchObject({ ...colors, palette });
+
+    // A menu color never stands alone.
     expect(await ok(send(owner, "PATCH", "/v1/system/brand", { mainColor: null }))).toMatchObject({
       mainColor: null,
+      menuColor: null,
+      palette: null,
       displayName: "Oak Freight",
     });
+    expect((await send(owner, "PATCH", "/v1/system/brand", { menuColor: "#1d2f66" })).status).toBe(400);
   });
 });

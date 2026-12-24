@@ -66,6 +66,7 @@ that swap the backend behind a route, never the route.
 | Breaks and rests from parked time | Decisions PB1 to PB14 (2026-12-24), in [design/parked-breaks.md](design/parked-breaks.md), asked for by the owner. Hours entered carry on by themselves from the truck's positions: the driving it was seen to do, a break after 30 minutes parked, a full rest after 10 hours as an estimate a driver confirms or corrects with one tap; at a pickup or delivery it asks. No migration | #192 |
 | Trips certain to be late | Decisions CL1 to CL9 (2026-12-24), in [design/certainly-late.md](design/certainly-late.md), asked for by the owner. A trip is in the needs-attention list when even a fully rested driver could not make it, also with no hours entered. Free; warnings of trips only likely to be late stay premium. No new setting or migration | #190 |
 | Feature switches | Decisions FS1 to FS14 (2026-12-23), in [design/feature-switches.md](design/feature-switches.md), asked for by the owner. A company switches off the features it has no use for: writes to them are refused, their reminders and to-dos stop, the apps leave them out, and nothing is deleted. Its administrators, their agents and the operator's setup tool can do it. No migration | #185 |
+| Company colors | Decisions CP1 to CP12 (2026-12-24), in [design/company-colors.md](design/company-colors.md), asked for by the owner. One or two colors become a palette, light and dark, worked out once on the server for every app, page and email. The designer screen is the office app's. Migration 0102 | #188 |
 
 ## Next
 

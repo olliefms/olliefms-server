@@ -1,0 +1,2 @@
+ALTER TABLE "tenant_brand" ADD COLUMN "menu_color" text;--> statement-breakpoint
+ALTER TABLE "tenant_brand" ADD CONSTRAINT "tenant_brand_menu_color" CHECK ("tenant_brand"."menu_color" ~ '^#[0-9a-f]{6}$');

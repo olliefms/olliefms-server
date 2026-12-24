@@ -715,6 +715,13 @@
       "when": 1798072926732,
       "tag": "0101_visitor_demo",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1798083553888,
+      "tag": "0102_menu_color",
+      "breakpoints": true
     }
   ]
 }

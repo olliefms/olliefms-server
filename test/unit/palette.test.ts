@@ -28,6 +28,10 @@ const PAIRS: [keyof Shades, keyof Shades, number][] = [
   ["link", "sunken", 4.5],
   ["navField", "nav", 1.15],
   ["onAccent", "accent", 4.5],
+  ["onButton", "button", 4.5],
+  ["button", "surface", 1.25],
+  ["button", "background", 1.25],
+  ["button", "sunken", 1.25],
   ["onNav", "nav", 4.5],
   ["onNav", "navField", 4.5],
   ["onNavMuted", "nav", 4.5],
@@ -57,7 +61,7 @@ function faults(main: string, menu: string | null): string[] {
       if (!/^#[0-9a-f]{6}$/.test(p[name])) found.push(`${main} ${mode} ${name} ${p[name]}`);
     for (const [front, back, ratio] of PAIRS) need(`${front} on ${back}`, p[front], p[back], ratio);
     need("link on warningSoft", p.link, s.warningSoft, 3);
-    for (const ground of CAB[mode]) need("Cab button", p.accent, ground, 3);
+    for (const ground of CAB[mode]) need("Cab button", p.button, ground, 1.25);
     // Status words on the palette's own grounds.
     for (const tone of [s.danger, s.warning, s.success])
       for (const ground of [p.surface, p.background, p.accentSoft]) need(`${tone}`, tone, ground, 4.5);
@@ -104,8 +108,15 @@ describe("a company's palette", () => {
       for (const mode of MODES) expect(toLch(paletteOf(yellow)[mode].link).c).toBeLessThan(0.03);
   });
 
+  it("keeps a yellow button yellow, and its marks strong enough to see", () => {
+    const { light } = paletteOf("#ffc20e");
+    expect(light.button).toBe("#ffc20e");
+    expect(light.onButton).toBe("#000000");
+    expect(contrast(light.accent, light.surface)).toBeGreaterThanOrEqual(3);
+  });
+
   it("does not light up the cab at night", () => {
-    for (const main of grid) expect(contrast(paletteOf(main).dark.accent, "#000000")).toBeLessThan(13);
+    for (const main of grid) expect(contrast(paletteOf(main).dark.button, "#000000")).toBeLessThan(13);
   });
 
   it("gives a grey company grey, not a stray hue", () => {
@@ -120,9 +131,26 @@ describe("a company's palette", () => {
 describe("schemes for a main color", () => {
   it("offers different menus, the plain one first", () => {
     const all = schemesFor("#1f5fbf");
-    expect(all.map((s) => s.name)).toEqual(["deep", "same", "charcoal", "neighbor", "opposite"]);
+    expect(all.map((s) => s.name)).toEqual(["deep", "same", "charcoal", "blend"]);
     expect(all[0]).toEqual({ name: "deep", mainColor: "#1f5fbf", menuColor: null });
     expect(all[1]?.menuColor).toBe("#1f5fbf");
+  });
+
+  it("offers navy to a warm color, and never a muddy brown", () => {
+    expect(schemesFor("#d3202f").map((s) => s.name)).toEqual([
+      "deep",
+      "same",
+      "charcoal",
+      "navy",
+      "contrast",
+    ]);
+    for (const main of ["#ffc20e", "#e8691b", "#1c6fd1", "#ffd400"])
+      for (const { menuColor } of schemesFor(main)) {
+        if (menuColor === main) continue;
+        const { c, h } = toLch(paletteOf(main, menuColor).light.nav);
+        const degrees = ((h * 180) / Math.PI + 360) % 360;
+        expect(c > 0.03 && degrees > 40 && degrees < 120).toBe(false);
+      }
   });
 
   it("leaves out turned hues for a grey, and menus that look the same", () => {

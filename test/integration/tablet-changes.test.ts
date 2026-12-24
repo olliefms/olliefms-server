@@ -326,8 +326,8 @@ describe("the company's look", () => {
       "deep",
       "same",
       "charcoal",
-      "neighbor",
-      "opposite",
+      "navy",
+      "contrast",
     ]);
     expect((tried.schemes as Rec[])[0]?.palette).toEqual(paletteOf(colors.mainColor));
     expect((await send(owner, "GET", "/v1/system/brand/palettes")).status).toBe(400);

@@ -99,7 +99,7 @@ import { closedCompanyGate } from "./tenancy/closed.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, suspendedGate, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTenancyRoutes } from "./tenancy/routes.js";
-import { companyShown } from "./tenancy/service.js";
+import { companyShown, isDemoNow } from "./tenancy/service.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
@@ -596,12 +596,22 @@ function mountWriteLimit(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const limiter = deps.limiter ?? new RateLimiter();
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
-    if (READS.has(c.req.method) || p.kind === "anonymous") return next();
-    const limitClass = p.label === "service" ? "write-service" : "write";
-    const taken = await limiter.take(limitClass, bucketKey(currentTenantId(), p.principalId));
+    if (p.kind === "anonymous") return next();
+    const tenant = currentTenantId();
+    const reads = READS.has(c.req.method);
+    const demo = await isDemoNow(deps.db);
+    if (reads && !demo) return next();
+    const limitClass = demo
+      ? reads
+        ? "read-demo"
+        : "write-demo"
+      : p.label === "service"
+        ? "write-service"
+        : "write";
+    const taken = await limiter.take(limitClass, bucketKey(tenant, p.principalId));
     if (taken.ok) return next();
     noteRefusal(limitClass);
-    throw tooManyRequests("Too many writes from this caller", taken.retryAfterSeconds);
+    throw tooManyRequests(`Too many ${reads ? "reads" : "writes"} from this caller`, taken.retryAfterSeconds);
   });
 }
 

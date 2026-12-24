@@ -212,6 +212,16 @@ Or stop the old processes before you start the new ones.
 then call that company only. `{tenant}` must be the whole first label, over a
 domain with a dot in it (or `localhost`).
 
+**The Sign in button.** A new owner chooses a password from the link you sent, and
+the page after it links to the app when you say where the apps are. The
+placeholders follow the rules above, and hold for `default` too, except that it
+has no `{tenant}`, so an address with one gives it no button:
+
+```bash
+OFFICE_APP_URL={base_url}/
+DRIVER_APP_URL=https://{tenant}.driver.example.com/
+```
+
 ## Admin CLI
 
 Every command works in one tenant: `default`, or the one named by `--tenant`
@@ -228,7 +238,7 @@ Managing tenants themselves:
 | Command | What it does |
 | --- | --- |
 | `tenant list [--json]` | Every tenant: slug, name, status, base URL. |
-| `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
+| `tenant create <slug> --name N [--base-url https://...] [--demo]` | Add a tenant. `--demo`: a company of made-up records, for good ([demo company](demo-company.md)). A slug is lower-case letters, digits and hyphens. The base URL's host name must be no other tenant's, nor the server's own (`base-url-taken`), whatever the port or path. |
 | `tenant suspend <slug>` | Its requests answer 403 (on every instance within ten seconds) and its jobs wait. Nothing is deleted. `default` can't be suspended. |
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant close <slug> --reason canceled\|paused\|unpaid [--from TIME] [--records-kept-until TIME]` | Its people can only sign in and export its records, now or from a time to come ([below](#closing-a-company)). `default` can't be closed. |
@@ -236,6 +246,7 @@ Managing tenants themselves:
 | `tenant deletion schedule <slug> --reason requested\|year-over [--after TIME]` | Say from when a closed tenant may be deleted, and warn its owners ([below](#deleting-a-company)). Deletes nothing. |
 | `tenant deletion cancel <slug>` | Call that off. |
 | `tenant delete <slug> [--confirm <slug>] [--told-on DAY] [--allow-missing-files]` | Delete a closed tenant for good. A trial run without `--confirm`. |
+| `demo code create\|show\|revoke` | The pairing code of a demo company; works in the `--tenant` one ([demo company](demo-company.md)). |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
 The operator can also list, add, suspend, resume, close and reopen tenants, schedule a

@@ -6,6 +6,7 @@ export * from "./bank.js";
 export * from "./checkCall.js";
 export * from "./compliance.js";
 export * from "./customer.js";
+export * from "./demo.js";
 export * from "./device.js";
 export * from "./document.js";
 export * from "./driver.js";

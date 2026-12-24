@@ -1,5 +1,5 @@
 {
-  "id": "c8abaedf-bb05-4933-bdea-f1152e8a0393",
+  "id": "24463fab-f416-4eb1-b6f6-9da75d149e02",
   "prevId": "ff3148d4-2a29-4f51-a290-8355bf8b8ea7",
   "version": "7",
   "dialect": "postgresql",
@@ -5555,6 +5555,212 @@
       },
       "isRLSEnabled": false
     },
+    "public.demo_code": {
+      "name": "demo_code",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "uses": {
+          "name": "uses",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "last_used_at": {
+          "name": "last_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "demo_code_live": {
+          "name": "demo_code_live",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"demo_code\".\"revoked_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "demo_code_lifetime": {
+          "name": "demo_code_lifetime",
+          "value": "\"demo_code\".\"expires_at\" > \"demo_code\".\"created_at\" and \"demo_code\".\"expires_at\" <= \"demo_code\".\"created_at\" + interval '367 days'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.demo_truck": {
+      "name": "demo_truck",
+      "schema": "",
+      "columns": {
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trailer_id": {
+          "name": "trailer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trip_id": {
+          "name": "trip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "facility_ids": {
+          "name": "facility_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "paired_at": {
+          "name": "paired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "retired_at": {
+          "name": "retired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "demo_truck_truck_id_truck_id_fk": {
+          "name": "demo_truck_truck_id_truck_id_fk",
+          "tableFrom": "demo_truck",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "demo_truck_driver_id_driver_id_fk": {
+          "name": "demo_truck_driver_id_driver_id_fk",
+          "tableFrom": "demo_truck",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "demo_truck_trailer_id_trailer_id_fk": {
+          "name": "demo_truck_trailer_id_trailer_id_fk",
+          "tableFrom": "demo_truck",
+          "tableTo": "trailer",
+          "columnsFrom": [
+            "trailer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "demo_truck_trip_id_trip_id_fk": {
+          "name": "demo_truck_trip_id_trip_id_fk",
+          "tableFrom": "demo_truck",
+          "tableTo": "trip",
+          "columnsFrom": [
+            "trip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "demo_truck_device_id_device_id_fk": {
+          "name": "demo_truck_device_id_device_id_fk",
+          "tableFrom": "demo_truck",
+          "tableTo": "device",
+          "columnsFrom": [
+            "device_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.device": {
       "name": "device",
       "schema": "",
@@ -8089,12 +8295,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "menu_color": {
-          "name": "menu_color",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "logo": {
           "name": "logo",
           "type": "bytea",
@@ -8160,10 +8360,6 @@
         "tenant_brand_main_color": {
           "name": "tenant_brand_main_color",
           "value": "\"tenant_brand\".\"main_color\" ~ '^#[0-9a-f]{6}$'"
-        },
-        "tenant_brand_menu_color": {
-          "name": "tenant_brand_menu_color",
-          "value": "\"tenant_brand\".\"menu_color\" ~ '^#[0-9a-f]{6}$'"
         },
         "tenant_brand_logo_size": {
           "name": "tenant_brand_logo_size",
@@ -23923,6 +24119,13 @@
           "notNull": true,
           "default": "'active'"
         },
+        "demo": {
+          "name": "demo",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "base_url": {
           "name": "base_url",
           "type": "text",
@@ -24045,6 +24248,10 @@
         "tenant_delete_scheduled": {
           "name": "tenant_delete_scheduled",
           "value": "(\"tenant\".\"delete_after\" is null) = (\"tenant\".\"delete_reason\" is null)\n        and (\"tenant\".\"delete_after\" is null or \"tenant\".\"closed_from\" is not null)\n        and (\"tenant\".\"delete_after\" is not null\n          or (\"tenant\".\"delete_noticed_at\" is null and \"tenant\".\"delete_warned_at\" is null and \"tenant\".\"delete_reminded_at\" is null and \"tenant\".\"deleted_at\" is null))\n        and (\"tenant\".\"deleted_at\" is null or (\"tenant\".\"deleted_at\" >= \"tenant\".\"delete_after\" and \"tenant\".\"deleted_at\" >= \"tenant\".\"closed_from\"))\n        and (\"tenant\".\"deleted_at\" is not null or \"tenant\".\"deletion_finished_at\" is null)"
+        },
+        "tenant_default_real": {
+          "name": "tenant_default_real",
+          "value": "not \"tenant\".\"demo\" or \"tenant\".\"slug\" <> 'default'"
         },
         "tenant_default_open": {
           "name": "tenant_default_open",

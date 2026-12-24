@@ -220,7 +220,7 @@ describe("tracking links", () => {
         const sheet = /<style>([^<]*)<\/style>/.exec(await res.text())?.[1] as string;
         const hash = createHash("sha256").update(sheet).digest("base64");
         expect(res.headers.get("content-security-policy")).toContain(`style-src 'sha256-${hash}'`);
-        const accent = brand.mainColor ? paletteOf(brand.mainColor).light.accent : "#1f5fbf";
+        const accent = brand.mainColor ? paletteOf(brand.mainColor).light.button : "#1f5fbf";
         expect(sheet).toContain(`--accent:${accent}`);
       }
     };

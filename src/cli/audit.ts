@@ -64,7 +64,11 @@ const DETAIL_FIELDS = {
   // The API's: a pairing code made, cancelled or redeemed. Never the code.
   "device pairing-code create": ["pairingId", "truckId", "deviceId", "expiresAt", "credentialKind"],
   "device pairing-code cancel": ["pairingId", "truckId", "deviceId", "changed", "credentialKind"],
-  "device pair": ["pairingId", "truckId", "deviceId", "again", "credentialsDeleted"],
+  // demoCodeId in place of pairingId: by a demo company's code (src/demo).
+  "device pair": ["pairingId", "demoCodeId", "truckId", "deviceId", "again", "credentialsDeleted"],
+  // Never the code.
+  "demo code create": ["codeId", "expiresAt", "replaced", "tabletsRevoked"],
+  "demo code revoke": ["codeId", "tabletsRevoked"],
   // truckId is absent for the company's default. changes: each setting named and
   // its new value, null for going back.
   "tablet settings set": ["truckId", "changes", "credentialKind"],
@@ -83,7 +87,7 @@ const DETAIL_FIELDS = {
   ],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
-  "tenant create": ["slug", "name", "baseUrl", "tenantId", "credentialKind"],
+  "tenant create": ["slug", "name", "baseUrl", "demo", "tenantId", "credentialKind"],
   // created: false when an owner who has not set the account up was sent a new link.
   "tenant owner invite": [
     "slug",

@@ -8,6 +8,7 @@ import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
 import { createDb, type Db, surviveDrops } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
+import { demoHandlers } from "./demo/jobs.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
@@ -87,6 +88,7 @@ export function jobHandlers(
   const entitlement: Entitlement | undefined = builtin && ((tx, id) => builtin.entitlement(tx, id));
   handlers.push(
     planHandler(db, opts.wake),
+    ...demoHandlers(db, opts.wake),
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),

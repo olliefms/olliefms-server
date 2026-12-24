@@ -18,6 +18,8 @@ export const PALETTE_COLORS = [
   "textMuted",
   "border",
   "control",
+  "button",
+  "onButton",
   "accent",
   "onAccent",
   "accentSoft",
@@ -198,10 +200,18 @@ function menu(nav: string, active?: [back: string, words: string]) {
   };
 }
 
+// Orange and yellow turn to mud when they are darkened, in degrees of OKLCH hue.
+const muddy = (h: number) => {
+  const degrees = ((((h * 180) / Math.PI) % 360) + 360) % 360;
+  return degrees > 40 && degrees < 120;
+};
+
 // The menu of a company that chose none: its main color, deep.
 export const deep = (color: string) => {
   const { l, c, h } = toLch(color);
-  return toHex({ l: Math.min(l, 0.32), c: Math.min(c, 0.09), h });
+  // A grey's hue is noise.
+  const mud = c > QUIET && muddy(h);
+  return toHex({ l: Math.min(l, mud ? 0.27 : 0.32), c: Math.min(c, mud ? 0.02 : 0.09), h });
 };
 
 function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
@@ -220,6 +230,11 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
   const start = light ? main : toHex({ ...own, l: Math.min(own.l, 0.76), c: Math.min(own.c, 0.17) });
   // On every ground an app may put it on, Cab's cards included.
   const accent = shade(start, away, clears([surface, background, sunken], light ? 3 : 4.5));
+
+  // A button is known by its words, so it keeps the company's own color where a
+  // mark with none (a tick, a line beside what is chosen) needs a stronger one:
+  // a yellow button stays yellow. It only has to be seen on its ground.
+  const button = light ? shade(main, away, clears([surface, background, sunken], 1.25)) : accent;
 
   // Red words mean trouble in every app. A company in red, orange or amber
   // keeps that for its menu and buttons, and gets quiet links and chosen rows.
@@ -260,6 +275,8 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
     textMuted: light ? grey(0.485, 0.02) : grey(0.77, 0.018),
     border: light ? grey(0.905, 0.01) : grey(0.335, 0.017),
     control: light ? grey(0.6, 0.02) : grey(0.59, 0.022),
+    button,
+    onButton: wordsOn(button),
     accent,
     onAccent: wordsOn(accent),
     accentSoft,
@@ -280,7 +297,7 @@ export const paletteOf = (main: string, menuColor: string | null = null): Palett
   dark: shadesOf("dark", main, menuColor),
 });
 
-export const SCHEMES = ["deep", "same", "charcoal", "neighbor", "opposite"] as const;
+export const SCHEMES = ["deep", "same", "charcoal", "navy", "blend", "contrast"] as const;
 export type Scheme = { name: (typeof SCHEMES)[number]; mainColor: string; menuColor: string | null };
 
 // Menu colors that go with a main one.
@@ -294,11 +311,17 @@ export function schemesFor(main: string): Scheme[] {
     { name: "charcoal", mainColor: main, menuColor: greys(own)(0.27, 0.012) },
   ];
   // A grey has no hue to turn from.
-  if (own.c >= 0.03)
+  const degrees = (own.h * 180) / Math.PI;
+  const warm = degrees > REDS.from && degrees < REDS.to;
+  if (own.c >= 0.03) {
+    // The neighbors of red and yellow are browns, so navy, which goes with all of them.
     all.push(
-      { name: "neighbor", mainColor: main, menuColor: turned(-45) },
-      { name: "opposite", mainColor: main, menuColor: turned(180) },
+      warm
+        ? { name: "navy", mainColor: main, menuColor: toHex({ l: 0.32, c: 0.09, h: (265 * Math.PI) / 180 }) }
+        : { name: "blend", mainColor: main, menuColor: turned(-45) },
     );
+    if (!muddy(own.h + Math.PI)) all.push({ name: "contrast", mainColor: main, menuColor: turned(180) });
+  }
   const seen: string[] = [];
   return all.filter((one) => {
     const nav = one.menuColor ?? deep(main);

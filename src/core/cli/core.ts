@@ -1,4 +1,5 @@
 import type { CommandModule } from "../../cli/runner.js";
+import { demoCommands } from "../../demo/cli.js";
 import { documentCommands } from "../../documents/cli.js";
 import { emailCommands } from "../../email/cli.js";
 import { iftaCommands } from "../../ifta/cli.js";
@@ -20,6 +21,7 @@ export const coreCommands: CommandModule = {
     ...documentCommands,
     ...deliveryCommands,
     ...tenantCommands,
+    ...demoCommands,
     ...emailCommands,
     ...iftaCommands,
     ...v2Commands,

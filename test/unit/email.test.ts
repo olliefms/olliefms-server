@@ -201,9 +201,9 @@ describe("email markup", () => {
         { heading: "Hi", paragraphs: [], action: { label: "Open", url: "https://x.example" }, footer: [] },
       ).html;
     expect(drawn(null)).toContain("background:#1f5fbf;color:#ffffff");
-    // A color too pale for a button: a shade of it, with words that can be read.
-    const { accent, onAccent } = paletteOf("#ffc20e").light;
-    expect(onAccent).toBe("#000000");
-    expect(drawn("#ffc20e")).toContain(`background:${accent};color:${onAccent}`);
+    // A yellow stays yellow, with words that can be read.
+    const { button, onButton } = paletteOf("#ffc20e").light;
+    expect(onButton).toBe("#000000");
+    expect(drawn("#ffc20e")).toContain(`background:${button};color:${onButton}`);
   });
 });

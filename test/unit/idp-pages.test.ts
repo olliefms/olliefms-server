@@ -179,7 +179,11 @@ describe("the html tag", () => {
 
   it("leaves for a client by a page, whose address cannot break out of it", async () => {
     const to = `https://app.example.com/cb?code=a&state=${encodeURIComponent('"><script>')};'x`;
-    const res = leavingPage({ instanceName: "Fleet", hasLogo: false, company: null }, to, ["a=1", "b=2"]);
+    const res = leavingPage(
+      { instanceName: "Fleet", hasLogo: false, company: null, apps: { office: null, driver: null } },
+      to,
+      ["a=1", "b=2"],
+    );
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain("form-action 'self';");
     expect(res.headers.get("referrer-policy")).toBe("no-referrer");

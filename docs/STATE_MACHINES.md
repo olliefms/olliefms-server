@@ -904,6 +904,7 @@ Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/i
 - **AL3.** An enrolment challenge lives 5 minutes, is stored by its hash under `idp-passkey-enrol:`, names the link it was made for, and is answered once.
 - **AL4.** A redemption re-checks, under the user row's lock, that the account is still active, so one disabled after the link was looked up is refused and keeps its link. An enrolment stores only a credential whose verified id equals the answer's `id` and is at most 1366 base64url characters, with only the known transports.
 - **AL5.** Naming the account (`POST /idp/account/reset/account`, the enrolment options) spends nothing and answers every token that is not a live link for an active account alike. The pages' script uses the fragment's token, else the one a redrawn page carries, so a page drawn again after a mistake can be submitted again. A token can stay in the browser's history until the link is spent or expires.
+- **AL6.** A redemption ends on `/idp/account/done`, which links to the app the account signs in to: `DRIVER_APP_URL` when `driver` is its only role, else `OFFICE_APP_URL` (`src/idp/waysIn.ts`). The page's query only picks one of those two, so it can't be made to lead anywhere else. `link_invalid` offers every app there is, the same for every bad link, as AL2 asks. A redemption also clears this browser's sign-in cookie, whoever's it was, so the button never leads into someone else's account on a shared computer. Always links, never a redirect: the form's `form-action` would stop one.
 
 ## 17. Notification
 
@@ -2097,6 +2098,16 @@ Invariants:
 - **PC2.** At most one code waits per truck (a partial unique index).
 - **PC3.** `code_hash` is null exactly when the code is used or cancelled (a check). The code itself is in the creating response only.
 - **PC4.** A code grants nothing its maker could not grant at the moment it is used.
+
+### A demo company's code
+
+Since migration 0100. One `demo_code` row a code, one `demo_truck` for each tablet it paired. Code: `src/demo/`. Working while `revoked_at` is null and `expires_at > now`. `POST /v1/devices/pair` tries it when no one-time code matches, and only in a tenant whose `demo` is true. A use makes a truck with its crew, trailer, places, trip and device; while five have `retired_at` null, the one with the oldest `paired_at` is retired first: its device revoked. Revoking, replacing or expiry (seen by `demo.refresh`) retires all. `demo.refresh` archives what a retired one had and deletes its row.
+
+Locks: the code's row, then the fleet lock, then the device's principal and row.
+
+- **PC5.** Only a tenant with `demo` true has a `demo_code` row (a trigger), and `tenant.demo` never changes (a trigger); `default` is never a demo (a check).
+- **PC6.** At most one code of a tenant is not revoked (a partial unique index), and none lives more than 367 days (a check).
+- **PC7.** At most five `demo_truck` rows have `retired_at` null, and only their devices are live of those a code paired.
 
 ## 55. What a trip's crew was told, and who confirmed it
 

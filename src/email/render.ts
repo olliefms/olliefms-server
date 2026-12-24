@@ -65,11 +65,11 @@ export function colorsOf(brand: Pick<Brand, "mainColor" | "menuColor">): Colors 
   return {
     text: p.text,
     muted: p.textMuted,
-    accent: p.accent,
+    accent: p.button,
     background: p.surface,
     panel: p.background,
     border: p.border,
-    onAccent: p.onAccent,
+    onAccent: p.onButton,
     link: p.link,
     soft: p.accentSoft,
     onSoft: p.text,

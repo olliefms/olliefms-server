@@ -118,7 +118,7 @@ nothing (a message being sent when an instance dies is sent again after its
 lease lapses, so a receiver may rarely see a duplicate with the same
 `Message-ID`). Every instance needs the same `EMAIL_*`, `SMTP_*` and
 `MODULES_SECRET_KEY`. Migration 0048 adds `email_message`,
-`email_suppression` and `tenant_brand`; nothing to do on upgrade. Migration 0090 adds the brand's `main_color`, and 0100 its `menu_color`, both empty. After 0100 a company
+`email_suppression` and `tenant_brand`; nothing to do on upgrade. Migration 0090 adds the brand's `main_color`, and 0101 its `menu_color`, both empty. After 0101 a company
 with a main color sees its email and tracking pages change to it. Email
 stays off until `EMAIL_PROVIDER` is set.
 

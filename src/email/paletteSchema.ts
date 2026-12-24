@@ -10,7 +10,9 @@ const ShadesOut = z
   )
   .openapi("BrandShades", {
     description:
-      "#rrggbb each, named as the office app's themes name them. accent: main buttons, with onAccent on them; " +
+      "#rrggbb each, named as the office app's themes name them. button: main buttons, with onButton on them, as " +
+      "near the company's own color as can be; accent: marks with no words of their own, such as a tick or the line " +
+      "beside what is chosen; " +
       "nav: the menu and the bars at the top. Status colors (late, at risk, on time) are never part of it",
   });
 
@@ -35,8 +37,8 @@ export const BrandPalettes = z
       z.object({
         name: z.enum(SCHEMES).openapi({
           description:
-            "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; neighbor and " +
-            "opposite, a deep shade of a hue near it or across from it",
+            "The menu: deep, a deep shade of the main color; same, the main color itself; charcoal; navy, for a main color " +
+            "from red to yellow; blend and contrast, a deep shade of a hue near it or across from it",
         }),
         mainColor: z.string(),
         menuColor: z.string().nullable(),

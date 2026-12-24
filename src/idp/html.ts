@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PublicBrand } from "../core/auth/public.js";
 import { PAGE_STYLE } from "./assets.js";
 import { colorStylePath } from "./company.js";
+import type { Apps } from "./waysIn.js";
 
 // The one way the IdP's pages write HTML: the html tag. Every interpolated
 // value is escaped unless it is itself the output of html (Html), and an array
@@ -100,6 +101,8 @@ export type Branding = {
   hasLogo: boolean;
   // The company signing in, when it has set a name: shown over the two above.
   readonly company: PublicBrand | null;
+  // Where people open the apps, as far as this server knows.
+  readonly apps: Apps;
 };
 
 // What the page is headed with. The server's own mark stands in for a logo

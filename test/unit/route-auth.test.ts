@@ -82,6 +82,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/settings/fleet": any(SCOPE.systemAdmin),
   "GET /v1/settings/features": any(SCOPE.systemAdmin),
   "PATCH /v1/settings/features": any(SCOPE.systemAdmin),
+  "GET /v1/settings/support-access": any(SCOPE.systemAdmin),
+  "POST /v1/instance/tenants/{slug}/support-look": any(SCOPE.instanceSupport),
   "GET /v1/instance/tenants": any(SCOPE.instanceRead),
   "POST /v1/instance/tenants": any(SCOPE.instanceProvision, SCOPE.instanceWrite),
   "GET /v1/instance/tenants/{slug}": any(SCOPE.instanceRead),

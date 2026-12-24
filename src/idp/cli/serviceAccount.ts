@@ -73,7 +73,7 @@ const create: Command = {
   summary:
     "Register a service account: an OAuth client using client_credentials, for exactly the scopes listed, " +
     "and its principal, together. system:admin, users:write and the operator's instance:read, " +
-    "instance:provision and instance:write need --allow-privileged. The secret is " +
+    "instance:provision, instance:support and instance:write need --allow-privileged. The secret is " +
     "printed once.",
   options: {
     name: { type: "string" },

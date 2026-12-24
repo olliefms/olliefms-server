@@ -22,9 +22,11 @@ describe("the shipped proxy", () => {
     ).toEqual(['ports: - "127.0.0.1:13000:3000"']);
   });
 
-  it("holds every body to 1 MiB but a document upload", () => {
-    expect(read("Caddyfile")).toMatch(
-      /@notUpload not \{\s+method POST\s+path \/v1\/documents\s+\}\s+request_body @notUpload \{\s+max_size 1MiB/,
+  it("holds every body to 1 MiB but a document upload and the parts of a v2 export", () => {
+    const [, exceptions] = read("Caddyfile").match(/@notUpload \{([\s\S]*?)\n\t\}\n\trequest_body/) ?? [];
+    expect(exceptions?.replace(/\s+/g, " ").trim()).toBe(
+      "not { method POST path /v1/documents } not { method PUT path /v1/imports/v2/* }",
     );
+    expect(read("Caddyfile")).toMatch(/request_body @notUpload \{\s+max_size 1MiB/);
   });
 });

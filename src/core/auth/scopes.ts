@@ -4,6 +4,7 @@
 export const SCOPE = {
   systemAdmin: "system:admin",
   companyExport: "company:export",
+  companyImport: "company:import",
   instanceRead: "instance:read",
   instanceWrite: "instance:write",
   usersRead: "users:read",
@@ -143,6 +144,10 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   [SCOPE.companyExport]: {
     description:
       "Download all of the company's records and documents at once, pay, licences and medical cards included",
+    reach: "all",
+  },
+  [SCOPE.companyImport]: {
+    description: "Bring all of a company's records in from OllieFMS v2, or replace an earlier import",
     reach: "all",
   },
   [SCOPE.instanceRead]: {

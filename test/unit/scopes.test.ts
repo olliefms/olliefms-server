@@ -5,9 +5,9 @@ import { ALL_SCOPES, hasScope, isScope, SCOPE, SCOPE_CATALOG } from "../../src/c
 const NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 describe("scope catalog", () => {
-  it("holds exactly 90 names, each declared once", () => {
-    expect(ALL_SCOPES).toHaveLength(90);
-    expect(new Set(ALL_SCOPES).size).toBe(90);
+  it("holds exactly 91 names, each declared once", () => {
+    expect(ALL_SCOPES).toHaveLength(91);
+    expect(new Set(ALL_SCOPES).size).toBe(91);
     expect(Object.values(SCOPE).sort()).toEqual([...ALL_SCOPES].sort());
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });
@@ -69,7 +69,7 @@ describe("scope catalog", () => {
   it("reserves each unrouted scope for the change that first enforces it", () => {
     const expected: Array<[RegExp, string | undefined]> = [
       [/^system:admin$/, undefined],
-      [/^company:export$/, undefined],
+      [/^company:(export|import)$/, undefined],
       [/^instance:/, undefined],
       [/^users:/, undefined],
       [/^me:read$/, undefined],

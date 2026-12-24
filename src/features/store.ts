@@ -34,7 +34,7 @@ import {
   needsOf,
 } from "./catalog.js";
 
-// Which features the company switched off (docs/STATE_MACHINES.md section 57),
+// Which features the company switched off (docs/STATE_MACHINES.md section 58),
 // and the only code that changes it. Read from the database each time: one row
 // by its key, on writes to a feature and a few timed jobs, so a change counts
 // at once on every server process.

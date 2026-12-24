@@ -1,5 +1,5 @@
 // The features a company may switch off when they have no place in its business
-// (docs/design/feature-switches.md, docs/STATE_MACHINES.md section 57). Pure:
+// (docs/design/feature-switches.md, docs/STATE_MACHINES.md section 58). Pure:
 // what there is, what needs what, and which routes belong to which. Whether one
 // is off is src/features/store.ts's to say.
 

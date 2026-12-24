@@ -201,6 +201,9 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
     about: "Add-on modules: which are on, and their settings",
     omit: ["secrets", "credentials"],
   },
+  v2_import_run: {
+    about: "Trial runs and imports from OllieFMS v2, and what each reported",
+  },
   v2_import_record: { about: "The records brought from OllieFMS v2, as they were there" },
 };
 
@@ -236,4 +239,6 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   settlement_number_counter: WORKING,
   tracking_snapshot: WORKING,
   trip_number_counter: WORKING,
+  v2_upload: WORKING,
+  v2_upload_part: WORKING,
 };

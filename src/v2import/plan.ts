@@ -41,6 +41,7 @@ export type V2File = { sha256: string; mediaType: string; size: number; fromText
 
 const LEFT_OUT = {
   missing: "its file is not in v2's folder, or is not what v2 stored",
+  too_large: "it is larger than an upload may be",
   unsupported: "v3 keeps PDF, JPEG, PNG, HEIC, WebP and TIFF files, and plain text as a PDF",
   text_empty: "it is a text file with nothing in it",
   text_encoded: "it is called text but holds something else, such as an encoded attachment",

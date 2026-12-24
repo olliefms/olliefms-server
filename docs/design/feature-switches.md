@@ -2,7 +2,7 @@
 
 A record of what was chosen on 2026-12-23, and why. How to use it:
 [switching features off](../operations/feature-switches.md). The rules are in
-docs/STATE_MACHINES.md section 57.
+docs/STATE_MACHINES.md section 58.
 
 The owner asked whether customers can turn off features that don't matter to their business.
 They could not: the apps show what a person's scopes allow, so a one-truck operator leased to

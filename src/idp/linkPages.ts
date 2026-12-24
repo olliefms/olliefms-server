@@ -38,10 +38,11 @@ import {
   TOKEN_RE,
 } from "./links.js";
 import { passkeyAlgorithms } from "./passkeyAlgorithms.js";
+import { type App, appFor, wayIn, waysIn } from "./waysIn.js";
 
 // The pages a one-time link opens (src/idp/links.ts): set a new password, or
-// enrol a passkey. The link authenticates only that one change: no IdP session
-// is made, and the user signs in from their application afterwards.
+// enrol a passkey. The link authenticates only that one change and makes no IdP
+// session: the last page links to the app where the account signs in.
 //
 // As the other IdP pages (src/idp/pages.ts): every page through the html tag,
 // no inline script or style, form-action 'self', no-store, frames refused,
@@ -73,6 +74,13 @@ const CHALLENGE_PRUNE_BATCH = 32;
 const challengeIdentifier = (challenge: string) =>
   `${ENROL_CHALLENGE_PREFIX}${createHash("sha256").update(challenge).digest("base64url")}`;
 
+// With a "Sign in" link under it, and without: this server may not know where
+// the apps are (OFFICE_APP_URL, DRIVER_APP_URL). An account's first password is
+// set here too, so the first says nothing of an old one.
+const DONE_SIGN_IN: Record<LinkPurpose, string> = {
+  "password-reset": "Your password is set. Sign in with it.",
+  "passkey-enrol": "Your passkey is registered. Sign in with it.",
+};
 const DONE_TEXT: Record<LinkPurpose, string> = {
   "password-reset": "Your new password is set. Go back to your application and sign in with it.",
   "passkey-enrol": "Your passkey is registered. Go back to your application and sign in with it.",
@@ -135,25 +143,41 @@ export function mountLinkPages(app: OpenAPIHono<PrincipalEnv>, deps: LinkPagesDe
     );
   };
 
+  // Reloading a page takes the link's token away, and so does going back to it
+  // once the link is used.
+  const missingWays = () => {
+    const ways = waysIn(branding);
+    return ways ? html`<p>Open that link again. If you have already used it, sign in.</p>${ways}` : "";
+  };
+
   // link-account: the script names the account the link is for there, as text.
-  const noScript = html`<noscript><p>This page needs JavaScript.</p></noscript>
-<p id="link-missing" class="error" role="alert" hidden>This page must be opened from the link you were given.</p>
+  const noScript = () => html`<noscript><p>This page needs JavaScript.</p></noscript>
+<div id="link-missing" hidden>
+<p class="error" role="alert">This page must be opened from the link you were given.</p>
+${missingWays()}
+</div>
 <p id="link-account" hidden></p>`;
+
+  // The last page, a page of its own so that reloading it posts nothing again.
+  const finished = (purpose: LinkPurpose, roles: readonly string[]) => {
+    const app: App | null = appFor(roles, branding.apps);
+    return seeOther(`${DONE_PAGE}?purpose=${purpose}${app ? `&app=${app}` : ""}`);
+  };
 
   // ---- Password reset -----------------------------------------------------
 
   const resetPage = (c: Context, options: { token?: string; message?: string; status?: number } = {}) =>
     page(c, {
-      title: "Choose a new password",
+      title: "Choose a password",
       ...(options.status !== undefined ? { status: options.status } : {}),
-      body: (token) => html`${noScript}
+      body: (token) => html`${noScript()}
 ${options.message ? html`<p class="error" role="alert">${options.message}</p>` : ""}
 <form method="post" action="${RESET_PAGE}" id="reset-form">
 <input type="hidden" name="csrf" value="${token}">
 <input type="hidden" name="token" value="${options.token ?? ""}">
-<label for="password">New password</label>
+<label for="password">Password</label>
 <input type="password" id="password" name="password" autocomplete="new-password" required>
-<label for="confirm">Repeat the new password</label>
+<label for="confirm">Repeat the password</label>
 <input type="password" id="confirm" name="confirm" autocomplete="new-password" required>
 <button type="submit" id="reset-submit" disabled>Set password</button>
 </form>`,
@@ -215,12 +239,12 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
         // As `user unlock`: the limiter's rows for the account's username.
         if (user.username) await clearIdentifier(tx, signInFailureKey(user.username));
         await audit(tx, user, { purpose: "password-reset", linkId: link.id, ...removed });
-        return true;
+        return user;
       },
       { isolationLevel: "read committed" },
     );
     if (!done) return invalid("reset post: link spent or account changed");
-    return seeOther(`${DONE_PAGE}?purpose=password-reset`);
+    return finished("password-reset", done.roles);
   });
 
   // ---- Passkey enrolment --------------------------------------------------
@@ -229,7 +253,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
     page(c, {
       title: "Add a passkey",
       ...(options.status !== undefined ? { status: options.status } : {}),
-      body: (token) => html`${noScript}
+      body: (token) => html`${noScript()}
 ${options.message ? html`<p class="error" role="alert">${options.message}</p>` : ""}
 <form method="post" action="${ENROL_PAGE}" id="enrol-form">
 <input type="hidden" name="csrf" value="${token}">
@@ -346,14 +370,14 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
     const duplicate = () =>
       again("This passkey is already registered. Use it to sign in, or create another.");
     if (await passkeyRegistered(db, credential.id)) return duplicate();
-    let outcome: "done" | "invalid";
+    let outcome: { roles: readonly string[] } | null;
     try {
       outcome = await db.transaction(
         async (tx) => {
           const user = await lockActive(tx, found.userId);
-          if (!user) return "invalid";
+          if (!user) return null;
           const link = await spendLink(tx, token, "passkey-enrol", user.id);
-          if (!link) return "invalid";
+          if (!link) return null;
           // In exactly the form better-auth's passkey plugin wrote, so passkeys
           // registered before #18 and these read alike at the sign-in page.
           const [made] = await tx
@@ -373,7 +397,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
             .returning({ id: passkeyTable.id });
           // Adding a passkey signs nobody out.
           await audit(tx, user, { purpose: "passkey-enrol", linkId: link.id, passkeyId: made?.id });
-          return "done";
+          return user;
         },
         { isolationLevel: "read committed" },
       );
@@ -384,19 +408,26 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
       }
       throw err;
     }
-    if (outcome === "invalid") return invalid("enrol post: link spent or account changed");
-    return seeOther(`${DONE_PAGE}?purpose=passkey-enrol`);
+    if (!outcome) return invalid("enrol post: link spent or account changed");
+    return finished("passkey-enrol", outcome.roles);
   });
 
   // ---- Done page and script -------------------------------------------------
 
   app.get(DONE_PAGE, (c) => {
     const purpose = c.req.query("purpose");
-    const text =
-      purpose === "password-reset" || purpose === "passkey-enrol"
-        ? DONE_TEXT[purpose]
-        : "Go back to your application and sign in.";
-    return pageResponse(layout(branding, "Done", html`<p>${text}</p>`));
+    if (purpose !== "password-reset" && purpose !== "passkey-enrol") {
+      return pageResponse(
+        layout(branding, "Done", waysIn(branding) ?? html`<p>Go back to your application and sign in.</p>`),
+      );
+    }
+    // Anyone may write the address of this page: it only picks one of the
+    // operator's own two.
+    const app = c.req.query("app");
+    const way = wayIn(branding, app === "office" || app === "driver" ? app : null);
+    return pageResponse(
+      layout(branding, "Done", html`<p>${way ? DONE_SIGN_IN[purpose] : DONE_TEXT[purpose]}</p>${way ?? ""}`),
+    );
   });
 
   app.get(

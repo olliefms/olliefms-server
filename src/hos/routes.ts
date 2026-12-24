@@ -85,7 +85,14 @@ const Entry = z
     restingSince: z.string().datetime().nullable(),
     recapMinutes: z.array(z.number().int()),
   })
-  .openapi("HosHoursReady");
+  // Both answers share one description in the document: the first one's would
+  // stand for the other too.
+  .openapi("HosHoursReady", {
+    description:
+      "Hours to enter as they are, with the driverId. ifOffDuty: when the driver was off duty all the time parked " +
+      "(and through the rests in `rests` before it). ifOnDuty: when they were on duty then (and through every one " +
+      "of `rests`)",
+  });
 
 const EstimateView = z
   .object({
@@ -105,13 +112,8 @@ const EstimateView = z
             "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the " +
             "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty",
         }),
-        ifOffDuty: Entry.openapi({
-          description:
-            "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)",
-        }),
-        ifOnDuty: Entry.openapi({
-          description: "What to enter when the driver was on duty then (and through every one of `rests`)",
-        }),
+        ifOffDuty: Entry,
+        ifOnDuty: Entry,
       })
       .nullable()
       .openapi({

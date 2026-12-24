@@ -323,11 +323,13 @@ export function mountExportRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
       await drain(db, 25);
       client = await snapshot(db);
       const held = client;
+      const here = modulesHere(deps.modules);
       const entries = recordFiles(held, {
         company: name,
         version: deps.version,
         at,
-        modules: modulesHere(deps.modules).map((m) => m.def.name),
+        modules: here.map((m) => m.def.name),
+        hidden: (deps.modules?.modules ?? []).filter((m) => !here.includes(m)).map((m) => m.def.name),
       });
       const body = bodyOf(zipStream(entries, at), {
         run: (fn) => runInTenant(tenantId, fn),

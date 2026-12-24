@@ -197,8 +197,9 @@ One module may also supply the tenancy provider (`tenancy` in its definition):
 it maps each request to a tenant and lists tenants. At most one module may;
 with none, the server serves only the default tenant. Such a module is the
 operator's: `/v1/modules` lists it in the default tenant only, and answers every
-other company 404 for it. Its switch there changes nothing, because the server
-uses the provider whether the module is on or off. `GET /v1/system/version` still
+other company 404 for it. The server uses the provider whether the module is on
+or off: the switch is for the events and jobs such a module may have, which
+another company's are set with `olliefms --tenant <slug> module enable|disable`. `GET /v1/system/version` still
 names it to everybody, as the module exception asks.
 
 ## Factoring backends

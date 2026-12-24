@@ -1270,7 +1270,8 @@ system, CLI commands, and its own scopes (`<name>.<resource>:<action>`, held
 by the `owner` role and the built-in roles the module names), event kinds and
 notification types. A module adds no routes: every module is listed,
 switched on and off, configured and connected through `/v1/modules`
-(`system:admin`), or `olliefms module list|enable|disable`. Modules start
+(`system:admin`), or `olliefms module list|enable|disable`; one that provides
+tenancy is shown to the server's operator only. Modules start
 disabled, and enabling one delivers events from then on. They run in the server
 process, so install only modules you trust. None ships with the server;
 `examples/modules/hello` shows how one is written, against

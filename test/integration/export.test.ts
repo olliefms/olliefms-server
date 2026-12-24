@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
-import { adminAudit, documentAccess, position, setTenantSetting } from "../../src/db/schema/index.js";
+import {
+  adminAudit,
+  documentAccess,
+  moduleState,
+  position,
+  setTenantSetting,
+} from "../../src/db/schema/index.js";
 import { bodyOf, endDownloads } from "../../src/export/body.js";
 import { EXPORTED, LEFT_OUT } from "../../src/export/catalog.js";
 import { nameOf, planParts } from "../../src/export/files.js";
@@ -209,12 +215,13 @@ describe("the records", () => {
         reportedBy: ownerId,
       })),
     );
+    await t.db.insert(moduleState).values([{ name: "acme" }, { name: "addresses" }]);
     const client = await t.pool.connect();
     try {
       await client.query("begin isolation level repeatable read read only");
       const entries = recordFiles(
         client,
-        { company: "X", version: "1", at: new Date(), modules: ["acme"] },
+        { company: "X", version: "1", at: new Date(), modules: ["acme"], hidden: ["addresses"] },
         { fetch: 4, rows: 10 },
       );
       const files = await opened(await collect(zipStream(entries, new Date())));
@@ -228,6 +235,10 @@ describe("the records", () => {
       );
       expect(new Set(ids).size).toBe(25);
       expect(String(files.get("README.txt"))).toContain("acme");
+      // A module the company isn't told of is nowhere in it.
+      expect(String(files.get("data/module_state.jsonl"))).toContain("acme");
+      expect(String(files.get("data/module_state.jsonl"))).not.toContain("addresses");
+      expect(String(files.get("spreadsheets/module_state.csv"))).not.toContain("addresses");
       // Every part of a spreadsheet has its headings.
       expect(String(files.get("spreadsheets/position-2.csv"))).toMatch(/^\ufeffid,/);
     } finally {

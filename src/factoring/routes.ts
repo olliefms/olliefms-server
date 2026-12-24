@@ -30,6 +30,7 @@ import { replayOrRun } from "../http/idempotency.js";
 import { notFound, Problem } from "../http/problems.js";
 import { renderInvoice } from "../invoices/delivery.js";
 import { findInvoice } from "../invoices/store.js";
+import { modulesHere } from "../modules/host.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { presentEntry, presentFactor, presentSchedule } from "../policy/factoring.js";
 import {
@@ -871,7 +872,7 @@ export function mountFactoringRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
   // A factor's module must be loaded and offer a factoring backend.
   const checkModule = (name: string | null | undefined) => {
     if (!name) return;
-    if (!deps.modules?.find(name)?.def.factoring) {
+    if (!modulesHere(deps.modules).find((m) => m.def.name === name)?.def.factoring) {
       throw new Problem(
         409,
         "module-unavailable",

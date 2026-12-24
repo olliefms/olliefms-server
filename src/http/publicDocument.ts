@@ -30,6 +30,9 @@ export class DocumentFetchError extends Error {
 
 export type DocumentFetcher = (url: string) => Promise<PublicDocument>;
 
+// What is sent besides a plain GET: a form, or a credential of the address's own.
+export type DocumentRequest = { headers?: Record<string, string>; form?: URLSearchParams };
+
 const DEADLINE_MS = 5_000;
 
 // How long the other address family is waited for once one has answered.
@@ -72,10 +75,16 @@ export const cancellableResolver =
     }
   };
 
-export async function fetchPublicDocument(
-  url: string,
-  options: { maxBytes: number; deadlineMs?: number; resolve?: Resolver },
-): Promise<PublicDocument> {
+type FetchOptions = {
+  maxBytes: number;
+  deadlineMs?: number;
+  resolve?: Resolver;
+  // Private networks it may reach all the same.
+  allowedCidrs?: readonly string[];
+  request?: DocumentRequest;
+};
+
+export async function fetchPublicDocument(url: string, options: FetchOptions): Promise<PublicDocument> {
   const deadlineMs = options.deadlineMs ?? DEADLINE_MS;
   const abort = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -92,17 +101,17 @@ export async function fetchPublicDocument(
   }
 }
 
-async function exchange(
-  url: string,
-  options: { maxBytes: number; resolve?: Resolver },
-  signal: AbortSignal,
-): Promise<PublicDocument> {
+async function exchange(url: string, options: FetchOptions, signal: AbortSignal): Promise<PublicDocument> {
   let addresses: Array<{ address: string; family: number }> = [];
   const resolveHost = options.resolve ?? cancellableResolver(signal);
-  const target = await resolveTarget(url, { allowHttp: false, allowedCidrs: [] }, async (host) => {
-    addresses = await resolveHost(host);
-    return addresses;
-  }).catch((err: unknown) => {
+  const target = await resolveTarget(
+    url,
+    { allowHttp: false, allowedCidrs: options.allowedCidrs ?? [] },
+    async (host) => {
+      addresses = await resolveHost(host);
+      return addresses;
+    },
+  ).catch((err: unknown) => {
     if (!(err instanceof WebhookTargetError)) throw err;
     throw new DocumentFetchError(err.message, /did not resolve$/.test(err.message));
   });
@@ -114,14 +123,25 @@ async function exchange(
       (cb as unknown as (e: null, a: typeof addresses) => void)(null, addresses);
     } else cb(null, target.address, target.family);
   };
+  const form = options.request?.form?.toString();
   return new Promise((resolve, reject) => {
     const failed = (err: Error) => reject(new DocumentFetchError(err.message, true));
     const req = https.request(
       target.url,
       {
-        method: "GET",
+        method: form === undefined ? "GET" : "POST",
         lookup,
-        headers: { accept: "application/json", "user-agent": "olliefms-server" },
+        headers: {
+          ...options.request?.headers,
+          accept: "application/json",
+          "user-agent": "olliefms-server",
+          ...(form === undefined
+            ? {}
+            : {
+                "content-type": "application/x-www-form-urlencoded",
+                "content-length": String(Buffer.byteLength(form)),
+              }),
+        },
         agent: false,
         signal,
       },
@@ -156,6 +176,6 @@ async function exchange(
       },
     );
     req.on("error", failed);
-    req.end();
+    req.end(form);
   });
 }

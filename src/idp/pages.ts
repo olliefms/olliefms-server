@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { and, desc, eq } from "drizzle-orm";
@@ -11,6 +12,7 @@ import {
   type Scope,
   scopeDef,
   type TrustedProxies,
+  tenantSlug,
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { session as sessionTable, user as userTable } from "../db/schema/auth.js";
@@ -29,12 +31,23 @@ import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE } from "./authSe
 import type { Logo } from "./branding.js";
 import { isStranger } from "./clients.js";
 import { colorStyle } from "./company.js";
+import {
+  ATTEMPT_SECONDS,
+  beginAttempt,
+  type Holder,
+  identify,
+  spendAttempt,
+  unknownPerson,
+} from "./companySignIn/attempts.js";
+import { authorizationUrl, ProviderProblem, type Providers } from "./companySignIn/oidc.js";
+import { type CompanySignIn, clientOf, liveCompanySignIn } from "./companySignIn/store.js";
 import { inBrief, reachesFar, summarize } from "./consentSummary.js";
 import { Csrf, originAllowed, unwantedPageFetch } from "./csrf.js";
 import { demoDoor, demoPrivacy, isVisitorRole, roleButtons, type VisitorRole } from "./demo.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
 import { type Branding, type Html, html, layout, leavingPage, pageResponse } from "./html.js";
+import { idpNow } from "./idpClock.js";
 import {
   clearCookie,
   type IdpSessionState,
@@ -50,6 +63,7 @@ import {
   ASSET_PATHS,
   AUTHORIZE_PATH,
   type ClientRow,
+  COMPANY_RETURN_PAGE,
   END_SESSION_CONFIRM_PATH,
   END_SESSION_PATH,
   ERROR_PAGE,
@@ -62,6 +76,9 @@ import {
   trustedRedirect,
 } from "./oauthRoutes.js";
 import {
+  COMPANY_CONNECT_FAILED,
+  COMPANY_SIGN_IN_ONLY,
+  SIGN_IN_COMPANY_PATH,
   SIGN_IN_DEMO_PATH,
   SIGN_IN_PASSKEY_OPTIONS_PATH,
   SIGN_IN_PASSKEY_PATH,
@@ -85,6 +102,8 @@ export type PagesDeps = {
   proxies: TrustedProxies;
   branding: Branding;
   logo: Logo | null;
+  // How companies' own sign-in servers are asked.
+  providers: Providers;
 };
 
 const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
@@ -101,6 +120,9 @@ const OIDC_DESCRIPTIONS: Record<string, string> = {
 
 // Letters of a name a program gave itself that the consent page shows.
 const OWN_NAME_SHOWN = 40;
+
+// What the page needs to connect somebody (src/idp/companySignIn/attempts.ts).
+type Connecting = { state: string; name: string; shownAs: string };
 
 type JsonRedirect = { redirect?: unknown; url?: unknown };
 
@@ -134,7 +156,7 @@ async function redirectOf(res: Response): Promise<string | null> {
 }
 
 export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
-  const { db, config, authServer, proxies, branding, logo } = deps;
+  const { db, config, authServer, proxies, branding, logo, providers } = deps;
   if (!config.idp) throw new Error("the IdP pages need built-in mode");
   // Read per request: they follow the tenant's address (src/tenancy/urls.ts).
   const liveIdp = () => config.idp as IdpConfig;
@@ -277,34 +299,66 @@ ${demoPrivacy(config)}`,
     status?: number;
     // A demo's front door: what comes before the form for those with an account.
     demo?: Html;
+    // The company's own sign-in server, when it has one.
+    company?: CompanySignIn | null;
+    // Somebody that server vouched for whom nobody knows here yet: signing in
+    // now connects the two.
+    connecting?: Connecting | null;
   }) => {
     const token = csrf.preSessionToken(input.csrfValue);
     const local = config.authLocalSignIn;
-    const body = html`${continuing(input.client)}
-${input.message ? html`<p class="error" role="alert">${input.message}</p>` : ""}
-${
-  local
-    ? html`<form method="post" action="${LOGIN_PAGE}">
-<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
+    const { company = null, connecting = null } = input;
+    const hidden = html`<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
 <input type="hidden" name="csrf" value="${token}">
+${connecting ? html`<input type="hidden" name="connecting" value="${connecting.state}">` : ""}`;
+    const own = html`${
+      local
+        ? html`<form method="post" action="${LOGIN_PAGE}">
+${hidden}
 <input type="hidden" name="method" value="password">
 <label for="username">Username</label>
 <input type="text" id="username" name="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required value="${input.username ?? ""}">
 <label for="password">Password</label>
 <input type="password" id="password" name="password" autocomplete="current-password" required>
-<button type="submit">Sign in</button>
+<button type="submit">${connecting ? "Connect and sign in" : "Sign in"}</button>
 </form>`
-    : ""
-}
+        : ""
+    }
 <form method="post" action="${LOGIN_PAGE}" id="passkey-form">
-<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
-<input type="hidden" name="csrf" value="${token}">
+${hidden}
 <input type="hidden" name="method" value="passkey">
 <input type="hidden" name="passkey_response" value="">
 <button type="button" id="passkey-button" hidden>Sign in with a passkey</button>
 <p id="passkey-status" role="status"></p>
 </form>
 ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript>`}`;
+    const message = input.message ? html`<p class="error" role="alert">${input.message}</p>` : "";
+    if (connecting) {
+      return signInResponse(
+        "Connect your account",
+        html`${message}<p>${connecting.name} knows you as <strong>${connecting.shownAs}</strong>, and no account here is
+connected to that yet. Sign in once the way you did before, and from then on ${connecting.name} is enough.</p>
+<p>If that isn't you, or you have no account here, ask your administrator.</p>
+${own}`,
+        input,
+      );
+    }
+    const there = company
+      ? html`<form method="post" action="${LOGIN_PAGE}" class="company">
+${hidden}
+<input type="hidden" name="method" value="company">
+<button type="submit">Sign in with ${company.name}</button>
+</form>`
+      : "";
+    const here = company
+      ? html`<details${input.username !== undefined ? html` open` : ""}>
+<summary>${company.required ? "Administrators: sign in here" : "Use a password or passkey"}</summary>
+${own}
+</details>`
+      : own;
+    const body = html`${continuing(input.client)}
+${message}
+${there}${here}`;
     if (!input.demo) return signInResponse("Sign in", body, input);
     const folded = html`${input.demo}
 <details${input.message ? html` open` : ""}>
@@ -321,6 +375,138 @@ ${body}
     return { value: Csrf.newCookieValue(), fresh: true };
   };
 
+  // ---- The company's own sign-in server ------------------------------------
+
+  const returnAddress = () => `${issuerOrigin()}${COMPANY_RETURN_PAGE}`;
+
+  type Pending = {
+    company: CompanySignIn;
+    oauthQuery: string;
+    client: ClientRow;
+    csrfValue: string;
+  };
+
+  // The sign-in page again, after the company's server let someone down. The
+  // log says how, by the reference on the page.
+  const companyFailed = (pending: Pending, reason: string, say?: string) => {
+    const id = randomBytes(8).toString("hex");
+    console.warn(`idp: company sign-in ${id}: ${tenantSlug()}: ${reason}`);
+    return renderSignIn({
+      ...pending,
+      setCsrfCookie: false,
+      status: 502,
+      message: `${say ?? `Signing in with ${pending.company.name} did not work. Try again.`} Reference: ${id}`,
+    });
+  };
+
+  // An app that wants a fresh sign-in gets one, though the provider ignored it.
+  // One that doesn't say when it was is refused only where it must say
+  // (OpenID Connect Core 3.1.2.1, max_age).
+  const wantsLogin = (query: URLSearchParams) => splitScope(query.get("prompt")).includes("login");
+  const maxAgeOf = (query: URLSearchParams) => {
+    const value = query.get("max_age");
+    return value !== null && /^\d{1,9}$/.test(value) ? value : null;
+  };
+  const freshEnough = (query: URLSearchParams, at: Date | null, attemptExpires: Date) => {
+    const slack = 60_000;
+    const maxAge = maxAgeOf(query);
+    if (maxAge !== null && (!at || idpNow().getTime() - at.getTime() > Number(maxAge) * 1000 + slack))
+      return false;
+    const left = attemptExpires.getTime() - ATTEMPT_SECONDS * 1000;
+    return !(wantsLogin(query) && at && at.getTime() < left - slack);
+  };
+
+  const startCompany = async (
+    input: Omit<Pending, "company"> & { company: CompanySignIn | null; query: URLSearchParams },
+  ) => {
+    const { company, query, ...rest } = input;
+    if (!company) return fail("invalid_request", "sign-in post: no sign-in server of the company's own");
+    const pending = { ...rest, company };
+    try {
+      const provider = await providers.of(company.issuer);
+      // Nobody is sent off for an answer that can't be checked.
+      clientOf(config.modules.secretKey, company);
+      const attempt = await beginAttempt(db, company, rest.csrfValue, rest.oauthQuery);
+      const url = authorizationUrl(provider, {
+        ...attempt,
+        clientId: company.clientId,
+        redirectUri: returnAddress(),
+        prompt: wantsLogin(query) ? "login" : null,
+        maxAge: maxAgeOf(query),
+      });
+      // A page, not a redirect: a form led here (leavingPage).
+      return leavingPage(branding, url, []);
+    } catch (err) {
+      if (!(err instanceof ProviderProblem)) throw err;
+      return companyFailed(pending, err.message);
+    }
+  };
+
+  // Back from the company's server. Who may stand here is judged by the state
+  // and this browser's own cookie together, once, before anything is asked of
+  // the server the answer names.
+  app.get(COMPANY_RETURN_PAGE, async (c) => {
+    const headers = c.req.raw.headers;
+    if (unwantedPageFetch(headers)) return fail("forbidden", "company return: not a navigation");
+    const params = new URL(c.req.url).searchParams;
+    for (const key of new Set(params.keys())) {
+      if (params.getAll(key).length > 1) return fail("invalid_request", "company return: repeated parameter");
+    }
+    const holder = { state: params.get("state") ?? "", browser: readCookie(headers, cookies().csrf) ?? "" };
+    const attempt = await spendAttempt(db, holder);
+    if (!attempt) return fail("invalid_request", "company return: no such sign-in in this browser");
+    const { oauthQuery } = attempt;
+    const query = await signedQuery(oauthQuery);
+    if (!query) return fail("invalid_request", "company return: the request expired");
+    const next = await nextStop(query);
+    if (!next) return fail("invalid_redirect", "company return: no trusted redirect");
+    const company = await liveCompanySignIn(db);
+    if (!company || company.configId !== attempt.configId)
+      return fail("invalid_request", "company return: the sign-in server was changed");
+    const pending = { company, oauthQuery, client: next.client, csrfValue: holder.browser };
+    try {
+      const provider = await providers.of(company.issuer);
+      const from = params.get("iss");
+      if (from === null ? provider.namesItself : from !== company.issuer)
+        return companyFailed(pending, "the answer names another issuer, or none");
+      const refusal = params.get("error");
+      if (refusal !== null) {
+        const known = /^[a-z_]{1,40}$/.test(refusal) ? refusal : "an error";
+        return companyFailed(pending, `the provider answered ${known}`);
+      }
+      const person = await providers.personOf(clientOf(config.modules.secretKey, company), {
+        code: params.get("code") ?? "",
+        codeVerifier: attempt.codeVerifier,
+        nonce: attempt.nonce,
+        redirectUri: returnAddress(),
+      });
+      if (!freshEnough(query, person.signedInAt, attempt.expiresAt))
+        return companyFailed(pending, "the provider did not ask for the fresh sign-in the app wants");
+      const who = await identify(db, attempt, person);
+      if (who === "stale") return fail("invalid_request", "company return: the sign-in server was changed");
+      if (who === "unknown") {
+        return renderSignIn({
+          ...pending,
+          setCsrfCookie: false,
+          connecting: { state: holder.state, name: company.name, shownAs: person.shownAs },
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof ProviderProblem)) throw err;
+      return companyFailed(pending, err.message);
+    }
+    const res = await callInstance(SIGN_IN_COMPANY_PATH, { ...holder, oauth_query: oauthQuery }, headers);
+    const location = await redirectOf(res);
+    if (location) return continueTo(location, res.headers.getSetCookie(), next.client);
+    if (res.status === 401)
+      return companyFailed(
+        pending,
+        "the account is not active",
+        "Your account here is switched off. Ask your administrator.",
+      );
+    return fail("server_error", `company sign-in: instance answered ${res.status}`);
+  });
+
   app.get(LOGIN_PAGE, async (c) => {
     if (unwantedPageFetch(c.req.raw.headers)) return fail("forbidden", "sign-in page: not a navigation");
     const raw = new URL(c.req.url).search.slice(1);
@@ -332,9 +518,11 @@ ${body}
     const shown = { oauthQuery: raw, csrfValue: value.value, setCsrfCookie: value.fresh };
     const demo = await door.kind();
     if (demo === "visitor") return renderDemoSignIn(shown);
+    const company = await liveCompanySignIn(db);
     return renderSignIn({
       ...shown,
       client: next.client,
+      company,
       ...(demo ? { demo: await door.frontDoor(c.req.raw.headers, csrf.preSessionToken(value.value)) } : {}),
     });
   });
@@ -382,9 +570,25 @@ ${body}
       return fail("server_error", `demo sign-in: instance answered ${res.status}`);
     }
     const demo = kind ? await door.frontDoor(headers, csrf.preSessionToken(csrfValue)) : undefined;
+    const company = await liveCompanySignIn(db);
+    if (method === "company")
+      return startCompany({ company, oauthQuery, query, client: next.client, csrfValue });
+    // Somebody waiting to be connected. Gone (ten minutes, or done already):
+    // nothing is signed in either, or the two would stay apart unnoticed.
+    let holder: Holder | null = null;
+    let connecting: Connecting | null = null;
+    const state = form.get("connecting");
+    if (state !== null) {
+      holder = { state, browser: csrfValue };
+      const person = company ? await unknownPerson(db, holder) : null;
+      if (!person || !company) return fail("invalid_request", "sign-in post: nobody to connect");
+      connecting = { state, name: company.name, shownAs: person.shownAs };
+    }
     const again = (message: string, status: number, username?: string) =>
       renderSignIn({
         ...(demo ? { demo } : {}),
+        company,
+        connecting,
         oauthQuery,
         client: next.client,
         csrfValue,
@@ -393,6 +597,26 @@ ${body}
         status,
         ...(username !== undefined ? { username } : {}),
       });
+
+    // The account proved itself and may not come in this way, or not with this
+    // person: said only now. The answer to give, or null for any other refusal.
+    const heldBack = async (res: Response, username?: string) => {
+      if (res.status !== 403 && res.status !== 409) return null;
+      const { code } = (await res
+        .clone()
+        .json()
+        .catch(() => ({}))) as { code?: unknown };
+      if (code === COMPANY_SIGN_IN_ONLY && company)
+        return again(`Your company signs in with ${company.name}. Use the button above.`, 403, username);
+      if (code === COMPANY_CONNECT_FAILED && company)
+        return again(
+          `That account is already connected to somebody else at ${company.name}. Ask your administrator.`,
+          409,
+          username,
+        );
+      return null;
+    };
+    const entering = { oauth_query: oauthQuery, ...(holder ? { connecting: holder } : {}) };
 
     if (method === "password") {
       // Before any limiter write or hash, and the same whatever was sent.
@@ -424,11 +648,7 @@ ${body}
       // charge. Any other answer, or an error, puts every row back, the pace
       // included, so it delays no other network.
       const outcome = await afterCharge(db, charge, async () => {
-        const res = await callInstance(
-          SIGN_IN_PASSWORD_PATH,
-          { username, password, oauth_query: oauthQuery },
-          headers,
-        );
+        const res = await callInstance(SIGN_IN_PASSWORD_PATH, { username, password, ...entering }, headers);
         const location = await redirectOf(res);
         if (location) {
           const [user] = await db
@@ -441,6 +661,8 @@ ${body}
         }
         if (res.status === 401) return wrong();
         await undoSignIn(db, charge, res.status);
+        const held = await heldBack(res, typed);
+        if (held) return held;
         return fail("server_error", `sign-in: instance answered ${res.status}`);
       }).catch((error: unknown) => {
         console.error("idp: password sign-in failed", error);
@@ -462,10 +684,12 @@ ${body}
         return again("Passkey sign-in did not complete. Try again.", 400);
       }
       // A passkey never consults the password limiter: the owner keeps a way in.
-      const res = await callInstance(SIGN_IN_PASSKEY_PATH, { response, oauth_query: oauthQuery }, headers);
+      const res = await callInstance(SIGN_IN_PASSKEY_PATH, { response, ...entering }, headers);
       const location = await redirectOf(res);
       if (location) return continueTo(location, res.headers.getSetCookie(), next.client);
       if (res.status === 401 || res.status === 400) return again("Passkey sign-in failed.", 401);
+      const held = await heldBack(res);
+      if (held) return held;
       return fail("server_error", `passkey sign-in: instance answered ${res.status}`);
     }
     return fail("invalid_request", "sign-in post: method");
@@ -894,7 +1118,9 @@ ${listed.map(describeScope).map((scope) => html`<li>${scope.description} <code>$
     if (!form) return fail("invalid_request", "end-session confirm: not a form");
     // Signing out is allowed for an account that is no longer active.
     const state = await session(headers);
-    const current = requireSession(state.state === "inactive" ? { ...state, state: "ok" } : state);
+    const current = requireSession(
+      state.state === "inactive" || state.state === "owed" ? { ...state, state: "ok" } : state,
+    );
     if (current.refusal) return current.refusal;
     if (!csrf.checkSession("logout", current.session.id, "end-session", form.get("csrf"))) {
       return fail("forbidden", "end-session confirm: csrf");

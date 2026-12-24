@@ -24,9 +24,14 @@ import { firstPartyClient } from "../helpers/tokens.js";
 // kind. A populated database keeps its IdP sessions, their refresh tokens,
 // passwords, passkeys and the username limiter rows.
 const TARGET = 29;
+// Empty: every sign-in asks whether the company has a server of its own.
+const LATER_TABLES = {
+  add: "create table company_sign_in (issuer text, enabled boolean, required boolean, recheck_days integer); create table company_identity (user_id uuid, issuer text, last_sign_in_at timestamptz); ",
+  drop: "; drop table company_sign_in; drop table company_identity",
+};
 const LATER_COLUMNS = {
-  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text, add column signed_out_at timestamptz; alter table oauth_client add column metadata_expires_at timestamptz",
-  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language, drop column signed_out_at; alter table oauth_client drop column metadata_expires_at",
+  add: `${LATER_TABLES.add}alter table principal add column time_zone text, add column distance_unit text, add column language text, add column signed_out_at timestamptz; alter table oauth_client add column metadata_expires_at timestamptz`,
+  drop: `alter table principal drop column time_zone, drop column distance_unit, drop column language, drop column signed_out_at; alter table oauth_client drop column metadata_expires_at${LATER_TABLES.drop}`,
 };
 
 let container: StartedPostgreSqlContainer;

@@ -1,0 +1,140 @@
+# A company's own sign-in server
+
+A company can let its people sign in to OllieFMS at its own OpenID Connect
+provider: Authentik, Keycloak, Google Workspace, Microsoft Entra, Okta and
+others. The sign-in page gets a button, "Sign in with Acme". Why it works as it
+does: [the decisions](../design/company-sign-in.md).
+
+Built-in accounts only. A server with `OIDC_ISSUER` set has no accounts of its
+own, and none of this ([identity providers](../identity-providers.md)).
+
+## For the deployer
+
+| Setting | Default | |
+| --- | --- | --- |
+| `MODULES_SECRET_KEY` | none | Encrypts the client secret. Without it only a public client, with no secret, can be used (`409 secret-key-missing`). Losing it means entering the secret again; until then the button answers with an error, and administrators still get in by password |
+| `IDP_COMPANY_SIGN_IN_CIDRS` | empty | Private networks a provider may be on, comma-separated (`10.0.0.0/8`). Any company on the server can then make it ask addresses there, so leave it empty on a server with several companies |
+
+The server asks the provider's address itself, over `https` with a certificate
+Node trusts (`NODE_EXTRA_CA_CERTS` for one of your own). It must be able to look
+the name up and reach it.
+
+Migration 0103 adds three tables and changes none.
+
+### Nobody can get in
+
+Administrators always can, with their own password or passkey, under
+"Administrators: sign in here". If none has one:
+
+```sh
+olliefms idp company-sign-in show
+olliefms idp company-sign-in off
+olliefms user password reset-link olive
+```
+
+With several companies, put `--tenant <slug>` first. `off` keeps who is connected
+to whom, so it can be turned on again.
+
+## For the company's administrator
+
+You need the owner role, and an administrator's account on the provider.
+
+1. **Read the address to register.** `GET /v1/idp/company-sign-in` answers
+   `redirectUri`: `https://<your OllieFMS address>/idp/sign-in/company/callback`.
+2. **Make an application at the provider**: OpenID Connect, a web application
+   (confidential client), the authorization code flow, with exactly that redirect
+   address. It needs the scopes `openid`, `email` and `profile`. Note its client
+   id, its secret and the provider's issuer address.
+3. **Turn it on:**
+
+   ```http
+   PUT /v1/idp/company-sign-in
+   {
+     "name": "Acme",
+     "issuer": "https://auth.acme.example/application/o/olliefms/",
+     "clientId": "…",
+     "clientSecret": "…",
+     "enabled": true
+   }
+   ```
+
+   `issuer` may also be the address of the provider's discovery document. A `422
+   provider-unusable` says what is wrong with it.
+4. **Try it yourself, in a private window.** Press the button and sign in at the
+   provider. OllieFMS asks you to sign in once the old way too, because you are an
+   administrator. After that, the button is enough.
+5. **If everyone should use it**, send the same settings again with
+   `"required": true` and without `clientSecret`.
+
+### Who gets in as whom
+
+- Someone who has used the button before is known by the provider's id for them,
+  whatever their name or address is now.
+- The first time, OllieFMS looks for one account with their email address, if
+  the provider says it checked that address (`email_verified`).
+- Otherwise, and for every administrator, the page asks them to sign in once with
+  their OllieFMS password or passkey. That connects the two.
+- Nobody gets an account by signing in. Make it first (`POST /v1/idp/users`) with
+  their email address; it needs no password if the address will match. Check
+  the address: whoever has it at your provider can come in at once, with no link.
+
+`"matchEmail": false` turns off matching by address. `GET /v1/idp/users/{id}`
+says whether an account is connected, how, and when it was last used.
+`DELETE /v1/idp/users/{id}/company-sign-in` disconnects one and signs it out.
+Someone with no password or passkey here whose address doesn't match can't get
+back in until you send them a link to set one (`POST /v1/idp/users/{id}/links`).
+An administrator is not disconnected while no administrator has a password or
+passkey (`409 administrator-needs-own-sign-in`).
+
+### When someone leaves
+
+With `required` on, taking them off your provider is enough: within
+`recheckDays` (7 unless you change it) their sessions and connected programs stop.
+Nothing is sent to their phone or webhooks after that either. To cut them off at
+once, disable the account in OllieFMS as well, which takes
+effect on their next request.
+
+Without `required`, they may still have a password here. Disable the account. The
+same goes when you turn `required` off, or the host does with `off`: whoever was
+kept out at that moment is signed out for good, but **a password they still know
+works again**. So go through the accounts of people who left first.
+
+Keep at least two administrators with a password or passkey of their own, and
+check it before you change an administrator's role. OllieFMS makes sure of one
+when you turn `required` on, and not afterwards. If the last one is lost while the
+provider is down, only the host can help, with the commands above.
+
+`required` doesn't touch administrators, truck tablets or service accounts. An
+agent someone connected stops with its person's sign-in and starts again once they
+have signed in.
+
+### Notes on some providers
+
+| Provider | |
+| --- | --- |
+| Authentik | Choose a **Signing Key** on the OAuth2 provider. Without one it signs with the client secret, which is refused. The issuer is `https://<host>/application/o/<application>/`. Since 2025.10 it says no address is checked; if your administrators are the ones who set addresses, a scope mapping of your own for `email` can say `email_verified: true` ([its docs](https://docs.goauthentik.io/add-secure-apps/providers/oauth2)). Otherwise people connect by signing in once |
+| Google Workspace | The issuer is `https://accounts.google.com`. Make the application **Internal** in Google Cloud, so that only your Workspace's people can use it. If it is External, somebody can connect a personal Google account with their OllieFMS password and keep it after they leave. An address matches only when it is at gmail.com or from a Workspace |
+| Microsoft Entra | Use your tenant's own issuer, `https://login.microsoftonline.com/<tenant id>/v2.0`, not `common`. Its [tokens](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference) don't say that an address was checked, so people connect by signing in once |
+
+### What the provider learns, and what OllieFMS keeps
+
+The person's browser goes to the provider, which sees that they are signing in to
+OllieFMS and when. OllieFMS keeps the provider's id for them, how they were
+connected and when they last came. Their name and address there are shown on the
+connecting page and are deleted some time after it runs out, ten minutes later.
+A company's [export](company-export.md) leaves all of this out, as it does
+passwords.
+
+### When it doesn't work
+
+The page gives a reference. The server's log has it, with the reason:
+
+| In the log | |
+| --- | --- |
+| `token: answered 400` or `401` | The client id, the secret or the redirect address is not what the provider has |
+| `discovery: …`, `keys: …` | The provider can't be reached, or answers with an error |
+| `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
+| `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
+| `the provider answered …` | The person gave up there, or the provider refused them |
+| `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |
+| `the provider did not ask for the fresh sign-in …` | The app wants the person to prove themselves again, and the provider let them through on an old sign-in, or doesn't say when it was (`auth_time`) |

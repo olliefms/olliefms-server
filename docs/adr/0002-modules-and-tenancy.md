@@ -73,6 +73,7 @@ The core gets, in the open: a `TenantProvider` resolved before authentication (t
 | Hours of service | Hours entered by hand, carried on by breaks and rests estimated from the truck's positions (2026-12-24); trip planning of breaks, resets and hours left on arrival | Live ELD clocks into the same planner; violation alerts; reassignment suggestions |
 | Geocoding | US Census, Nominatim | Commercial providers |
 | Drive times | The routing service's own time to the next stop, without traffic (owner's decision, 2026-12-23) | Live traffic; predictive alerts |
+| Sign-in | A company's own OpenID Connect server, in every plan (owner's decision, 2026-12-24) | |
 | Late trips | Trips that are certain to be late: past due, by the ETA or the hours entered, or out of reach even for a fully rested driver (owner's decision, 2026-12-24) | Trips likely to be late, by live traffic, live ELD hours or prediction |
 | IFTA boundaries | Public domain lines (US Census, Natural Earth) | Exact Canadian provincial lines (Statistics Canada, 2026-12-22) |
 | Hosting | Single tenant, self-hosted | Multi-tenant hosting, dedicated databases, custom domains, support |

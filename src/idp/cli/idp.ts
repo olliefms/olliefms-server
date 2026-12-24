@@ -20,6 +20,7 @@ import {
 } from "../clients.js";
 import { clientScope } from "../clientsFile.js";
 import { keySecret, rotateSigningKey } from "../keys.js";
+import { companySignInCommands } from "./companySignIn.js";
 
 // The authorization server's own commands: its signing keys and its clients.
 
@@ -298,4 +299,5 @@ export const idpCommands: readonly Command[] = [
   clientStatus(true),
   clientStatus(false),
   clientRotateSecret,
+  ...companySignInCommands,
 ];

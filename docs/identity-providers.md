@@ -1,5 +1,8 @@
 # Identity providers
 
+To keep OllieFMS's own accounts and let one company's people sign in at their
+provider, see [a company's own sign-in server](operations/company-sign-in.md).
+
 How to connect olliefms-server to an identity provider (IdP), and what each
 tested provider needs. The settings themselves are in the README's
 [External identity provider](../README.md#external-identity-provider) section;

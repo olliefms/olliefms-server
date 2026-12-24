@@ -20,12 +20,14 @@ import {
 } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
+import { connectUnknown, enterMatched, stillConnected } from "./companySignIn/attempts.js";
+import { ownSignInRefused } from "./companySignIn/rule.js";
 import { VISITOR_ROLES, visitorUsername } from "./demo.js";
 import { IDP_SESSION_ABSOLUTE_SECONDS, idpNow } from "./idpSession.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 
 // The authorization server's own sign-in: a better-auth plugin on the IdP
-// instance with four endpoints. Each that signs in creates an IdP session
+// instance with five endpoints. Each that signs in creates an IdP session
 // (kind "idp"), sets the IdP session cookie and carries the signed oauth_query
 // it was given; the oauth-provider plugin's hooks see the cookie being set and
 // resume the authorization it names, answering with where the browser goes
@@ -40,11 +42,13 @@ export const SIGN_IN_PASSWORD_PATH = "/sign-in/password";
 export const SIGN_IN_PASSKEY_OPTIONS_PATH = "/sign-in/passkey/options";
 export const SIGN_IN_PASSKEY_PATH = "/sign-in/passkey";
 export const SIGN_IN_DEMO_PATH = "/sign-in/demo";
+export const SIGN_IN_COMPANY_PATH = "/sign-in/company";
 export const IDP_SIGN_IN_PATHS = [
   SIGN_IN_PASSWORD_PATH,
   SIGN_IN_PASSKEY_OPTIONS_PATH,
   SIGN_IN_PASSKEY_PATH,
   SIGN_IN_DEMO_PATH,
+  SIGN_IN_COMPANY_PATH,
 ] as const;
 
 const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
@@ -64,6 +68,14 @@ const CHALLENGE_PRUNE_BATCH = 32;
 const invalidCredentials = () =>
   new APIError("UNAUTHORIZED", { code: "INVALID_CREDENTIALS", message: "Sign-in failed" });
 
+// A person at the company's own server whom nobody knows here yet, and whom the
+// account signing in is about to be connected to (src/idp/companySignIn/).
+const Holder = z.object({ state: z.string().max(64), browser: z.string().max(64) });
+
+// Said only to someone who has just proved whose account it is.
+export const COMPANY_SIGN_IN_ONLY = "COMPANY_SIGN_IN_ONLY";
+export const COMPANY_CONNECT_FAILED = "COMPANY_CONNECT_FAILED";
+
 export type SignInPluginSettings = {
   db: Db;
   // RP_ID, and the issuer's origin: the only origin an assertion may come from.
@@ -74,11 +86,20 @@ export type SignInPluginSettings = {
 export function idpSignIn(settings: SignInPluginSettings) {
   const { db, rpId, expectedOrigin } = settings;
 
-  // Signs a user in: an IdP session, its cookie, and nothing else. The
+  // Signs a user in: an IdP session, its cookie, and nothing else. stands: asked
+  // once the session is there, and ends it on a no. The
   // oauth-provider after-hook then answers with the next step.
-  const signIn = async (ctx: GenericEndpointContext, userId: string): Promise<{ signedIn: true }> => {
+  const signIn = async (
+    ctx: GenericEndpointContext,
+    userId: string,
+    stands?: () => Promise<boolean>,
+  ): Promise<{ signedIn: true }> => {
     const session = await ctx.context.internalAdapter.createSession(userId);
     if (!session?.token) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
+    if (stands && !(await stands())) {
+      await ctx.context.internalAdapter.deleteSession(session.token);
+      throw invalidCredentials();
+    }
     const user = await ctx.context.internalAdapter.findUserById(userId);
     if (!user) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
     // The cookie lasts to the 90-day cap, so it outlives the idle extensions
@@ -86,6 +107,19 @@ export function idpSignIn(settings: SignInPluginSettings) {
     // and 90 absolute (src/idp/idpSession.ts).
     await setSessionCookie(ctx, { session, user }, false, { maxAge: IDP_SESSION_ABSOLUTE_SECONDS });
     return { signedIn: true };
+  };
+
+  // What an account's own password or passkey, just checked, is good for: to
+  // connect the person to the company's own server, or to come in where that
+  // server is not the only way.
+  const admitOwn = async (userId: string, connecting: z.infer<typeof Holder> | undefined) => {
+    if (connecting) {
+      if (await connectUnknown(db, connecting, userId)) return;
+      throw new APIError("CONFLICT", { code: COMPANY_CONNECT_FAILED, message: "Not connected" });
+    }
+    if (await ownSignInRefused(db, userId)) {
+      throw new APIError("FORBIDDEN", { code: COMPANY_SIGN_IN_ONLY, message: "Not by a password" });
+    }
   };
 
   return {
@@ -102,6 +136,7 @@ export function idpSignIn(settings: SignInPluginSettings) {
             username: z.string().max(USERNAME_KEY_MAX),
             password: z.string().min(1).max(1024),
             oauth_query: z.string().min(1),
+            connecting: Holder.optional(),
           }),
         },
         async (ctx) => {
@@ -126,7 +161,20 @@ export function idpSignIn(settings: SignInPluginSettings) {
           if (!(await ctx.context.password.verify({ hash: row.hash, password }))) throw invalidCredentials();
           // After the verify, so a disabled account costs the same as a wrong password.
           if (!(await findActiveAccount(db, row.id))) throw invalidCredentials();
+          await admitOwn(row.id, ctx.body.connecting);
           return ctx.json(await signIn(ctx, row.id));
+        },
+      ),
+
+      // Vouched for by the company's own server: the attempt says who, is read
+      // here whatever the page believed, and lets them in once.
+      idpSignInCompany: createAuthEndpoint(
+        SIGN_IN_COMPANY_PATH,
+        { method: "POST", body: Holder.extend({ oauth_query: z.string().min(1) }) },
+        async (ctx) => {
+          const userId = await enterMatched(db, ctx.body);
+          if (!userId) throw invalidCredentials();
+          return ctx.json(await signIn(ctx, userId, () => stillConnected(db, userId)));
         },
       ),
 
@@ -184,7 +232,11 @@ export function idpSignIn(settings: SignInPluginSettings) {
         SIGN_IN_PASSKEY_PATH,
         {
           method: "POST",
-          body: z.object({ response: z.record(z.string(), z.unknown()), oauth_query: z.string().min(1) }),
+          body: z.object({
+            response: z.record(z.string(), z.unknown()),
+            oauth_query: z.string().min(1),
+            connecting: Holder.optional(),
+          }),
         },
         async (ctx) => {
           const response = ctx.body.response as unknown as AuthenticationResponseJSON;
@@ -243,6 +295,7 @@ export function idpSignIn(settings: SignInPluginSettings) {
             .returning({ id: passkeyTable.id });
           if (moved.length !== 1) throw invalidCredentials();
           if (!(await findActiveAccount(db, stored.userId))) throw invalidCredentials();
+          await admitOwn(stored.userId, ctx.body.connecting);
           return ctx.json(await signIn(ctx, stored.userId));
         },
       ),

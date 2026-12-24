@@ -51,6 +51,7 @@ describe("limited routes", () => {
       "POST /idp/oauth2/revoke token+token-failure",
       "GET /idp/oauth2/authorize authorize",
       "GET /idp/sign-in authorize",
+      "GET /idp/sign-in/company/callback authorize",
       "GET /idp/consent authorize",
       "POST /idp/consent authorize",
       "POST /idp/sign-in sign-in",

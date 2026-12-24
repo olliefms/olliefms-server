@@ -116,7 +116,8 @@ With an external issuer (`OIDC_ISSUER`) there is one issuer and one API
 resource (`API_RESOURCE`, `OIDC_AUDIENCE`) for the whole server, whatever the
 tenant; principals are still per tenant, so the same outside user is a
 different principal in each tenant they are registered or provisioned in. A
-separate external issuer per tenant is not offered yet. Its tokens don't say
+separate external issuer per tenant is not offered; in built-in mode each company
+can let its people sign in at [its own server](company-sign-in.md) instead. Its tokens don't say
 which tenant they are for: **a scope it grants counts in every tenant where that
 user has a principal**, `system:admin` included. So:
 

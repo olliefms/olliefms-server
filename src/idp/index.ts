@@ -3,6 +3,7 @@ import { type BuiltinAccounts, tenantConfig, tenantSlug, trustedProxySet } from 
 import type { Db } from "../db/client.js";
 import type { DocumentFetcher } from "../http/publicDocument.js";
 import { mountIdpClients } from "./admin/clients.js";
+import { mountCompanySignIn } from "./admin/companySignIn.js";
 import { mountIdpUsers } from "./admin/users.js";
 import { entitlementOf } from "./authority.js";
 import { type AuthServer, perTenantAuthServer } from "./authServer.js";
@@ -19,6 +20,7 @@ import {
   readTenantClientsFile,
 } from "./clientsFile.js";
 import { companyShown } from "./company.js";
+import { type ProviderFetch, Providers, providerFetch } from "./companySignIn/oidc.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
 import { mountDemoPages, visitorAccounts } from "./demo.js";
@@ -46,6 +48,8 @@ export function createBuiltinAccounts(options: {
   config: Config;
   authServer?: AuthServer;
   fetchDocument?: DocumentFetcher;
+  // How companies' own sign-in servers are asked; tests give their own.
+  fetchProvider?: ProviderFetch;
 }): BuiltinAccounts {
   const { db } = options;
   // Each tenant's addresses and issuer (src/tenancy/urls.ts).
@@ -79,6 +83,7 @@ export function createBuiltinAccounts(options: {
     ensureResource: () => authServer.$context,
     ...(options.fetchDocument ? { fetcher: options.fetchDocument } : {}),
   });
+  const providers = new Providers(options.fetchProvider ?? providerFetch(() => idp.companySignInCidrs));
   // After PUBLIC_BASE_URL, API_RESOURCE or the tenant's address changed.
   const followAddress = async () => {
     const linked = await linkClients(db, config.apiResource);
@@ -182,11 +187,20 @@ export function createBuiltinAccounts(options: {
       mountUserCredentials(app, deps);
       mountIdpUsers(app, deps);
       mountIdpClients(app, deps, () => authServer.$context);
+      mountCompanySignIn(app, deps, providers);
     },
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding, documents });
       mountRegistration(app, { db, config, ensureResource: () => authServer.$context });
-      const { demoSignIn } = mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
+      const { demoSignIn } = mountIdpPages(app, {
+        db,
+        config,
+        authServer,
+        proxies,
+        branding,
+        logo,
+        providers,
+      });
       mountDemoPages(app, { db, config, branding, proxies, signIn: demoSignIn });
       mountLinkPages(app, { db, config, branding });
     },

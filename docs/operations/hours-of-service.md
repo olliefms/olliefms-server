@@ -32,6 +32,12 @@ and `sleeper_berth` to `truck`. No new scope. Trucks start with
 `sleeperBerth: null` (not known), which allows a split to be suggested: set it
 to `false` on day cabs (`PATCH /v1/trucks/{id}`).
 
+Since 2026-12-24 hours carry on by themselves from the truck's positions
+([below](#hours-that-carry-on-by-themselves)). No migration and no new scope.
+It is on after the upgrade: to keep hours as they were, set
+`HOS_FROM_POSITIONS=off`. Another program reading `GET /v1/hos/available` meets
+one new value of `unusable`, `may_have_rested`.
+
 ## Settings
 
 | Variable | Default | What it does |
@@ -41,6 +47,7 @@ to `false` on day cabs (`PATCH /v1/trucks/{id}`).
 | `HOS_SERVICE_MINUTES` | `120` | On duty at a pickup or delivery (0 to 1440), until the facility has a usual time of its own. |
 | `HOS_PRE_TRIP_MINUTES` | `15` | On duty before the truck first moves in a plan, and before driving after each 10-hour rest or the long part of a split one (0 to 120). |
 | `HOS_SPLIT_SLEEPER` | `suggest` | `suggest`: a plan that is late with full rests says when a split sleeper berth would make every appointment, and so does the dispatch warning. `off`: no suggestions, for a carrier that does not run splits. A split asked for in a request, or entered with a driver's hours, is planned either way. |
+| `HOS_FROM_POSITIONS` | `on` | `on`: hours entered are carried on from what the driver's truck was seen to do since. `off`: a driver entered on duty counts as driving ever since, and nothing else is worked out. |
 
 Each tenant may set its own ([tenancy.md](tenancy.md)). Nothing here calls an
 outside service, runs a job or differs between one instance and several.
@@ -103,6 +110,32 @@ refused, so is the whole call.
   rest through the stops made while the other driver was entered as on duty.
 
 After that `now` is empty and `unusable` says why; ask for the hours again.
+
+### Hours that carry on by themselves
+
+Where the driver's truck sends its position (the tablet, telematics or, failing
+those, the driver's own phone), the time since the entry is read from it:
+
+| The truck | Counts as |
+| --- | --- |
+| Drove, or halted under 30 minutes | Driving |
+| Stood 30 minutes or more | On duty, not driving: the 30-minute break is taken |
+| Stood 10 hours or more | A full rest, **as an estimate** |
+| Stood 10 hours or more at a pickup or delivery of the driver's trip | Not known: `unusable` is `may_have_rested`, ask the driver |
+| Was not seen | Driving, the worst case; 10 hours or more of it: `may_have_rested` |
+
+A parked truck does not prove its driver was off duty. So a plan that counts on
+such a rest warns `rest_estimated` and never says `on_time` until it is
+confirmed. Hours somebody enters always win.
+
+`estimate` in `GET /v1/hos/available` shows the rests counted, and in `parked`
+the last time the truck stood, with `ifOffDuty` and `ifOnDuty`: send either to
+`POST /v1/hos/hours` with the `driverId` to confirm or correct it.
+
+It works for a driver alone in the truck, for 7 days after an entry. **Seat
+drivers in their trucks** ([drivers-and-assets.md](drivers-and-assets.md)); one
+seated in none is followed by their dispatched trips. Teams stay as entered.
+Positions kept less than 7 days (`POSITION_RETENTION_DAYS`) shorten it.
 
 ## Planning
 
@@ -214,6 +247,13 @@ never refuses a trip for hours.
   driver was entered as at rest. Enter the hours again.
 - A driver shown `moved_since` arrived at a stop after the rest they entered:
   enter their hours again.
+- A driver shown `may_have_rested`: ask whether they were off duty, and enter
+  their hours, or send `ifOffDuty` or `ifOnDuty` from `estimate.parked`.
+- A night's rest that was not counted: the truck was moved in between, at a
+  stop, silent for over 35 minutes (a tablet set to pause off its charger), or
+  another driver is still seated in it or on a trip of it left open.
+- `estimate` always null: no positions since the entry, a team, the driver still
+  at rest as entered, or `HOS_FROM_POSITIONS=off`.
 - An entry with a wrong, too late `asOf` counts until a later one is entered.
   `asOf` can't be more than 15 minutes ahead, so entering again fixes it.
 - Arrivals that look too late or early everywhere: check

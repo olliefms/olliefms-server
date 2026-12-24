@@ -73,6 +73,7 @@ const FEDERAL = new Set(
 export const PLAN_WARNINGS = [
   "no_driver",
   "no_hours",
+  "rest_estimated",
   "hours_aged",
   "miles_unknown",
   "miles_estimated",
@@ -96,6 +97,7 @@ export type PlanWarning = { code: (typeof PLAN_WARNINGS)[number]; message: strin
 const UNSURE: ReadonlySet<PlanWarning["code"]> = new Set([
   "no_driver",
   "no_hours",
+  "rest_estimated",
   "miles_unknown",
   "progress_estimated",
   "unscheduled",
@@ -148,7 +150,14 @@ const REASON = {
   none: "no hours have been entered",
   too_old: "the hours entered are too old to use",
   moved_since: "a trip stop was reached since the hours were entered",
+  may_have_rested:
+    "the truck was parked, or not seen, for 10 hours or more, and nobody said whether the driver was off duty",
 } as const;
+
+// The moment up to which a driver's hours tell what they did: the entry, or the
+// last time their truck was seen when that carried them on.
+const knownAt = (m: Member, now: number) =>
+  m.hours?.estimate?.seenAt ?? m.hours?.statement?.asOf.getTime() ?? now;
 
 // The drivers' clocks now, a rested driver standing in where hours are missing.
 export function memberFrom(
@@ -161,6 +170,15 @@ export function memberFrom(
   if (!p.usable) {
     warn({ code: "no_hours", message: `${h.driver.name}: ${REASON[p.reason]}; planned as fully rested` });
     return { driver: h.driver, hours: h, clocks: rested(cycle, h.days, now), assumed: true };
+  }
+  const parked = h.estimate?.rests.at(-1);
+  if (parked) {
+    warn({
+      code: "rest_estimated",
+      message:
+        `${h.driver.name}: the truck was parked from ${dayAndTime(parked.from, h.zone)} to ` +
+        `${dayAndTime(parked.to, h.zone)}, counted as a rest nobody has confirmed`,
+    });
   }
   if (p.assumedWorkedSince !== null && now - p.assumedWorkedSince > HOUR) {
     const hours = Math.round((now - p.assumedWorkedSince) / HOUR);
@@ -950,7 +968,7 @@ export async function planTrip(
       const [p] = await latestTruckPositions(db, [row.truckId]);
       if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
       if (truck && now - truck.at <= START_FRESH) from = truck;
-      const saidAt = Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now));
+      const saidAt = Math.max(...who.map((m) => knownAt(m, now)));
       if (truck && row.dispatchedAt) {
         last = await latestOnTrip(db, row);
         // Drivers entered as at rest: only what it did after that counts.

@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope, type SignedIn, scopeMissing } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { STOP_TYPES } from "../db/schema/index.js";
+import { HOS_DUTY_STATUSES, STOP_TYPES } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -22,6 +22,7 @@ import {
 import { tenantTunables } from "../tenancy/settings.js";
 import { findTrip } from "../trips/store.js";
 import { Hours, type HoursBody, hoursFields, instant, minutes, toInput } from "./fields.js";
+import { asEntry, type Estimate } from "./parked.js";
 import { PLAN_EVENTS } from "./plan.js";
 import { CYCLES, type HoursLeft, hoursLeft, MINUTE } from "./rules.js";
 import {
@@ -73,6 +74,49 @@ const Left = z
   })
   .openapi("HosHoursLeft");
 
+const Entry = z
+  .object({
+    asOf: z.string().datetime(),
+    status: z.enum(HOS_DUTY_STATUSES),
+    driveMinutes: z.number().int(),
+    windowMinutes: z.number().int(),
+    cycleMinutes: z.number().int(),
+    breakMinutes: z.number().int(),
+    restingSince: z.string().datetime().nullable(),
+    recapMinutes: z.array(z.number().int()),
+  })
+  .openapi("HosHoursReady");
+
+const EstimateView = z
+  .object({
+    seenAt: z.string().datetime().openapi({ description: "The last position used" }),
+    rests: z.array(z.object({ from: z.string().datetime(), to: z.string().datetime() })).openapi({
+      description:
+        "Times since the hours were entered that the truck was parked 10 hours or more, counted as off duty " +
+        "though nobody said so",
+    }),
+    parked: z
+      .object({
+        from: z.string().datetime(),
+        to: z.string().datetime().nullable().openapi({ description: "Null: still parked" }),
+        atStop: z.boolean().openapi({ description: "At a pickup or delivery of the driver's trip" }),
+        counted: z.enum(["rest", "unconfirmed", "short"]).openapi({
+          description:
+            "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the " +
+            "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty",
+        }),
+        ifOffDuty: Entry.openapi({ description: "What to enter when the driver was off duty all that time" }),
+        ifOnDuty: Entry.openapi({ description: "What to enter when the driver was on duty" }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          "The last time the truck stood 30 minutes or more. To confirm or correct it, send ifOffDuty or " +
+          "ifOnDuty, with the driverId, to POST /v1/hos/hours",
+      }),
+  })
+  .openapi("HosEstimate");
+
 const Available = z
   .object({
     driver: z.object({ id: z.string(), name: z.string() }),
@@ -81,17 +125,24 @@ const Available = z
       .openapi({ description: "The hours that count: the latest asOf entered" }),
     now: Left.nullable().openapi({
       description:
-        "What is left now. A driver at rest is counted as resting since, one on duty as driving since. " +
-        "Null when the hours entered can't be used",
+        "What is left now, carried on from the hours entered by what the driver's truck was seen to do (estimate). " +
+        "What was not seen counts as resting for a driver entered at rest, and as driving for one on duty. " +
+        "Null when the hours can't be used",
     }),
     unusable: z
-      .enum(["none", "too_old", "moved_since"])
+      .enum(["none", "too_old", "moved_since", "may_have_rested"])
       .nullable()
       .openapi({
         description:
           "Why now is null: none entered; entered on duty over 14 hours ago or at rest over 7 days ago; or a " +
-          "trip stop was reached since a rest was entered",
+          "trip stop was reached since a rest was entered; or the truck was parked or not seen for 10 hours or more, " +
+          "and nobody said whether the driver was off duty",
       }),
+    estimate: EstimateView.nullable().openapi({
+      description:
+        "What the truck's positions added since the hours were entered. Null when nothing: no positions since, a " +
+        "driver still at rest as entered, two drivers aboard, or HOS_FROM_POSITIONS off",
+    }),
   })
   .openapi("HosAvailable");
 
@@ -397,6 +448,20 @@ const leftView = (h: HoursLeft) => ({
 });
 const tenth = (n: number) => Math.round(n * 10) / 10;
 
+const isoOf = (ms: number) => new Date(ms).toISOString();
+const estimateView = (e: Estimate, cycleLimit: number): z.infer<typeof EstimateView> => ({
+  seenAt: isoOf(e.seenAt),
+  rests: e.rests.map((r) => ({ from: isoOf(r.from), to: isoOf(r.to) })),
+  parked: e.stay && {
+    from: isoOf(e.stay.from),
+    to: e.stay.to === null ? null : isoOf(e.stay.to),
+    atStop: e.stay.atStop,
+    counted: e.stay.counted,
+    ifOffDuty: asEntry(e.stay.offDuty, cycleLimit),
+    ifOnDuty: asEntry(e.stay.onDuty, cycleLimit),
+  },
+});
+
 type StopLabel = {
   id: string | null;
   name: string | null;
@@ -529,6 +594,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const { items, nextCursor } = page(ids, limit, (id) => ({ id }));
     const now = Date.now();
     const found = await hoursNow(deps.db, items, now);
+    const { limit: cycleLimit } = CYCLES[(await tenantTunables(deps.db)).hosCycle];
     return c.json(
       {
         items: found.map((h) => ({
@@ -536,6 +602,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           entered: h.statement ? (presentHours(p, h.statement, own) as HoursBody) : null,
           now: h.projection.usable ? leftView(hoursLeft(h.projection.clocks, now)) : null,
           unusable: h.projection.usable ? null : h.projection.reason,
+          estimate: h.estimate && estimateView(h.estimate, cycleLimit),
         })),
         nextCursor,
       },

@@ -60,6 +60,7 @@ describe("tenant settings", () => {
       "HOS_SERVICE_MINUTES",
       "HOS_PRE_TRIP_MINUTES",
       "HOS_SPLIT_SLEEPER",
+      "HOS_FROM_POSITIONS",
       "ATTENTION_SILENT_MINUTES",
       "ATTENTION_FREE_MINUTES",
       "ATTENTION_PICKUP_HOURS",

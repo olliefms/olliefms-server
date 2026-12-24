@@ -255,6 +255,11 @@ export class Clocks {
     return cycle;
   }
 
+  // What comes back at each coming midnight, the next one first, as it is entered.
+  recap(): number[] {
+    return Array.from({ length: 8 }, (_, i) => this.gains.get(this.day + 1 + i) ?? 0);
+  }
+
   private passDays(to: number) {
     while (this.day + 1 < this.days.length && (this.days[this.day + 1] as number) <= to) {
       this.day++;
@@ -436,7 +441,7 @@ export type Activity = { at: number; departed: boolean };
 
 export type Projection =
   | { usable: true; clocks: Clocks; assumedWorkedSince: number | null }
-  | { usable: false; reason: "none" | "too_old" | "moved_since" };
+  | { usable: false; reason: "none" | "too_old" | "moved_since" | "may_have_rested" };
 
 // Whole minutes only, as hours are entered: a few seconds must not make a
 // driver who just has the time for a run stop for a break short of its end.

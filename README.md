@@ -1175,8 +1175,9 @@ conditions and short-haul exceptions are not worked out.
 Planning a trip needs to see the trip and its stops too, which safety does
 not; safety can still plan stops with `POST /v1/hos/plan`. Settings:
 `HOS_CYCLE` (`70_8`), `HOS_AVERAGE_SPEED_MPH` (50), `HOS_SERVICE_MINUTES`
-(120), `HOS_PRE_TRIP_MINUTES` (15) and `HOS_SPLIT_SLEEPER` (`suggest`, or
-`off`); a tenant may set its own. Migration 0066 adds one table, and 0074 a few
+(120), `HOS_PRE_TRIP_MINUTES` (15), `HOS_SPLIT_SLEEPER` (`suggest`, or
+`off`) and `HOS_FROM_POSITIONS` (`on`, or `off`: whether breaks and rests are
+estimated from how long the truck was parked); a tenant may set its own. Migration 0066 adds one table, and 0074 a few
 empty columns. An external identity provider needs the
 `hos:*` scopes added. The admin guide:
 [docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).

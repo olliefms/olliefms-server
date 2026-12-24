@@ -70,7 +70,7 @@ The core gets, in the open: a `TenantProvider` resolved before authentication (t
 | Tracking | Positions from the OllieFMS tablet app and devices; broker tracking links, email and webhook updates | ELD and telematics pulls; visibility networks |
 | Expenses | Ledger, receipts, review, pay effects | Fuel card imports |
 | Accounting | Built-in accounting behind the same API | QuickBooks Online, Xero and others as the backend |
-| Hours of service | Hours entered by hand; trip planning of breaks, resets and hours left on arrival | Live ELD clocks into the same planner; violation alerts; reassignment suggestions |
+| Hours of service | Hours entered by hand, carried on by breaks and rests estimated from the truck's positions (2026-12-24); trip planning of breaks, resets and hours left on arrival | Live ELD clocks into the same planner; violation alerts; reassignment suggestions |
 | Geocoding | US Census, Nominatim | Commercial providers |
 | Drive times | The routing service's own time to the next stop, without traffic (owner's decision, 2026-12-23) | Live traffic; predictive alerts |
 | IFTA boundaries | Public domain lines (US Census, Natural Earth) | Exact Canadian provincial lines (Statistics Canada, 2026-12-22) |

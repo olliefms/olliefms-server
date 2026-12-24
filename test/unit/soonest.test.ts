@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type CertainTrip, certaintyOf } from "../../src/attention/certain.js";
+import { type CertainTrip, certaintiesOf } from "../../src/attention/certain.js";
 import { HOUR } from "../../src/hos/rules.js";
 import { leastTime, soonest } from "../../src/hos/soonest.js";
 import type { TripStopRecord } from "../../src/trips/store.js";
@@ -23,16 +23,14 @@ describe("the least time to drive", () => {
   });
 });
 
-describe("the soonest arrivals", () => {
+describe("the soonest arrival", () => {
   const start = { at: DALLAS, time: 0, offBy: 0, rests: true };
-  it("goes straight through each place, and past one not placed", () => {
-    const [phoenix, sheridan] = soonest(start, [PHOENIX, SHERIDAN]) as [number, number];
-    // 885 miles, then 830 more.
-    expect(hours(phoenix)).toBe(12.3);
-    expect(hours(sheridan)).toBeGreaterThan(32);
-    expect(soonest(start, [null, PHOENIX])).toEqual([0, phoenix]);
-    expect(soonest({ ...start, offBy: 2_000 }, [PHOENIX])).toEqual([0]);
-    expect(soonest({ ...start, at: null }, [PHOENIX])).toEqual([0]);
+  it("goes straight there, and counts no distance where a place is not known", () => {
+    // 885 miles.
+    expect(hours(soonest(start, PHOENIX))).toBe(12.3);
+    expect(soonest(start, null)).toBe(0);
+    expect(soonest({ ...start, offBy: 2_000 }, PHOENIX)).toBe(0);
+    expect(soonest({ ...start, at: null }, PHOENIX)).toBe(0);
   });
 });
 
@@ -57,6 +55,7 @@ const trip = (stops: TripStopRecord[], o: Partial<CertainTrip> = {}): CertainTri
   truckId: "k",
   coDriverId: null,
   crewSince: at(-100),
+  dispatchedAt: at(-100),
   stops,
   ...o,
 });
@@ -67,7 +66,7 @@ const fix = (place: { lat: number; lng: number }, h: number, accuracyMeters: num
   recordedAt: at(h),
 });
 const late = (t: CertainTrip, ...fixes: ReturnType<typeof fix>[]) => {
-  const found = certaintyOf(t, fixes, NOW, 30);
+  const [found = null] = certaintiesOf(t, fixes, NOW, 30);
   return found && [found.stopId, hours(found.lateBy)];
 };
 
@@ -106,6 +105,17 @@ describe("trips certain to be late", () => {
     // No departure: it may have left as soon as it came.
     const early = [stop("p", DALLAS, { due: 0, actualArrival: at(-20) }), stop("d", PHOENIX, { due: 5 })];
     expect(late(trip(early))).toBeNull();
+  });
+
+  it("does not send a truck back to a stop it may have passed with no time recorded", () => {
+    // Near Flagstaff, 120 miles short of Phoenix, with Albuquerque behind it.
+    const albuquerque = { lat: 35.08, lng: -106.65, state: "NM" };
+    const passed = trip([
+      stop("p", DALLAS, { due: -20, actualArrival: at(-20), actualDeparture: at(-19) }),
+      stop("w", albuquerque),
+      stop("d", PHOENIX, { due: 5 }),
+    ]);
+    expect(late(passed, fix({ lat: 35.2, lng: -111.6 }, 0))).toBeNull();
   });
 
   it("counts no rests where other rules may let a driver go on", () => {

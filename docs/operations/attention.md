@@ -61,10 +61,12 @@ get there on time, whether or not anybody entered hours. It is free in the open 
 and needs no setting. Only what is certain is listed, so every doubt goes in
 the trip's favour:
 
-- The truck goes in a straight line at 75 mph, whatever
-  `HOS_AVERAGE_SPEED_MPH` says, spends no time at its stops and waits for no
+- The truck goes straight to the stop at 75 mph, whatever
+  `HOS_AVERAGE_SPEED_MPH` says, past the stops before it and waiting for no
   appointment. Entered and routed miles are not used. A facility without
-  coordinates adds none.
+  coordinates is never out of reach.
+- A stop the truck may have made since its last recorded stop, or since dispatch, by its
+  positions and the time between them, is left out: perhaps nobody recorded it.
 - A driver alone is fully rested, and takes a 10-hour rest only after 13 hours
   of driving (11, and the two more for bad weather met on the way), or a
   30-minute break after 8. No rests are counted for a team, for a trip and truck
@@ -87,7 +89,9 @@ for everyone who may read hours.
 
 To put one right, change the appointment, or give the trip another truck or a
 second driver. If the truck did get further than the list knows, record the
-stop's times. An item that rests on where the truck was seen goes only to those
+stop's times. The rests are those of the federal rules for general freight:
+emergency declarations and the farm exemptions are not known here, though 75 mph
+in a straight line leaves more room than the farm ones give. An item that rests on where the truck was seen goes only to those
 with `positions:read`. A driver's phone counts as the truck. The reasons are in
 [design/certainly-late.md](../design/certainly-late.md).
 

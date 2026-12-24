@@ -1,7 +1,7 @@
 import { haversineMiles } from "../ifta/distance.js";
 import { BREAK, DAILY_REST, HOUR } from "./rules.js";
 
-// The soonest a truck could reach each of its stops if everything went its way:
+// The soonest a truck could reach a stop if everything went its way:
 // a driver with all their hours, the straight line, no traffic, no time spent
 // at the stops and none waited for an appointment. Not a plan (plan.ts is): a
 // stop late by this is late whatever the driver's hours are, so every doubt
@@ -9,7 +9,7 @@ import { BREAK, DAILY_REST, HOUR } from "./rules.js";
 
 // The most a plan may be told to drive at (HOS_AVERAGE_SPEED_MPH). No truck
 // averages more, stops for fuel included.
-const BEST_MPH = 75;
+export const BEST_MPH = 75;
 // 11 hours, and the two more that adverse conditions met on the way allow.
 const DRIVE_BEFORE_REST = 13 * HOUR;
 const DRIVE_BEFORE_BREAK = 8 * HOUR;
@@ -39,15 +39,11 @@ export function leastTime(driving: number, rests: boolean): number {
   return driving + Math.max(resting, driving > DRIVE_BEFORE_BREAK ? BREAK : 0);
 }
 
-// The soonest arrival at each place, in order. One without coordinates adds
-// no miles: the line goes past it.
-export function soonest(start: Start, places: ReadonlyArray<Point | null>): number[] {
-  let last = start.at;
-  let miles = 0;
-  return places.map((place) => {
-    if (last && place) miles += haversineMiles(last.lat, last.lng, place.lat, place.lng);
-    last = place ?? last;
-    const least = Math.max(0, miles - start.offBy);
-    return start.time + leastTime((least / BEST_MPH) * HOUR, start.rests);
-  });
+// The soonest arrival at a place, straight there: a stop on the way with no time
+// recorded may have been made already, so nothing is counted for it. Without
+// coordinates, there is no distance to count.
+export function soonest(start: Start, place: Point | null): number {
+  if (!start.at || !place) return start.time;
+  const miles = haversineMiles(start.at.lat, start.at.lng, place.lat, place.lng);
+  return start.time + leastTime((Math.max(0, miles - start.offBy) / BEST_MPH) * HOUR, start.rests);
 }

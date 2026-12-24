@@ -14,6 +14,7 @@ import {
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
 import { UNDER_WAY } from "../policy/positions.js";
+import { METERS_PER_MILE } from "../routing/router.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -328,6 +329,48 @@ export async function latestOnTrips(db: Pick<Tx, "execute">, tripIds: string[], 
     });
   }
   return out;
+}
+
+// Of these stops, by id, those a trip's truck may have been to since a moment,
+// at up to so many miles an hour, going by the same positions: between two of them
+// there was time to go there and on. Each is taken with the one before the last,
+// so that a stray one doesn't hide a visit; before the first there may have been
+// one anywhere near enough.
+export async function perhapsVisited(
+  db: Pick<Tx, "execute">,
+  stops: ReadonlyArray<{ tripId: string; stopId: string; at: { lat: number; lng: number }; since: Date }>,
+  mph: number,
+): Promise<Set<string>> {
+  if (!stops.length) return new Set();
+  const result = await db.execute(sql`
+    select s.stop_id
+    from (values ${sql.join(
+      stops.map(
+        (s) =>
+          sql`(${s.tripId}::uuid, ${s.stopId}::uuid, ${s.at.lat}::float8, ${s.at.lng}::float8, ${s.since.toISOString()}::timestamptz)`,
+      ),
+      sql`, `,
+    )}) as s (trip_id, stop_id, lat, lng, since)
+    join ${trip} t on t.id = s.trip_id
+    where exists (
+      select 1 from (
+        select x.recorded_at, x.away, lag(x.recorded_at, 2) over w as before_at, lag(x.away, 2) over w as before_away
+        from (
+          select p.id, p.recorded_at,
+            greatest(0, 7917.6 * asin(sqrt(least(1,
+              power(sin(radians(p.lat - s.lat) / 2), 2) +
+              cos(radians(p.lat)) * cos(radians(s.lat)) * power(sin(radians(p.lng - s.lng) / 2), 2))))
+              - 1 - coalesce(p.accuracy_meters, 0) / ${METERS_PER_MILE}::float8) as away
+          from ${position} p
+          where p.truck_id = t.truck_id and p.recorded_at >= greatest(t.crew_since, s.since)
+            and (p.source <> ${DRIVER_KIND} or p.driver_id in (t.driver_id, t.co_driver_id))
+        ) x
+        window w as (order by x.recorded_at, x.id)
+      ) y
+      where y.away + coalesce(y.before_away, 0)
+        <= ${mph}::float8 * extract(epoch from y.recorded_at - coalesce(y.before_at, s.since)) / 3600
+    )`);
+  return new Set((result.rows as Array<{ stop_id: string }>).map((r) => r.stop_id));
 }
 
 // The first and the last of them since a moment.

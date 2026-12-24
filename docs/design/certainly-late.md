@@ -1,6 +1,6 @@
 # Trips that are certain to be late
 
-Decisions CL1 to CL8 (2026-12-24). A test showed a truck near Atlanta with a
+Decisions CL1 to CL9 (2026-12-24). A test showed a truck near Atlanta with a
 pickup in Wyoming the next morning, some 51 hours out of reach, that
 `GET /v1/attention` said nothing about, because its driver had no hours
 entered. The owner decided that "late even if fully rested" is listed, free, in
@@ -36,6 +36,12 @@ the open core. How it is used: [operations/attention.md](../operations/attention
   the last stop's time, must agree. Each counts from when it was taken, so an
   old one is not wrong, only weaker. One item can rest on a position only for
   those with `positions:read`; hours are not shown, so `hos:read` is not asked for.
+
+- **CL9. A stop with no time is perhaps made, not missed.** Drivers forget to
+  tap, and a place driven past quickly records nothing. So each stop is
+  measured straight from the truck, never through the ones before it, and a stop
+  the truck had time to go to between two of its positions is not listed. The price
+  is a pickup and delivery too far apart, which shows only as the truck goes.
 
 **Not done.** Dispatch doesn't warn of it, and no notification is sent. An
 earlier trip the truck must finish first is not counted. A driver flying to a

@@ -363,6 +363,35 @@ describe("trips", () => {
     );
   });
 
+  it("does not call a pickup out of reach that was made with nobody recording it", async () => {
+    const [reporter] = await t.db.select().from(principal).where(eq(principal.username, "at-owner"));
+    const trip = await crewed(await loadFor({ pickup: ahead(1), delivery: ahead(40) }));
+    await dispatch(trip);
+    const began = new Date(ago(12));
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: began, crewSince: began })
+      .where(eq(tripTable.id, trip.id));
+    const seen = (hoursAgo: number, lat: number, lng: number) =>
+      t.db.insert(position).values({
+        truckId: (trip.truck as Rec).id,
+        recordedAt: new Date(ago(hoursAgo)),
+        lat,
+        lng,
+        source: "device",
+        reportedBy: reporter?.id as string,
+      });
+    // Parked near Atlanta since it was dispatched: it can't be in Dallas in an hour.
+    for (const h of [11.9, 11, 10]) await seen(h, 33.95, -84.4);
+    for (const h of [0.3, 0.2, 0.1]) await seen(h, 33.95, -84.4);
+    expect(await one(as.dispatcher, trip.id, "trip_late")).toMatchObject({ facts: { basis: "best_case" } });
+    // Had it been in Dallas ten hours ago, it may have loaded there.
+    await t.db.delete(position).where(eq(position.truckId, (trip.truck as Rec).id));
+    for (const h of [11.9, 11, 10]) await seen(h, 32.9, -96.8);
+    for (const h of [0.3, 0.2, 0.1]) await seen(h, 33.95, -84.4);
+    expect(await one(as.dispatcher, trip.id, "trip_late")).toBeUndefined();
+  });
+
   it("notices a trip gone quiet, and a truck held", async () => {
     const trip = await crewed(await loadFor({ pickup: ago(9), delivery: ahead(20) }));
     await dispatch(trip);

@@ -108,9 +108,10 @@ describe("hours carried on from what the truck did", () => {
       expect(e.estimate?.stay).toMatchObject({ counted: "unconfirmed", atStop: true, to: h(16) });
       // What the driver may say of it, ready to enter.
       expect(asEntry(e.estimate?.stay?.offDuty as never, rule.limit)).toMatchObject({
-        status: "off_duty",
+        // Over since: back on duty, with the rest in it.
+        status: "on_duty",
         asOf: new Date(h(16)).toISOString(),
-        restingSince: new Date(h(5)).toISOString(),
+        restingSince: null,
         driveMinutes: 660,
         windowMinutes: 840,
         cycleMinutes: 45 * 60,
@@ -313,6 +314,32 @@ describe("hours carried on from what the truck did", () => {
     });
   });
 
+  it("does not let an answered stay run on at a dock next door", () => {
+    // A night, or a lunch, then half a mile and hours of loading.
+    for (const t of [
+      track().drive(5).park(10.5).nudge(0.6).park(3),
+      track().drive(5).park(0.75).nudge(0.6).park(9),
+    ]) {
+      const first = t.chunks.filter((c) => c.kind === "still" && c.west === -95).at(-1)?.to as number;
+      const asked = seen(entered(), t.chunks, first + MINUTE);
+      const entry = asEntry(asked.estimate?.stay?.offDuty as never, rule.limit);
+      const said = entered({
+        asOf: Date.parse(entry.asOf),
+        status: entry.status,
+        drive: entry.driveMinutes * MINUTE,
+        window: entry.windowMinutes * MINUTE,
+        cycle: entry.cycleMinutes * MINUTE,
+        breakIn: entry.breakMinutes * MINUTE,
+      });
+      const now = t.chunks.at(-1)?.to as number;
+      const [drive, window, cycle] = left(seen(entered(), t.chunks, now), now) as [number, number, number];
+      const answered = left(seen(said, t.chunks, now), now);
+      expect(answered.slice(0, 2)).toEqual([drive, window]);
+      // Off duty, a lunch uses none of the cycle; nothing after it does so.
+      expect((answered[2] as number) - cycle).toBeLessThanOrEqual(0.76);
+    }
+  });
+
   it("stops asking about a time parked once the truck was lost for 10 hours", () => {
     const t = track().drive(2).park(1).silent(11, 3).park(1);
     const e = seen(entered(), t.chunks, h(15));
@@ -332,7 +359,7 @@ describe("hours carried on from what the truck did", () => {
       window: entry.windowMinutes * MINUTE,
       cycle: entry.cycleMinutes * MINUTE,
       breakIn: entry.breakMinutes * MINUTE,
-      restingSince: Date.parse(entry.restingSince as string),
+      restingSince: null,
       recap: entry.recapMinutes.map((m) => m * MINUTE),
     });
     const again = projectSeen(

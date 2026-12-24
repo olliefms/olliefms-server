@@ -16034,7 +16034,7 @@
               "counted": {
                 "type": "string",
                 "enum": ["rest", "unconfirmed", "short"],
-                "description": "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty"
+                "description": "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty; don't ask of these unprompted, since a driver who worked for part of it would confirm too long a rest"
               },
               "ifOffDuty": {
                 "$ref": "#/components/schemas/HosHoursReady"
@@ -16101,7 +16101,7 @@
           "restingSince",
           "recapMinutes"
         ],
-        "description": "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)"
+        "description": "What to enter when the driver was off duty all that time (and through the rests in `rests` before it): at rest while still parked; back on duty once it is over, with the rest in its clocks"
       },
       "HosPlan": {
         "type": "object",

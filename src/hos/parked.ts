@@ -258,7 +258,9 @@ export function projectSeen(
       to: to === now ? null : to,
       atStop: here,
       counted,
-      offDuty: clocked(offDuty, to, from),
+      // One that is over is entered as back on duty: nothing else would say when
+      // it ended, and a rest entered goes on until the truck is a mile away.
+      offDuty: clocked(offDuty, to, to === now ? from : null),
       onDuty: clocked(onDuty, to, null),
     };
   };

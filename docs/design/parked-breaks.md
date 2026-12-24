@@ -57,8 +57,10 @@ duty unless the carrier relieved the driver.
 - **PB12. One tap confirms or corrects.** The answer carries both versions of one
   time parked, off duty and on duty, ready to send back as an ordinary entry: the
   latest of 10 hours or more, else the latest of 30 minutes or more, so a lunch
-  does not hide the night. The same works before 10 hours are up, for a driver
-  who has just gone off duty. An answer never turns another guess into something
+  does not hide the night. "Off duty" for a time that is over is entered as back
+  on duty since, the rest already in its clocks; for one still going on, as at
+  rest. Apps ask only of 10 hours or more: a driver who unloaded for two hours and
+  then went off duty would confirm two hours too many. An answer never turns another guess into something
   said: "on duty" counts every estimated rest as worked, and "off duty" says so of
   those before it too. A split somebody entered is kept with the answer.
 - **PB13. `HOS_FROM_POSITIONS`, on by default**, for each company to turn off.
@@ -86,7 +88,9 @@ estimate, and is put right with one tap.
 
 **Not done.** Personal conveyance looks like driving. A traffic jam of over 30
 minutes without moving a quarter mile looks like a break. The question is not
-asked by a push: the apps show it. Known limits: one position from the truck
+asked by a push: the apps show it. Known limits: a rest somebody
+entered at a stop is believed there too, so a driver who starts to load must
+enter that; one position from the truck
 itself since the entry leaves the phone unused for all of that time; a driver
 seated in no truck is not seen between trips; only dispatched trips give stops;
 a facility without coordinates is recognised only by a recorded arrival.

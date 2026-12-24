@@ -103,11 +103,13 @@ const EstimateView = z
         counted: z.enum(["rest", "unconfirmed", "short"]).openapi({
           description:
             "rest: counted as a 10-hour rest. unconfirmed: long enough for one, but at a stop, or with the " +
-            "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty",
+            "truck not seen for part of it: ask the driver. short: under 10 hours, counted as on duty; " +
+            "don't ask of these unprompted, since a driver who worked for part of it would confirm too long a rest",
         }),
         ifOffDuty: Entry.openapi({
           description:
-            "What to enter when the driver was off duty all that time (and through the rests in `rests` before it)",
+            "What to enter when the driver was off duty all that time (and through the rests in `rests` before " +
+            "it): at rest while still parked; back on duty once it is over, with the rest in its clocks",
         }),
         ifOnDuty: Entry.openapi({
           description: "What to enter when the driver was on duty then (and through every one of `rests`)",

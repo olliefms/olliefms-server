@@ -88,7 +88,7 @@ add trucks and pair tablets, and without finding what the last visitor typed.
 - **DM16. The trucks move by themselves**, by the server's clock and its own map of main roads, at 54 to 60 mph with time at the docks. Eleven
   of the twelve trucks are driven, and any truck the visitor dispatches too; the visitor's own driver and trucks with a tablet in use are left to
   them. Nothing is remembered between runs: where a truck is follows from its trip's records. So a demo nobody looks at costs nothing,
-  and is brought up to date when somebody comes back. Appointments and the drivers' hours fit the road, except for two trucks that start out late, so
+  and is brought up to date when somebody comes back. Appointments and the drivers' hours fit the road, except for two trucks that run late while a demo waits for its visitor, so
   that the office has something to act on and the rest looks like a company that runs well. After a run the job rests three times as long as it took, so many demos in
   use slow each other's trucks down, not real companies.
 - **DM17. It ends by itself:** a day after it was last used, and after seven days at the latest. Everything goes, the
@@ -96,7 +96,7 @@ add trucks and pair tablets, and without finding what the last visitor typed.
   test counts every table of a real company, the front door and the default company before and after.
 - **DM18. Three stand ready, made one at a time in the background.** Making one writes a few thousand rows and takes ten seconds or
   more. A review showed that making them while visitors wait let a dozen presses at once hold real companies up for 20 seconds. So a visitor gets one that is ready, and when there is none
-  the page asks them to press again in half a minute.
+  the page asks them to press again in half a minute. One that has waited four hours is replaced, and the visitor's own driver gets a new trip as the demo is given out, so that nobody starts with a day gone stale.
 - **DM19. A fair share of the places.** One network may have a fifth of them at a time (never fewer than four), known by a hash of its address that is deleted with
   the demo, and starts 12 an hour. When all are taken, the demo unused for longest makes room once it has been left for 30 minutes, or
   for 10 minutes if it was only looked at (two hours and 20 minutes at first, which let too few visitors in on a small server). The page says so, and tells

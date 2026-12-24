@@ -497,6 +497,51 @@ describe("its trucks", () => {
   });
 });
 
+describe("a demo that waited for its visitor", () => {
+  it("is given with a new trip for the driver, and a truck that sat still starts where it stopped", async () => {
+    expect((await press()).res.status).toBe(503);
+    await makeSpare();
+    const [spare] = (await live()).filter((d) => !d.demoUsedAt);
+    const id = spare?.id as string;
+    const trips = () => runInTenant(id, () => t.db.select().from(trip));
+    const fleet = await runInTenant(id, () => fleetOf(t.db));
+    const crew = fleet?.crews[0];
+    const own = async () =>
+      (await trips()).filter((x) => x.truckId === crew?.truckId && x.status === "dispatched");
+    const [old] = await own();
+    await runInTenant(id, () =>
+      t.db.execute(sql`update trip set updated_at = now() - interval '2 hours' where id = ${old?.id}`),
+    );
+    // While it waits, nothing is changed for nobody.
+    await runInTenant(id, () => driveFleet(t.db));
+    expect((await own()).map((x) => x.id)).toEqual([old?.id]);
+
+    const d = await start("driver");
+    expect(d.id).toBe(id);
+    await enter(d, "driver");
+    const [now, ...more] = await own();
+    expect(more).toEqual([]);
+    expect(now?.id).not.toBe(old?.id);
+    // Not again when they come back in.
+    await runInTenant(id, () => driveFleet(t.db));
+    expect((await own()).map((x) => x.id)).toEqual([now?.id]);
+
+    // Nobody looked for hours: trips end and begin at one place, and no truck
+    // goes back to where it was last seen to start the next.
+    await runInTenant(id, async () => {
+      await driveFleet(t.db, new Date(Date.now() + 9 * 3_600_000));
+      const { rows } = await t.db.execute<{ hours: number }>(sql`
+        select extract(epoch from s.actual_arrival - x.dispatched_at)::float / 3600 as hours
+        from trip x join trip_stop s on s.trip_id = x.id and s.position = 1
+        where x.dispatched_at > now() + interval '1 minute' and s.actual_arrival is not null
+          and x.truck_id <> ${crew?.truckId}`);
+      expect(rows.length).toBeGreaterThan(2);
+      expect(Math.max(...rows.map((r) => Number(r.hours)))).toBeLessThan(0.5);
+    });
+    await endVisitorDemo(t.db, id);
+  }, 60_000);
+});
+
 describe("the reset", () => {
   it("leaves a demo in use alone, and takes away an unused one whole, and nothing of anyone else's", async () => {
     const real = await idOf("real");

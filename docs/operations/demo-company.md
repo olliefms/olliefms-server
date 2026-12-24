@@ -115,7 +115,7 @@ the company's name and the export can't be changed or used (403 `demo-blocked`).
 with it: what they put in (a paired tablet's positions too), their sessions, which may hold their internet address and browser, and a hash of their network's address. Your
 database's backups and your proxy's logs keep theirs for as long as you set.
 
-**What they cost.** Three are kept ready, and each is a few MB in the database. The trucks of those in use move every 30 seconds, less often when many are in use: moving them takes a server at most a quarter of the time, whatever `DEMO_VISITORS_MAX` is. The address of a demo is all anyone needs to look
+**What they cost.** Three are kept ready, each made anew when it has waited four hours, and each is a few MB in the database. The trucks of those in use move every 30 seconds, less often when many are in use: the job that moves them takes at most a quarter of the time, whatever `DEMO_VISITORS_MAX` is. The address of a demo is all anyone needs to look
 into it, so the page asks visitors to put nothing real there.
 
 **Switching them off.** Take `DEMO_VISITOR_URL` away and restart. Nobody can start or enter one then, and those there are end as above. In

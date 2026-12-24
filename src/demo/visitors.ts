@@ -45,7 +45,9 @@ const LOOKED_IN_MS = 5 * 60_000;
 const LOOKED_IN_GIVES_WAY_MS = 10 * 60_000;
 // How many stand ready, for how long, and how long making one may take.
 export const SPARES = 3;
-const SPARE_FOR_MS = 48 * HOUR;
+const SPARE_FOR_MS = 4 * HOUR;
+// Another is made this long before one that waits is too old to give.
+const REPLACED_MS = 10 * 60_000;
 const MAKING_MS = 5 * 60_000;
 // A write that began before the deletion did is over by then, as is the time each
 // process trusts what it knows of a tenant (src/tenancy/service.ts).
@@ -123,7 +125,7 @@ async function makeDemo(db: Db, config: Config, accounts: VisitorAccounts, wante
   const settings = config.demoVisitors as DemoVisitorsConfig;
   const row = await underLock(db, async (tx, live) => {
     const now = Date.now();
-    const spare = live.filter((t) => !t.demoUsedAt && endsAt(t) > now);
+    const spare = live.filter((t) => !t.demoUsedAt && endsAt(t) > now + (t.demoReadyAt ? REPLACED_MS : 0));
     if (spare.length >= wanted || spare.some((t) => !t.demoReadyAt) || live.length >= settings.max)
       return undefined;
     const slug = newSlug();

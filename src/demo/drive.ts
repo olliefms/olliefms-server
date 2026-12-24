@@ -2,7 +2,18 @@ import { and, asc, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { recordCheckCall } from "../checkCalls/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
-import { customer, device, facility, load, position, principal, trip, truck } from "../db/schema/index.js";
+import {
+  customer,
+  device,
+  driverHours,
+  facility,
+  load,
+  position,
+  principal,
+  tenant,
+  trip,
+  truck,
+} from "../db/schema/index.js";
 import { lockFleet } from "../fleet/common.js";
 import { placeNearAgain } from "../geocoding/places.js";
 import { recordHours } from "../hos/store.js";
@@ -11,6 +22,7 @@ import { type PositionPoint, recordPositions } from "../positions/store.js";
 import { ownMap } from "../routing/highways.js";
 import { askSoon } from "../routing/job.js";
 import type { Point } from "../routing/legs.js";
+import { requireTenantId } from "../tenancy/context.js";
 import { completeTrip, createTrip, dispatchTrip, findTrip, updateTripStop } from "../trips/store.js";
 import { demoActor, endTrip } from "./data.js";
 import {
@@ -45,8 +57,11 @@ const PLANNED_MPH = 48;
 const SHORTEST_LANE = 120;
 const LONGEST_LANE = 480;
 const NEARBY_METERS = 320_000;
-// Of the trucks at the start, those that run late, for the office to see.
+// Of the trucks in a demo that waits for its visitor, those that run late, for
+// the office to see.
 const LATE_AT_THE_START = [4, 8];
+// The visitor's own trip is made anew for them when it is older than this.
+const STALE_FOR_VISITOR_MS = 30 * MINUTE;
 // Two stops, an arrival and a departure each, with room for stops added.
 const STEPS = 12;
 // How far back work is made up for a truck that has been idle.
@@ -178,16 +193,20 @@ async function calledSince(tx: Tx, tripId: string, since: Date): Promise<boolean
   return rows.length > 0;
 }
 
-// Where a truck was when it was sent: its last known place by then, else where its
-// last trip ended, else the yard.
+// Where a truck was when it was sent: its last known place by then or where its
+// last trip ended, whichever is newer, else the yard. Positions are only written
+// while somebody looks, so the last can be from the middle of a trip long over.
 async function cameFrom(tx: Tx, truckId: string, by: Date): Promise<Point> {
   const [last] = await tx
-    .select({ lat: position.lat, lng: position.lng })
+    .select({ lat: position.lat, lng: position.lng, at: position.recordedAt })
     .from(position)
     .where(and(eq(position.truckId, truckId), lte(position.recordedAt, by)))
     .orderBy(desc(position.recordedAt))
     .limit(1);
-  return last ?? (await lastStop(tx, truckId))?.stop?.directions.at ?? YARD;
+  const stop = (await lastStop(tx, truckId))?.stop;
+  const left = stop?.actualDeparture;
+  if (stop?.directions.at && left && left <= by && (!last || left > last.at)) return stop.directions.at;
+  return last ? { lat: last.lat, lng: last.lng } : YARD;
 }
 
 const openTrips = (tx: Tx, truckId: string) =>
@@ -232,9 +251,7 @@ async function giveWork(
   start: string | undefined,
   at: Date,
   customers: number[],
-  // Driven by the server, which then says what hours the driver has.
-  driven: boolean,
-  late = false,
+  late: boolean,
 ): Promise<void> {
   const here = await cameFrom(tx, crew.truckId, at);
   const near = PLACE_KEYS.filter((k) => {
@@ -264,7 +281,19 @@ async function giveWork(
     at,
   );
   await dispatchTrip(tx, actor, planned.id, at);
-  if (driven) await recordHours(tx, actor, crew.driverId, { ...hoursLeft(0), asOf: at }, at);
+  if (await hoursAreOurs(tx, actor, crew.driverId))
+    await recordHours(tx, actor, crew.driverId, { ...hoursLeft(0), asOf: at }, at);
+}
+
+// Whether nobody but the server said what hours a driver has left.
+async function hoursAreOurs(tx: Tx, actor: SignedIn, driverId: string): Promise<boolean> {
+  const [last] = await tx
+    .select({ by: driverHours.createdBy })
+    .from(driverHours)
+    .where(eq(driverHours.driverId, driverId))
+    .orderBy(desc(driverHours.asOf), desc(driverHours.id))
+    .limit(1);
+  return !last || last.by === actor.principalId;
 }
 
 const halfHour = (ms: number) => new Date(Math.ceil(ms / (30 * MINUTE)) * 30 * MINUTE);
@@ -316,6 +345,11 @@ async function inTheirHands(tx: Tx, now: Date): Promise<Set<string>> {
 export async function driveFleet(db: Db, now = new Date(), fresh = false): Promise<void> {
   const fleet = await fleetOf(db);
   if (!fleet) return;
+  const [mine] = await db
+    .select({ usedAt: tenant.demoUsedAt, givenAt: tenant.demoGivenAt })
+    .from(tenant)
+    .where(eq(tenant.id, requireTenantId()));
+  const waiting = mine?.usedAt === null;
   const places: Array<PositionPoint> = [];
   const theirs = await db.transaction((tx) => inTheirHands(tx, now));
   for (const [i, crew] of fleet.crews.entries()) {
@@ -326,8 +360,8 @@ export async function driveFleet(db: Db, now = new Date(), fresh = false): Promi
         await lockFleet(tx);
         const actor = await demoActor(tx);
         return personal
-          ? lookAfter(tx, actor, fleet, crew, now)
-          : work(tx, actor, fleet, crew, i, now, fresh);
+          ? lookAfter(tx, actor, fleet, crew, now, i === 0 ? (mine?.givenAt ?? null) : null)
+          : work(tx, actor, fleet, crew, i, now, fresh, waiting);
       });
       if (seen) places.push({ ...seen, recordedAt: now, truckId: crew.truckId, driverId: null });
     } catch (err) {
@@ -387,6 +421,7 @@ async function work(
   index: number,
   now: Date,
   fresh: boolean,
+  waiting: boolean,
 ): Promise<Seen | undefined> {
   for (let round = 0; round <= ROUNDS; round += 1) {
     const open = await openTrips(tx, crew.truckId);
@@ -413,8 +448,16 @@ async function work(
             ),
           );
     if (at > now) return undefined;
-    const late = fresh && round === 0 && LATE_AT_THE_START.includes(index);
-    await giveWork(tx, actor, fleet, crew, end?.key, at, customers, true, late);
+    await giveWork(
+      tx,
+      actor,
+      fleet,
+      crew,
+      end?.key,
+      at,
+      customers,
+      waiting && LATE_AT_THE_START.includes(index),
+    );
   }
   return undefined;
 }
@@ -442,9 +485,14 @@ async function lookAfter(
   fleet: Fleet,
   crew: Fleet["crews"][number],
   now: Date,
+  // When the demo was given to its visitor, for the truck they drive in it.
+  givenAt: Date | null,
 ): Promise<undefined> {
   const [open] = await openTrips(tx, crew.truckId);
-  if (open && !(await endForgotten(tx, actor, open, now))) return;
+  // Made while the demo waited for them: they get one that isn't late already.
+  const stale = open && givenAt && givenAt.getTime() - open.updatedAt.getTime() > STALE_FOR_VISITOR_MS;
+  if (stale) await endTrip(tx, actor, open.id, now);
+  else if (open && !(await endForgotten(tx, actor, open, now))) return;
   const customers = await customersFor(tx, fleet);
   if (!customers.length || !(await atWork(tx, crew))) return;
   const end = await lastEnd(tx, fleet, crew.truckId);

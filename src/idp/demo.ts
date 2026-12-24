@@ -114,23 +114,25 @@ export type DemoPagesDeps = {
 export type DemoDoor = {
   kind(): Promise<"front-door" | "visitor" | null>;
   // The front door's three buttons, and a way back to a demo already begun.
-  frontDoor(headers: Headers, csrfToken: string): Promise<Html>;
+  // said: the page says something above it already.
+  frontDoor(headers: Headers, csrfToken: string, said?: boolean): Promise<Html>;
 };
 
 export function demoDoor({ db, config }: Pick<DemoPagesDeps, "db" | "config">): DemoDoor {
   return {
     kind: async () => (config.demoVisitors ? demoKind(db) : null),
-    async frontDoor(headers, csrfToken) {
+    async frontDoor(headers, csrfToken, said = false) {
       const secure = (config.idp as IdpConfig).issuer.startsWith("https://");
       const slug = readCookie(headers, visitCookie(secure));
       const begun = await visitAt(db, slug);
       const token = html`<input type="hidden" name="csrf" value="${csrfToken}">`;
       const rules = html`<p class="reference">Everything in it is made up, and nothing is sent to anyone: no
 email, no messages. Please don't put real names or papers in it. It is deleted a day after you last used it.
-When all demos are taken, one left unused may end early to make room: after 30 minutes, or 10 if you only looked in.</p>
+When all demos are taken, one left unused may end early to make room: after 30 minutes, or 10 if you only looked in,
+and sooner on a network with more than three.</p>
 ${demoPrivacy(config)}`;
       if (!begun)
-        return html`${slug ? html`<p>The demo you started before has ended. You can start a new one.</p>\n` : ""}<p>Look around a sample trucking company, with trucks on the road. You get one of your own, to
+        return html`${slug && !said ? html`<p>The demo you started before has ended. You can start a new one.</p>\n` : ""}<p>Look around a sample trucking company, with trucks on the road. You get one of your own, to
 change as you like. Who do you want to be?</p>
 <form method="post" action="${DEMO_START_PATH}" class="roles">
 ${token}
@@ -177,6 +179,7 @@ export function mountDemoPages(app: OpenAPIHono<PrincipalEnv>, deps: DemoPagesDe
     const body = html`${message ? html`<p class="error" role="alert">${message}</p>\n` : ""}${await door.frontDoor(
       headers,
       csrf.preSessionToken(value),
+      message !== undefined,
     )}`;
     return pageResponse(layout(branding, "Try the demo", body), { status, hasForm: true, headers: out });
   };

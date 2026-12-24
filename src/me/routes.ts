@@ -15,6 +15,7 @@ import {
   trailer,
   truck,
 } from "../db/schema/index.js";
+import { featureOn } from "../features/store.js";
 import { fleetToday } from "../fleet/common.js";
 import {
   authorityFor,
@@ -382,7 +383,7 @@ async function equipmentOf(db: Db, p: SignedIn) {
     const tunables = await tenantTunables(tx);
     const units = [own.truckId, ...own.trailerIds];
     const due = [];
-    for (const unitId of units) {
+    for (const unitId of (await featureOn(tx, "maintenance")) ? units : []) {
       for (const item of await dueItems(tx, { unitId }, today, tunables)) {
         if (item.state !== "ok") due.push(item);
       }

@@ -23,6 +23,7 @@ import {
 import { ExpenseSummary, expensesOf } from "../expenses/summary.js";
 import { FACILITY_ISSUES, FACILITY_ISSUES_ARE } from "../facilities/hours.js";
 import { ShownHours } from "../facilities/routes.js";
+import { featureOn } from "../features/store.js";
 import {
   authorityFor,
   caller,
@@ -1464,7 +1465,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   simple(dispatchRoute, "PUT", "/dispatch", async (tx, current, id) => {
     const row: (TripRecord & { warnings?: string[] }) | undefined = await dispatchTrip(tx, current, id);
     if (!row) return undefined;
-    const late = readsAllHours(current) ? await hoursWarnings(tx, row) : [];
+    const late =
+      readsAllHours(current) && (await featureOn(tx, "hours_of_service")) ? await hoursWarnings(tx, row) : [];
     return late.length ? { ...row, warnings: [...(row.warnings ?? []), ...late] } : row;
   });
   simple(undispatchRoute, "DELETE", "/dispatch", (tx, current, id) => undispatchTrip(tx, current, id));

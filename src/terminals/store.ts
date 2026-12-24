@@ -5,6 +5,7 @@ import { lockForTenant } from "../db/locks.js";
 import { driver, facility, terminal, trailer, truck } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { assertFeature } from "../features/gate.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   defaultTerminal,
@@ -160,6 +161,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
   const timezone = timezoneFor(input.timezone, at?.timezone ?? null);
   const [current] = await tx.select({ id: terminal.id }).from(terminal).where(eq(terminal.isDefault, true));
   const isDefault = input.isDefault === true || !current;
+  if (input.paySchedule) await assertFeature(tx, "driver_pay");
   const replaced = isDefault ? await clearDefault(tx) : null;
   const { set: rates } = payRateChanges(null, input.payRates);
   const [row] = await guardName(
@@ -229,8 +231,10 @@ export async function updateTerminal(
       cols.payFrequency !== before.payFrequency ||
       cols.payPeriodAnchor !== before.payPeriodAnchor ||
       cols.payDayOffsetDays !== before.payDayOffsetDays
-    )
+    ) {
+      await assertFeature(tx, "driver_pay");
       Object.assign(next, cols);
+    }
   }
   const rates = payRateChanges(before, patch.payRates);
   Object.assign(next, rates.set);

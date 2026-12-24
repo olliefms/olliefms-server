@@ -12,6 +12,7 @@ import {
   trackingWebhookDelivery,
 } from "../db/schema/index.js";
 import { type Brand, getBrand } from "../email/brand.js";
+import { featureOn } from "../features/store.js";
 import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
@@ -463,6 +464,7 @@ export async function deliverTrackingWebhook(db: Db, deps: DeliverDeps, delivery
   // Still shared: the load's tracking on now.
   const [sw] = await db.select().from(loadTracking).where(eq(loadTracking.loadId, d.loadId));
   if (!sw?.enabled) return skip("the load's tracking was turned off");
+  if (!(await featureOn(db, "tracking"))) return skip("the company has tracking switched off");
   const body = JSON.stringify(d.body);
   const messageId = String((d.body as { id?: string }).id ?? d.id);
   const timestamp = Math.floor(now.getTime() / 1000);

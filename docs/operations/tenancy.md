@@ -429,6 +429,9 @@ writes an `admin_audit` row in that tenant. Every instance uses a change within
 ten seconds. Everything else (database, storage, proxies, modules, jobs,
 retention, rate limits) is the instance's alone.
 
+Which features a company uses is its own choice too:
+[feature-switches.md](feature-switches.md).
+
 The values live in `tenant_setting` (keys `tunable:<SETTING>`), beside the
 tenant's other stored settings (`documents.required_default`, the compliance
 scan's daily markers).

@@ -11,13 +11,14 @@ import {
   truck,
   truckTablet,
 } from "../../db/schema/index.js";
+import { FEATURES_KEY, featuresOffFrom } from "../../features/catalog.js";
 import { assetUnavailable } from "../../http/problems.js";
 import { UUID_RE, uuidv7 } from "../../ids.js";
 import {
   type OwnTabletSettings,
   ownTabletSettings,
+  scopesOfTablet,
   type TabletSettings,
-  tabletScopes,
   tabletSettings,
 } from "./deviceScopes.js";
 import { setStatus } from "./directory.js";
@@ -94,6 +95,8 @@ export const COMPANY_TABLET_KEY = "truckTablets";
 const CHOICES = {
   company: sql<unknown>`(select ${tenantSetting.value} from ${tenantSetting}
     where ${tenantSetting.tenantId} = "device"."tenant_id" and ${tenantSetting.key} = ${COMPANY_TABLET_KEY})`,
+  features: sql<unknown>`(select ${tenantSetting.value} from ${tenantSetting}
+    where ${tenantSetting.tenantId} = "device"."tenant_id" and ${tenantSetting.key} = ${FEATURES_KEY})`,
   own: sql<unknown>`(select ${truckTablet.settings} from ${truckTablet}
     where ${truckTablet.truckId} = ${device.truckId})`,
 };
@@ -126,6 +129,7 @@ const flatten = (row: {
   lastSeenAt: Date | null;
   health: Record<string, unknown> | null;
   company: unknown;
+  features: unknown;
   own: unknown;
 }): DeviceWithStatus => ({
   ...row.device,
@@ -133,7 +137,7 @@ const flatten = (row: {
   lastSeenAt: row.lastSeenAt,
   health: healthOf(row.health),
   ownSettings: ownTabletSettings(row.own),
-  scopes: tabletScopes(tabletSettings(row.company, row.own)),
+  scopes: scopesOfTablet(featuresOffFrom(row.features), row.company, row.own),
 });
 
 export async function findDevice(store: Db | Tx, id: string): Promise<DeviceWithStatus | undefined> {
@@ -359,9 +363,13 @@ export async function resolveDeviceToken(db: Db, token: string, now = new Date()
     .where(and(eq(deviceCredential.tokenHash, tokenHash), live(now)))
     .limit(1);
   if (!row) return undefined;
-  const { company, own, ...found } = row;
-  const tablet = tabletSettings(company, own);
-  return { ...found, tablet, scopes: tabletScopes(tablet) } satisfies ResolvedDevice;
+  const { company, features, own, ...found } = row;
+  const off = featuresOffFrom(features);
+  return {
+    ...found,
+    tablet: tabletSettings(off, company, own),
+    scopes: scopesOfTablet(off, company, own),
+  } satisfies ResolvedDevice;
 }
 
 // For an open stream's heartbeat: the same credential still resolves, and the
@@ -387,6 +395,6 @@ export async function deviceCredentialLive(
     )
     .limit(1);
   if (!row) return false;
-  const held = new Set(tabletScopes(tabletSettings(row.company, row.own)));
+  const held = new Set(scopesOfTablet(featuresOffFrom(row.features), row.company, row.own));
   return credential.scopes.every((scope) => held.has(scope));
 }

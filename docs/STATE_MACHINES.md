@@ -2208,3 +2208,25 @@ Invariants:
 - **VI4.** A file is deleted from the document store only while neither a `blob` nor a `v2_upload_part` row without `dropped_at` names it, under its lock (`deleteFiles`, src/documents/sweep.ts). `document purge` keeps to the same rule.
 - **VI5.** Replacing an import locks the tenant's own rows, never a table.
 - **VI6.** From looking that every file is stored until it commits, an import holds the tenant's files lock (`holdDeletions`), which every deletion shares.
+
+## 58. Company feature
+
+No migration (tenant setting `features`; operations: docs/operations/feature-switches.md; decisions FS1 to FS14: docs/design/feature-switches.md). Whether a company uses each feature in `FEATURES` (src/features/catalog.ts). Stored as what is off and since when, `{"ifta": "<time>"}`; written only by `setFeatures` (src/features/store.ts).
+
+| From | Event | To |
+| --- | --- | --- |
+| On (no entry) | `PATCH /v1/settings/features` or `olliefms tenant features set` with it off; `POST /v1/instance/tenants` with it off | Off, since now |
+| Off | the same, with it on | On; the entry is removed |
+| either | asked for as it is | no change, `offSince` included |
+
+Invariants:
+
+- **FT1.** Nothing on while something it needs is off (409 `feature-needed`), judged on the result of the whole request, under a lock per tenant. A stored value that breaks it (a later release added the need) is read as off.
+- **FT2.** `factoring` is not switched off while a `customer_factoring` row is `factored`, or an invoice with a `factor_id`, not void, has a balance (409 `feature-in-use`). Making a customer or an invoice factored holds the feature lock shared (`holdFeature`), so neither lands behind the switch.
+- **FT3.** Off, every write to the feature is 403 `feature-off`, after the 401 of a caller who is not signed in. Reads answer as before. Exceptions (`TAKEN_WHILE_OFF`, src/features/catalog.ts): writes that only take something back; taking a factor off; `POST /v1/me/inspections` and its `/review`, when signed before the switch, from a tablet too if it was chosen to make them; and the repeat of a request already answered for its `Idempotency-Key`. A core write leaves the feature's part out (hours on a check call) or refuses it (a scale ticket's fee, a terminal's pay schedule). A new load still gets its customer's tracking settings, for when `tracking` is on again.
+- **FT4.** Switching writes the setting and an `admin_audit` row, and no other row.
+- **FT5.** Off, its daily checks are not run and not marked done, and `/v1/attention` lists neither its kinds nor its fixes. On again, the next check raises what is due then and was not raised before; a compliance record's notice goes by its exact day, so one that passed is not. Notices already queued are sent.
+- **FT6.** Positions for IFTA and postings to the ledger go on, whatever is off.
+- **FT7.** `tracking` off: every link reads as paused, no update is written, queued or sent, the journal cursor moves on, and each link moves past what was written before and not emailed, so there is no backlog.
+- **FT8.** Dispatch is not blocked or warned by compliance records with `compliance` off, by overdue maintenance with `maintenance` off, or by hours with `hours_of_service` off. Licence, medical card, registration, annual inspection and out of service count always.
+- **FT9.** A tablet's settings in use have off what the company has off; the settings themselves are kept.

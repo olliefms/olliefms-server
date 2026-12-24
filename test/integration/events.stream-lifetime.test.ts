@@ -22,7 +22,10 @@ vi.mock("../../src/core/auth/deviceScopes.js", async (original) => {
   const real = await original<typeof import("../../src/core/auth/deviceScopes.js")>();
   return {
     ...real,
-    tabletScopes: (s: never) => [...real.tabletScopes(s), ...(streaming.on ? ["events:read"] : [])],
+    scopesOfTablet: (...given: Parameters<typeof real.scopesOfTablet>) => [
+      ...real.scopesOfTablet(...given),
+      ...(streaming.on ? ["events:read"] : []),
+    ],
   };
 });
 

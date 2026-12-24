@@ -1,4 +1,5 @@
 import type { RecordOwners } from "../core/auth/reach.js";
+import type { Feature, FeaturesOff } from "../features/catalog.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import type { ToConfirm } from "../trips/planChanges.js";
 
@@ -35,6 +36,26 @@ export const ATTENTION_KINDS = {
   compliance_expiring: "compliance",
   ifta_return_due: "compliance",
 } as const satisfies Record<string, AttentionSection>;
+// Kinds of a feature the company can switch off (src/features/catalog.ts). The
+// papers of a compliance record are left out where they are read.
+export const KIND_FEATURES: Partial<Record<AttentionKind, Feature>> = {
+  trip_hours_short: "hours_of_service",
+  load_ready_to_invoice: "invoicing",
+  invoice_overdue: "invoicing",
+  invoice_short_paid: "receivables",
+  maintenance_overdue: "maintenance",
+  maintenance_due_soon: "maintenance",
+  defect_open: "maintenance",
+  ifta_return_due: "ifta",
+};
+export const kindOn = (kind: AttentionKind, off: FeaturesOff) => {
+  const feature = KIND_FEATURES[kind];
+  return feature === undefined || !off.has(feature);
+};
+// A section with nothing left to list is not offered.
+export const sectionOn = (section: AttentionSection, off: FeaturesOff) =>
+  ATTENTION_KIND_NAMES.some((kind) => ATTENTION_KINDS[kind] === section && kindOn(kind, off));
+
 export type AttentionKind = keyof typeof ATTENTION_KINDS;
 export const ATTENTION_KIND_NAMES = Object.keys(ATTENTION_KINDS) as [AttentionKind, ...AttentionKind[]];
 
@@ -165,6 +186,24 @@ export const FIXES = [
   "devices.revoke",
 ] as const;
 export type Fix = (typeof FIXES)[number];
+
+// The feature each of these is a write to; test/unit/features.test.ts holds them to the routes.
+export const FIX_FEATURES: Partial<Record<Fix, Feature>> = {
+  "hos.hours.create": "hours_of_service",
+  "invoices.create": "invoicing",
+  "invoices.recordPayment": "invoicing",
+  "invoices.send": "invoicing",
+  "invoices.adjust": "receivables",
+  "invoices.addCollectionNote": "receivables",
+  "payments.create": "receivables",
+  "maintenance.create": "maintenance",
+  "maintenance.update": "maintenance",
+  "maintenance.complete": "maintenance",
+  "maintenance.defects.close": "maintenance",
+  "compliance.records.renew": "compliance",
+  "compliance.records.update": "compliance",
+  "ifta.returns.file": "ifta",
+};
 
 // An item before anybody is asked about: everything known, for the policy to
 // cut down to what this caller may see and do.

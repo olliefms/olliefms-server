@@ -180,6 +180,16 @@ export const tabletFeatureOff = (features: readonly string[]) =>
     "Your company has switched this off for this truck's tablet",
     { features },
   );
+// A write to a feature the company switched off (src/features/). An owner can
+// switch it on again, and nothing was lost meanwhile.
+export const featureOff = (feature: string) =>
+  new Problem(
+    403,
+    "feature-off",
+    "Feature Off",
+    `Your company has switched ${feature} off. Its records can still be read; an administrator can switch it on again.`,
+    { feature },
+  );
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);

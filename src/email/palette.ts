@@ -32,7 +32,27 @@ export const PALETTE_COLORS = [
   "onNavActive",
 ] as const;
 export type Shades = Record<(typeof PALETTE_COLORS)[number], string>;
-export type Palette = Record<Mode, Shades>;
+
+// The truck tablet's (olliefms-cab): read at arm's length, in full sun and at night.
+export const TABLET_COLORS = [
+  "background",
+  "surface",
+  "text",
+  "textMuted",
+  "border",
+  "control",
+  "button",
+  "onButton",
+  "accent",
+  "onAccent",
+  "nav",
+  "onNav",
+  "onNavMuted",
+  "navActive",
+  "onNavActive",
+] as const;
+export type TabletShades = Record<(typeof TABLET_COLORS)[number], string>;
+export type Palette = Record<Mode, Shades> & { tablet: Record<Mode, TabletShades> };
 
 // The apps' own status colors, which a palette has to stay clear of.
 export const STATUS: Record<
@@ -290,11 +310,72 @@ function shadesOf(mode: Mode, main: string, menuColor: string | null): Shades {
   };
 }
 
+// Cab's own status colors, by day and by night; its menu and top line are dark
+// in both, so the night ones are read there.
+export const TABLET_STATUS: Record<Mode, Record<"good" | "warning", string>> = {
+  light: { good: "#0e5a47", warning: "#754800" },
+  dark: { good: "#7fe0c0", warning: "#ffd48a" },
+};
+
+// Stricter than the others: words at 12 to 1, quieter ones at 6, on grounds
+// that are nearly white by day and nearly black at night.
+function tabletShadesOf(mode: Mode, main: string, menuColor: string | null): TabletShades {
+  const light = mode === "light";
+  const own = toLch(main);
+  const grey = greys(own);
+  const away = light ? "darker" : "lighter";
+  const background = light ? grey(0.985, 0.003) : grey(0.19, 0.008);
+  const surface = light ? grey(0.945, 0.008) : grey(0.255, 0.012);
+  const grounds = [background, surface];
+  // The company's own color, dimmed at night as in the other apps.
+  const start = light ? main : toHex({ ...own, l: Math.min(own.l, 0.76), c: Math.min(own.c, 0.17) });
+  const button = shade(start, away, clears(grounds, light ? 1.25 : 4.5));
+  // It marks the next stop, where a warning says late: an amber company's marks are neutral.
+  const marked = shade(start, away, clears(grounds, light ? 3 : 4.5));
+  const accent =
+    toLch(marked).c > QUIET && distance(marked, TABLET_STATUS[mode].warning) < ALIKE
+      ? grey(light ? 0.4 : 0.85, 0.01)
+      : marked;
+  const { l, c, h } = toLch(menuColor ?? deep(main));
+  const nav = shade(
+    toHex(light ? { l, c, h } : { l: Math.min(l, 0.25), c: Math.min(c, 0.06), h }),
+    "darker",
+    (one) => luminance(one) <= (light ? 0.05 : 0.025),
+  );
+  const back = toLch(nav);
+  const navActive = light ? WHITE : toHex({ l: 0.9, c: Math.min(back.c, 0.02), h: back.h });
+  return {
+    background,
+    surface,
+    text: light ? grey(0.2, 0.012) : grey(0.965, 0.005),
+    textMuted: shade(light ? grey(0.45, 0.02) : grey(0.77, 0.018), away, clears(grounds, 6)),
+    border: shade(light ? grey(0.82, 0.015) : grey(0.38, 0.018), away, clears(grounds, 1.5)),
+    control: shade(light ? grey(0.6, 0.02) : grey(0.59, 0.022), away, clears(grounds, 3)),
+    button,
+    onButton: wordsOn(button),
+    accent,
+    onAccent: wordsOn(accent),
+    nav,
+    onNav: WHITE,
+    onNavMuted: shade(
+      toHex({ l: 0.76, c: Math.min(back.c, 0.04), h: back.h }),
+      "lighter",
+      clears([nav], 4.5),
+    ),
+    navActive,
+    onNavActive: nav,
+  };
+}
+
 // `main` colors buttons, links and what is chosen; `menuColor` the menu and the
 // bars at the top. Both #rrggbb in lowercase.
 export const paletteOf = (main: string, menuColor: string | null = null): Palette => ({
   light: shadesOf("light", main, menuColor),
   dark: shadesOf("dark", main, menuColor),
+  tablet: {
+    light: tabletShadesOf("light", main, menuColor),
+    dark: tabletShadesOf("dark", main, menuColor),
+  },
 });
 
 export const SCHEMES = ["deep", "same", "charcoal", "navy", "blend", "contrast"] as const;

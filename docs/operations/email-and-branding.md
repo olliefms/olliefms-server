@@ -137,8 +137,8 @@ main color, for buttons, links and what is chosen. `menuColor` is the color of
 the menu and of the bars at the top; null for a deep shade of the main color.
 It needs a main color, and clearing that clears both.
 
-From these two the server works out a whole palette, light and dark
-([the rules](../design/company-colors.md)). A color too pale or too dark for
+From these two the server works out a whole palette, light and dark, with
+stronger shades for the truck tablet ([the rules](../design/company-colors.md)). A color too pale or too dark for
 text or a button is moved to the nearest shade that can be read, and the
 colors for late, at risk and on time never change. `GET
 /v1/system/brand/palettes?mainColor=%23d3202f` shows what a color would give,

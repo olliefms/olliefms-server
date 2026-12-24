@@ -20,7 +20,7 @@ color and have the rest worked out, or start from the logo. The admin guide is
   in HCT. Then each pair is held to WCAG 2.2 AA: 4.5 to 1 for text, 3 to 1 for
   marks and outlines, on every ground a palette has. The nearest shade that passes is used, and a color that
   already passes is left exactly as chosen. A test tries 216 main colors, and 7
-  of them with 216 menu colors, in both modes, on Cab's own grounds too.
+  of them with 216 menu colors, in both modes, the tablet's shades included.
   A button is the exception, as WCAG has it: its words say what it is, so they
   are held to 4.5 to 1 and `button` keeps the company's color as long as it can
   be told from its ground (1.25 to 1). Held to 3 to 1, a yellow company got
@@ -38,9 +38,14 @@ color and have the rest worked out, or start from the logo. The admin guide is
 - **CP6. Night is its own palette, not the day's turned round.** Buttons are no
   brighter than a mid tone and less vivid, and the menu is dark whatever was
   chosen, so a yellow company doesn't light up the cab.
-- **CP7. Cab takes `button` and `onButton` and nothing else.** Its screens are
-  settled, and its near-black and white grounds are what is read in sunlight and
-  at night. The palette's button color is checked against those grounds as well.
+- **CP7. The tablet follows the whole palette, in stricter shades of its own**
+  (`palette.tablet`; the owner's wish on 2026-12-24, in place of button color only). Cab is
+  read at arm's length, in full sun and at night, so: words 12 to 1 and quieter
+  ones 6 to 1, grounds nearly white by day and nearly black at night, and a menu
+  that is dark in both, because the top line's status words are read on it. Its
+  layout stays, and so do its status colors, which every ground is checked
+  against. A main color that could be taken for Cab's "late" gives neutral marks
+  (`accent`), while buttons (`button`) keep it.
 - **CP8. Suggestions are menu colors for the main color chosen:** deep, same,
   charcoal, blend (a hue 45 degrees away) and contrast (the one across). A main
   color from red to yellow gets navy in place of blend. None is a darkened

@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   contrast,
   distance,
+  luminance,
   type Mode,
   PALETTE_COLORS,
   paletteOf,
   type Shades,
   STATUS,
   schemesFor,
+  TABLET_COLORS,
+  TABLET_STATUS,
+  type TabletShades,
   toHex,
   toLch,
 } from "../../src/email/palette.js";
@@ -43,8 +47,40 @@ const PAIRS: [keyof Shades, keyof Shades, number][] = [
   ["accent", "background", 3],
   ["accent", "sunken", 3],
 ];
-// Grounds that keep their own colors: Cab's cards, by day and by night.
-const CAB: Record<Mode, string[]> = { light: ["#ffffff", "#eaf1ee"], dark: ["#101715", "#1d2925"] };
+// What the truck tablet asked for, to be read at arm's length in sun and at night.
+const TABLET_PAIRS: [keyof TabletShades, keyof TabletShades, number][] = [
+  ["text", "background", 12],
+  ["text", "surface", 12],
+  ["textMuted", "background", 6],
+  ["textMuted", "surface", 6],
+  ["border", "background", 1.5],
+  ["border", "surface", 1.5],
+  ["control", "background", 3],
+  ["control", "surface", 3],
+  ["button", "background", 1.25],
+  ["button", "surface", 1.25],
+  ["onButton", "button", 4.5],
+  ["accent", "background", 3],
+  ["accent", "surface", 3],
+  ["onAccent", "accent", 4.5],
+  ["onNav", "nav", 7],
+  ["onNavMuted", "nav", 4.5],
+  ["navActive", "nav", 3],
+  ["onNavActive", "navActive", 7],
+];
+// The most and least light its grounds may give.
+const TABLET_LIGHT: Record<Mode, [keyof TabletShades, number, number][]> = {
+  light: [
+    ["background", 0.9, 1],
+    ["surface", 0.75, 1],
+    ["nav", 0, 0.05],
+  ],
+  dark: [
+    ["background", 0, 0.01],
+    ["surface", 0, 0.025],
+    ["nav", 0, 0.025],
+  ],
+};
 const MODES = ["light", "dark"] as const;
 
 function faults(main: string, menu: string | null): string[] {
@@ -61,7 +97,20 @@ function faults(main: string, menu: string | null): string[] {
       if (!/^#[0-9a-f]{6}$/.test(p[name])) found.push(`${main} ${mode} ${name} ${p[name]}`);
     for (const [front, back, ratio] of PAIRS) need(`${front} on ${back}`, p[front], p[back], ratio);
     need("link on warningSoft", p.link, s.warningSoft, 3);
-    for (const ground of CAB[mode]) need("Cab button", p.button, ground, 1.25);
+    const t = palette.tablet[mode];
+    for (const name of TABLET_COLORS)
+      if (!/^#[0-9a-f]{6}$/.test(t[name])) found.push(`${main} tablet ${mode} ${name} ${t[name]}`);
+    for (const [front, back, ratio] of TABLET_PAIRS)
+      need(`tablet ${front} on ${back}`, t[front], t[back], ratio);
+    for (const tone of Object.values(TABLET_STATUS[mode]))
+      for (const ground of [t.background, t.surface]) need(`tablet ${tone}`, tone, ground, 6);
+    for (const tone of Object.values(TABLET_STATUS.dark)) need(`tablet ${tone} on nav`, tone, t.nav, 4.5);
+    for (const [name, least, most] of TABLET_LIGHT[mode]) {
+      const lit = luminance(t[name]);
+      if (lit < least || lit > most) found.push(`${main} ${menu} tablet ${mode} ${name} gives ${lit}`);
+    }
+    if (toLch(t.accent).c > 0.03 && distance(t.accent, TABLET_STATUS[mode].warning) < 0.13)
+      found.push(`${main} tablet ${mode} accent ${t.accent} looks like a warning`);
     // Status words on the palette's own grounds.
     for (const tone of [s.danger, s.warning, s.success])
       for (const ground of [p.surface, p.background, p.accentSoft]) need(`${tone}`, tone, ground, 4.5);
@@ -120,7 +169,10 @@ describe("a company's palette", () => {
   });
 
   it("gives a grey company grey, not a stray hue", () => {
-    for (const color of Object.values(paletteOf("#808080").light)) expect(toLch(color).c).toBeLessThan(0.002);
+    for (const color of Object.values(paletteOf("#808080").light).concat(
+      Object.values(paletteOf("#808080").tablet.dark),
+    ))
+      expect(toLch(color).c).toBeLessThan(0.002);
   });
 
   it("turns a color to OKLCH and back unchanged", () => {

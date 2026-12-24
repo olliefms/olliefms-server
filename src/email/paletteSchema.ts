@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { PALETTE_COLORS, SCHEMES, type Shades } from "./palette.js";
+import { PALETTE_COLORS, SCHEMES, type Shades, TABLET_COLORS, type TabletShades } from "./palette.js";
 
 // A company's palette as the API gives it.
 
@@ -16,10 +16,29 @@ const ShadesOut = z
       "nav: the menu and the bars at the top. Status colors (late, at risk, on time) are never part of it",
   });
 
-export const BrandPalette = z.object({ light: ShadesOut, dark: ShadesOut }).openapi("BrandPalette", {
-  description:
-    "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read",
-});
+const TabletShadesOut = z
+  .object(
+    Object.fromEntries(TABLET_COLORS.map((name) => [name, color])) as Record<
+      keyof TabletShades,
+      typeof color
+    >,
+  )
+  .openapi("BrandTabletShades", {
+    description:
+      "The truck tablet's, for reading at arm's length in full sun and at night: stronger contrast, and a dark menu " +
+      "(nav) by day too. Named as in BrandShades",
+  });
+
+export const BrandPalette = z
+  .object({
+    light: ShadesOut,
+    dark: ShadesOut,
+    tablet: z.object({ light: TabletShadesOut, dark: TabletShadesOut }),
+  })
+  .openapi("BrandPalette", {
+    description:
+      "Every color an app needs, worked out by the server from mainColor and menuColor so that text can be read",
+  });
 
 export const paletteField = BrandPalette.nullable().openapi({
   description: "What to paint the company's apps with; null, with no mainColor: the app's own colors",

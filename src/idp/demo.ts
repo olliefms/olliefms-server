@@ -231,11 +231,11 @@ export function mountDemoPages(app: OpenAPIHono<PrincipalEnv>, deps: DemoPagesDe
         403,
       );
     await enterVisit(db);
-    const office = config.officeAppUrl ?? config.publicBaseUrl;
+    const office = config.officeAppUrl ?? `${config.publicBaseUrl.replace(/\/$/, "")}/sign-in`;
     const app = role === "driver" ? (config.driverAppUrl ?? office) : office;
     const headers = new Headers({
-      // The app starts its own sign-in at once, in place of whoever it had.
-      location: `${app.replace(/\/$/, "")}/?sign-in`,
+      // At /sign-in our apps start their own sign-in at once, in place of whoever they had.
+      location: app,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     });

@@ -97,8 +97,8 @@ beforeAll(async () => {
     RP_ID: "localhost",
     RATE_LIMIT: "off",
     DEMO_VISITOR_URL: "https://{tenant}.fleet.test",
-    OFFICE_APP_URL: "{base_url}/",
-    DRIVER_APP_URL: "https://{tenant}.driver.fleet.test",
+    OFFICE_APP_URL: "{base_url}/sign-in",
+    DRIVER_APP_URL: "https://{tenant}.driver.fleet.test/sign-in",
     DEMO_VISITORS_MAX: "3",
   });
   app = buildApp({
@@ -262,9 +262,9 @@ describe("a demo of the visitor's own", () => {
 
   it("lets each role in without a password, to the app it uses", async () => {
     const home = `https://${first.slug}.fleet.test`;
-    expect(await enter(first, "owner")).toMatchObject({ status: 303, to: `${home}/?sign-in` });
-    expect((await enter(first, "dispatcher")).to).toBe(`${home}/?sign-in`);
-    expect((await enter(first, "driver")).to).toBe(`https://${first.slug}.driver.fleet.test/?sign-in`);
+    expect(await enter(first, "owner")).toMatchObject({ status: 303, to: `${home}/sign-in` });
+    expect((await enter(first, "dispatcher")).to).toBe(`${home}/sign-in`);
+    expect((await enter(first, "driver")).to).toBe(`https://${first.slug}.driver.fleet.test/sign-in`);
     expect((await enter(first, "admin")).status).toBe(400);
     const me = await (await as(first, "driver"))("GET", "/v1/me");
     expect(me.body).toMatchObject({ username: "demo-driver", driverProfileId: expect.any(String) });

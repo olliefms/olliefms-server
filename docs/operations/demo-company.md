@@ -93,7 +93,7 @@ itself sign in under *Sign in with an account*. The page to link to from a websi
 | `DEMO_VISITOR_URL` | Where visitors' companies are, such as `https://{tenant}.example.com`. Unset: there are none. Needs a tenancy module and the built-in sign-in, else the server doesn't start |
 | `DEMO_VISITORS_MAX` | How many there may be at a time, 1 to 500. Default 40 |
 
-Visitors are led to the apps at `OFFICE_APP_URL` and `DRIVER_APP_URL` ([settings](../../.env.example)), so both need `{tenant}` or `{base_url}` in them. Unset, it is the demo's own address.
+Visitors are led to the apps at `OFFICE_APP_URL` and `DRIVER_APP_URL` ([settings](../../.env.example)), such as `https://{tenant}.driver.example.com/sign-in`: with `{tenant}` or `{base_url}` in them, and `/sign-in`, where the apps start the sign-in at once and let the visitor change from one role to another. Unset, it is `/sign-in` at the demo's own address.
 
 `{tenant}` is the company's slug, `demo-` and twelve random characters. So the name server, the certificate, the tenancy module,
 `CORS_ORIGINS` and `IDP_TENANT_CLIENTS_FILE` must take any slug, as they do when customers sign up by themselves

@@ -154,10 +154,11 @@ export function createBuiltinAccounts(options: {
             "at the authorization server. Register a passkey, or turn password sign-in back on.",
         );
       }
-      if (!config.officeAppUrl && !config.driverAppUrl) {
+      // As written: one with {tenant} reads as none for the default company.
+      if (!options.config.officeAppUrl) {
         console.log(
-          "OFFICE_APP_URL is unset: after someone sets a password, the page can't link to where they sign in. " +
-            "Set it to the office app's address",
+          "OFFICE_APP_URL is unset: after someone sets a password, the page can't link to the office app. " +
+            "Set it to the app's address",
         );
       }
       if (idp.clientsFile) {

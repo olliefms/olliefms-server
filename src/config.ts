@@ -123,7 +123,7 @@ const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
 // the host name. The rest must have a dot of its own (or be localhost), so a slug
 // never completes a name under a top-level domain. A suffix shared by strangers
 // (co.uk, run.app) is not recognized: the domain has to be the operator's.
-export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.]+\.[^/:.])/i;
+export const TENANT_ORIGIN = /^(https?:\/\/)\{tenant\}\.(?=localhost(?:[:/]|$)|[^/:.?#\\@]+\.[^/:.?#\\@])/i;
 
 // Whether a slug ({tenant}) or an address ({base_url}) filled in here can only
 // ever name the tenant's own place: {base_url} is the whole start of the URI,

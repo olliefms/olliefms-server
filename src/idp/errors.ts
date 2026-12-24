@@ -58,6 +58,12 @@ const LEADS_BACK: ReadonlySet<IdpErrorCode> = new Set([
   "link_invalid",
 ]);
 
+// With a "Sign in" link below, in place of going back to an application.
+const WITH_WAYS: Partial<Record<IdpErrorCode, string>> = {
+  invalid_request: "The sign-in request is not valid or has expired. Start again.",
+  session_invalid: "Your sign-in here cannot be used. Sign in again.",
+};
+
 const STATUS: Partial<Record<IdpErrorCode, number>> = {
   forbidden: 403,
   server_error: 500,
@@ -98,7 +104,8 @@ export function errorPage(
   console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
   const ways = LEADS_BACK.has(code) ? waysIn(branding) : null;
   const already = ways && code === "link_invalid" ? html`<p>If you have already used it, sign in.</p>` : "";
-  const body = html`<p>${IDP_ERRORS[code]}</p>
+  const text = (ways && WITH_WAYS[code]) || IDP_ERRORS[code];
+  const body = html`<p>${text}</p>
 ${already}${ways ?? ""}
 <p class="reference">Reference: ${id}</p>`;
   return pageResponse(layout(branding, title, body), {

@@ -297,6 +297,32 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
     await page.context().close();
   });
 
+  it("asks who it is on a computer where someone else is signed in", async () => {
+    await createUser(t, { username: "shared", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "newcomer", password: PASSWORD, roles: ["dispatcher"] });
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${officeApp}/`);
+    await page.fill("#username", "shared");
+    await page.fill("#password", PASSWORD);
+    await page.click("button[type=submit]");
+    await arrived(page);
+    // Signed in: the app's next sign-in asks nothing.
+    await page.goto(`${officeApp}/`);
+    await arrived(page);
+    await page.goto(await linkFor("newcomer", "password-reset"));
+    await page.fill("#password", "a first password");
+    await page.fill("#confirm", "a first password");
+    await page.click("#reset-submit");
+    await page.getByRole("link", { name: "Sign in" }).click();
+    await page.waitForSelector("#username");
+    // The page writes its own address, which picks an app and nothing else.
+    for (const app of ["https://evil.example/", "__proto__"]) {
+      await page.goto(`${at}/idp/account/done?purpose=password-reset&app=${encodeURIComponent(app)}`);
+      expect(await page.locator("main a").count(), app).toBe(0);
+    }
+    await page.context().close();
+  });
+
   it("leads a driver to the driver app", async () => {
     await createUser(t, { username: "dev", password: PASSWORD, roles: ["driver"] });
     const page = await (await browser.newContext()).newPage();

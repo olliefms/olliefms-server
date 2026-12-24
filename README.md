@@ -1361,7 +1361,7 @@ itself gets that only when a session was ended.
 | --- | --- | --- |
 | `IDP_INSTANCE_NAME` | `OllieFMS` | The name the pages show, at most 64 characters. Once the company has a name of its own, that heads the pages and this goes below them ([The brand](docs/operations/email-and-branding.md#the-brand)) |
 | `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot); unset, OllieFMS's mark. A company with a name of its own shows its own logo or none. A client's logo is never fetched or shown |
-| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/`, or `{base_url}/` when it is at the server's own address. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages say to go back to the application |
+| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/`, or `{base_url}/` when it is at the server's own address. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages have no button. Used in built-in mode only |
 | `DRIVER_APP_URL` | unset | The same for the driver app. An account whose only role is `driver` goes there; without it, to the office app. A page that can't tell whose it is shows both |
 
 With several companies, both may hold `{tenant}` and `{base_url}`

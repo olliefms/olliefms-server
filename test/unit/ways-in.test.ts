@@ -44,6 +44,8 @@ describe("OFFICE_APP_URL and DRIVER_APP_URL", () => {
     "https://user:pw@app.example.com/",
     "https://app{tenant}.example.com/",
     "https://{tenant}.com/",
+    "https://{tenant}.com?x.y",
+    "https://{tenant}.com#a.b",
     "{base_url}.evil.example/",
     "https://app.example.com/{base_url}",
     "https://app.example.com/{slug}",
@@ -75,6 +77,10 @@ describe("the ways in", () => {
       expect(page, code).toContain('href="https://d.test/">Sign in as a driver</a>');
       expect(await text({ office: null, driver: null }, code), code).not.toContain("<a ");
     }
+    const driverOnly = await text({ ...both, office: null }, "link_invalid");
+    expect(driverOnly).toContain('href="https://d.test/">Sign in as a driver</a>');
+    expect(driverOnly).not.toContain(">Sign in</a>");
+    expect(await text(both, "invalid_request")).not.toContain("Go back to the application");
     expect(await text(both, "server_error")).not.toContain("<a ");
     expect(await text(both, "invalid_redirect")).not.toContain("<a ");
   });

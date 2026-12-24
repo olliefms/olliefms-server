@@ -24,7 +24,7 @@ import { findUser, passwordLimits, revocation } from "./cli/accounts.js";
 import { Csrf, originAllowed } from "./csrf.js";
 import { errorPage } from "./errors.js";
 import { type Branding, html, layout, pageResponse } from "./html.js";
-import { idpCookieNames, idpNow, readCookie } from "./idpSession.js";
+import { clearCookie, idpCookieNames, idpNow, readCookie } from "./idpSession.js";
 import {
   DONE_PAGE,
   ENROL_OPTIONS_PATH,
@@ -159,9 +159,14 @@ ${missingWays()}
 <p id="link-account" hidden></p>`;
 
   // The last page, a page of its own so that reloading it posts nothing again.
+  // Whoever was signed in at this browser is not any more: on a shared computer
+  // that may be someone else, and the next sign-in would be theirs, unasked.
+  // Only the cookie goes: apps they are signed in to stay so.
   const finished = (purpose: LinkPurpose, roles: readonly string[]) => {
     const app: App | null = appFor(roles, branding.apps);
-    return seeOther(`${DONE_PAGE}?purpose=${purpose}${app ? `&app=${app}` : ""}`);
+    const res = seeOther(`${DONE_PAGE}?purpose=${purpose}${app ? `&app=${app}` : ""}`);
+    res.headers.append("set-cookie", clearCookie(cookies().session, cookies().secure));
+    return res;
   };
 
   // ---- Password reset -----------------------------------------------------

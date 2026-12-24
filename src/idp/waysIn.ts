@@ -12,7 +12,7 @@ export type Apps = Readonly<Record<App, string | null>>;
 
 // The app an account with these roles signs in to. Someone who also works in
 // the office gets the office app, and so does a driver where the driver app's
-// address isn't known: it has a driver's pages too.
+// address isn't known: it shows each person what their scopes allow.
 export function appFor(roles: readonly string[], apps: Apps): App | null {
   const driver = roles.length > 0 && roles.every((role) => role === "driver");
   if (driver && apps.driver) return "driver";
@@ -32,6 +32,6 @@ export const wayIn = (branding: Branding, app: App | null): Html | null => {
 export const waysIn = ({ apps }: Branding): Html | null => {
   if (apps.office && apps.driver)
     return html`${button(apps.office, "Sign in")}${button(apps.driver, "Sign in as a driver", true)}`;
-  const only = apps.office ?? apps.driver;
-  return only ? button(only, "Sign in") : null;
+  if (apps.driver) return button(apps.driver, "Sign in as a driver");
+  return apps.office ? button(apps.office, "Sign in") : null;
 };

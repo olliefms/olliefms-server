@@ -1326,8 +1326,8 @@ The address of a user who has none is never in a token or in userinfo.
 A browser signs in at `/idp/sign-in` with a username and password, or with a
 passkey (a discoverable credential, user verification required, for `RP_ID`
 from the issuer's origin). A client not marked first party then gets a consent
-page listing what it asked for and the user holds, with each scope's
-description; a first-party client skips it. Allow stores exactly what the page
+page saying in plain words what it asked for and the user holds, with every
+scope and its description under **Show details**; a first-party client skips it. Allow stores exactly what the page
 listed that the user still holds at that moment, never more: a scope the client
 asked for that the user does not hold is not consented to. The page is not shown
 again while everything it would list has been allowed; more scopes, such as
@@ -1363,7 +1363,7 @@ itself gets that only when a session was ended.
 | --- | --- | --- |
 | `IDP_INSTANCE_NAME` | `OllieFMS` | The name the pages show, at most 64 characters. Once the company has a name of its own, that heads the pages and this goes below them ([The brand](docs/operations/email-and-branding.md#the-brand)) |
 | `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot); unset, OllieFMS's mark. A company with a name of its own shows its own logo or none. A client's logo is never fetched or shown |
-| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/`, or `{base_url}/` when it is at the server's own address. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages have no button. Used in built-in mode only |
+| `OFFICE_APP_URL` | unset | Where people open the office app, such as `https://app.example.com/sign-in`, or `{base_url}/sign-in` when it is at the server's own address. OllieFMS's own app starts the sign-in at `/sign-in`; an older one shows its Sign in page there. The page someone ends on after setting a password or a passkey from a link has a **Sign in** button that goes there, and so have the pages for a link that has expired or was used, a sign-in request that has expired, and signing out. Unset, those pages have no button. Used in built-in mode only |
 | `DRIVER_APP_URL` | unset | The same for the driver app. An account whose only role is `driver` goes there; without it, to the office app. A page that can't tell whose it is shows both |
 
 With several companies, both may hold `{tenant}` and `{base_url}`

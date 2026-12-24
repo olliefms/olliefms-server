@@ -2137,7 +2137,7 @@ Locks: the code's row, then the fleet lock, then the device's principal and row.
 
 ### A visitor's demo
 
-Since migration 0101. A `tenant` row with `demo_ends_at` set. Code: `src/demo/visitors.ts`. Made (being filled: `demo_ready_at` null) → ready (`demo_ready_at` set, `demo_used_at` null: nobody's yet) → in use (`demo_used_at` set, moved on by its signed-in requests, at most once a minute) → ended (`deleted_at` set) → gone (no row). It ends at `demo_ends_at` (7 days), 24 hours after `demo_used_at`, 48 hours after it was made if nobody took it, 5 minutes after if it never became ready, or earlier to make room.
+Since migration 0101. A `tenant` row with `demo_ends_at` set. Code: `src/demo/visitors.ts`. Made (being filled: `demo_ready_at` null) → ready (`demo_ready_at` set, `demo_used_at` null: nobody's yet) → in use (`demo_used_at` set, moved on by its signed-in requests, at most once a minute) → ended (`deleted_at` set) → gone (no row). It ends at `demo_ends_at` (7 days), 24 hours after `demo_used_at`, 4 hours after it was made if nobody took it, 5 minutes after if it never became ready, or earlier to make room.
 
 - **VD1.** `demo_ends_at` is written when the row is inserted and never changes (a trigger), needs `demo` true (a check), and is never on `default`.
 - **VD2.** Sign-in without a password (`demoKind`) reads the row at every use: `demo_ends_at` in the future, `demo_used_at` set, active. The three accounts have no password, and `src/demo/gate.ts` refuses every change to accounts and clients.

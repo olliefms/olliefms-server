@@ -170,10 +170,11 @@ const DETAIL_FIELDS = {
     "matchEmail",
     "recheckDays",
     "disconnected",
+    "signedOut",
     "credentialKind",
   ],
-  "company sign-in remove": ["issuer", "disconnected", "credentialKind"],
-  "company sign-in off": ["issuer", "changed"],
+  "company sign-in remove": ["issuer", "disconnected", "signedOut", "credentialKind"],
+  "company sign-in off": ["issuer", "changed", "signedOut"],
   "user company sign-in connect": ["userId", "linkedBy", "issuer"],
   "user company sign-in disconnect": [
     "userId",

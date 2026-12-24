@@ -1,13 +1,20 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { type AuditDraft, recordAudit } from "../../cli/audit.js";
 import { refused } from "../../cli/errors.js";
-import { type SecretBox, secretBox } from "../../core/auth/public.js";
+import {
+  builtinPrincipalOf,
+  revokeUserCredentials,
+  type SecretBox,
+  secretBox,
+} from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
 import { companyIdentity, companySignIn } from "../../db/schema/companySignIn.js";
+import { principal as principalTable } from "../../db/schema/index.js";
 import { uuidv7 } from "../../ids.js";
-import type { Client } from "./oidc.js";
-import { administers } from "./rule.js";
+import { accountActive } from "../account.js";
+import { type Client, ProviderProblem } from "./oidc.js";
+import { administers, companySignInOwed } from "./rule.js";
 
 // A company's own sign-in server as it is stored: one row, its client secret
 // sealed with MODULES_SECRET_KEY and bound to the company, the issuer and the
@@ -41,12 +48,15 @@ export async function liveCompanySignIn(store: Store): Promise<CompanySignIn | n
 
 export function clientOf(key: Buffer | null, row: CompanySignIn): Client {
   const { issuer, clientId, clientSecretSealed } = row;
-  return {
-    issuer,
-    clientId,
-    clientSecret:
-      clientSecretSealed === null ? null : boxOf(key).open(BOX_NAME, fieldOf(row), clientSecretSealed),
-  };
+  if (clientSecretSealed === null) return { issuer, clientId, clientSecret: null };
+  if (!key) throw new ProviderProblem("MODULES_SECRET_KEY is not set: the client secret can't be read");
+  let clientSecret: string;
+  try {
+    clientSecret = secretBox(key).open(BOX_NAME, fieldOf(row), clientSecretSealed);
+  } catch {
+    throw new ProviderProblem("the client secret can't be read with this MODULES_SECRET_KEY: enter it again");
+  }
+  return { issuer, clientId, clientSecret };
 }
 
 // The row, held until commit: whoever connects a person share-locks it, so
@@ -114,6 +124,9 @@ export async function putCompanySignIn(
             input.clientSecret,
           );
   }
+  if (before?.required && (!input.required || input.recheckDays > before.recheckDays)) {
+    draft.detail.signedOut = await signOutOwed(tx);
+  }
   // A subject means nothing at another issuer, and at some providers nothing to
   // another client.
   const disconnected = before && !same ? await disconnectEveryone(tx) : 0;
@@ -145,6 +158,7 @@ async function assertWayBack(tx: Tx, localSignIn: boolean) {
   const own = await tx
     .selectDistinct({ id: userTable.id })
     .from(userTable)
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
     .leftJoin(passkeyTable, eq(passkeyTable.userId, userTable.id))
     .leftJoin(
       accountTable,
@@ -152,7 +166,7 @@ async function assertWayBack(tx: Tx, localSignIn: boolean) {
     )
     .where(
       and(
-        eq(userTable.status, "active"),
+        accountActive,
         localSignIn
           ? sql`(${passkeyTable.id} is not null or ${accountTable.password} is not null)`
           : sql`${passkeyTable.id} is not null`,
@@ -165,6 +179,19 @@ async function assertWayBack(tx: Tx, localSignIn: boolean) {
   );
 }
 
+// Before the rule is loosened: whoever it keeps out now is signed out for good,
+// or the sign-ins of people who left would work again.
+async function signOutOwed(tx: Tx): Promise<number> {
+  const users = await tx.select({ id: userTable.id }).from(userTable).orderBy(userTable.id);
+  let ended = 0;
+  for (const { id } of users) {
+    if (!(await companySignInOwed(tx, id))) continue;
+    await revokeUserCredentials(tx, id);
+    ended += 1;
+  }
+  return ended;
+}
+
 async function disconnectEveryone(tx: Tx): Promise<number> {
   return (await tx.delete(companyIdentity).returning({ id: companyIdentity.id })).length;
 }
@@ -172,9 +199,10 @@ async function disconnectEveryone(tx: Tx): Promise<number> {
 export async function removeCompanySignIn(tx: Tx, draft: AuditDraft): Promise<boolean> {
   const row = await lockCompanySignIn(tx, "update");
   if (!row) return false;
+  const signedOut = await signOutOwed(tx);
   const disconnected = await disconnectEveryone(tx);
   await tx.delete(companySignIn);
-  Object.assign(draft.detail, { issuer: row.issuer, disconnected });
+  Object.assign(draft.detail, { issuer: row.issuer, disconnected, signedOut });
   return true;
 }
 
@@ -183,6 +211,7 @@ export async function turnOffCompanySignIn(tx: Tx, draft: AuditDraft): Promise<b
   const row = await lockCompanySignIn(tx, "update");
   const changed = row?.enabled === true;
   if (changed) {
+    draft.detail.signedOut = await signOutOwed(tx);
     await tx.update(companySignIn).set({ enabled: false, required: false, updatedAt: new Date() });
   }
   Object.assign(draft.detail, { issuer: row?.issuer, changed });
@@ -222,7 +251,7 @@ export async function connect(
     .values({ ...who, linkedAt: now, lastSignInAt: now })
     .onConflictDoNothing()
     .returning({ id: companyIdentity.id });
-  if (!made) return false;
+  if (!made && !(link.linkedBy === "sign-in" && (await proved(tx, link)))) return false;
   await recordAudit(
     tx,
     "user company sign-in connect",
@@ -231,6 +260,22 @@ export async function connect(
     { osUser: "(server)", actorPrincipalId: null, actorClientId: null },
   );
   return true;
+}
+
+// The two were connected by an address, and the person has now signed in here too.
+async function proved(tx: Tx, link: { userId: string; issuer: string; subject: string; now: Date }) {
+  const rows = await tx
+    .update(companyIdentity)
+    .set({ linkedBy: "sign-in", linkedAt: link.now, lastSignInAt: link.now })
+    .where(
+      and(
+        eq(companyIdentity.userId, link.userId),
+        eq(companyIdentity.issuer, link.issuer),
+        eq(companyIdentity.subject, link.subject),
+      ),
+    )
+    .returning({ id: companyIdentity.id });
+  return rows.length === 1;
 }
 
 export async function counts(db: Pick<Db | Tx, "select" | "$count">) {

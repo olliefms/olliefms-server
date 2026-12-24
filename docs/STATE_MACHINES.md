@@ -836,8 +836,9 @@ A `company_sign_in_attempt` row, one browser's way to the company's OpenID Conne
 | any | another issuer or client id, or the provider turned off | same | of no use: `config_id` no longer matches |
 
 - **C1.** Every step names the state and the browser's CSRF cookie, both stored as SHA-256, so an answer opened in another browser does nothing.
-- **C2.** While `company_sign_in.required`, an account without `system:admin` is refused its own password or passkey (403, said only once it proved right), and its IdP sessions, codes and refresh tokens stop working `recheck_days` after `company_identity.last_sign_in_at`. They work again after the next sign-in there. Access tokens already issued run out.
-- **C3.** Whoever connects a person holds a share lock on `company_sign_in`; a change of it holds an update lock.
+- **C2.** While `company_sign_in.required`, an account without `system:admin` is refused its own password or passkey (403, said only once it proved right), and its IdP sessions, codes and refresh tokens stop working `recheck_days` after `company_identity.last_sign_in_at`. They work again after the next sign-in there. Access tokens already issued run out. `BuiltinAccounts.entitlement` is null meanwhile, so nothing is pushed or posted to them. Turning `required` off, raising `recheck_days` or removing the provider first ends the grants of everyone it keeps out (`detail.signedOut`).
+- **C3.** An account with `system:admin` is let in only by a connection with `linked_by = 'sign-in'`; one made by an address goes to `unknown`, and signing in on that page upgrades it.
+- **C4.** Whoever connects a person holds a share lock on `company_sign_in`; a change of it holds an update lock.
 
 ### Sign-out
 

@@ -574,7 +574,9 @@ export function mountAuthorizationServer(
       });
     }
     const headers =
-      current.state === "none" ? withoutCookie(c.req.raw.headers, cookies().session) : c.req.raw.headers;
+      current.state === "none" || current.state === "owed"
+        ? withoutCookie(c.req.raw.headers, cookies().session)
+        : c.req.raw.headers;
     params.delete("claims");
     params.delete("dpop_jkt");
     // A client known by the address of its document is made or refreshed first.

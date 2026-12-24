@@ -84,13 +84,16 @@ export type IdpSessionRow = {
 };
 
 export type IdpSessionState =
-  // No IdP session cookie, or one naming no session that lets anyone in now.
+  // No IdP session cookie, or one naming no live session.
   | { state: "none" }
   // A cookie naming a session that may not stand as an IdP session: one whose
   // kind is not "idp" (the database admits none since migration 0029).
   | { state: "refused" }
   // An IdP session whose account (user or principal) is not active.
   | { state: "inactive"; session: IdpSessionRow }
+  // One whose person was too long ago at the company's own sign-in server
+  // (src/idp/companySignIn/rule.ts): good for signing out only.
+  | { state: "owed"; session: IdpSessionRow }
   | { state: "ok"; session: IdpSessionRow };
 
 // better-auth's rule: a refresh token without offline_access renews only while
@@ -107,6 +110,7 @@ export async function liveSignIns(
   userId: string,
   now = idpNow(),
 ): Promise<{ sessions: number; signIns: number }> {
+  if (await companySignInOwed(db, userId)) return { sessions: 0, signIns: 0 };
   const standing = and(
     gt(sessionTable.expiresAt, now),
     gt(sessionTable.createdAt, new Date(now.getTime() - IDP_SESSION_ABSOLUTE_SECONDS * 1000)),
@@ -184,7 +188,7 @@ export async function resolveIdpSession(
   };
   if (!(await findActiveAccount(db, row.userId))) return { state: "inactive", session: live };
   // Kept, but no sign-in until its person was at the company's own server again.
-  if (await companySignInOwed(db, row.userId)) return { state: "none" };
+  if (await companySignInOwed(db, row.userId)) return { state: "owed", session: live };
   let expiresAt = row.expiresAt;
   // Extended at most once a day, never past the cap.
   if (now.getTime() - row.updatedAt.getTime() >= IDP_SESSION_UPDATE_AGE_SECONDS * 1000) {

@@ -30,18 +30,24 @@ decided that it is **free, in the open core and in every plan**.
   the accounts that can do everything. Administrators, and anybody the address
   doesn't settle, sign in here once with the password or passkey they have, on
   the page the provider sends them back to. That connects the two for good. So
-  a company's first owner needs no checked address.
+  a company's first owner needs no checked address. Somebody connected by an
+  address who becomes an administrator later does the same, once.
 - **CS7. Nobody gets an account by turning up.** The provider doesn't say what
   role a person has here. An administrator makes the account, with the address
   and no password, and the person's first sign-in connects it.
 - **CS8. It can be made the only way in, for everyone but administrators.** Their
   password or passkey stays, so a provider that is down, gone or set up wrong
   never locks a company out. It can't be required before somebody has got in
-  through it, nor while no administrator has a way of their own.
+  through it, nor while no administrator has a way of their own. That is looked at
+  when it is turned on, not at every later change of roles, so the guide asks for
+  two administrators with a password or passkey.
 - **CS9. When required, everyone goes by the provider again every few days**
   (7 unless changed, 1 to 90). Sessions and connected programs stop working until
-  they do. So taking somebody off the company's server is enough: they are out
-  of OllieFMS within that time, with nobody having to remember.
+  they do, and nothing is pushed to their phones or posted to their webhooks. So
+  taking somebody off the company's server is enough: they are out
+  of OllieFMS within that time, with nobody having to remember. Loosening the rule
+  signs out for good whoever it kept out at that moment, so that a provider's bad
+  day doesn't let former employees' old sessions back in.
 - **CS10. A new issuer or client id starts over.** Everybody is disconnected and
   the secret is asked for again: ids mean nothing at another issuer, and at some
   providers nothing to another client.
@@ -62,6 +68,12 @@ decided that it is **free, in the open core and in every plan**.
 - **CS16. Signing out here leaves the company's own session alone.** People use
   it for other things.
 
+- **CS17. Google's "verified" counts for Google's own addresses.** It also says it
+  of an address elsewhere that someone once made a personal account with. For
+  that issuer an address matches only at gmail.com or from a Workspace (`hd`).
+- **CS18. An app that asks for a fresh sign-in gets one.** `max_age` and
+  `prompt=login` go to the provider, and its `auth_time` is checked.
+
 ## What others do
 
 | | [Motive](https://helpcenter.gomotive.com/hc/en-us/articles/6175453715869-Motive-Single-Sign-On-SSO) | [Samsara](https://kb.samsara.com/hc/en-us/articles/18709097464077-Single-Sign-On-SSO-Authentication) | [Fleetio](https://www.fleetio.com/pricing/plan-comparison) | OllieFMS |
@@ -74,7 +86,7 @@ decided that it is **free, in the open core and in every plan**.
 Where we do better: a person taken off the company's server loses OllieFMS too,
 sessions and connected programs included, within a time the company chooses; an
 email address never opens an administrator's account; and a company can't lock
-itself out.
+itself out by turning it on.
 
 ## Left for later
 

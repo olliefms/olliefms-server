@@ -20,7 +20,7 @@ import {
 } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
-import { connectUnknown, enterMatched } from "./companySignIn/attempts.js";
+import { connectUnknown, enterMatched, stillConnected } from "./companySignIn/attempts.js";
 import { ownSignInRefused } from "./companySignIn/rule.js";
 import { VISITOR_ROLES, visitorUsername } from "./demo.js";
 import { IDP_SESSION_ABSOLUTE_SECONDS, idpNow } from "./idpSession.js";
@@ -86,11 +86,20 @@ export type SignInPluginSettings = {
 export function idpSignIn(settings: SignInPluginSettings) {
   const { db, rpId, expectedOrigin } = settings;
 
-  // Signs a user in: an IdP session, its cookie, and nothing else. The
+  // Signs a user in: an IdP session, its cookie, and nothing else. stands: asked
+  // once the session is there, and ends it on a no. The
   // oauth-provider after-hook then answers with the next step.
-  const signIn = async (ctx: GenericEndpointContext, userId: string): Promise<{ signedIn: true }> => {
+  const signIn = async (
+    ctx: GenericEndpointContext,
+    userId: string,
+    stands?: () => Promise<boolean>,
+  ): Promise<{ signedIn: true }> => {
     const session = await ctx.context.internalAdapter.createSession(userId);
     if (!session?.token) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
+    if (stands && !(await stands())) {
+      await ctx.context.internalAdapter.deleteSession(session.token);
+      throw invalidCredentials();
+    }
     const user = await ctx.context.internalAdapter.findUserById(userId);
     if (!user) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
     // The cookie lasts to the 90-day cap, so it outlives the idle extensions
@@ -165,7 +174,7 @@ export function idpSignIn(settings: SignInPluginSettings) {
         async (ctx) => {
           const userId = await enterMatched(db, ctx.body);
           if (!userId) throw invalidCredentials();
-          return ctx.json(await signIn(ctx, userId));
+          return ctx.json(await signIn(ctx, userId, () => stillConnected(db, userId)));
         },
       ),
 

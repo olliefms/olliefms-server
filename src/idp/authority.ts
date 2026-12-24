@@ -5,6 +5,7 @@ import { user as userTable } from "../db/schema/auth.js";
 import { oauthClient } from "../db/schema/idp.js";
 import { principal as principalTable } from "../db/schema/index.js";
 import { UUID_RE } from "../ids.js";
+import { companySignInOwed } from "./companySignIn/rule.js";
 import { lockOwners } from "./ownerProtection.js";
 import { entitledScopes } from "./roles.js";
 
@@ -18,7 +19,8 @@ import { entitledScopes } from "./roles.js";
 // first, so two of them never lock two user rows in opposite orders.
 //
 // Null when the principal is missing, not a built-in account, or the user or
-// the principal is not active. A service principal is entitled to its
+// the principal is not active, or the user owes a sign-in at the company's own
+// server. A service principal is entitled to its
 // client's registered scopes while the client is an enabled service account
 // and the principal active; its client row is share locked before the
 // principal row, the order the service-account operations take them in
@@ -48,6 +50,8 @@ export async function entitlementOf(tx: Tx, principalId: string, prefix: string)
     .for("share");
   if (!user || !row || row.issuer !== seen.issuer || row.subject !== seen.subject) return null;
   if (user.status !== "active" || row.status !== "active") return null;
+  // Out until they were at their company's own sign-in server again.
+  if (await companySignInOwed(tx, seen.subject)) return null;
   return entitledScopes(user.roles, user.extraScopes ?? []);
 }
 

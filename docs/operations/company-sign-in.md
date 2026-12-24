@@ -85,10 +85,19 @@ says whether an account is connected, how, and when it was last used.
 
 With `required` on, taking them off your provider is enough: within
 `recheckDays` (7 unless you change it) their sessions and connected programs stop.
-To cut them off at once, disable the account in OllieFMS as well, which takes
+Nothing is sent to their phone or webhooks after that either. To cut them off at
+once, disable the account in OllieFMS as well, which takes
 effect on their next request.
 
-Without `required`, they may still have a password here. Disable the account.
+Without `required`, they may still have a password here. Disable the account. The
+same goes when you turn `required` off, or the host does with `off`: whoever was
+kept out at that moment is signed out for good, but **a password they still know
+works again**. So go through the accounts of people who left first.
+
+Keep at least two administrators with a password or passkey of their own, and
+check it before you change an administrator's role. OllieFMS makes sure of one
+when you turn `required` on, and not afterwards. If the last one is lost while the
+provider is down, only the host can help, with the commands above.
 
 `required` doesn't touch administrators, truck tablets or service accounts. An
 agent someone connected stops with its person's sign-in and starts again once they
@@ -99,7 +108,7 @@ have signed in.
 | Provider | |
 | --- | --- |
 | Authentik | Choose a **Signing Key** on the OAuth2 provider. Without one it signs with the client secret, which is refused. The issuer is `https://<host>/application/o/<application>/`. Since 2025.10 it says no address is checked; if your administrators are the ones who set addresses, a scope mapping of your own for `email` can say `email_verified: true` ([its docs](https://docs.goauthentik.io/add-secure-apps/providers/oauth2)). Otherwise people connect by signing in once |
-| Google Workspace | The issuer is `https://accounts.google.com`. Any Google account can sign in there, but only one with an account here gets in |
+| Google Workspace | The issuer is `https://accounts.google.com`. Make the application **Internal** in Google Cloud, so that only your Workspace's people can use it. If it is External, somebody can connect a personal Google account with their OllieFMS password and keep it after they leave. An address matches only when it is at gmail.com or from a Workspace |
 | Microsoft Entra | Use your tenant's own issuer, `https://login.microsoftonline.com/<tenant id>/v2.0`, not `common`. Its [tokens](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference) don't say that an address was checked, so people connect by signing in once |
 
 ### What the provider learns, and what OllieFMS keeps
@@ -122,3 +131,5 @@ The page gives a reference. The server's log has it, with the reason:
 | `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
 | `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
 | `the provider answered …` | The person gave up there, or the provider refused them |
+| `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |
+| `the provider did not ask for the fresh sign-in …` | The app wants the person to prove themselves again, and the provider let them through on an old sign-in, or doesn't say when it was (`auth_time`) |

@@ -71,11 +71,21 @@ export type Client = { issuer: string; clientId: string; clientSecret: string | 
 
 export type Person = {
   subject: string;
-  // Only when the provider says that it checked it. Lowercase.
+  // Only when the provider says that it checked it. Lowercase, ASCII.
   verifiedEmail: string | null;
   // For the person to recognise themselves by. Not checked by anybody.
   shownAs: string;
+  // When they last proved themselves there, if it says.
+  signedInAt: Date | null;
 };
+
+// Lowercasing turns some other letters into plain ones (the Kelvin sign into k).
+const ASCII = /^[\x21-\x7e]+$/;
+
+// Google calls an address elsewhere verified when somebody once made a personal
+// account with it. It speaks for its own, and for a Workspace's people (hd).
+const vouchesFor = (issuer: string, email: string, claims: Record<string, unknown>) =>
+  issuer !== "https://accounts.google.com" || /@gmail\.com$/i.test(email) || typeof claims.hd === "string";
 
 const WELL_KNOWN = "/.well-known/openid-configuration";
 
@@ -307,14 +317,21 @@ export class Providers {
     }
     const email =
       typeof profile.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(profile.email)
-        ? profile.email.toLowerCase()
+        ? profile.email
         : null;
     const name = [email, profile.preferred_username, profile.name].find(
       (v): v is string => typeof v === "string" && v.trim() !== "",
     );
     return {
       subject,
-      verifiedEmail: profile.email_verified === true ? email : null,
+      verifiedEmail:
+        profile.email_verified === true &&
+        email &&
+        ASCII.test(email) &&
+        vouchesFor(client.issuer, email, claims)
+          ? email.toLowerCase()
+          : null,
+      signedInAt: typeof claims.auth_time === "number" ? new Date(claims.auth_time * 1000) : null,
       shownAs: (name ?? subject)
         .replace(/[\p{C}\s]+/gu, " ")
         .trim()

@@ -8,10 +8,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { session as sessionTable, user as userTable } from "../../src/db/schema/auth.js";
 import { companyIdentity, companySignIn, companySignInAttempt } from "../../src/db/schema/companySignIn.js";
+import { principal } from "../../src/db/schema/index.js";
 import { DocumentFetchError } from "../../src/http/publicDocument.js";
 import type { ProviderFetch } from "../../src/idp/companySignIn/oidc.js";
-import { providerFetch } from "../../src/idp/companySignIn/oidc.js";
+import { authorizationUrl, newVerifier, Providers, providerFetch } from "../../src/idp/companySignIn/oidc.js";
+import { putCompanySignIn } from "../../src/idp/companySignIn/store.js";
 import { setIdpSessionClock } from "../../src/idp/idpClock.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli } from "../helpers/cli.js";
 import { type CompanyProvider, companyProvider } from "../helpers/companyProvider.js";
@@ -302,6 +305,61 @@ describe("signing in at the company's own server", () => {
     expect(other.text).toContain("Connect your account");
   });
 
+  it("lets an address open no account that became an administrator's, until they sign in here", async () => {
+    await new Browser().through(dana);
+    const roles = (list: string[]) => call("PUT", `/v1/idp/users/${ids.dana}/roles`, { roles: list });
+    expect((await roles(["owner"])).status).toBe(200);
+    try {
+      const b = new Browser();
+      const page = await b.through(dana);
+      expect(page.text).toContain("Connect your account");
+      const joined = await b.press(page.text, {
+        method: "password",
+        username: "dana",
+        password: PASSWORD,
+        connecting: field(page.text, "connecting"),
+      });
+      expect(signedIn(joined), joined.text).toBe(true);
+      expect((await call("GET", `/v1/idp/users/${ids.dana}`)).body.companySignIn).toMatchObject({
+        linkedBy: "sign-in",
+      });
+      expect(signedIn(await new Browser().through(dana))).toBe(true);
+    } finally {
+      await roles(["dispatcher"]);
+    }
+  });
+
+  it("lets the same person in from two windows at once, the first time", async () => {
+    const windows = [new Browser(), new Browser(), new Browser()];
+    const backs: string[] = [];
+    for (const b of windows) backs.push(acme.signIn(await b.leave(), dana));
+    const done = await Promise.all(windows.map((b, i) => b.send(backs[i] as string)));
+    expect(done.map(signedIn)).toEqual([true, true, true]);
+  });
+
+  it("holds the provider to a fresh sign-in", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const enter = async (extra: Record<string, string>, person: Json) => {
+      const b = new Browser();
+      return b.send(acme.signIn(await b.leave(extra), person));
+    };
+    expect((await enter({ max_age: "300" }, dana)).res.status).toBe(502);
+    expect((await enter({ max_age: "300" }, { ...dana, auth_time: now - 3600 })).res.status).toBe(502);
+    expect((await enter({ prompt: "login" }, { ...dana, auth_time: now - 3600 })).res.status).toBe(502);
+    expect(signedIn(await enter({ max_age: "300", prompt: "login" }, { ...dana, auth_time: now }))).toBe(
+      true,
+    );
+  });
+
+  it("says so on a page when the stored secret can't be read", async () => {
+    await t.db.update(companySignIn).set({ clientSecretSealed: "v1.a.b.c" });
+    const b = new Browser();
+    const page = await b.open();
+    const res = await b.press(page.text, { method: "company" });
+    expect(res.res.status).toBe(502);
+    expect(res.text).toContain('name="password"');
+  });
+
   it("asks for a fresh sign-in there when the app wants one here", async () => {
     acme.signIn(await new Browser().leave({ prompt: "login", max_age: "60" }), dana);
     expect(acme.seen.get("prompt")).toBe("login");
@@ -318,6 +376,10 @@ describe("signing in at the company's own server", () => {
     ],
     ["a check that is only a word", { sub: "x3", email: "drew@acme.test", email_verified: "true" }],
     ["an address no account has", { sub: "x4", email: "nobody@acme.test", email_verified: true }],
+    [
+      "a letter that only looks like the address's",
+      { sub: "x6", email: "\u212Aim@acme.test", email_verified: true },
+    ],
     ["an administrator's address", { sub: "x5", email: "olive@acme.test", email_verified: true }],
   ])("lets nobody in by %s", async (_what, person) => {
     const b = new Browser();
@@ -591,6 +653,91 @@ describe("required", () => {
     setIdpSessionClock(undefined);
   });
 
+  it("doesn't bring back who left when it is loosened", async () => {
+    const kit = oauthKit(t);
+    for (const loosen of [
+      () => call("PUT", PATH, settings({ clientSecret: undefined })),
+      () => call("PUT", PATH, settings({ clientSecret: undefined, required: true, recheckDays: 30 })),
+      () => call("DELETE", PATH),
+      () => cli(t, ["idp", "company-sign-in", "off"]),
+    ]) {
+      await configure();
+      const b = new Browser();
+      const { body } = await b.tokens((await b.through(dana)).to);
+      await require({ recheckDays: 3 });
+      await t.db
+        .update(companyIdentity)
+        .set({ lastSignInAt: new Date(Date.now() - 4 * DAY) })
+        .where(eq(companyIdentity.userId, ids.dana as string));
+      expect((await call("GET", `/v1/idp/users/${ids.dana}`)).body).toMatchObject({
+        sessions: 0,
+        signIns: 0,
+      });
+      // Nor is anything pushed or posted to them meanwhile.
+      const [who] = await t.db
+        .select()
+        .from(principal)
+        .where(eq(principal.subject, ids.dana as string));
+      const entitled = () => t.db.transaction(async (tx) => t.builtin?.entitlement(tx, who?.id ?? ""));
+      expect(await entitled()).toBeNull();
+      await loosen();
+      expect((await kit.refresh(String(body.refresh_token), clientId)).res.status).toBe(400);
+      expect((await b.open()).text).not.toBe("");
+      await t.db.delete(companyIdentity);
+      await t.db.delete(companySignIn);
+      expect(await entitled()).not.toBeNull();
+    }
+  });
+
+  it("lets somebody whose time ran out sign out", async () => {
+    await configure();
+    const b = new Browser();
+    const { body } = await b.tokens((await b.through(dana)).to);
+    await require({ recheckDays: 1 });
+    await t.db.update(companyIdentity).set({ lastSignInAt: new Date(Date.now() - 2 * DAY) });
+    const out = await b.send(
+      `/idp/oauth2/end-session?${new URLSearchParams({ id_token_hint: String(body.id_token) })}`,
+    );
+    expect(out.res.status, out.text).toBeLessThan(400);
+    expect(await whoIs(b)).toBeNull();
+  });
+
+  it("counts no switched-off administrator as the way back in", async () => {
+    await configure();
+    await new Browser().through(dana);
+    const deputy = (await accessTokenFor(t, "olive")).headers;
+    await t.db
+      .update(principal)
+      .set({ status: "disabled" })
+      .where(eq(principal.subject, ids.olive as string));
+    const draft = { target: null, detail: {} };
+    const input = {
+      ...settings(),
+      clientSecret: undefined,
+      required: true,
+      matchEmail: true,
+      recheckDays: 7,
+    };
+    try {
+      await expect(
+        t.db.transaction((tx) =>
+          putCompanySignIn(
+            tx,
+            { key: null, tenantId: DEFAULT_TENANT_ID, localSignIn: true },
+            input as Parameters<typeof putCompanySignIn>[2],
+            draft,
+          ),
+        ),
+      ).rejects.toThrow(/no administrator/);
+    } finally {
+      await t.db
+        .update(principal)
+        .set({ status: "active" })
+        .where(eq(principal.subject, ids.olive as string));
+    }
+    expect((await call("GET", PATH, undefined, deputy)).status).toBe(200);
+  });
+
   it("leaves an administrator's sign-ins alone", async () => {
     await configure();
     await new Browser().through(dana);
@@ -620,6 +767,28 @@ describe("required", () => {
 });
 
 describe("what it is built on", () => {
+  it("takes Google's word for its own addresses and a Workspace's only", async () => {
+    const id = { issuer: "https://accounts.google.com", clientId: "g", clientSecret: null };
+    const google = await companyProvider(id);
+    const providers = new Providers(google.fetch);
+    const addressOf = async (person: Json) => {
+      const provider = await providers.of(id.issuer);
+      const [state, nonce, codeVerifier] = [newVerifier(), newVerifier(), newVerifier()];
+      const redirectUri = RETURN;
+      const input = { clientId: "g", redirectUri, state, nonce, codeVerifier, prompt: null, maxAge: null };
+      const back = google.signIn(authorizationUrl(provider, input), {
+        sub: "1",
+        email_verified: true,
+        ...person,
+      });
+      const code = queryOf(back).get("code") ?? "";
+      return (await providers.personOf(id, { code, codeVerifier, redirectUri, nonce })).verifiedEmail;
+    };
+    expect(await addressOf({ email: "Dana@acme.test" })).toBeNull();
+    expect(await addressOf({ email: "Dana@acme.test", hd: "acme.test" })).toBe("dana@acme.test");
+    expect(await addressOf({ email: "dana@gmail.com" })).toBe("dana@gmail.com");
+  });
+
   it("reaches no private address, and no plain http", async () => {
     const get = providerFetch(() => []);
     for (const url of [

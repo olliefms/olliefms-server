@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { isRealEmail } from "../../core/auth/public.js";
-import type { Db } from "../../db/client.js";
+import type { Db, Tx } from "../../db/client.js";
 import { user as userTable } from "../../db/schema/auth.js";
 import { companyIdentity, companySignIn, companySignInAttempt } from "../../db/schema/companySignIn.js";
 import { findActiveAccount } from "../account.js";
@@ -68,7 +68,8 @@ export async function spendAttempt(db: Db, holder: Holder) {
 // connected before. The first time, by an address the provider says it checked,
 // when the company allows it and exactly one account has it that nobody is
 // connected to. Never an administrator's: an address is not proof enough for
-// those, so they sign in here once themselves.
+// those, so they sign in here once themselves, also when they became one after
+// an address connected them.
 export async function identify(
   db: Db,
   attempt: { id: string; configId: string },
@@ -87,11 +88,15 @@ export async function identify(
           .where(eq(table.id, attempt.id));
         return stage;
       };
-      const [known] = await tx
-        .select({ userId: companyIdentity.userId })
-        .from(companyIdentity)
-        .where(and(eq(companyIdentity.issuer, issuer), eq(companyIdentity.subject, person.subject)));
-      if (known) return settle(known.userId);
+      const connected = async () => {
+        const [row] = await tx
+          .select({ userId: companyIdentity.userId, linkedBy: companyIdentity.linkedBy })
+          .from(companyIdentity)
+          .where(and(eq(companyIdentity.issuer, issuer), eq(companyIdentity.subject, person.subject)));
+        return row;
+      };
+      const known = await connected();
+      if (known) return settle((await provenEnough(tx, known)) ? known.userId : null);
       const email = person.verifiedEmail;
       if (!server.matchEmail || email === null || !isRealEmail(email)) return settle(null);
       const accounts = await tx
@@ -102,6 +107,8 @@ export async function identify(
         .limit(2);
       const [one] = accounts;
       if (!one || accounts.length > 1 || one.connected !== null) return settle(null);
+      // Held, so that nobody makes it an administrator's meanwhile.
+      await tx.select({ id: userTable.id }).from(userTable).where(eq(userTable.id, one.id)).for("share");
       if ((await administers(tx, one.id)) || !(await findActiveAccount(tx, one.id))) return settle(null);
       const made = await connect(tx, {
         userId: one.id,
@@ -110,11 +117,33 @@ export async function identify(
         linkedBy: "email",
         now: idpNow(),
       });
-      return settle(made ? one.id : null);
+      // Or the same person's other window was first.
+      return settle(made || (await connected())?.userId === one.id ? one.id : null);
     },
     { isolationLevel: "read committed" },
   );
 }
+
+// Connected by an address alone, an account stops being let in once it is an
+// administrator's.
+const provenEnough = async (tx: Tx, link: { userId: string; linkedBy: string }) =>
+  link.linkedBy === "sign-in" || !(await administers(tx, link.userId));
+
+// Whether the account is connected, asked once its session is there. An
+// administrator who disconnects it locks the account and then ends its
+// sessions, so either they end this one or the answer is no.
+export const stillConnected = (db: Db, userId: string): Promise<boolean> =>
+  db.transaction(
+    async (tx) => {
+      await tx.select({ id: userTable.id }).from(userTable).where(eq(userTable.id, userId)).for("share");
+      const rows = await tx
+        .select({ linkedBy: companyIdentity.linkedBy })
+        .from(companyIdentity)
+        .where(eq(companyIdentity.userId, userId));
+      return rows[0] !== undefined && (await provenEnough(tx, { userId, linkedBy: rows[0].linkedBy }));
+    },
+    { isolationLevel: "read committed" },
+  );
 
 // The account a matched attempt lets in, once: null when there is none.
 export async function enterMatched(db: Db, holder: Holder): Promise<string | null> {

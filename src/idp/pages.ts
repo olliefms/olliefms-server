@@ -32,6 +32,7 @@ import type { Logo } from "./branding.js";
 import { isStranger } from "./clients.js";
 import { colorStyle } from "./company.js";
 import {
+  ATTEMPT_SECONDS,
   beginAttempt,
   type Holder,
   identify,
@@ -46,6 +47,7 @@ import { demoDoor, demoPrivacy, isVisitorRole, roleButtons, type VisitorRole } f
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
 import { type Branding, type Html, html, layout, leavingPage, pageResponse } from "./html.js";
+import { idpNow } from "./idpClock.js";
 import {
   clearCookie,
   type IdpSessionState,
@@ -397,6 +399,23 @@ ${body}
     });
   };
 
+  // An app that wants a fresh sign-in gets one, though the provider ignored it.
+  // One that doesn't say when it was is refused only where it must say
+  // (OpenID Connect Core 3.1.2.1, max_age).
+  const wantsLogin = (query: URLSearchParams) => splitScope(query.get("prompt")).includes("login");
+  const maxAgeOf = (query: URLSearchParams) => {
+    const value = query.get("max_age");
+    return value !== null && /^\d{1,9}$/.test(value) ? value : null;
+  };
+  const freshEnough = (query: URLSearchParams, at: Date | null, attemptExpires: Date) => {
+    const slack = 60_000;
+    const maxAge = maxAgeOf(query);
+    if (maxAge !== null && (!at || idpNow().getTime() - at.getTime() > Number(maxAge) * 1000 + slack))
+      return false;
+    const left = attemptExpires.getTime() - ATTEMPT_SECONDS * 1000;
+    return !(wantsLogin(query) && at && at.getTime() < left - slack);
+  };
+
   const startCompany = async (
     input: Omit<Pending, "company"> & { company: CompanySignIn | null; query: URLSearchParams },
   ) => {
@@ -405,14 +424,15 @@ ${body}
     const pending = { ...rest, company };
     try {
       const provider = await providers.of(company.issuer);
+      // Nobody is sent off for an answer that can't be checked.
+      clientOf(config.modules.secretKey, company);
       const attempt = await beginAttempt(db, company, rest.csrfValue, rest.oauthQuery);
-      const maxAge = query.get("max_age");
       const url = authorizationUrl(provider, {
         ...attempt,
         clientId: company.clientId,
         redirectUri: returnAddress(),
-        prompt: splitScope(query.get("prompt")).includes("login") ? "login" : null,
-        maxAge: maxAge !== null && /^\d{1,9}$/.test(maxAge) ? maxAge : null,
+        prompt: wantsLogin(query) ? "login" : null,
+        maxAge: maxAgeOf(query),
       });
       // A page, not a redirect: a form led here (leavingPage).
       return leavingPage(branding, url, []);
@@ -460,6 +480,8 @@ ${body}
         nonce: attempt.nonce,
         redirectUri: returnAddress(),
       });
+      if (!freshEnough(query, person.signedInAt, attempt.expiresAt))
+        return companyFailed(pending, "the provider did not ask for the fresh sign-in the app wants");
       const who = await identify(db, attempt, person);
       if (who === "stale") return fail("invalid_request", "company return: the sign-in server was changed");
       if (who === "unknown") {
@@ -1096,7 +1118,9 @@ ${listed.map(describeScope).map((scope) => html`<li>${scope.description} <code>$
     if (!form) return fail("invalid_request", "end-session confirm: not a form");
     // Signing out is allowed for an account that is no longer active.
     const state = await session(headers);
-    const current = requireSession(state.state === "inactive" ? { ...state, state: "ok" } : state);
+    const current = requireSession(
+      state.state === "inactive" || state.state === "owed" ? { ...state, state: "ok" } : state,
+    );
     if (current.refusal) return current.refusal;
     if (!csrf.checkSession("logout", current.session.id, "end-session", form.get("csrf"))) {
       return fail("forbidden", "end-session confirm: csrf");

@@ -104,7 +104,7 @@ function rejectLastEventId(header: string): void {
 // the query's starting cursor, if the route has one; Last-Event-ID wins over it.
 export function serveStream<R extends { id: number }>(
   c: Context<PrincipalEnv>,
-  deps: Pick<AppDeps, "db" | "sseHeartbeatMs"> & Partial<Pick<AppDeps, "config">>,
+  deps: Pick<AppDeps, "db" | "sseHeartbeatMs" | "stopping"> & Partial<Pick<AppDeps, "config">>,
   source: (principal: SignedIn) => StreamSource<R>,
   since?: number,
 ) {
@@ -169,13 +169,15 @@ export function serveStream<R extends { id: number }>(
   const release = () => {
     if (released) return;
     released = true;
+    deps.stopping?.removeEventListener("abort", replace);
     if (single && holders.get(single) === replace) holders.delete(single);
     for (const { key, open } of groups) {
       open.delete(replace);
       if (open.size === 0 && all.get(key) === open) all.delete(key);
     }
   };
-  // Ended for a newer stream, maybe before the callback below has run.
+  // Ended for a newer stream or because the server is stopping, maybe before
+  // the callback below has run.
   let replaced = false;
   let endNow: (() => void) | undefined;
   const replace = () => {
@@ -185,6 +187,8 @@ export function serveStream<R extends { id: number }>(
   };
   for (const { open } of groups) open.add(replace);
   if (single) holders.set(single, replace);
+  if (deps.stopping?.aborted) replace();
+  else deps.stopping?.addEventListener("abort", replace, { once: true });
   const writeFrame = (stream: SSEStreamingApi, r: R) => stream.write(src.frame(r));
 
   const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;

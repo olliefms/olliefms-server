@@ -35,6 +35,8 @@ export async function testApp(
   env: Record<string, string> = {},
   options: {
     sseHeartbeatMs?: number;
+    // Aborted, it ends the app's streams, as a stopping server's do.
+    stopping?: AbortSignal;
     driverProfileIdFor?: (userId: string) => Promise<string | null>;
     issuerVerifier?: IssuerVerifier;
     limiter?: RateLimiter;
@@ -95,6 +97,7 @@ export async function testApp(
     eventBus,
     notificationBus: eventBus.notifications,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
+    ...(options.stopping ? { stopping: options.stopping } : {}),
     ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
     ...(options.limiter ? { limiter: options.limiter } : {}),
     ...(modules ? { modules } : {}),

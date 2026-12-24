@@ -19,6 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:matrix": "AUTH_MATRIX_IDPS=${AUTH_MATRIX_IDPS:-all} vitest run test/auth-matrix/idps",
+    "test:upgrade": "tsx scripts/upgrade/swap.ts",
+    "test:upgrade:old": "tsx scripts/upgrade/old-tests.ts",
     "test:matrix:pull": "tsx scripts/pull-matrix-images.ts",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",

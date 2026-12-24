@@ -1,7 +1,6 @@
 -- Whose number a trip's or load's miles are. Miles already there are a
 -- person's, and stay without a source. A trip delivered by now with none is
 -- left empty for a person: what it pays doesn't change by itself.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 ALTER TABLE "load" ADD COLUMN "miles_source" text;--> statement-breakpoint
 ALTER TABLE "trip" ADD COLUMN "loaded_miles_source" text;--> statement-breakpoint
 ALTER TABLE "trip" ADD COLUMN "deadhead_miles_source" text;--> statement-breakpoint

@@ -1,3 +1,4 @@
+import { setMaxListeners } from "node:events";
 import { accountingTickHandler, queueAccountingTick } from "./accounting/job.js";
 import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
@@ -275,8 +276,12 @@ export async function boot(
       }, FORGET_EVERY_MS)
     : undefined;
   forgetting?.unref();
+  const stopping = new AbortController();
+  // One listener for each open stream.
+  setMaxListeners(0, stopping.signal);
   const app = buildApp({
     db,
+    stopping: stopping.signal,
     ...(builtin ? { builtin } : {}),
     config,
     version,
@@ -294,7 +299,13 @@ export async function boot(
     db,
     pool,
     tenancy,
+    // The first steps of a stop (src/shutdown.ts): no new job is taken, and live
+    // streams end, so their clients come back to another instance. Requests are
+    // still answered.
+    windDown: () => void jobs.stop(),
+    endStreams: () => stopping.abort(),
     stop: async () => {
+      stopping.abort();
       clearInterval(forgetting);
       unwatch();
       await jobs.stop();

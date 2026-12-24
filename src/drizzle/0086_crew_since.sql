@@ -2,7 +2,6 @@
 -- driver is shown the truck's position from then on only. A trip already under
 -- way starts from this migration. The default is worked out once, so no row is
 -- rewritten.
-SET LOCAL lock_timeout = '30s';--> statement-breakpoint
 ALTER TABLE "trip" ADD COLUMN "crew_since" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 CREATE FUNCTION trip_crew_since() RETURNS trigger AS $$
 BEGIN

@@ -249,8 +249,9 @@ const TruckActivity = z
 
 const scoped = (...scopes: [Scope, ...Scope[]]) => ({ kind: "scoped", scopes }) as const;
 // Adding a tenant and inviting its first owner: a sign-up service needs these
-// two and must not be able to lock a company out.
-const PROVISION = [SCOPE.instanceWrite, SCOPE.instanceProvision] as const;
+// two and must not be able to lock a company out. A 403 names the first scope,
+// so the narrow one leads.
+const PROVISION = [SCOPE.instanceProvision, SCOPE.instanceWrite] as const;
 const json = (schema: z.ZodTypeAny, description: string) => ({
   description,
   content: { "application/json": { schema } },

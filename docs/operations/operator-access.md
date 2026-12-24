@@ -39,7 +39,8 @@ changes:
 - `instance:provision` (2026-12-24) is new, and a sign-up service that has
   `instance:write` keeps working. To narrow it, make it a new service account
   with `instance:read` and `instance:provision`, give it the new id and secret,
-  and then disable the old account.
+  and then disable the old account. The new one can't suspend a company: if
+  your sign-up service does that too, move it to a separate staff tool first.
 - `instance:read` and `instance:write` are new, and nobody holds them after the
   upgrade: not the owner role, not an account with `system:admin`, and not a
   token issued earlier. Discovery (`scopes_supported`) leaves them out, so no
@@ -75,8 +76,11 @@ Give each program the least it needs, and an account of its own:
 - a monitor, or billing's truck count: `instance:read`;
 - a sign-up service: `instance:read` and `instance:provision`. It can add companies and
   invite the first owner of one nobody has set up. It can't suspend, close or
-  delete, so whoever breaks into the page that faces strangers can't lock your
-  customers out;
+  delete, so whoever breaks into the page that faces strangers can't lock out
+  a company that is in use. Until somebody in a company has set a password or
+  a passkey, though, they could invite themselves as its owner, shut the real
+  one out and read what was loaded into it beforehand. Load records after the
+  owner's first sign-in, or keep the time in between short;
 - what your own staff manage companies with: `instance:read` and
   `instance:write`. Keep it away from the public.
 
@@ -114,7 +118,8 @@ What the server enforces:
 - With `instance:provision` or `instance:write` it can make a new company's first owner, and holds that
   person's link until they use it. It can't make a second owner or reach an
   account that has been set up, nor the default tenant's.
-- It opens no company's records: `system:admin`, loads, users and the rest are
+- By itself it opens no company's records, other than through that first
+  owner's link: `system:admin`, loads, users and the rest are
   separate scopes. Keep them off the operator's account.
 
 ### Counting trucks

@@ -57,7 +57,7 @@ olliefms --tenant acme tenant features list
 olliefms --tenant acme tenant features set ifta=off factoring=off
 ```
 
-or when making a company over the API (`instance:write`,
+or when making a company over the API (`instance:provision` or `instance:write`,
 [operator access](operator-access.md)):
 
 ```

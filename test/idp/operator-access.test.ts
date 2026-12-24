@@ -112,7 +112,7 @@ describe("who can hold an operator scope", () => {
   });
 
   it("is refused to a service account made over the API, whatever the caller holds", async () => {
-    for (const scope of ["instance:read", "olliefms:instance:write"]) {
+    for (const scope of ["instance:read", "instance:provision", "olliefms:instance:write"]) {
       const res = await call("POST", "/v1/idp/clients", owner, {
         kind: "service",
         name: "Sneaky",
@@ -154,7 +154,7 @@ describe("who can hold an operator scope", () => {
     const tokens = await kit.codeFlow({
       cookie: kit.idpCookie(await kit.issueSession(olive?.id as string)),
       clientId,
-      scope: "olliefms:trips:read olliefms:instance:read olliefms:instance:write",
+      scope: "olliefms:trips:read olliefms:instance:read olliefms:instance:provision olliefms:instance:write",
     });
     const me = await call("GET", "/v1/me", { authorization: `Bearer ${tokens.access_token}` });
     expect(me.body.scopes).toEqual(["olliefms:trips:read"]);
@@ -238,7 +238,9 @@ describe("the tenant list", () => {
       ] as const) {
         const res = await call(method, path, headers, body);
         expect(res.status, path).toBe(403);
-        expect(res.body.requiredScope).toBe("olliefms:instance:write");
+        expect(res.body.requiredScope, path).toBe(
+          method === "POST" ? "olliefms:instance:provision" : "olliefms:instance:write",
+        );
       }
     }
     expect((await call("GET", "/v1/instance/tenants", {})).status).toBe(401);

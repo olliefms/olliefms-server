@@ -9,6 +9,7 @@ import {
   loadTracking,
   setTenantSetting,
   type TrackingUpdateType,
+  trackingLink,
   trackingSnapshot,
   trackingUpdate,
   trip,
@@ -294,6 +295,12 @@ export async function tickTenant(db: Db, deps: TickDeps, now = new Date()): Prom
   if (telling) {
     await queueWebhookPositions(db, deps, now);
     await sendEmailUpdates(db, deps, now);
+  } else {
+    // What was written before the switch and not yet emailed is old news by the
+    // time tracking is on again.
+    await db.execute(sql`update ${trackingLink} l set updates_through = u.newest
+      from (select load_id, max(id) as newest from ${trackingUpdate} group by load_id) u
+      where u.load_id = l.load_id and coalesce(l.updates_through, 0) < u.newest`);
   }
   await db
     .delete(trackingUpdate)

@@ -288,11 +288,12 @@ seconds.
 A company can switch off features it has no use for. GET /v1/me `features` lists those that are on; show and offer nothing
 of one that is not there. `x-feature` on an operation in /openapi.json names the feature it belongs to; an operation
 without it is always on. While a feature is off its writes answer 403 `feature-off` (`feature` in the body): don't retry,
-say that the company switched it off. Its reads still answer, nothing of it was deleted, and it raises no notices and no
+say that the company switched it off. Writes with `x-taken-while-off` only take something back (void,
+reverse, reopen, revoke) and are still taken. Its reads still answer, nothing of it was deleted, and it raises no notices and no
 needs-attention items. GET /v1/settings/features (`system:admin`) `{features: [{name, summary, on, offSince, needs,
 neededBy, unfinished: [{what, count}]}]}`; PATCH with an object of name to true or false changes the ones named, all or
 none, and answers the list. 409 `feature-needed`: one would be on without one it needs, so name both. 409
-`feature-in-use`: factoring, while customers' invoices still go to a factor. Before switching one off, tell the person
+`feature-in-use`: factoring, while customers or open invoices still go to a factor. Before switching one off, tell the person
 what is `unfinished` in it. Names: invoicing, receivables, factoring, expenses, driver_pay, accounting, ifta,
 maintenance, inspections, compliance, hours_of_service, scale_tickets, tracking, driver_tips.
 

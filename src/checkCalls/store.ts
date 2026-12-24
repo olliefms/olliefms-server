@@ -11,6 +11,7 @@ import {
   tripStop,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import { featureOn } from "../features/store.js";
 import { lockFleet } from "../fleet/common.js";
 import { type HoursInput, type HoursRow, OLDEST_MS, ownDriverIds, recordHours } from "../hos/store.js";
 import { driverUnavailable, Problem, tripState } from "../http/problems.js";
@@ -109,7 +110,11 @@ export async function recordCheckCall(
     const after = await updateTripStop(tx, actor, tripId, stopId, { eta: input.eta }, now, may);
     eta = after?.stops.find((s) => s.id === stopId)?.eta ?? null;
   }
-  const told = input.hours ? await tellHours(tx, actor, input.hours, recordedAt, driverId, crew, now) : null;
+  // Left out while the company has hours of service off: the call itself counts.
+  const told =
+    input.hours && (await featureOn(tx, "hours_of_service"))
+      ? await tellHours(tx, actor, input.hours, recordedAt, driverId, crew, now)
+      : null;
   const onBehalfOf = actor.kind === "device" ? await rosterAt(tx, actor.truckId, recordedAt) : null;
   const t = input.temperature ?? null;
   const [created] = await tx

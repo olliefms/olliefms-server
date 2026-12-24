@@ -2173,11 +2173,11 @@ No migration (tenant setting `features`; operations: docs/operations/feature-swi
 Invariants:
 
 - **FT1.** Nothing on while something it needs is off (409 `feature-needed`), judged on the result of the whole request, under a lock per tenant. A stored value that breaks it (a later release added the need) is read as off.
-- **FT2.** `factoring` is not switched off while a `customer_factoring` row is `factored` (409 `feature-in-use`).
-- **FT3.** Off, every write to the feature is 403 `feature-off`, after the 401 of a caller who is not signed in. Reads answer as before. Exception: `POST /v1/me/inspections` takes a report with `inspected_at` before the switch.
+- **FT2.** `factoring` is not switched off while a `customer_factoring` row is `factored`, or an invoice with a `factor_id`, not void, has a balance (409 `feature-in-use`). Making a customer or an invoice factored holds the feature lock shared (`holdFeature`), so neither lands behind the switch.
+- **FT3.** Off, every write to the feature is 403 `feature-off`, after the 401 of a caller who is not signed in. Reads answer as before. Exceptions (`TAKEN_WHILE_OFF`, src/features/catalog.ts): writes that only take something back; taking a factor off; `POST /v1/me/inspections` and its `/review`, when signed before the switch, from a tablet too if it was chosen to make them; and the repeat of a request already answered for its `Idempotency-Key`. A core write leaves the feature's part out (hours on a check call) or refuses it (a scale ticket's fee, a terminal's pay schedule). A new load still gets its customer's tracking settings, for when `tracking` is on again.
 - **FT4.** Switching writes the setting and an `admin_audit` row, and no other row.
-- **FT5.** Off, its daily checks are not run and not marked done, and `/v1/attention` lists neither its kinds nor its fixes. A notice whose day passed meanwhile is not sent later. Notices already queued are sent.
+- **FT5.** Off, its daily checks are not run and not marked done, and `/v1/attention` lists neither its kinds nor its fixes. On again, the next check raises what is due then and was not raised before; a compliance record's notice goes by its exact day, so one that passed is not. Notices already queued are sent.
 - **FT6.** Positions for IFTA and postings to the ledger go on, whatever is off.
-- **FT7.** `tracking` off: every link reads as paused, no update is written, queued or sent, and the journal cursor moves on, so there is no backlog.
+- **FT7.** `tracking` off: every link reads as paused, no update is written, queued or sent, the journal cursor moves on, and each link moves past what was written before and not emailed, so there is no backlog.
 - **FT8.** Dispatch is not blocked or warned by compliance records with `compliance` off, by overdue maintenance with `maintenance` off, or by hours with `hours_of_service` off. Licence, medical card, registration, annual inspection and out of service count always.
 - **FT9.** A tablet's settings in use have off what the company has off; the settings themselves are kept.

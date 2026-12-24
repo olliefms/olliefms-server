@@ -8,6 +8,7 @@ import {
   featuresOffFrom,
   neededBy,
   needsOf,
+  TAKEN_WHILE_OFF,
 } from "../../src/features/catalog.js";
 import { stubApp } from "../helpers/stubApp.js";
 
@@ -117,13 +118,21 @@ describe("the feature catalog", () => {
     expect(featureAsked("PUT", "/v1/ifta/profile")).toBe("ifta");
     expect(featureAsked("PUT", "/v1/ifta/profile/")).toBe("ifta");
     expect(featureAsked("PUT", "/v1/invoices/abc/payment")).toBe("invoicing");
-    expect(featureAsked("POST", "/v1/invoices/abc/adjustments/x/reverse")).toBe("receivables");
-    expect(featureAsked("PUT", "/v1/invoices/abc/factoring")).toBe("factoring");
+    expect(featureAsked("POST", "/v1/invoices/abc/adjustments")).toBe("receivables");
+    expect(featureAsked("POST", "/v1/factors")).toBe("factoring");
     expect(featureAsked("PATCH", "/v1/customers/abc")).toBeUndefined();
     expect(featureAsked("PATCH", "/v1/trips/abc/pay")).toBeUndefined();
     expect(featureAsked("POST", "/v1/me/inspections")).toBeUndefined();
-    expect(featureAsked("POST", "/v1/me/inspections/abc/review")).toBe("inspections");
+    expect(featureAsked("PATCH", "/v1/maintenance/inspections/checklist")).toBe("inspections");
     expect(featureAsked("POST", "/v1/iftamore")).toBeUndefined();
+  });
+
+  it("takes back while off only by routes there are, each a feature's", () => {
+    const routes = new Map(ops.map((o) => [`${o.method} ${o.path.replace(/\{[^}]+\}/g, "*")}`, o.feature]));
+    for (const rule of TAKEN_WHILE_OFF) expect(routes.get(rule), rule).toBeDefined();
+    expect(featureAsked("POST", "/v1/invoices/abc/void")).toBeUndefined();
+    expect(featureAsked("POST", "/v1/invoices/abc/void/")).toBeUndefined();
+    expect(featureAsked("POST", "/v1/invoices/abc/send")).toBe("invoicing");
   });
 
   it("knows what each way of putting something right is part of", () => {

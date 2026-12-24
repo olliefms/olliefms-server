@@ -5,6 +5,7 @@ import { device, getTenantSetting, setTenantSetting, truck, truckTablet } from "
 import type { FeaturesOff } from "../../features/catalog.js";
 import { featuresOff } from "../../features/store.js";
 import {
+  choseInspections,
   type OwnTabletSettings,
   ownTabletSettings,
   type TabletSettings,
@@ -70,6 +71,13 @@ export async function truckTabletSettings(
     .leftJoin(truckTablet, eq(truckTablet.truckId, truck.id))
     .where(eq(truck.id, truckId));
   return row && shown(db, truckId, ownTabletSettings(row.own));
+}
+
+// Whether the company or the truck chose inspections for its tablet, whatever
+// the company switched off since.
+export async function tabletChoseInspections(db: Pick<Db, "select">, truckId: string): Promise<boolean> {
+  const own = (await truckTabletSettings(db, truckId))?.own;
+  return choseInspections(await companyTabletSettings(db), own);
 }
 
 export async function patchTruckTabletSettings(

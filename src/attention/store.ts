@@ -76,6 +76,7 @@ type Ctx = {
   planHours: boolean;
   // Whose trips to read: no need to go through the whole fleet's for a driver.
   trips: Reach;
+  off: FeaturesOff;
 };
 
 const minutesSince = (from: Date | number, now: Date) => Math.floor((now.getTime() - Number(from)) / MINUTE);
@@ -788,14 +789,18 @@ async function invoiceItems(ctx: Ctx): Promise<Candidate[]> {
     }
   }
   const out: Candidate[] = [];
+  // Without receivables an invoice is paid or it is not: nobody notes who was
+  // called, and a day once noted holds nothing back.
+  const chased = !ctx.off.has("receivables");
   for (const r of rows) {
+    if (!chased && r.dueOn >= today) continue;
     // Being chased already: nothing to do until the day set to look again, or
     // the day after the one it was promised for.
     const wait = r.followUpOn ? r.followUpOn > today : r.promisedOn !== null && r.promisedOn >= today;
-    if (wait) continue;
+    if (wait && chased) continue;
     const daysOver = daysBetween(r.dueOn, today);
-    const short = Number(r.paid ?? 0) > 0;
-    const chase = r.followUpOn !== null || r.promisedOn !== null;
+    const short = chased && Number(r.paid ?? 0) > 0;
+    const chase = chased && (r.followUpOn !== null || r.promisedOn !== null);
     out.push({
       kind: short ? "invoice_short_paid" : "invoice_overdue",
       key: `${short ? "invoice_short_paid" : "invoice_overdue"}:${r.id}`,
@@ -1051,6 +1056,7 @@ export async function needsAttention(
     tunables: await tenantTunables(db),
     planHours: (options.planHours ?? true) && !off.has("hours_of_service"),
     trips: options.trips ?? { kind: "all" },
+    off,
   };
   const out: Candidate[] = [];
   if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));

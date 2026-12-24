@@ -33,6 +33,9 @@ back on leaves no hole.
 - **FS3. Reading goes on.** Old records are the company's, and the law wants some kept for years.
   Refusing to show them would make switching off feel like deleting. It is no secret, either:
   scopes still decide who may read.
+  Taking something back goes on too: voiding an invoice, reversing a payment, reopening a
+  statement, revoking a link. Without that a dispatcher could not cancel an invoiced load, and
+  would need the owner to switch invoicing on for it.
 - **FS4. Nothing is changed or deleted,** so switching on again brings everything back. There is no
   tidying up on the way out that could go wrong.
 - **FS5. Reminders stop, records of what happened don't.** The point of switching off is not to be
@@ -43,13 +46,13 @@ back on leaves no hole.
   refused and names both. Switching four things off because someone asked for one would be a
   surprise. Accounting needs invoicing because its income is the invoices.
 - **FS8. What is unfinished is a warning, not a refusal.** A company with one old unpaid invoice may
-  well want receivables gone. The one refusal is factoring while customers are told to pay
-  a factor, because then money would go to the wrong place with nobody able to see it.
+  well want receivables gone. The one refusal is factoring while a customer or an open
+  invoice is told to pay a factor, because then money would go to the wrong place with nobody able to see it.
 - **FS9. Safety that is not the company's choice stays.** Licence, medical card, registration, annual
   inspection and out of service hold back a trip whatever is off. Permits and insurance records
   belong to `compliance` and go with it: a lease operator's carrier holds those.
 - **FS10. A signed inspection is never lost.** Drivers sign without signal. A report signed before the
-  switch is taken however late it comes.
+  switch is taken however late it comes, from a tablet too, and so is a review.
 - **FS11. Brokers see a pause.** A tracking link says "paused", as for a single load, and works again
   later. What happened in between is not sent as a burst.
 - **FS12. New features are on.** Only what is off is stored, so an upgrade never hides something, and a
@@ -64,3 +67,8 @@ back on leaves no hole.
 These switches are not what a plan includes. A company switches off what it doesn't want, and can
 switch it on again itself. Selling fewer features would be a different thing, and none
 is planned in the open core.
+
+An independent review before the merge found no way from one company into another and none round
+the refusals. It did find that a tablet's late inspection was refused, that open invoices could be
+left telling customers to pay a factor, that an invoiced load could not be cancelled, and nine
+smaller things. All are fixed, or said in the guide.

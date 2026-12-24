@@ -30,7 +30,7 @@ const FeatureSetting = z
       .openapi({
         description:
           "What is still to be done, or kept, in this feature: worth saying before switching it off, when " +
-          "nobody is reminded of it any more. Empty: nothing",
+          "nobody is reminded of it any more. Empty: nothing of the kinds listed",
       }),
   })
   .openapi("FeatureSetting");
@@ -64,7 +64,7 @@ const patchRoute = classifyRoute(
     summary: "Switch features off, or on again",
     description:
       "Changes the features named, all or none; repeating it changes nothing more. A feature that is off takes " +
-      "no writes (403 feature-off), sends no reminders and puts nothing on the needs-attention list. Its " +
+      "no writes (403 feature-off) but those that take something back (x-taken-while-off), sends no reminders and puts nothing on the needs-attention list. Its " +
       "records are kept, can still be read and exported, and are all there when it is switched on again. " +
       "Counts at once. Audited.",
     middleware: [requireScope(SCOPE.systemAdmin)],
@@ -74,7 +74,7 @@ const patchRoute = classifyRoute(
       400: problemResponse("An unknown feature, or a value that is not true or false (validation)"),
       409: problemResponse(
         "A feature would be on without one it needs: name both (feature-needed). Or factoring is to go off " +
-          "while customers' invoices still go to a factor (feature-in-use)",
+          "while customers or open invoices still go to a factor (feature-in-use)",
       ),
     },
   }),

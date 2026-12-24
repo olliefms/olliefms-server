@@ -143,3 +143,15 @@ export function tabletSettings(off: FeaturesOff, company: unknown, truck?: unkno
 
 export const tabletScopes = (settings: TabletSettings): Scope[] =>
   scopesOf(TABLET_FEATURES.filter((f) => settings[f]));
+
+// The scopes a truck's tablet holds. A company that switched inspections off
+// still wants a report signed before that and sent after, so a tablet that was
+// chosen to make them keeps their scopes; the routes judge the rest by its
+// settings and by when it was signed (src/inspections/routes.ts).
+export const scopesOfTablet = (off: FeaturesOff, company: unknown, truck?: unknown): Scope[] =>
+  tabletScopes({
+    ...tabletSettings(off, company, truck),
+    inspections: choseInspections(company, truck),
+  });
+export const choseInspections = (company: unknown, truck?: unknown): boolean =>
+  tabletSettings(new Map(), company, truck).inspections;

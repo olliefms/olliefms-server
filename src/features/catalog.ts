@@ -113,21 +113,53 @@ const patterns = ROUTES.map(([path, feature]) => ({
 export const featureOfPath = (path: string): Feature | undefined =>
   patterns.find((p) => p.pattern.test(path))?.feature;
 
-// Writes whose handler asks for itself, because some must still be taken.
-const ASKS_ITSELF: ReadonlyArray<readonly [method: string, path: string]> = [
-  // A report signed before the switch and sent after it is a record the law
-  // wants kept (src/inspections/routes.ts).
-  ["POST", "/v1/me/inspections"],
+// Writes to a feature that are taken while it is off, as method and path.
+//
+// Those whose handler asks for itself, because only some may be taken: a report
+// or a review signed before the switch and sent after it is a record the law
+// wants kept (src/inspections/routes.ts); taking a factor off is not using one
+// (src/factoring/store.ts).
+const ASKS_ITSELF = [
+  "POST /v1/me/inspections",
+  "POST /v1/me/inspections/*/review",
+  "PUT /v1/customers/*/factoring",
+  "PUT /v1/invoices/*/factoring",
 ];
+// And those that only take something back. A load can't be cancelled while it is
+// invoiced, nor a trip reopened while it is on a statement: whoever has to, need
+// not switch anything on for it. The rest cuts off someone who was given access.
+const TAKES_BACK = [
+  "POST /v1/invoices/*/void",
+  "DELETE /v1/invoices/*/payment",
+  "POST /v1/invoices/*/adjustments/*/reverse",
+  "POST /v1/payments/*/applications/*/reverse",
+  "POST /v1/payments/*/refunds/*/reverse",
+  "POST /v1/payments/*/void",
+  "DELETE /v1/factoring/schedules/*/invoices/*",
+  "POST /v1/factoring/schedules/*/invoices/*/reject",
+  "POST /v1/factors/*/entries/*/reverse",
+  "POST /v1/expenses/*/void",
+  "DELETE /v1/settlements/*",
+  "POST /v1/settlements/*/reopen",
+  "POST /v1/pay-adjustments/*/void",
+  "POST /v1/maintenance/*/cancel",
+  "POST /v1/scale-tickets/*/void",
+  "DELETE /v1/loads/*/tracking/links/*",
+  "DELETE /v1/loads/*/tracking/webhooks/*",
+  "DELETE /v1/customers/*/tracking/contacts/*",
+  "DELETE /v1/customers/*/tracking/webhooks/*",
+];
+export const TAKEN_WHILE_OFF: readonly string[] = [...ASKS_ITSELF, ...TAKES_BACK];
+const taken = TAKEN_WHILE_OFF.map((rule) => new RegExp(`^${rule.replaceAll("*", "[^/]+")}$`));
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-// The feature a request may not be made without: any write to one. Reading what
-// a feature holds goes on while it is off.
+// The feature a request may not be made without: a write to one, but for those
+// above. Reading what a feature holds goes on while it is off.
 export function featureAsked(method: string, path: string): Feature | undefined {
   if (READS.has(method)) return undefined;
   const bare = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
-  if (ASKS_ITSELF.some(([m, p]) => m === method && p === bare)) return undefined;
+  if (taken.some((rule) => rule.test(`${method} ${bare}`))) return undefined;
   return featureOfPath(bare);
 }
 

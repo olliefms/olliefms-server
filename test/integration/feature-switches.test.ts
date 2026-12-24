@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   adminAudit,
   expense,
+  invoice,
   job,
   principal,
   setTenantSetting,
   tenantSetting,
+  trackingLink,
   trackingUpdate,
 } from "../../src/db/schema/index.js";
 import { FEATURE_NAMES } from "../../src/features/catalog.js";
@@ -141,6 +143,10 @@ beforeAll(async () => {
 afterAll(async () => {
   setFallbackTenant(DEFAULT_TENANT_ID);
   await t?.stop();
+});
+
+afterEach(async () => {
+  await allOn();
 });
 
 describe("the switches", () => {
@@ -371,6 +377,12 @@ describe("a feature that is off", () => {
     );
     const open = () => send({}, "GET", `/v1/tracking/${String(link.url).split("/").pop()}`);
     await ok(open());
+    // Written before the switch and not emailed yet.
+    const [row] = await t.db.select().from(trackingLink).where(eq(trackingLink.loadId, load.id));
+    const [old] = await t.db
+      .insert(trackingUpdate)
+      .values({ loadId: load.id, type: "check_call", occurredAt: new Date(), detail: {} })
+      .returning();
     await ok(set({ tracking: false }));
     expect((await ok(open())).state).toBe("paused");
     await refused(
@@ -382,9 +394,181 @@ describe("a feature that is off", () => {
     await tick();
     await allOn();
     await tick();
-    expect(await t.db.select().from(trackingUpdate).where(eq(trackingUpdate.loadId, load.id))).toEqual([]);
+    const written = await t.db.select().from(trackingUpdate).where(eq(trackingUpdate.loadId, load.id));
+    expect(written.map((u) => u.id)).toEqual([old?.id]);
+    const [now] = await t.db
+      .select()
+      .from(trackingLink)
+      .where(eq(trackingLink.id, row?.id as string));
+    expect(now?.updatesThrough).toBe(old?.id);
     // The same link again.
     expect((await ok(open())).state).not.toBe("paused");
+  });
+});
+
+describe("what is under way when a feature is switched off", () => {
+  const report = (truckId: string, driverId: string, at: number) => ({
+    driverId,
+    submissionId: randomUUID(),
+    kind: "post_trip",
+    truckId,
+    inspectedAt: new Date(at).toISOString(),
+    signedName: "Pat Driver",
+    truck: { items: STANDARD_ITEMS.truck.map((i) => ({ key: i.key, result: "ok" })) },
+  });
+
+  it("takes a tablet's report and review signed before it, and nothing else from it", async () => {
+    const truck = await newTruck();
+    const { driver } = await newDriver();
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [driver.id] }));
+    const made = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, made.device.id, made.secret);
+    const first = await ok(
+      send(headers, "POST", "/v1/me/inspections", report(truck.id, driver.id, Date.now() - 60_000)),
+      201,
+    );
+    const signed = Date.now() - 1_000;
+    await ok(set({ inspections: false, maintenance: false }));
+    const later = await ok(
+      send(headers, "POST", "/v1/me/inspections", report(truck.id, driver.id, signed)),
+      201,
+    );
+    expect(later.id).not.toBe(first.id);
+    await refused(
+      send(headers, "POST", "/v1/me/inspections", report(truck.id, driver.id, Date.now())),
+      403,
+      "feature-off",
+    );
+    const review = (at: number) =>
+      send(headers, "POST", `/v1/me/inspections/${first.id}/review`, {
+        driverId: driver.id,
+        signedName: "Pat Driver",
+        reviewedAt: new Date(at).toISOString(),
+      });
+    // Judged on its own merits, not refused for the switch.
+    const text = await (await review(signed)).text();
+    expect(text).not.toContain("feature-off");
+    await refused(review(Date.now()), 403, "feature-off");
+    expect((await send(headers, "POST", "/v1/me/defects", { truckId: truck.id })).status).toBe(403);
+    // One never chosen to make reports makes none.
+    await ok(set({ inspections: true, maintenance: true }));
+    await ok(send(owner, "PATCH", `/v1/trucks/${truck.id}/tablet-settings`, { inspections: false }));
+    await ok(set({ inspections: false }));
+    await refused(
+      send(headers, "POST", "/v1/me/inspections", report(truck.id, driver.id, signed)),
+      403,
+      "tablet-feature-off",
+    );
+    await allOn();
+  });
+
+  it("lets an invoiced load be put right, and lists a part-paid invoice as overdue", async () => {
+    const truck = await newTruck();
+    const { driver } = await newDriver();
+    const { load, trip } = await newTrip(truck.id, driver.id);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    for (const s of trip.stops)
+      await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, {
+          actualArrival: new Date(Date.now() - 1_000).toISOString(),
+          actualDeparture: new Date(Date.now() - 500).toISOString(),
+        }),
+      );
+    const inv = await ok(send(owner, "POST", "/v1/invoices", { loadIds: [load.id] }), 201);
+    await t.db
+      .update(invoice)
+      .set({ dueOn: day(-5), invoicedOn: day(-35) })
+      .where(eq(invoice.id, inv.id));
+    await ok(
+      send(owner, "POST", "/v1/payments", {
+        customerId,
+        amount: 400,
+        receivedOn: day(-1),
+        method: "check",
+        applications: [{ invoiceId: inv.id, amount: 400 }],
+      }),
+      201,
+    );
+    expect(await kinds()).toContain("invoice_short_paid");
+    const off = await ok(set({ receivables: false, factoring: false }));
+    expect(one(off, "receivables").unfinished).toEqual([{ what: "invoices_unpaid", count: 1 }]);
+    const left = await kinds();
+    expect(left).toContain("invoice_overdue");
+    expect(left).not.toContain("invoice_short_paid");
+    const paid = (await ok(send(owner, "GET", "/v1/payments"))).items[0];
+    await ok(set({ invoicing: false, accounting: false }));
+    await ok(send(owner, "POST", `/v1/payments/${paid.id}/void`, { reason: "Entered twice" }));
+    await ok(send(owner, "POST", `/v1/invoices/${inv.id}/void`, { reason: "Load redone" }));
+    await refused(send(owner, "POST", "/v1/invoices", { loadIds: [load.id] }), 403, "feature-off");
+    await allOn();
+  });
+
+  it("keeps factoring on while an open invoice tells the customer to pay a factor", async () => {
+    const truck = await newTruck();
+    const { driver } = await newDriver();
+    const { load, trip } = await newTrip(truck.id, driver.id);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    for (const s of trip.stops)
+      await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, {
+          actualArrival: new Date(Date.now() - 1_000).toISOString(),
+          actualDeparture: new Date(Date.now() - 500).toISOString(),
+        }),
+      );
+    const factorId = (await ok(send(owner, "GET", "/v1/factors"))).items[0].id;
+    const mode = (m: string) =>
+      send(owner, "PUT", `/v1/customers/${customerId}/factoring`, {
+        mode: m,
+        ...(m === "factored" ? { factorId } : {}),
+      });
+    await ok(mode("factored"));
+    const inv = await ok(send(owner, "POST", "/v1/invoices", { loadIds: [load.id] }), 201);
+    expect(inv.factorId).not.toBeNull();
+    await ok(mode("direct"));
+    const held = await refused(set({ factoring: false }), 409, "feature-in-use");
+    expect(held.detail).toContain("open invoice");
+    await ok(send(owner, "PUT", `/v1/invoices/${inv.id}/factoring`, { factorId: null }));
+    await ok(set({ factoring: false }));
+    await refused(
+      send(owner, "PUT", `/v1/invoices/${inv.id}/factoring`, { factorId: NOBODY }),
+      403,
+      "feature-off",
+    );
+    await allOn();
+    // At once, never both.
+    for (let i = 0; i < 15; i++) {
+      const [a, b] = await Promise.all([mode("factored"), set({ factoring: false })]);
+      expect([a.status, b.status], `try ${i}`).not.toEqual([200, 200]);
+      await allOn();
+      await ok(mode("direct"));
+    }
+  });
+
+  it("answers a repeated request as it did, and keeps the core of what has two sides", async () => {
+    const truck = await newTruck();
+    const { driver } = await newDriver();
+    const { trip } = await newTrip(truck.id, driver.id);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    const cost = { category: "parking", amount: 7, paidBy: "company", truckId: truck.id };
+    const keyed = (key: string) => send({ ...owner, "Idempotency-Key": key }, "POST", "/v1/expenses", cost);
+    const kept = await ok(keyed("fs-key-1"), 201);
+    await ok(set({ expenses: false, ifta: false, hours_of_service: false, driver_pay: false }));
+    expect((await ok(keyed("fs-key-1"), 201)).id).toBe(kept.id);
+    await refused(keyed("fs-key-2"), 403, "feature-off");
+    const call = await ok(
+      send(dispatcher, "POST", `/v1/trips/${trip.id}/check-calls`, {
+        status: "en_route",
+        hours: { status: "driving", driveMinutes: 300, windowMinutes: 400, cycleMinutes: 2000 },
+      }),
+      201,
+    );
+    expect(call.hours ?? null).toBeNull();
+    const terminal = { name: "Yard", timezone: "America/Chicago" };
+    const paySchedule = { frequency: "weekly", anchor: "2026-12-06", payDayOffsetDays: 6 };
+    const withPay = await send(owner, "POST", "/v1/terminals", { ...terminal, paySchedule });
+    expect(withPay.status, await withPay.clone().text()).toBe(403);
+    await ok(send(owner, "POST", "/v1/terminals", { ...terminal, paySchedule: null }), 201);
+    await allOn();
   });
 });
 

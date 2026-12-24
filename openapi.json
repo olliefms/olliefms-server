@@ -3,7 +3,7 @@
   "info": {
     "title": "olliefms",
     "version": "3.0.0-alpha.1",
-    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. An operation can refuse a caller for other reasons too, such as a device on a route about people.\n\n`x-feature` on an operation names the feature it belongs to. A company can switch features off (`/v1/settings/features`); `features` in `GET /v1/me` lists those that are on. While one is off its writes answer 403 `feature-off`, and its reads still answer."
+    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. An operation can refuse a caller for other reasons too, such as a device on a route about people.\n\n`x-feature` on an operation names the feature it belongs to. A company can switch features off (`/v1/settings/features`); `features` in `GET /v1/me` lists those that are on. While one is off its writes answer 403 `feature-off`, but for those with `x-taken-while-off`, which take something back, and its reads still answer."
   },
   "components": {
     "schemas": {
@@ -2157,7 +2157,7 @@
               "properties": {
                 "what": {
                   "type": "string",
-                  "description": "One of invoices_unpaid, schedules_not_funded, expenses_to_review, settlements_unpaid, defects_open, maintenance_open, compliance_records, loads_shared"
+                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, loads_shared"
                 },
                 "count": {
                   "type": "integer"
@@ -2165,7 +2165,7 @@
               },
               "required": ["what", "count"]
             },
-            "description": "What is still to be done, or kept, in this feature: worth saying before switching it off, when nobody is reminded of it any more. Empty: nothing"
+            "description": "What is still to be done, or kept, in this feature: worth saying before switching it off, when nobody is reminded of it any more. Empty: nothing of the kinds listed"
           }
         },
         "required": ["name", "summary", "on", "offSince", "needs", "neededBy", "unfinished"]
@@ -40506,7 +40506,7 @@
         "tags": ["settings"],
         "operationId": "settings.features.update",
         "summary": "Switch features off, or on again",
-        "description": "Changes the features named, all or none; repeating it changes nothing more. A feature that is off takes no writes (403 feature-off), sends no reminders and puts nothing on the needs-attention list. Its records are kept, can still be read and exported, and are all there when it is switched on again. Counts at once. Audited.",
+        "description": "Changes the features named, all or none; repeating it changes nothing more. A feature that is off takes no writes (403 feature-off) but those that take something back (x-taken-while-off), sends no reminders and puts nothing on the needs-attention list. Its records are kept, can still be read and exported, and are all there when it is switched on again. Counts at once. Audited.",
         "requestBody": {
           "required": true,
           "content": {
@@ -40638,7 +40638,7 @@
             }
           },
           "409": {
-            "description": "A feature would be on without one it needs: name both (feature-needed). Or factoring is to go off while customers' invoices still go to a factor (feature-in-use)",
+            "description": "A feature would be on without one it needs: name both (feature-needed). Or factoring is to go off while customers or open invoices still go to a factor (feature-in-use)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41427,7 +41427,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
-        "x-feature": "tracking"
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       },
       "patch": {
         "tags": ["tracking"],
@@ -42649,7 +42650,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:customers:write"],
-        "x-feature": "tracking"
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/customers/{id}/tracking/webhooks": {
@@ -43316,7 +43318,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:customers:write"],
-        "x-feature": "tracking"
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/customers/{id}/tracking/webhooks/{webhookId}/rotate-secret": {
@@ -43889,7 +43892,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:write"],
-        "x-feature": "tracking"
+        "x-feature": "tracking",
+        "x-taken-while-off": true
       }
     },
     "/v1/tracking/{token}/subscriptions": {
@@ -55518,6 +55522,7 @@
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
         "x-feature": "invoicing",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -56007,6 +56012,7 @@
         ],
         "x-required-scopes": ["olliefms:loads:invoice"],
         "x-feature": "invoicing",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -57671,6 +57677,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -57917,6 +57924,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -58366,6 +58374,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -59213,6 +59222,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "receivables",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -62214,6 +62224,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -62775,6 +62786,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -63429,6 +63441,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -64466,6 +64479,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -64984,6 +64998,7 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:write"],
         "x-feature": "factoring",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -67401,6 +67416,7 @@
         ],
         "x-required-scopes": ["olliefms:expenses:review"],
         "x-feature": "expenses",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -68372,7 +68388,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
-        "x-feature": "driver_pay"
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true
       }
     },
     "/v1/settlements/{id}/pdf": {
@@ -69492,6 +69509,7 @@
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
         "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -70828,6 +70846,7 @@
         ],
         "x-required-scopes": ["olliefms:driver-settlements:write"],
         "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -74668,6 +74687,7 @@
         ],
         "x-required-scopes": ["olliefms:maintenance:write"],
         "x-feature": "maintenance",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -77910,6 +77930,7 @@
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
         "x-feature": "inspections",
+        "x-taken-while-off": true,
         "x-idempotent": true,
         "parameters": [
           {
@@ -78557,6 +78578,7 @@
         ],
         "x-required-scopes": ["olliefms:maintenance:write:self"],
         "x-feature": "inspections",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },
@@ -88427,6 +88449,7 @@
         ],
         "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"],
         "x-feature": "scale_tickets",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },

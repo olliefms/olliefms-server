@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -77,13 +78,58 @@ export async function unscopedTables(
   return rows.map((r) => r.name);
 }
 
-export async function runMigrations(pool: pg.Pool, modules: readonly ModuleMigrations[] = []) {
+// Another instance may be serving while a migration runs. Changing a table waits
+// for whoever is reading it, and everyone who comes after waits behind the
+// change: one long read (a company's export) would hold up every request. So a
+// migration gives up its place after LOCK_WAIT_MS, which undoes it whole, and
+// tries again a little later. After TRIES it fails boot, and what served before
+// goes on serving.
+export const LOCK_WAIT_MS = 3_000;
+const PAUSE_MS = 4_000;
+const TRIES = 60;
+// lock_not_available, deadlock_detected
+const IN_THE_WAY = new Set(["55P03", "40P01"]);
+
+function inTheWay(err: unknown): boolean {
+  let at = err;
+  for (let i = 0; i < 4 && at instanceof Error; i++) {
+    if (IN_THE_WAY.has(String((at as { code?: unknown }).code))) return true;
+    at = at.cause;
+  }
+  return false;
+}
+
+async function untilClear(work: () => Promise<void>, pauseMs: number, tries: number): Promise<void> {
+  for (let n = 1; ; n++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (n >= tries || !inTheWay(err)) throw err;
+      if (n === 1) console.log("migrating: a table is in use; trying again until it is free");
+      await sleep(pauseMs * (0.5 + Math.random()));
+    }
+  }
+}
+
+export async function runMigrations(
+  pool: pg.Pool,
+  modules: readonly ModuleMigrations[] = [],
+  opts: { lockWaitMs?: number; pauseMs?: number; tries?: number } = {},
+) {
+  const { lockWaitMs = LOCK_WAIT_MS, pauseMs = PAUSE_MS, tries = TRIES } = opts;
   const client = await asSystem(() => pool.connect());
   let failed: Error | undefined;
   try {
     await client.query("select pg_advisory_lock($1::bigint)", [MIGRATION_LOCK]);
-    await migrate(drizzle(client), { migrationsFolder: migrationsFolderPath() });
-    for (const m of modules) await migrateModule(client, m);
+    // After the wait for another instance's migrations, which may take long.
+    await client.query("select set_config('lock_timeout', $1, false)", [String(lockWaitMs)]);
+    await untilClear(
+      () => migrate(drizzle(client), { migrationsFolder: migrationsFolderPath() }),
+      pauseMs,
+      tries,
+    );
+    for (const m of modules) await untilClear(() => migrateModule(client, m), pauseMs, tries);
+    await client.query("reset lock_timeout");
     await client.query("select pg_advisory_unlock($1::bigint)", [MIGRATION_LOCK]);
   } catch (err) {
     failed = err instanceof Error ? err : new Error(String(err));

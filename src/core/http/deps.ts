@@ -25,6 +25,9 @@ export type AppDeps = {
   notificationBus: NotificationBus;
   // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
   sseHeartbeatMs?: number;
+  // Aborted when the server begins to stop: every open stream then ends as a
+  // finished answer, so its client comes back at once, to another instance.
+  stopping?: AbortSignal;
   // External mode only. Defaults to a verifier that fetches the configured
   // issuer's keys. Tests pass one with their own clock.
   issuerVerifier?: TokenVerifier;

@@ -57,6 +57,32 @@ async function readToEnd(res: Response, timeoutMs = 10_000): Promise<{ text: str
   }
 }
 
+describe("a server that stops", () => {
+  it("ends every open stream as a finished answer, and one opened later at once", async () => {
+    const stopping = new AbortController();
+    const stops = await testApp({}, { stopping: stopping.signal });
+    try {
+      await createUser(stops, { username: "sam.stop", password: "correct horse battery", roles: ["owner"] });
+      const { headers } = await accessTokenFor(stops, "sam.stop");
+      const open = (path: string) => stops.app.request(path, { headers });
+      const live = await Promise.all([open("/v1/events/stream"), open("/v1/notifications/stream")]);
+      const read = live.map((res) => readToEnd(res));
+      await new Promise((r) => setTimeout(r, 100));
+      const started = Date.now();
+      stopping.abort();
+      for (const got of await Promise.all(read)) {
+        expect(got.ended).toBe(true);
+        // Where the client carries on from.
+        expect(got.text).toContain("id: ");
+      }
+      expect((await readToEnd(await open("/v1/events/stream"))).ended).toBe(true);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    } finally {
+      await stops.stop();
+    }
+  });
+});
+
 describe("event stream limits", () => {
   it("ends a caller's oldest stream for one past STREAMS_PER_PRINCIPAL, and no other", async () => {
     const open = async () => {

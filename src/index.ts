@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
+import type { Server } from "node:http";
 import { serve } from "@hono/node-server";
 import { boot } from "./boot.js";
 import { loadConfig } from "./config.js";
 import { waitForDatabase } from "./db/wait.js";
+import { shutDownOf } from "./shutdown.js";
 
 const version = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
@@ -14,13 +16,9 @@ const quit = () => process.exit(0);
 process.on("SIGINT", quit).on("SIGTERM", quit);
 await waitForDatabase(config.databaseUrl, config.databaseWaitSeconds);
 process.off("SIGINT", quit).off("SIGTERM", quit);
-const { app, stop } = await boot(config, version);
+const { app, windDown, stop } = await boot(config, version);
 const server = serve({ fetch: app.fetch, port: config.port }, () =>
   console.log(`olliefms-server ${version} listening on ${config.port}`),
-);
-for (const sig of ["SIGINT", "SIGTERM"] as const) {
-  process.on(sig, () => {
-    server.close();
-    void stop().then(() => process.exit(0));
-  });
-}
+) as Server;
+const shutDown = shutDownOf({ server, windDown, stop });
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void shutDown().then(quit));

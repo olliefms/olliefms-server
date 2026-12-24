@@ -1,0 +1,14 @@
+{
+  "*": [
+    {
+      "file": "test/integration/export.test.ts",
+      "test": "what is exported names every table of a company's data, once",
+      "why": "The old version doesn't know a table that is new. Its export leaves the table out."
+    },
+    {
+      "file": "test/integration/company-deletion.test.ts",
+      "test": "the tables that name rows there are many of have an index to find them by",
+      "why": "A list of foreign keys, held against the new version's by its own tests."
+    }
+  ]
+}

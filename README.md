@@ -2223,6 +2223,12 @@ SQL and most others allow it by default. If the server's user cannot create
 extensions, have an administrator run `CREATE EXTENSION pg_trgm;` in the
 database first; boot then finds it in place.
 
+A new version can take over from the old one while people work, when your platform
+starts it before it stops the old one. What it needs for that, what happens to
+live streams and jobs, going back, how to check two versions against each other,
+and the older releases that need every instance stopped:
+[docs/operations/upgrading.md](docs/operations/upgrading.md).
+
 Migration 0046 adds tenants: every company table gets a `tenant_id` and
 row-level security, and the existing data becomes the `default` tenant. Stop
 every instance before upgrading. Row-level security binds only a role that is

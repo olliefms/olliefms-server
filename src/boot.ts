@@ -1,3 +1,4 @@
+import { setMaxListeners } from "node:events";
 import { accountingTickHandler, queueAccountingTick } from "./accounting/job.js";
 import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
@@ -275,8 +276,12 @@ export async function boot(
       }, FORGET_EVERY_MS)
     : undefined;
   forgetting?.unref();
+  const stopping = new AbortController();
+  // One listener for each open stream.
+  setMaxListeners(0, stopping.signal);
   const app = buildApp({
     db,
+    stopping: stopping.signal,
     ...(builtin ? { builtin } : {}),
     config,
     version,
@@ -289,12 +294,21 @@ export async function boot(
     // RATE_LIMIT_STORE=postgres: buckets shared by every instance.
     ...(config.rateLimitStore === "postgres" ? { limiter: new PostgresRateLimiter(db) } : {}),
   });
+  const windDown = () => {
+    stopping.abort();
+    void jobs.stop();
+  };
   return {
     app,
     db,
     pool,
     tenancy,
+    // The first step of a stop: live streams end, so their clients come back to
+    // another instance, and no new job is taken. Requests are still answered
+    // (src/shutdown.ts).
+    windDown,
     stop: async () => {
+      windDown();
       clearInterval(forgetting);
       unwatch();
       await jobs.stop();

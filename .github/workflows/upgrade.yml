@@ -1,0 +1,90 @@
+name: upgrade
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('upgrade {0} to {1}', inputs.from, inputs.to) || '' }}
+# Whether people notice when this version takes the place of the one before it
+# (docs/operations/upgrading.md). A pull request is held against the main it
+# would be merged into. By hand it compares any two commits: before a
+# deployment, the one in service and the one to come.
+on:
+  pull_request:
+    paths:
+      [src/**, package.json, package-lock.json, tsconfig.json, scripts/upgrade/**, test/helpers/db.ts, .github/workflows/upgrade.yml]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "The commit in service (all 40 characters)"
+        required: true
+      to:
+        description: "The commit to come (all 40 characters)"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: upgrade-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      from: ${{ steps.commits.outputs.from }}
+      to: ${{ steps.commits.outputs.to }}
+      migrations: ${{ steps.commits.outputs.migrations }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - id: commits
+        env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          # A pull request is checked out as its merge into main, whose first
+          # parent is main.
+          if [ -z "$FROM" ]; then FROM=$(git rev-parse HEAD^1); TO=$(git rev-parse HEAD); fi
+          for commit in "$FROM" "$TO"; do
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit: $commit" >&2; exit 1; }
+            git cat-file -e "$commit^{commit}"
+          done
+          migrations=true
+          if git diff --quiet "$FROM" "$TO" -- src/drizzle; then migrations=false; fi
+          printf 'from=%s\nto=%s\nmigrations=%s\n' "$FROM" "$TO" "$migrations" | tee -a "$GITHUB_OUTPUT"
+  swap:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      FROM: ${{ needs.plan.outputs.from }}
+      TO: ${{ needs.plan.outputs.to }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: git worktree add ../old "$FROM" && git worktree add ../new "$TO"
+      - run: npm ci
+      - run: npm ci && npm run build:image
+        working-directory: ../old
+      - run: npm ci && npm run build:image
+        working-directory: ../new
+      - run: npx tsx scripts/upgrade/swap.ts ../old ../new
+  old-tests:
+    needs: plan
+    if: needs.plan.outputs.migrations == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      FROM: ${{ needs.plan.outputs.from }}
+      TO: ${{ needs.plan.outputs.to }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: git worktree add ../old "$FROM" && git worktree add ../new "$TO"
+      - run: npm ci
+      - run: npm ci
+        working-directory: ../old
+      - run: npx tsx scripts/upgrade/old-tests.ts ../old ../new --shard ${{ matrix.shard }}/4

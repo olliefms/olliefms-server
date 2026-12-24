@@ -18,6 +18,7 @@ import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { trucksThatRan } from "../trips/activity.js";
 import { type AuditEntry, administrator, adminWriter } from "./adminWrite.js";
+import { DEFAULT_TENANT_ID } from "./context.js";
 import {
   addTenant,
   cancelDeletion,
@@ -442,14 +443,14 @@ const supportLookRoute = classifyRoute(
     description:
       "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or " +
       "people's names; the only text the company wrote is the unit numbers of trucks whose tablet is quiet. A POST because each call is recorded, with who and why, in the tenant's own history " +
-      "(settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
+      "(settings.supportAccess.list). The operator's history says only that there was a look. Works for a closed or suspended tenant.",
     middleware: [requireScope(SCOPE.instanceSupport)],
     request: { params: slugParam, ...body(LookInput) },
     responses: {
       200: json(SupportView, "How it is set up"),
       400: problemResponse("No reason or no name (validation)"),
       404: problemResponse("No such tenant"),
-      409: problemResponse("The tenant was deleted (tenant-deleted)"),
+      409: problemResponse("The tenant was deleted (tenant-deleted) or is the default one (default-tenant)"),
     },
   }),
   scoped(SCOPE.instanceSupport),
@@ -732,12 +733,16 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
     const actor = apiActor(caller(c));
     const command = "tenant support look";
-    const draft: AuditDraft = { target: slug, detail: { slug, by, reason } };
+    // Who and why go only into the company's history, which ends with the company.
+    const draft: AuditDraft = { target: slug, detail: { slug } };
     const view = await adminWrite(c, SCOPE.instanceSupport, [{ command, draft }], async (tx) => {
       const row = await findTenantBySlug(tx, slug);
       if (!row) throw notFound("Tenant not found");
       if (["deleting", "deleted"].includes(shownState(row)))
         throw refused("tenant-deleted", "the tenant was deleted");
+      // Its history has no end, so nobody's name and reason go there.
+      if (row.id === DEFAULT_TENANT_ID)
+        throw refused("default-tenant", "the default tenant is the operator's own");
       draft.detail.tenantId = row.id;
       return inTenantOf(tx, row.id, async () => {
         await recordAudit(tx, command, { target: null, detail: { by, reason } }, { result: "ok" }, actor);

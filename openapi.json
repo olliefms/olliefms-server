@@ -41867,7 +41867,7 @@
         "tags": ["instance"],
         "operationId": "instance.tenants.supportLook",
         "summary": "See how a tenant is set up, to help it",
-        "description": "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or people's names; the only text the company wrote is the unit numbers of trucks whose tablet is quiet. A POST because each call is recorded, with who and why, in the tenant's own history (settings.supportAccess.list) and the operator's. Works for a closed or suspended tenant.",
+        "description": "Settings, counts, times and what isn't working, read now. Never its loads, pay, documents, customers or people's names; the only text the company wrote is the unit numbers of trucks whose tablet is quiet. A POST because each call is recorded, with who and why, in the tenant's own history (settings.supportAccess.list). The operator's history says only that there was a look. Works for a closed or suspended tenant.",
         "parameters": [
           {
             "schema": {
@@ -42025,7 +42025,7 @@
             }
           },
           "409": {
-            "description": "The tenant was deleted (tenant-deleted)",
+            "description": "The tenant was deleted (tenant-deleted) or is the default one (default-tenant)",
             "content": {
               "application/problem+json": {
                 "schema": {

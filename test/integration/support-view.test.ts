@@ -195,10 +195,10 @@ describe("a look at how a company is set up", () => {
     // The operator's record of the look isn't a look at the operator's own company.
     expect(await runInTenant(DEFAULT_TENANT_ID, () => supportLooks(t.db))).toEqual([]);
     const own = await runInTenant(DEFAULT_TENANT_ID, () => t.db.select().from(adminAudit));
-    expect(own.filter((r) => r.command === "tenant support look").at(-1)).toMatchObject({
-      target: "acme",
-      detail: { slug: "acme", tenantId: acme, by: "Sam" },
-    });
+    const kept = own.filter((r) => r.command === "tenant support look").at(-1);
+    expect(kept?.target).toBe("acme");
+    // It is never deleted, so who looked and why are not in it.
+    expect(Object.keys(kept?.detail ?? {}).sort()).toEqual(["credentialKind", "slug", "tenantId"]);
   });
 
   it("needs its own scope, a reason and a name, and records nothing without", async () => {
@@ -209,6 +209,8 @@ describe("a look at how a company is set up", () => {
     for (const body of [{ by: "Sam" }, { reason: "x" }, { by: " ", reason: "x" }, { by: "Sam", reason: "" }])
       expect((await look("acme", support, body)).status, JSON.stringify(body)).toBe(400);
     expect((await look("nobody")).status).toBe(404);
+    const ours = await look("default");
+    expect([ours.status, ours.body.type]).toEqual([409, expect.stringContaining("default-tenant")]);
     expect(await runInTenant(acme, () => supportLooks(t.db))).toEqual(before);
     // And the scope opens nothing else.
     expect((await call("GET", "/v1/instance/tenants", support)).status).toBe(403);
@@ -296,7 +298,15 @@ describe("a look at how a company is set up", () => {
 
   it("is shown to the company's administrators, also once it is closed", async () => {
     const admin = await account([SCOPE.systemAdmin]);
-    expect((await look("default")).status).toBe(200);
+    // The administrator here is the default company's, which can't be looked at over the API.
+    await runInTenant(DEFAULT_TENANT_ID, () =>
+      t.db.insert(adminAudit).values({
+        command: "tenant support look",
+        result: "ok",
+        osUser: "(api)",
+        detail: { by: "Sam", reason: "They wrote to us" },
+      }),
+    );
     const own = await call("GET", "/v1/settings/support-access", admin);
     expect(own.status).toBe(200);
     expect(own.body.items).toEqual([{ at: expect.any(String), by: "Sam", reason: "They wrote to us" }]);

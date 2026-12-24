@@ -370,7 +370,7 @@ What stays:
 | What | For how long |
 | --- | --- |
 | The slug and base URL, marked `deleted` in `tenant list`, so that nobody else gets that address | For good |
-| `admin_audit` rows of yours about the company: its slug and base URL, the name you gave it, the username you invited, and this deletion with its counts | For good |
+| `admin_audit` rows of yours about the company: its slug and base URL, the name you gave it, the username you invited, when support looked at its set-up (not who or why), and this deletion with its counts | For good |
 | Backups of the database | As long as you keep them. On the hosted service: 14 days |
 | Deleted files, if the document store keeps them (soft delete, versions, backups) | As the store is set. On the hosted service: 30 days |
 | The server's own log lines | As you keep them |

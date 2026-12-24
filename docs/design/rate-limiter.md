@@ -105,6 +105,8 @@ Per signed-in caller, not per network (`mountWriteLimit` in `src/app.ts`):
 | Class | Routes | Rate | Burst | Refusal |
 |---|---|---|---|---|
 | write | every `/v1` request but GET, HEAD and OPTIONS, by a person or a truck device | 300/min | 150 | problem+json |
+| write-demo | the same by anyone in a demo company ([its code is as good as public](demo-company.md)) | 30/min | 60 | problem+json |
+| read-demo | GET and HEAD by anyone signed in there, a stream when it opens | 120/min | 120 | problem+json |
 | write-service | the same by a service account | 1200/min | 600 | problem+json |
 
 The key is the tenant and the principal id. These run after the resolver, which says who

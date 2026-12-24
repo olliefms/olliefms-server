@@ -61,7 +61,9 @@ const RECURRING = {
 describe("a job that repeats", () => {
   it("is marked recurring, and no other is", () => {
     const marked = jobHandlers(t.db, config, "test").filter((h) => h.recurring);
-    expect(marked.map((h) => h.kind).sort()).toEqual(Object.keys(RECURRING));
+    // demo.refresh runs in a demo company only, and ends with its code
+    // (test/integration/demo-company.test.ts).
+    expect(marked.map((h) => h.kind).sort()).toEqual([...Object.keys(RECURRING), "demo.refresh"].sort());
   });
 
   it.each(Object.entries(RECURRING))("%s runs again after an error, however many", async (kind, queue) => {

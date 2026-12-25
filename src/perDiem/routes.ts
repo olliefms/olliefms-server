@@ -47,7 +47,8 @@ const share = (which: string) =>
     .nullable()
     .optional()
     .openapi({
-      type: "integer",
+      type: ["integer", "null"],
+      enum: [...PER_DIEM_SHARES, null],
       description: `Percent of a day paid for the day a driver ${which}: 0, 50, 75 or 100. Paid per day only. Default 75`,
     });
 
@@ -103,8 +104,16 @@ const Terms = z
         method: z.enum(PER_DIEM_METHODS).nullable(),
         dailyAmount: z.number().nullable(),
         amountPerMile: z.number().nullable(),
-        leavingShare: z.number().int().nullable(),
-        returningShare: z.number().int().nullable(),
+        leavingShare: z
+          .number()
+          .int()
+          .nullable()
+          .openapi({ enum: [...PER_DIEM_SHARES, null] }),
+        returningShare: z
+          .number()
+          .int()
+          .nullable()
+          .openapi({ enum: [...PER_DIEM_SHARES, null] }),
         startsOn: z.string().nullable(),
         homeMiles: z.number().int().nullable(),
         homeFacilityId: z.string().nullable(),
@@ -115,8 +124,14 @@ const Terms = z
         method: z.enum(PER_DIEM_METHODS),
         dailyAmount: z.number().nullable(),
         amountPerMile: z.number().nullable(),
-        leavingShare: z.number().int(),
-        returningShare: z.number().int(),
+        leavingShare: z
+          .number()
+          .int()
+          .openapi({ enum: [...PER_DIEM_SHARES] }),
+        returningShare: z
+          .number()
+          .int()
+          .openapi({ enum: [...PER_DIEM_SHARES] }),
         startsOn: z.string().nullable(),
         homeMiles: z.number().int(),
       })

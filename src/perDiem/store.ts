@@ -75,7 +75,9 @@ export async function correctDays(
   const by = { correctedBy: actor.principalId, correctedAt: now };
   const changed: Array<{ day: string; before: string | null; after: string | null }> = [];
   for (const r of rows) {
-    const next = input.counts === "as_found" ? (r.correction ?? r.found) : input.counts;
+    // Said already: who said it and why is the proof of that day.
+    if (input.counts === "as_found" && r.correction !== null) continue;
+    const next = input.counts === "as_found" ? r.found : input.counts;
     if (next === r.correction && (next === null || reason === r.correctionReason)) continue;
     changed.push({ day: r.day, before: r.correction ?? r.found, after: next ?? r.found });
     const at = and(eq(driverAwayDay.driverId, driverId), eq(driverAwayDay.day, r.day));

@@ -163,7 +163,7 @@ const Correct = z
       .nullable()
       .openapi({
         description:
-          "What the days were; none: not away. as_found: right as they were found. null: takes a correction back",
+          "What the days were; none: not away. as_found: right as they were found; days already corrected stay as they are. null: takes a correction back",
       }),
     reason: singleLine(500)
       .optional()

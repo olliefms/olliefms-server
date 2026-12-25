@@ -373,6 +373,12 @@ describe("per day", () => {
     await refused(correct(d.id, { from: day(-5), to: day(-5), counts: "none" }), 400, "validation");
     await ok(correct(d.id, { from: day(-5), to: day(-4), counts: "as_found" }));
     await ok(correct(d.id, { from: day(-3), to: day(-3), counts: "none", reason: "Flew home" }));
+    // Confirming the week leaves who said what of a day, and why.
+    const said = async () => (await daysOf(d.id)).find((x) => x.day === day(-3)) as Day & { correction: Rec };
+    const before = await said();
+    await ok(correct(d.id, { from: day(-6), to: day(-2), counts: "as_found" }));
+    expect((await said()).correction).toEqual(before.correction);
+    expect(before.correction).toMatchObject({ reason: "Flew home" });
     // A day the count never saw.
     await ok(
       correct(d.id, { from: day(-7), to: day(-7), counts: "leaving", reason: "Left the night before" }),

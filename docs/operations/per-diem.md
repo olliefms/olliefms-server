@@ -128,8 +128,9 @@ settles up to 31 days at once:
 ```
 
 `counts` is `leaving`, `full`, `returning`, `none`, `as_found`, or `null` to take
-a correction back. It can add a day the count missed, but not today or later. Corrections outlast later
-counts, and who made one and why is kept with the day.
+a correction back. It can add a day the count missed, but not today or later.
+`as_found` leaves days already corrected as they are, with their reason.
+Corrections outlast later counts, and who made one and why is kept with the day.
 
 A company without truck locations can still use per diem: every day away then
 comes from stop times and has to be confirmed.

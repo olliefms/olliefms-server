@@ -13,7 +13,9 @@ runs migration 0107 (`0107_per_diem`), which adds the `per_diem_terms` and
 `driver_away_day` tables and, for a company that keeps its books here, the
 account 5320 "Driver per diem", and 0108 (`0108_per_diem_counted`), which adds
 the table of which days were counted for each driver, and what the driver worked
-as on each day.
+as on each day. If per diem was already on when 0108 ran, the next daily run marks
+the last 35 days as counted. Days before that stay in the list and the report,
+which says of that time that it wasn't counted.
 
 This is not tax advice. Before replacing part of a driver's pay with per diem
 rather than adding to it, ask your accountant: the IRS treats per diem that

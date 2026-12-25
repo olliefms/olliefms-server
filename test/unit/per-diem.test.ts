@@ -38,7 +38,7 @@ const ask = (seen: Seen[], extra: Partial<Asked> = {}) =>
     seen,
     homes: [HOME],
     homeMiles: 25,
-    trips: [{ id: "t1", from: at(7, 5), to: at(11, 14) }],
+    trips: [{ id: "t1", began: at(7, 5), to: at(11, 14) }],
     zone: "America/Chicago",
     since: at(4, 0),
     now: at(20, 0),
@@ -146,7 +146,7 @@ describe("days away", () => {
       ...drive(MEMPHIS, HOME, at(14, 6.5), at(14, 15)),
       ...stay(HOME, at(14, 15.5), at(19, 0)),
     ];
-    const trips = [{ id: "t1", from: at(7, 5), to: at(7, 16) }];
+    const trips = [{ id: "t1", began: at(7, 5), to: at(7, 16) }];
     expect(said(ask(seen, { trips })).slice(0, 3)).toEqual(["07 leaving", "08 full ?", "09 full ?"]);
   });
 
@@ -159,9 +159,54 @@ describe("days away", () => {
     expect(said(days)).toEqual(["07 leaving", "08 full"]);
   });
 
+  it("asks about every day a silence on the way home may have been the last", () => {
+    // Heard on the road on Thursday the 10th, and next at home on Sunday.
+    const seen = [...WEEK.filter((s) => s.at < at(10, 8)), ...stay(HOME, at(13, 7), at(19, 0))];
+    const days = said(ask(seen, { trips: [{ id: "t1", began: at(7, 5), to: at(10, 10) }] }));
+    expect(days).toEqual([
+      "07 leaving",
+      "08 full",
+      "09 full",
+      "10 full ?",
+      "11 full ?",
+      "12 full ?",
+      "13 returning ?",
+    ]);
+  });
+
+  it("asks about a driver first heard from far out after a silence, not after a night at home", () => {
+    const late = WEEK.filter((s) => s.at < at(6, 12) || s.at > at(8, 7));
+    expect(said(ask(late)).slice(0, 2)).toEqual(["07 leaving ?", "08 full"]);
+    const night = WEEK.filter((s) => s.at < at(6, 18) || s.at > at(7, 6.9));
+    expect(said(ask(night))[0]).toBe("07 leaving");
+  });
+
+  it("does not call the last day known a full one when the driver may be home", () => {
+    const seen = WEEK.filter((s) => s.at < at(11, 8));
+    const trips = [{ id: "t1", began: at(7, 5), to: at(11, 6) }];
+    expect(said(ask(seen, { trips, now: at(12, 8) })).at(-1)).toBe("11 full ?");
+    // Still on a trip, the driver is out.
+    const running = [{ id: "t1", began: at(7, 5), to: at(12, 8) }];
+    expect(said(ask(seen, { trips: running, now: at(12, 8) })).at(-1)).toBe("11 full");
+  });
+
+  it("knows nothing of a day by a trip that has not begun", () => {
+    const trips = [
+      { id: "t1", began: at(7, 5), to: at(8, 14) },
+      { id: "t2", began: null, to: at(20, 0) },
+    ];
+    const days = ask(WEEK, { trips });
+    expect(said(days)).toEqual(["07 leaving", "08 full", "09 full ?", "10 full", "11 returning"]);
+  });
+
+  it("asks where it isn't sure the truck was theirs", () => {
+    const doubts = [{ from: at(8, 3), to: at(8, 20) }];
+    expect(said(ask(WEEK, { doubts }))[1]).toBe("08 full ?");
+  });
+
   it("does not take a truck last heard from on its way home for one out all night", () => {
     const seen = WEEK.filter((s) => s.at < at(7, 12));
-    expect(ask(seen, { now: at(9, 0), trips: [{ id: "t", from: at(7, 5), to: at(7, 12) }] })).toEqual([]);
+    expect(ask(seen, { now: at(9, 0), trips: [{ id: "t", began: at(7, 5), to: at(7, 12) }] })).toEqual([]);
   });
 
   it("knows a time away that began before it reads", () => {
@@ -187,7 +232,7 @@ describe("days away", () => {
       ],
       homes: [HOME],
       homeMiles: 25,
-      trips: [{ id: "t", from: h(8), to: h(89) }],
+      trips: [{ id: "t", began: h(8), to: h(89) }],
       zone: "America/Chicago",
       since: t0,
       now: h(200),

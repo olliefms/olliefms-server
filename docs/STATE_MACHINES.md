@@ -2266,7 +2266,7 @@ Invariants:
 
 ## 59. Per diem: a driver's day away
 
-Since migration 0107 (decisions PD1 to PD14, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
+Since migration 0107 (decisions PD1 to PD16, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2278,9 +2278,9 @@ Since migration 0107 (decisions PD1 to PD14, docs/design/per-diem.md; operations
 | Corrected | `counts: null` | Found or Unclear; gone when the job never found it |
 | Found, Corrected | the driver's statement is approved, paying per diem | Settled (`per_day` or `per_mile`) |
 | Unclear | the same | refused, 409 `per-diem-review` |
-| Any | the statement of a driver not on per diem is approved | Settled with method `none`: closed, paying nothing; the job and corrections still write it |
+| Any | the statement of a driver not on per diem, or of the one they settle through, is approved | Settled with method `none`: closed, paying nothing; the job and corrections still write it |
 | Settled | a correction, unless its method is `none` | refused, 409 `settled` |
-| Settled | the statement is reopened | as before approval |
+| Settled | the statement is reopened, or deleted | as before approval |
 
 - **PD-I1.** A day is on at most one approved statement, and one that paid it never changes while that statement stands.
 - **PD-I2.** A `per_diem` line never comes to more than the IRS limit of the days in its `detail`; the rest is `per_diem_excess`.

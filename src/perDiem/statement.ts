@@ -1,11 +1,11 @@
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { driver, driverAwayDay, type PerDiemMethod, type SettlementLineKind } from "../db/schema/index.js";
 import { localDay } from "../ifta/distance.js";
 import type { TripRecord } from "../trips/store.js";
 import { countsAs, type PaidDay, perDay, perMile } from "./amounts.js";
 import { perDiemOn, termsFor } from "./terms.js";
-import { tripSpans } from "./trips.js";
+import { crewTrips } from "./trips.js";
 
 // Per diem on a pay statement (docs/design/per-diem.md): one line up to the
 // IRS limit and, when it comes to more, one for the rest, which is pay. For the
@@ -31,6 +31,8 @@ export type PerDiemWorked = {
   toReview: string[];
   // No home place with coordinates, so no days can be counted.
   homeMissing: boolean;
+  // The terms name a method and no amount, or no first day.
+  termsIncomplete: boolean;
   // Trips paid per mile whose last day is not over: their days aren't known yet.
   notOver: string[];
   withoutMiles: string[];
@@ -56,7 +58,7 @@ const daysBetween = (first: string, last: string) => {
 
 export async function perDiemOf(
   db: Pick<Tx, "select">,
-  s: { driverId: string; periodEnd: string },
+  s: { id: string; driverId: string; periodEnd: string },
   given: Given,
   now = new Date(),
 ): Promise<{ lines: Line[]; worked: PerDiemWorked }> {
@@ -67,6 +69,7 @@ export async function perDiemOf(
     claims: [],
     toReview: [],
     homeMissing: false,
+    termsIncomplete: false,
     notOver: [],
     withoutMiles: [],
   };
@@ -79,7 +82,9 @@ export async function perDiemOf(
       and(
         eq(driverAwayDay.driverId, s.driverId),
         lte(driverAwayDay.day, s.periodEnd),
-        isNull(driverAwayDay.settlementId),
+        // Its own too: a server from before per diem reopens a statement and
+        // leaves them.
+        or(isNull(driverAwayDay.settlementId), eq(driverAwayDay.settlementId, s.id)),
       ),
     )
     .orderBy(asc(driverAwayDay.day));
@@ -98,7 +103,12 @@ export async function perDiemOf(
   }
   worked.method = terms.method;
   worked.homeMissing = homes.length === 0;
-  const from = terms.startsOn ?? "9999-12-31";
+  const amount = terms.method === "per_day" ? terms.dailyAmount : terms.amountPerMile;
+  const from = terms.startsOn;
+  if (amount === null || from === null) {
+    worked.termsIncomplete = true;
+    return nothing;
+  }
   const due = rows.filter((r) => r.day >= from);
   const asPaid = (list: typeof due): PaidDay[] =>
     list.flatMap((r) => {
@@ -157,14 +167,14 @@ export async function perDiemOf(
       worked.claims = due.map((r) => r.day);
       worked.toReview = review(due);
     }
-    const r = perDay(paid, Math.round((terms.dailyAmount ?? 0) * 100), {
+    const r = perDay(paid, Math.round(amount * 100), {
       leaving: terms.leavingShare,
       returning: terms.returningShare,
     });
     const units = r.rows.reduce((n, x) => n + x.share, 0) / 100;
     const lines = linesFor(
       r,
-      `${plural(paid.length, "day")} away paid as ${units} at $${(terms.dailyAmount ?? 0).toFixed(2)}`,
+      `${plural(paid.length, "day")} away paid as ${units} at $${amount.toFixed(2)}`,
       `per_diem:${s.driverId}`,
       { method: "per_day", dailyAmount: terms.dailyAmount, days: r.rows.map(dayDetail) },
     );
@@ -176,15 +186,23 @@ export async function perDiemOf(
   if (!included.length) return { lines: [], worked };
   const oldest = new Date(
     Math.min(
-      ...included.map((t) => (t.dispatchedAt ?? t.createdAt).getTime()),
+      // One dispatched on paper after it was driven ended before that.
+      ...included.map((t) => (t.deliveredAt ?? t.completedAt ?? now).getTime()),
       ...rows.map((r) => r.awayFrom.getTime()),
     ) - DAY_MS,
   );
-  const spans = (await tripSpans(db, s.driverId, oldest, now)).map((t) => ({
-    id: t.id,
-    first: localDay(new Date(t.from), given.zone),
-    last: localDay(new Date(t.to), given.zone),
-  }));
+  // By when they began: one dispatched ahead has nothing to do with the days until then.
+  const spans = (await crewTrips(db, s.driverId, oldest, now)).flatMap((t) =>
+    t.present && t.began !== null
+      ? [
+          {
+            id: t.id,
+            first: localDay(new Date(t.began), given.zone),
+            last: localDay(new Date(t.to), given.zone),
+          },
+        ]
+      : [],
+  );
   const holds = (t: { first: string; last: string }, day: string) => t.first <= day && day <= t.last;
   const ours = spans.filter((t) => included.some((x) => x.id === t.id));
   // Theirs to come: held over, still running, or after this period.
@@ -207,7 +225,9 @@ export async function perDiemOf(
     const out = (day: string) => all.some((r) => r.day === day && countsAs(r) !== null);
     if (span.last >= today && (span.first < today || out(yesterday))) worked.notOver.push(t.id);
     const during = all.filter((r) => holds(span, r.day));
-    for (const day of review(during.filter((r) => r.settlementId === null && r.day >= from)))
+    for (const day of review(
+      during.filter((r) => (r.settlementId === null || r.settlementId === s.id) && r.day >= from),
+    ))
       reviewed.add(day);
     if (!during.some((r) => countsAs(r) !== null)) continue;
     if (t.loadedMiles === null || t.deadheadMiles === null) {
@@ -218,7 +238,9 @@ export async function perDiemOf(
     // changed to miles, take their part of the trip's miles off.
     const days = daysBetween(span.first, span.last);
     const gone = days.filter(
-      (day) => day < from || during.some((r) => r.day === day && r.settledMethod === "per_day"),
+      (day) =>
+        day < from ||
+        during.some((r) => r.day === day && r.settledMethod === "per_day" && r.settlementId !== s.id),
     ).length;
     const miles = Number(t.loadedMiles) + Number(t.deadheadMiles);
     const mine = Math.round(((miles * (days.length - gone)) / days.length) * 10) / 10;
@@ -233,11 +255,11 @@ export async function perDiemOf(
     return { lines: [], worked };
   }
   worked.claims = claimed.map((r) => r.day);
-  const r = perMile(asPaid(claimed), paidMiles, terms.amountPerMile ?? 0);
+  const r = perMile(asPaid(claimed), paidMiles, amount);
   const rounded = Math.round(paidMiles * 10) / 10;
   const lines = linesFor(
     r,
-    `${rounded.toLocaleString("en-US")} miles at $${(terms.amountPerMile ?? 0).toFixed(4).replace(/0{1,2}$/, "")}`,
+    `${rounded.toLocaleString("en-US")} miles at $${amount.toFixed(4).replace(/0{1,2}$/, "")}`,
     "",
     {
       method: "per_mile",

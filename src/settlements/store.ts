@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -160,6 +160,7 @@ function storedPerDiem(lines: SettlementLineRow[]): Worked["perDiem"] {
     claims: [],
     toReview: [],
     homeMissing: false,
+    termsIncomplete: false,
     notOver: [],
     withoutMiles: [],
   };
@@ -588,8 +589,8 @@ export async function approveSettlement(
   await tx
     .select({ day: driverAwayDay.day })
     .from(driverAwayDay)
-    .where(and(eq(driverAwayDay.driverId, before.driverId), isNull(driverAwayDay.settlementId)))
-    .orderBy(asc(driverAwayDay.day))
+    .where(and(inArray(driverAwayDay.driverId, payeeIds), isNull(driverAwayDay.settlementId)))
+    .orderBy(asc(driverAwayDay.driverId), asc(driverAwayDay.day))
     .for("update");
   const worked = await workOut(tx, before);
   // Anything that turned up between the two reads isn't locked: start again.
@@ -637,6 +638,10 @@ export async function approveSettlement(
         "Per diem can't be counted: the driver has no home place with coordinates. Set their terminal's facility, or a homeFacilityId in their per diem terms",
         { homeMissing: true },
       );
+    if (perDiem.termsIncomplete)
+      throw review("The driver's per diem terms have a method and no amount, or no first day: set them", {
+        termsIncomplete: true,
+      });
     if (perDiem.toReview.length)
       throw review(
         "Some of the driver's days away are unclear: confirm or correct them, or hold the per diem over (paid per mile: the trips)",
@@ -736,6 +741,20 @@ export async function approveSettlement(
     }
     throw err;
   }
+  // Those who settle through this driver are paid none, and their days are
+  // closed too: settling for themselves later doesn't bring them back.
+  const through = payeeIds.filter((p) => p !== before.driverId);
+  if (through.length)
+    await tx
+      .update(driverAwayDay)
+      .set({ settlementId: id, settledMethod: "none" })
+      .where(
+        and(
+          inArray(driverAwayDay.driverId, through),
+          lte(driverAwayDay.day, before.periodEnd),
+          isNull(driverAwayDay.settlementId),
+        ),
+      );
   if (perDiem?.claims.length)
     await tx
       .update(driverAwayDay)
@@ -890,6 +909,10 @@ export async function deleteSettlement(
   if (!before) return undefined;
   if (before.approvedAt)
     throw settlementState("Only a draft is deleted; an approved statement is reopened first");
+  await tx
+    .update(driverAwayDay)
+    .set({ settlementId: null, settledMethod: null })
+    .where(eq(driverAwayDay.settlementId, id));
   await tx.delete(settlement).where(eq(settlement.id, id));
   settlementEvent(tx, actor, "deleted", before, {});
   return before;

@@ -161,6 +161,9 @@ const Settlement = z
         homeMissing: z.boolean().openapi({
           description: "No home place with coordinates, so days can't be counted; approval waits for one",
         }),
+        termsIncomplete: z.boolean().openapi({
+          description: "The driver's terms have a method and no amount or first day; approval waits for them",
+        }),
         tripsNotOver: z.array(z.string()).openapi({
           description: "Trips paid per diem by the mile that ended today; approval waits for tomorrow",
         }),
@@ -1064,7 +1067,7 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
 
   app.openapi(createSettlementRoute, async (c) => {
     const input = c.req.valid("json");
-    await countNow(deps.db, input.driverId);
+    await countNow(deps.db, input.driverId, deps.config.positions.retentionDays);
     const out = await run(c, "POST", 201, async (tx, current) =>
       statement(current, await createSettlement(tx, current, input)),
     );
@@ -1114,7 +1117,7 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   app.openapi(approveRoute, async (c) => {
     const id = idParam(c);
     const [draft] = id ? await statementDriver(deps.db, id) : [];
-    if (draft) await countNow(deps.db, draft.driverId);
+    if (draft) await countNow(deps.db, draft.driverId, deps.config.positions.retentionDays);
     const saw = (c.req.valid("json") as z.infer<typeof ApproveBody> | undefined) ?? {};
     const out = await run(
       c,

@@ -5,7 +5,7 @@ away from home overnight, paid on their [pay statement](settlements.md). Up to
 the IRS limit it is not wages, so neither the driver nor the company pays tax
 on it. OllieFMS works out the days itself, from where the driver's truck was
 and the trips it was on, and keeps them as the record the IRS asks for. The
-decisions behind it are PD1 to PD14 in [per-diem.md](../design/per-diem.md).
+decisions behind it are PD1 to PD16 in [per-diem.md](../design/per-diem.md).
 
 It is off until a company turns it on, and is part of the `driver_pay`
 [feature](feature-switches.md). There is no environment variable. Upgrading
@@ -48,6 +48,12 @@ from the driver, else their terminal, else the company; `GET` on the same paths
 whole, so send every field to keep. `{"method": "none"}` leaves one driver or
 terminal out.
 
+Terminals and drivers with a method of their own may take the amount from above.
+A change that would leave one of them without an amount is refused (400) and says
+whose. Moving a driver to a terminal with other terms can still do that; their
+statement then can't be approved until the terms are set (409 `per-diem-review`
+with `termsIncomplete`).
+
 A change applies to every day and trip not yet on an approved statement. To
 change an amount from a new pay period on, approve the old period's statements
 first.
@@ -81,6 +87,10 @@ the morning, in the default terminal's time zone) for the last 35 days, so a
 tablet that was offline is caught up. Starting or approving a statement counts
 its driver's days first.
 
+With `POSITION_RETENTION_DAYS` under 39, days are counted only as far back as
+the locations go, less 4 days; older ones stay as they were. Keep it well over
+your pay period: under 5, no day is counted at all.
+
 A time away begins when the truck leaves the home area and ends when it is back
 for 6 hours or more. It counts when it runs over at least one midnight, one of
 the driver's trips is in it, and the driver rested away from home (7 hours in
@@ -90,15 +100,22 @@ full days; if a two-day drive ends at home, only the second day is the day home.
 Today is counted tomorrow.
 
 Where the truck was comes from its tablet or telematics while the driver was
-seated in it, or on the trip when no seat was kept; else from the driver's own
-phone; else from the trip's arrival and departure times.
+seated in it, or on the trip and for a day after it (the way home) when no seat
+was kept and nobody else has the truck; else from the driver's own
+phone, with a truck or without; else from the trip's arrival and departure
+times. A trip counts from its first arrival, not from its dispatch, so one
+dispatched days ahead, or entered after it was driven, is no trouble. A driver
+taken off a trip on the road keeps the days up to then.
 
 ### Days to look at
 
 A day is marked `needsReview`, and holds up approval, when nothing says for
 sure: the truck wasn't heard from and had moved since, only the trip's stop
-times are known, or the truck stood all day between trips. A tablet switched off
-overnight is no reason, as long as the truck is where it was.
+times are known, or the truck stood all day between trips. So is every day that
+may have been the one the driver left or got home, when a silence hides which,
+and every day they were signed in to one truck while their trip was on another.
+A tablet switched off overnight is no reason, as long as the truck is where it
+was.
 
 `GET /v1/drivers/{id}/days-away?from&to` (`driver-settlements:read`; a driver
 sees their own) lists the days with the town where each ended.
@@ -111,7 +128,7 @@ settles up to 31 days at once:
 ```
 
 `counts` is `leaving`, `full`, `returning`, `none`, `as_found`, or `null` to take
-a correction back. It can add a day the count missed. Corrections outlast later
+a correction back. It can add a day the count missed, but not today or later. Corrections outlast later
 counts, and who made one and why is kept with the day.
 
 A company without truck locations can still use per diem: every day away then

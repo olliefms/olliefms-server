@@ -1008,8 +1008,8 @@ Days are counted hourly from truck locations and trips: GET /v1/drivers/{id}/day
 needsReview, place, jurisdiction, tripId, correction, settlementId}`; POST …/days-away/corrections `{from, to, counts
 leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`; 409 `settled` once paid); GET
 …/days-away/pdf?year. On a statement: line `per_diem` (tax-free, up to the IRS limit) and `per_diem_excess` (over it:
-wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, tripsNotOver}`; approval answers 409
-`per-diem-review` while any of the last three stands in the way. Events `per_diem_terms.updated` (`pay:read`),
+wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
+`per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
 
 ## Maintenance

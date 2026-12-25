@@ -107,7 +107,7 @@ export function jobHandlers(
     }),
     complianceScanHandler(db, n, opts.wake),
     iftaDistanceHandler(db),
-    perDiemCountHandler(db),
+    perDiemCountHandler(db, config.positions.retentionDays),
     notificationsPruneHandler(db, n),
     pushHandler(db, n, undefined, entitlement),
     webhookHandler(db, { config: n, ...(entitlement ? { entitlement } : {}) }),

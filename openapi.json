@@ -16155,6 +16155,10 @@
                 "type": "boolean",
                 "description": "No home place with coordinates, so days can't be counted; approval waits for one"
               },
+              "termsIncomplete": {
+                "type": "boolean",
+                "description": "The driver's terms have a method and no amount or first day; approval waits for them"
+              },
               "tripsNotOver": {
                 "type": "array",
                 "items": {
@@ -16168,6 +16172,7 @@
               "overLimit",
               "daysToReview",
               "homeMissing",
+              "termsIncomplete",
               "tripsNotOver"
             ],
             "description": "Per diem on this statement; null when the driver is paid none"

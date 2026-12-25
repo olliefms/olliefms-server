@@ -4,11 +4,14 @@ import {
   driverAwayDay,
   position,
   principal,
+  settlement,
+  tripPlan,
   tripStop,
   trip as tripTable,
+  truckSeat,
 } from "../../src/db/schema/index.js";
 import { midnight } from "../../src/fleet/days.js";
-import { runCount } from "../../src/perDiem/count.js";
+import { countDays, runCount } from "../../src/perDiem/count.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -247,7 +250,7 @@ describe("the terms", () => {
   it("counts nothing while nobody is paid per diem", async () => {
     const d = await newDriver();
     await tour(d.id, -6, -2, 1000);
-    await runCount(t.db, { full: true });
+    await runCount(t.db, { full: true }, 0);
     expect(await daysOf(d.id)).toEqual([]);
     const s = await draftFor(d.id);
     expect(s.perDiem).toBeNull();
@@ -298,7 +301,7 @@ describe("per day", () => {
       .where(eq(principal.username, "pd-driver"));
     const d = await newDriver({ principalId: p[0]?.id });
     await tour(d.id, -6, -2, 1000);
-    await runCount(t.db, { full: true });
+    await runCount(t.db, { full: true }, 0);
     const days = await daysOf(d.id);
     expect(days.map((x) => [x.day, x.counts, x.needsReview])).toEqual([
       [day(-6), "leaving", false],
@@ -335,7 +338,7 @@ describe("per day", () => {
     await refused(correct(d.id, { from: day(-6), to: day(-6), counts: "full", reason: "x" }), 409, "settled");
     // A later count leaves paid days alone.
     await t.db.delete(position);
-    await runCount(t.db, { full: true });
+    await runCount(t.db, { full: true }, 0);
     expect(await daysOf(d.id)).toHaveLength(5);
     const pdf = await send(driverH, "GET", `/v1/settlements/${s.id}/pdf`);
     expect(pdf.status).toBe(200);
@@ -357,7 +360,7 @@ describe("per day", () => {
     const d = await newDriver();
     // Silent from the second day to the day before the last, moving on meanwhile.
     await tour(d.id, -6, -2, 1000, [at(-6, 20), at(-2, 8)]);
-    await runCount(t.db, { full: true });
+    await runCount(t.db, { full: true }, 0);
     const unclear = (await daysOf(d.id)).filter((x) => x.needsReview).map((x) => x.day);
     expect(unclear).toEqual([day(-5), day(-4), day(-3)]);
     const s = await draftFor(d.id);
@@ -375,7 +378,7 @@ describe("per day", () => {
       correct(d.id, { from: day(-7), to: day(-7), counts: "leaving", reason: "Left the night before" }),
     );
     // The count goes on, and leaves what the office said.
-    await runCount(t.db, { full: true });
+    await runCount(t.db, { full: true }, 0);
     expect((await daysOf(d.id)).map((x) => x.counts)).toEqual([
       "leaving",
       "leaving",
@@ -504,6 +507,209 @@ describe("per mile", () => {
     const s = await draftFor(d.id);
     expect(amounts(s)).toEqual([["trip_pay", 200]]);
     await ok(approve(s.id));
+  });
+});
+
+describe("what the count makes of", () => {
+  const count = (driverId: string, retentionDays = 0) =>
+    t.db.transaction((tx) => countDays(tx, driverId, 35, retentionDays));
+  const said = async (driverId: string) =>
+    (await daysOf(driverId)).map((x) => `${x.day} ${x.counts}${x.needsReview ? " ?" : ""}`);
+  const TOUR = [
+    `${day(-6)} leaving`,
+    `${day(-5)} full`,
+    `${day(-4)} full`,
+    `${day(-3)} full`,
+    `${day(-2)} returning`,
+  ];
+  const seat = (truckId: string, driverId: string, from: number, to: number | null) =>
+    t.db.insert(truckSeat).values({
+      truckId,
+      driverId,
+      seatedAt: new Date(from),
+      seatedBy: reporter,
+      ...(to === null ? {} : { unseatedAt: new Date(to), unseatedBy: reporter }),
+    });
+
+  it("a trip dispatched and closed on paper after it was driven", async () => {
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    // As the server itself would have it: all of it written today.
+    const now = new Date();
+    await t.db
+      .update(tripTable)
+      .set({ createdAt: now, crewSince: now, dispatchedAt: now, startedAt: now, completedAt: now })
+      .where(eq(tripTable.id, trip.id));
+    await count(d.id);
+    expect(await said(d.id)).toEqual(TOUR);
+    const s = await draftFor(d.id, 0);
+    expect(s.perDiem).toMatchObject({ taxFree: 320, daysToReview: [] });
+  });
+
+  it("the way home after the last delivery, unless somebody else had the truck", async () => {
+    const [d, other] = [await newDriver(), await newDriver()];
+    const trip = await tour(d.id, -6, -2, 1000);
+    const delivered = new Date(at(-2, 4));
+    await t.db
+      .update(tripTable)
+      .set({ deliveredAt: delivered, completedAt: delivered })
+      .where(eq(tripTable.id, trip.id));
+    await count(d.id);
+    expect(await said(d.id)).toEqual(TOUR);
+    const [row] = await t.db.select().from(tripTable).where(eq(tripTable.id, trip.id));
+    await seat(row?.truckId as string, other.id, at(-2, 4.5), null);
+    await count(d.id);
+    expect((await said(d.id)).at(-1)).toBe(`${day(-2)} full ?`);
+  });
+
+  it("a local trip dispatched while its driver was still out", async () => {
+    const d = await newDriver();
+    await ok(
+      send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, {
+        method: "per_mile",
+        amountPerMile: 0.1,
+        startsOn: day(-30),
+      }),
+    );
+    await tour(d.id, -6, -3, 1000);
+    const local = await tour(d.id, -1, -1, 300);
+    await t.db
+      .update(tripTable)
+      .set({ createdAt: new Date(at(-5, 9)), dispatchedAt: new Date(at(-5, 9)) })
+      .where(eq(tripTable.id, local.id));
+    const s = await draftFor(d.id);
+    expect(s.perDiem).toMatchObject({ taxFree: 100, overLimit: 0, daysToReview: [] });
+  });
+
+  it("a driver taken off a trip on the road", async () => {
+    const d = await newDriver();
+    const other = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    const [plan] = await t.db.select().from(tripPlan).where(eq(tripPlan.tripId, trip.id));
+    if (!plan) throw new Error("no plan");
+    const changed = {
+      ...plan,
+      version: plan.version + 1,
+      at: new Date(at(-4, 12)),
+      plan: { ...plan.plan, drivers: plan.plan.drivers.map((x) => ({ ...x, id: other.id })) },
+    };
+    await t.db.insert(tripPlan).values(changed);
+    await t.db.update(tripTable).set({ driverId: other.id }).where(eq(tripTable.id, trip.id));
+    await count(d.id);
+    await count(other.id);
+    expect((await said(d.id)).slice(0, 2)).toEqual(TOUR.slice(0, 2));
+    expect((await said(other.id)).slice(-2)).toEqual(TOUR.slice(-2));
+  });
+
+  it("a driver left signed in to a truck that stayed home", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    const parked = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `PD-${++n}` }), 201);
+    await seat(parked.id, d.id, at(-9, 8), null);
+    await t.db.insert(position).values(
+      Array.from({ length: 200 }, (_, i) => ({
+        truckId: parked.id,
+        recordedAt: new Date(at(-8, 0) + i * HOUR),
+        ...HOME,
+        source: "device" as const,
+        reportedBy: reporter,
+      })).filter((p) => p.recordedAt.getTime() < Date.now()),
+    );
+    await count(d.id);
+    const days = await daysOf(d.id);
+    expect(days.map((x) => x.day)).toEqual(TOUR.map((x) => x.slice(0, 10)));
+    expect(days.every((x) => x.needsReview)).toBe(true);
+  });
+
+  it("a phone that reports with no truck", async () => {
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    const [row] = await t.db.select().from(tripTable).where(eq(tripTable.id, trip.id));
+    await t.db
+      .update(position)
+      .set({ truckId: null, driverId: d.id, source: "driver" })
+      .where(eq(position.truckId, row?.truckId as string));
+    await count(d.id);
+    expect(await said(d.id)).toEqual(TOUR);
+  });
+
+  it("days whose locations were deleted: it leaves them", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    await count(d.id);
+    await t.db.delete(position);
+    await count(d.id, 5);
+    expect(await said(d.id)).toEqual(TOUR);
+  });
+
+  it("days that are not over: nobody may correct them", async () => {
+    const d = await newDriver();
+    await refused(
+      correct(d.id, { from: day(-1), to: day(0), counts: "full", reason: "Out" }),
+      400,
+      "validation",
+    );
+  });
+});
+
+describe("statements and terms", () => {
+  it("close the days of those who settle through another", async () => {
+    const boss = await newDriver();
+    const hired = await newDriver({ settlesThroughDriverId: boss.id });
+    await tour(hired.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    const s = await draftFor(boss.id);
+    await ok(approve(s.id));
+    const days = await t.db.select().from(driverAwayDay).where(eq(driverAwayDay.driverId, hired.id));
+    expect(days).toHaveLength(5);
+    expect(days.every((x) => x.settlementId === s.id && x.settledMethod === "none")).toBe(true);
+    await ok(send(owner, "PATCH", `/v1/drivers/${hired.id}`, { settlesThroughDriverId: null }));
+    expect(amounts(await draftFor(hired.id, 0))).toEqual([]);
+  });
+
+  it("free the days of a statement an older server reopened", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    const s = await draftFor(d.id);
+    await ok(approve(s.id));
+    const kept = await t.db.select().from(driverAwayDay).where(eq(driverAwayDay.settlementId, s.id));
+    await ok(send(owner, "POST", `/v1/settlements/${s.id}/reopen`));
+    for (const k of kept)
+      await t.db
+        .update(driverAwayDay)
+        .set({ settlementId: s.id, settledMethod: k.settledMethod })
+        .where(and(eq(driverAwayDay.driverId, k.driverId), eq(driverAwayDay.day, k.day)));
+    expect(await ok(send(owner, "GET", `/v1/settlements/${s.id}`))).toMatchObject({
+      perDiem: { taxFree: 320 },
+    });
+    expect((await send(owner, "DELETE", `/v1/settlements/${s.id}`)).status).toBe(204);
+    expect(await t.db.select().from(settlement).where(eq(settlement.id, s.id))).toEqual([]);
+    expect((await daysOf(d.id)).every((x) => x.settlementId === null)).toBe(true);
+  });
+
+  it("don't let a change above leave a driver with no amount or first day", async () => {
+    const terms = { method: "per_day", dailyAmount: 80, leavingShare: 50, returningShare: 50 };
+    const d = await newDriver();
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { method: "per_day" }));
+    const out = await refused(
+      send(owner, "PUT", "/v1/settings/per-diem", { method: "none" }),
+      400,
+      "validation",
+    );
+    expect(out.detail).toContain("Driver ");
+    // With an amount of their own the company may stop, and theirs goes on.
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { method: "per_day", dailyAmount: 70 }));
+    await ok(send(owner, "PUT", "/v1/settings/per-diem", { method: "none" }));
+    expect(await ok(send(owner, "GET", `/v1/drivers/${d.id}/per-diem`))).toMatchObject({
+      effective: { method: "per_day", dailyAmount: 70, startsOn: day(-30) },
+    });
+    // On again: the limit on how far back holds, unchanged or not.
+    await refused(
+      send(owner, "PUT", "/v1/settings/per-diem", { ...terms, startsOn: day(-60) }),
+      400,
+      "validation",
+    );
+    await ok(send(owner, "PUT", "/v1/settings/per-diem", { ...terms, startsOn: day(-30) }));
   });
 });
 

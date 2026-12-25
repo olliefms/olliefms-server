@@ -168,6 +168,37 @@ export async function readTerms(db: Read, l: Level): Promise<TermsView | undefin
   return { own, effective: resolve([own, ...(await above(db, l))]) };
 }
 
+// Terminals and drivers with a method of their own take the rest from above:
+// a change there may not leave one with no amount, and one left with no first
+// day keeps the one it had.
+async function settleBelow(tx: Tx, l: Level, startsOn: string) {
+  if (l.kind === "crew") return;
+  const rows = await tx
+    .select({ row: perDiemTerms, name: driver.name, at: terminal.name })
+    .from(perDiemTerms)
+    .leftJoin(driver, eq(driver.id, perDiemTerms.driverId))
+    .leftJoin(terminal, eq(terminal.id, perDiemTerms.terminalId))
+    .where(sql`${perDiemTerms.terminalId} is not null or ${perDiemTerms.driverId} is not null`);
+  for (const { row, name, at } of rows) {
+    const level: Level = row.driverId
+      ? { kind: "crew", id: row.driverId }
+      : { kind: "terminal", id: row.terminalId as string };
+    const on = (await readTerms(tx, level))?.effective;
+    if (!on || on.method === "none") continue;
+    const [amount, path] =
+      on.method === "per_day"
+        ? ([on.dailyAmount, "dailyAmount"] as const)
+        : ([on.amountPerMile, "amountPerMile"] as const);
+    if (amount === null)
+      throw badInput(
+        `${name ?? at} is paid ${on.method} by terms of their own and takes the amount from here`,
+        path,
+      );
+    if (on.startsOn === null)
+      await tx.update(perDiemTerms).set({ startsOn }).where(eq(perDiemTerms.id, row.id));
+  }
+}
+
 export type TermsInput = { [K in keyof TermsFields]?: TermsFields[K] | undefined };
 
 // Replaces the terms of one level: what is left out goes back to the level above.
@@ -187,7 +218,7 @@ export async function putTerms(
     (next as Record<string, unknown>)[key] = input[key] ?? null;
   const today = await fleetToday(tx, now);
   const higher = await above(tx, l);
-  if (next.startsOn !== null && next.startsOn !== was.own.startsOn) {
+  if (next.startsOn !== null && (next.startsOn !== was.own.startsOn || was.effective.method === "none")) {
     const first = new Date(Date.parse(`${today}T00:00:00Z`) - MAX_DAYS_BACK * 86_400_000);
     if (next.startsOn < first.toISOString().slice(0, 10))
       throw badInput(`startsOn may be at most ${MAX_DAYS_BACK} days back`, "startsOn");
@@ -224,6 +255,7 @@ export async function putTerms(
       updatedBy: actor.principalId,
     });
   }
+  await settleBelow(tx, l, was.effective.startsOn ?? today);
   writeEvent(tx, {
     type: `${PER_DIEM_TERMS_KIND}.updated`,
     entityKind: PER_DIEM_TERMS_KIND,

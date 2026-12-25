@@ -62,8 +62,19 @@ or by the mile, and only days nobody can be sure of reach a person.
   the 1099 totals leave it out.
 - **PD14. In the open core.** It is how a driver is paid, not an outside service.
 
+- **PD15. A trip begins at its first arrival, and its crew is what the crew was
+  told.** Dispatching says nothing of where anyone is, so a trip dispatched ahead
+  is no reason to be away, and one entered afterwards still counts. Who was on it
+  and in which truck comes from its plan's versions, so a replaced driver keeps
+  the days they drove.
+- **PD16. When two sources disagree on the truck, the one that went away is
+  taken and the days are marked.** A driver left signed in to a parked truck would
+  otherwise lose the week without anyone being told.
+
 ## Known limits
 
+- When a silence hides the day a driver left, only the last day it can have been
+  is listed (marked); an earlier one is added by hand.
 - A date on which a driver both gets home and leaves again is one day, the first
   of the two.
 - Which of the two last days of a long drive home is half paid is fixed: the one

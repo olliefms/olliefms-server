@@ -5,6 +5,7 @@ import { type AwayCorrection, driver, driverAwayDay } from "../db/schema/index.j
 import { writeEvent } from "../events/journal.js";
 import { midnight } from "../fleet/days.js";
 import { Problem } from "../http/problems.js";
+import { localDay } from "../ifta/distance.js";
 import { payZoneOf } from "../settlements/compute.js";
 
 // Reading a driver's days away, and what the office makes of them.
@@ -50,6 +51,11 @@ export async function correctDays(
     .where(eq(driver.id, driverId))
     .for("no key update");
   if (!who) return undefined;
+  const zone = await payZoneOf(tx, driverId);
+  if (input.to >= localDay(now, zone))
+    throw new Problem(400, "validation", "Bad Request", "Only days that are over are corrected", {
+      errors: [{ path: "to", message: "must be before today" }],
+    });
   const rows = await tx
     .select()
     .from(driverAwayDay)
@@ -87,7 +93,6 @@ export async function correctDays(
         .where(at);
   }
   if (input.counts !== null && input.counts !== "as_found" && input.counts !== "none") {
-    const zone = await payZoneOf(tx, driverId);
     const had = new Set(rows.map((r) => r.day));
     for (
       let ms = Date.parse(`${input.from}T00:00:00Z`);

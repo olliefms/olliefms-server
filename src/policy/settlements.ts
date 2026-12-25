@@ -92,6 +92,7 @@ export type SettlementView = {
     overLimit: number;
     daysToReview: string[];
     homeMissing: boolean;
+    termsIncomplete: boolean;
     tripsNotOver: string[];
   } | null;
   escrow: Array<{ id: string; name: string; balance: number }>;
@@ -188,6 +189,7 @@ export function settlementViewOf(row: SettlementRecord): SettlementView {
             overLimit: w.perDiem.overLimit,
             daysToReview: w.perDiem.toReview,
             homeMissing: w.perDiem.homeMissing,
+            termsIncomplete: w.perDiem.termsIncomplete,
             tripsNotOver: w.perDiem.notOver,
           }
         : null,

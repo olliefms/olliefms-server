@@ -19,6 +19,14 @@ const LABEL: Record<string, string> = {
   deduction: "Deduction",
   carried_balance: "Carried balance",
   expense_deduction: "Expense charged back",
+  per_diem: "Per diem",
+  per_diem_excess: "Per diem (taxable)",
+};
+
+export const AWAY_LABEL: Record<string, string> = {
+  leaving: "Left home",
+  full: "Full day",
+  returning: "Came home",
 };
 
 export async function renderSettlementPdf(
@@ -93,7 +101,29 @@ export async function renderSettlementPdf(
       ? ([["Carried to next statement", money(v.carriedOut)]] as Array<[string, string]>)
       : []),
     ["Net pay", money(v.netPay)],
+    ...(v.perDiem && v.perDiem.taxFree > 0
+      ? ([["Of the earnings, tax-free per diem", money(v.perDiem.taxFree)]] as Array<[string, string]>)
+      : []),
   ]);
+  const away = (v.lines.find((l) => l.kind === "per_diem" || l.kind === "per_diem_excess")?.detail?.days ??
+    []) as Array<Record<string, unknown>>;
+  if (away.length) {
+    w.heading("Days away");
+    w.table(
+      [
+        { label: "Date", width: 70 },
+        { label: "Counts as", width: 126 },
+        { label: "Night at", width: 240 },
+        { label: "IRS limit", width: 80, align: "right" },
+      ],
+      away.map((d) => [
+        usDate(String(d.day)),
+        `${AWAY_LABEL[String(d.counts)] ?? ""} (${Number(d.share)}%)`,
+        d.counts === "returning" ? "" : String(d.place ?? ""),
+        money(Number(d.limit)),
+      ]),
+    );
+  }
   if (v.skipped.length) {
     w.heading("Not taken this time");
     w.table(

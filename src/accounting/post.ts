@@ -62,7 +62,9 @@ export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   for (const r of rows) byKey.set(r.key, [...(byKey.get(r.key) ?? []), r]);
   return {
     accountFor(key, on) {
-      const mine = byKey.get(key) ?? [];
+      // Books opened by a server from before per diem have no rule for it.
+      const mine =
+        byKey.get(key) ?? (key === "driver_per_diem" ? byKey.get("driver_pay.company") : null) ?? [];
       const rule = mine.findLast((r) => r.effectiveFrom <= on) ?? mine[0];
       if (!rule) throw new Error(`no account is set for ${key}`);
       return rule.accountId;

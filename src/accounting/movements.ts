@@ -524,7 +524,10 @@ function ruleOfLine(r: {
 }): RuleKey {
   switch (r.l.kind) {
     case "trip_pay":
+    case "per_diem_excess":
       return payRule(r.classification);
+    case "per_diem":
+      return "driver_per_diem";
     case "reimbursement":
     case "expense_deduction":
       return "driver_clearing";

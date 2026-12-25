@@ -17,6 +17,7 @@ const INSIDE = [
   "miles.tick",
   "notifications.fanout",
   "notifications.prune",
+  "per_diem.count",
   "positions.prune",
   "tenancy.deletion-notices",
   "tracking.tick",

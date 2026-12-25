@@ -1032,6 +1032,12 @@ provider's roles. A statement downloads as a PDF
 pay. The admin guide:
 [docs/operations/settlements.md](docs/operations/settlements.md).
 
+Company drivers can be paid per diem, by the day or by the mile, for the days
+they are away overnight. The server counts the days from truck locations and
+trips and splits what is over the IRS limit off as taxable pay. Off until a
+company sets its terms (`PUT /v1/settings/per-diem`, `pay:write`):
+[docs/operations/per-diem.md](docs/operations/per-diem.md).
+
 ## Maintenance
 
 Maintenance (`/v1/maintenance`) keeps work orders on trucks and trailers: open

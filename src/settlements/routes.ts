@@ -21,6 +21,7 @@ import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
+import { countNow } from "../perDiem/count.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
   adjustmentViewOf,
@@ -57,6 +58,7 @@ import {
   type SettlementRecord,
   setHold,
   setTenantPaySchedule,
+  statementDriver,
   statementsOfAdjustments,
   tenantPaySchedule,
   updateAdjustment,
@@ -149,6 +151,22 @@ const Settlement = z
     incompleteTripIds: z
       .array(z.string())
       .openapi({ description: "Trips whose pay can't be worked out yet; approval waits for them" }),
+    perDiem: z
+      .object({
+        taxFree: z.number().openapi({ description: "Up to the IRS limit: not wages" }),
+        overLimit: z.number().openapi({ description: "Over the limit: taxed like other pay" }),
+        daysToReview: z
+          .array(z.string())
+          .openapi({ description: "Days away nobody can be sure of; approval waits for them" }),
+        homeMissing: z.boolean().openapi({
+          description: "No home place with coordinates, so days can't be counted; approval waits for one",
+        }),
+        tripsNotOver: z.array(z.string()).openapi({
+          description: "Trips paid per diem by the mile that ended today; approval waits for tomorrow",
+        }),
+      })
+      .nullable()
+      .openapi({ description: "Per diem on this statement; null when the driver is paid none" }),
     escrow: z.array(z.object({ id: z.string(), name: z.string(), balance: z.number() })),
     approved: z.object({ at: z.string().datetime(), by: z.string() }).nullable(),
     payment: z
@@ -466,7 +484,7 @@ const writeProblems = {
   ...keyResponses,
 };
 const settlementProblems = problemResponse(
-  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
 );
 
 const listSettlementsRoute = classifyRoute(
@@ -619,7 +637,7 @@ const approveRoute = classifyRoute(
     operationId: "settlements.approve",
     summary: "Approve a draft statement",
     description:
-      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
+      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
       IDEMPOTENT,
     request: { params: Id, body: { content: json(ApproveBody), required: false } },
     responses: {
@@ -1046,6 +1064,7 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
 
   app.openapi(createSettlementRoute, async (c) => {
     const input = c.req.valid("json");
+    await countNow(deps.db, input.driverId);
     const out = await run(c, "POST", 201, async (tx, current) =>
       statement(current, await createSettlement(tx, current, input)),
     );
@@ -1094,6 +1113,8 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
 
   app.openapi(approveRoute, async (c) => {
     const id = idParam(c);
+    const [draft] = id ? await statementDriver(deps.db, id) : [];
+    if (draft) await countNow(deps.db, draft.driverId);
     const saw = (c.req.valid("json") as z.infer<typeof ApproveBody> | undefined) ?? {};
     const out = await run(
       c,

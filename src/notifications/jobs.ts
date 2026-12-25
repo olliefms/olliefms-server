@@ -21,6 +21,7 @@ import { queueIftaDistanceIfOn } from "../ifta/job.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { scanMaintenanceDue } from "../maintenance/due.js";
+import { queuePerDiemIfOn } from "../perDiem/count.js";
 import { scanReceivables } from "../receivables/scan.js";
 import { scanSettlements } from "../settlements/scan.js";
 import { asSystem } from "../tenancy/context.js";
@@ -239,6 +240,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR), "maintenance"],
         // Settlement pay due and escrow notices (ST13, ST14).
         ["settlements", () => scanSettlements(db, now, SCAN_HOUR), "driver_pay"],
+        // The hourly count of days away, for a company that pays per diem.
+        ["per diem", () => queuePerDiemIfOn(db, now).then(() => 0), "driver_pay"],
         // Collections follow-ups (RC11).
         ["receivables", () => scanReceivables(db, now, SCAN_HOUR), "receivables"],
         // Factoring recourse notices (FC6).

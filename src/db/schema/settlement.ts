@@ -81,6 +81,9 @@ export const SETTLEMENT_LINE_KINDS = [
   "adjustment",
   "deduction",
   "carried_balance",
+  // Per diem: up to the IRS limit, and what is over it, which is pay.
+  "per_diem",
+  "per_diem_excess",
 ] as const;
 export type SettlementLineKind = (typeof SETTLEMENT_LINE_KINDS)[number];
 

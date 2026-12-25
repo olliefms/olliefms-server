@@ -87,6 +87,13 @@ export type SettlementView = {
   held: SettlementLineView[];
   skipped: SettlementLineView[];
   incompleteTripIds: string[];
+  perDiem: {
+    taxFree: number;
+    overLimit: number;
+    daysToReview: string[];
+    homeMissing: boolean;
+    tripsNotOver: string[];
+  } | null;
   escrow: Array<{ id: string; name: string; balance: number }>;
   approved: { at: string; by: string } | null;
   payment: {
@@ -119,6 +126,7 @@ const SETTLEMENT_ALL = fields<SettlementView>()(
   "held",
   "skipped",
   "incompleteTripIds",
+  "perDiem",
   "escrow",
   "approved",
   "payment",
@@ -142,7 +150,7 @@ const lineView = (l: DraftLine, draft: boolean): SettlementLineView => ({
   description: l.description,
   amount: l.amount,
   due: l.due ?? null,
-  itemKey: draft ? l.itemKey : null,
+  itemKey: draft ? l.itemKey || null : null,
   tripId: l.tripId,
   expenseId: l.expenseId,
   adjustmentId: l.adjustmentId,
@@ -173,6 +181,16 @@ export function settlementViewOf(row: SettlementRecord): SettlementView {
     held: w.held.map((l) => lineView(l, draft)),
     skipped: w.skipped.map((l) => lineView(l, draft)),
     incompleteTripIds: w.incomplete,
+    perDiem:
+      w.perDiem && w.perDiem.method !== "none"
+        ? {
+            taxFree: w.perDiem.taxFree,
+            overLimit: w.perDiem.overLimit,
+            daysToReview: w.perDiem.toReview,
+            homeMissing: w.perDiem.homeMissing,
+            tripsNotOver: w.perDiem.notOver,
+          }
+        : null,
     escrow: row.escrow,
     approved:
       row.approvedAt && row.approvedBy ? { at: row.approvedAt.toISOString(), by: row.approvedBy } : null,

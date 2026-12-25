@@ -24,7 +24,7 @@ export const FEATURES = {
   },
   expenses: { summary: "Fuel, tolls, repairs and other costs, and their approval" },
   driver_pay: {
-    summary: "Driver pay statements, pay adjustments, recurring deductions and escrow",
+    summary: "Driver pay statements, pay adjustments, recurring deductions, escrow and per diem",
   },
   accounting: {
     summary: "The books: ledger, bills, bank accounts and financial reports. Its income is the invoices",
@@ -84,6 +84,10 @@ const ROUTES: ReadonlyArray<readonly [path: string, feature: Feature]> = [
   ["/v1/escrow-accounts", "driver_pay"],
   ["/v1/drivers/*/escrow-accounts", "driver_pay"],
   ["/v1/settings/pay-schedule", "driver_pay"],
+  ["/v1/settings/per-diem", "driver_pay"],
+  ["/v1/terminals/*/per-diem", "driver_pay"],
+  ["/v1/drivers/*/per-diem", "driver_pay"],
+  ["/v1/drivers/*/days-away", "driver_pay"],
   ["/v1/accounting", "accounting"],
   ["/v1/ifta", "ifta"],
   ["/v1/maintenance/inspections", "inspections"],

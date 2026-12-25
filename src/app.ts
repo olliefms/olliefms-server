@@ -95,6 +95,7 @@ import { mountMaintenanceRoutes } from "./maintenance/routes.js";
 import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
+import { mountPerDiemRoutes } from "./perDiem/routes.js";
 import {
   assertRoutesClassified,
   classifyRoute,
@@ -614,6 +615,7 @@ export function buildApp(given: AppDeps) {
   mountFactoringRoutes(app, bound);
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
+  mountPerDiemRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
   mountIftaRoutes(app, bound);

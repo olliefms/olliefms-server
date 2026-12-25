@@ -106,6 +106,8 @@ export const RULES = {
   "driver_pay.company": { label: "Pay, company drivers", number: "5300", types: ["expense"] },
   "driver_pay.owner_operator": { label: "Pay, owner-operators", number: "5310", types: ["expense"] },
   "driver_pay.lease_purchase": { label: "Pay, lease-purchase drivers", number: "5310", types: ["expense"] },
+  // Not one of driver_pay's: it is no wage, and 1099 totals leave it out.
+  driver_per_diem: { label: "Driver per diem, up to the IRS limit", number: "5320", types: ["expense"] },
   "driver_deduction.insurance": deduction("Deducted from drivers: insurance"),
   "driver_deduction.eld": deduction("Deducted from drivers: ELD"),
   "driver_deduction.truck_lease": deduction("Deducted from drivers: truck lease"),
@@ -183,6 +185,13 @@ export const STARTER_ACCOUNTS: readonly StarterAccount[] = [
   { number: "5220", name: "Supplies and washes", type: "expense" },
   { number: "5300", name: "Company driver pay", type: "expense" },
   { number: "5310", name: "Owner-operator pay", type: "expense" },
+  {
+    number: "5320",
+    name: "Driver per diem",
+    type: "expense",
+    description:
+      "Meal money for days away, up to the IRS limit; kept apart because only part of it is deductible",
+  },
   { number: "5400", name: "Payroll taxes and benefits", type: "expense" },
   { number: "5500", name: "Insurance", type: "expense" },
   { number: "5600", name: "Permits and licenses", type: "expense" },

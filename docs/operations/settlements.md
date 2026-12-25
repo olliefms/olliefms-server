@@ -56,6 +56,8 @@ period's end and on no approved statement:
   a cost charged to them. Only reviewed expenses count.
 - **Pay adjustments**: one-off amounts (below).
 - **Recurring deductions** that are due (below).
+- **Per diem**, for company drivers where it is turned on: see
+  [per diem](per-diem.md).
 - **A carried balance**: what the driver's previous statement could not pay.
 
 The **period end is a cutoff**. Anything dated after it waits for the next

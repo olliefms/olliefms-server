@@ -36,6 +36,7 @@ import {
   queueComplianceScan,
   queueNotificationsPrune,
 } from "./notifications/jobs.js";
+import { perDiemCountHandler } from "./perDiem/count.js";
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
@@ -106,6 +107,7 @@ export function jobHandlers(
     }),
     complianceScanHandler(db, n, opts.wake),
     iftaDistanceHandler(db),
+    perDiemCountHandler(db),
     notificationsPruneHandler(db, n),
     pushHandler(db, n, undefined, entitlement),
     webhookHandler(db, { config: n, ...(entitlement ? { entitlement } : {}) }),

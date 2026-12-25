@@ -4,6 +4,7 @@ import type { Tx } from "../db/client.js";
 import {
   document,
   driver,
+  driverAwayDay,
   escrowAccount,
   escrowEntry,
   expense,
@@ -11,6 +12,7 @@ import {
   type PayAdjustmentKind,
   type PayDeductionFrequency,
   type PayDeductionKind,
+  type PerDiemMethod,
   payAdjustment,
   payDeduction,
   type SettlementPayMethod,
@@ -146,6 +148,23 @@ async function nextSettlementNumber(tx: Tx, today: string): Promise<string> {
   }
 }
 
+function storedPerDiem(lines: SettlementLineRow[]): Worked["perDiem"] {
+  const mine = lines.filter((l) => l.kind === "per_diem" || l.kind === "per_diem_excess");
+  if (!mine.length) return null;
+  const sum = (kind: SettlementLineRow["kind"]) =>
+    mine.reduce((n, l) => (l.kind === kind ? n + c(l.amount) : n), 0) / 100;
+  return {
+    method: mine[0]?.detail?.method as PerDiemMethod,
+    taxFree: sum("per_diem"),
+    overLimit: sum("per_diem_excess"),
+    claims: [],
+    toReview: [],
+    homeMissing: false,
+    notOver: [],
+    withoutMiles: [],
+  };
+}
+
 async function storedWorked(db: Pick<Tx, "select">, row: SettlementRow): Promise<Worked> {
   const lines = await db
     .select()
@@ -175,6 +194,7 @@ async function storedWorked(db: Pick<Tx, "select">, row: SettlementRow): Promise
     netPay: Number(row.netPay),
     carriedOut: Number(row.carriedOut),
     incomplete: [],
+    perDiem: storedPerDiem(lines),
   };
 }
 
@@ -204,6 +224,13 @@ async function recordOf(db: Pick<Tx, "select">, row: SettlementRow): Promise<Set
     .map((a) => ({ id: a.id, name: a.name, balance: Number(a.balance) }));
   return { ...row, driverName: d?.name ?? "", worked, escrow };
 }
+
+// Whose a draft is.
+export const statementDriver = (db: Pick<Tx, "select">, id: string) =>
+  db
+    .select({ driverId: settlement.driverId })
+    .from(settlement)
+    .where(and(eq(settlement.id, id), isNull(settlement.approvedAt)));
 
 export async function findSettlement(
   db: Pick<Tx, "select">,
@@ -472,7 +499,9 @@ export async function setHold(
   if (!before) return undefined;
   if (before.approvedAt) throw settlementState("Items are held on a draft only; reopen the statement first");
   if (
-    !/^(trip:[0-9a-f-]{36}:[0-9a-f-]{36}|(expense|adjustment|deduction|carried):[0-9a-f-]{36})$/.test(itemKey)
+    !/^(trip:[0-9a-f-]{36}:[0-9a-f-]{36}|(expense|adjustment|deduction|carried|per_diem):[0-9a-f-]{36})$/.test(
+      itemKey,
+    )
   )
     throw badInput("Not an item key", "itemKey");
   const was = await recordOf(tx, before);
@@ -555,6 +584,13 @@ export async function approveSettlement(
     )
     .orderBy(asc(escrowAccount.id))
     .for("update");
+  // The days per diem counts, in the order the per_diem.count job takes them.
+  await tx
+    .select({ day: driverAwayDay.day })
+    .from(driverAwayDay)
+    .where(and(eq(driverAwayDay.driverId, before.driverId), isNull(driverAwayDay.settlementId)))
+    .orderBy(asc(driverAwayDay.day))
+    .for("update");
   const worked = await workOut(tx, before);
   // Anything that turned up between the two reads isn't locked: start again.
   const lockedExpenses = new Set(expenseIds);
@@ -591,6 +627,26 @@ export async function approveSettlement(
       "Some trips' pay can't be worked out yet (a rate, or the trip's loaded or deadhead miles, is not set): set it, or hold the trip over",
       { tripIds: worked.incomplete },
     );
+  }
+  const perDiem = worked.perDiem;
+  if (perDiem) {
+    const review = (detail: string, extra: Record<string, unknown>) =>
+      new Problem(409, "per-diem-review", "Conflict", detail, extra);
+    if (perDiem.homeMissing && worked.lines.some((l) => l.kind === "trip_pay"))
+      throw review(
+        "Per diem can't be counted: the driver has no home place with coordinates. Set their terminal's facility, or a homeFacilityId in their per diem terms",
+        { homeMissing: true },
+      );
+    if (perDiem.toReview.length)
+      throw review(
+        "Some of the driver's days away are unclear: confirm or correct them, or hold the per diem over (paid per mile: the trips)",
+        { days: perDiem.toReview },
+      );
+    if (perDiem.notOver.length)
+      throw review(
+        "A trip paid per diem by the mile ended today, and its days are known once the day is over: approve tomorrow, or hold the trip over",
+        { tripIds: perDiem.notOver },
+      );
   }
   // An escrow withdrawal can't take more than the account holds, nor leave
   // less than its minimum unless the driver leaves by the period's end, and a
@@ -680,6 +736,11 @@ export async function approveSettlement(
     }
     throw err;
   }
+  if (perDiem?.claims.length)
+    await tx
+      .update(driverAwayDay)
+      .set({ settlementId: id, settledMethod: perDiem.method })
+      .where(and(eq(driverAwayDay.driverId, before.driverId), inArray(driverAwayDay.day, perDiem.claims)));
   // One entry per line, so a deposit and a withdrawal both show.
   for (const { account, cents } of moves) {
     await tx.insert(escrowEntry).values({
@@ -765,6 +826,10 @@ export async function reopenSettlement(
   const was = await recordOf(tx, before);
   await tx.delete(escrowEntry).where(eq(escrowEntry.settlementId, id));
   await tx.delete(settlementLine).where(eq(settlementLine.settlementId, id));
+  await tx
+    .update(driverAwayDay)
+    .set({ settlementId: null, settledMethod: null })
+    .where(eq(driverAwayDay.settlementId, id));
   const [row] = (await tx
     .update(settlement)
     .set({

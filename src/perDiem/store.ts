@@ -15,7 +15,10 @@ export type AwayDayRow = typeof driverAwayDay.$inferSelect;
 const DAY_MS = 86_400_000;
 
 export async function findCrew(db: Pick<Tx, "select">, id: string) {
-  const [row] = await db.select({ id: driver.id, name: driver.name }).from(driver).where(eq(driver.id, id));
+  const [row] = await db
+    .select({ id: driver.id, name: driver.name, classification: driver.classification })
+    .from(driver)
+    .where(eq(driver.id, id));
   return row;
 }
 
@@ -46,7 +49,7 @@ export async function correctDays(
 ): Promise<AwayDayRow[] | undefined> {
   // Locked, so that two people adding the same day don't meet at the insert.
   const [who] = await tx
-    .select({ id: driver.id })
+    .select({ id: driver.id, classification: driver.classification })
     .from(driver)
     .where(eq(driver.id, driverId))
     .for("no key update");
@@ -107,6 +110,7 @@ export async function correctDays(
       await tx.insert(driverAwayDay).values({
         driverId,
         day,
+        classification: who.classification,
         awayFrom: new Date(midnight(day, zone)),
         awayTo: new Date(midnight(day, zone, 1)),
         correction: input.counts,

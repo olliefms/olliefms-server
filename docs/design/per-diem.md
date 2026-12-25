@@ -71,6 +71,13 @@ or by the mile, and only days nobody can be sure of reach a person.
   taken and the days are marked.** A driver left signed in to a parked truck would
   otherwise lose the week without anyone being told.
 
+- **PD17. The yearly report says what it doesn't know, and gives tax figures only
+  to those who can use them.** Per diem switched on in December gives a list that
+  looks like a whole year, so the days counted at all are kept for each driver
+  and the rest is named. Employees get no amounts: since 2018 the law allows them no deduction for
+  it, made permanent in 2025 (Notice 2026-10, section 3), and what was paid
+  tax-free is never deducted again (Publication 463).
+
 ## Known limits
 
 - When a silence hides the day a driver left, only the last day it can have been

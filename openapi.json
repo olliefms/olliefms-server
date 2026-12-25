@@ -13199,9 +13199,25 @@
             "items": {
               "$ref": "#/components/schemas/AwayDay"
             }
+          },
+          "counted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": ["from", "to"]
+            },
+            "description": "The days asked for that were counted, oldest first: that another day has no item says nothing, for nobody at the company was paid per diem then, or the driver had no home place to count from"
           }
         },
-        "required": ["items"]
+        "required": ["items", "counted"]
       },
       "AwayDay": {
         "type": "object",
@@ -78650,7 +78666,7 @@
         "tags": ["settlements"],
         "operationId": "drivers.daysAway.pdf",
         "summary": "Download a driver's days away in a year as a PDF",
-        "description": "For an owner-operator's own taxes: the days, where they rested and the IRS daily rate. With driver-settlements:read:self, the caller's own.",
+        "description": "The days, where they rested, and which part of the year was counted. For an owner-operator's own taxes it has the IRS daily rate too, but for days already paid tax-free; an employee can't deduct them. With driver-settlements:read:self, the caller's own.",
         "parameters": [
           {
             "schema": {

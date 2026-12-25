@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import { driver, driverAwayDay, trip, truckSeat } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { hourIn, midnight } from "../fleet/days.js";
@@ -8,6 +9,7 @@ import { localDay } from "../ifta/distance.js";
 import { jurisdictionAt } from "../ifta/jurisdictions.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { payZoneOf } from "../settlements/compute.js";
+import { markCounted, nextDay } from "./counted.js";
 import { type AwayDay, awayDays } from "./days.js";
 import { type CountPayload, PER_DIEM_JOB, queuePerDiemCount } from "./queue.js";
 import { seenOf } from "./seen.js";
@@ -42,6 +44,8 @@ export async function countDays(
   const daysBack = reach(asked, retentionDays);
   const crew = (await termsFor(tx, [driverId])).get(driverId);
   if (!crew || daysBack < 1) return;
+  // One count of a driver at a time.
+  await tx.execute(sql`select pg_advisory_xact_lock(${tenantLockPart(`${PER_DIEM_JOB}:${driverId}`)})`);
   const zone = await payZoneOf(tx, driverId);
   const first = localDay(new Date(now.getTime() - daysBack * DAY_MS), zone);
   const since = new Date(midnight(first, zone, -LEAD));
@@ -61,12 +65,22 @@ export async function countDays(
     since: since.getTime(),
     now: now.getTime(),
   }).filter((d) => d.day >= first);
-  await writeDays(tx, driverId, first, days, now);
+  await writeDays(tx, driverId, crew.classification, first, days, now);
+  // With no home place nothing can be counted.
+  const last = nextDay(localDay(now, zone), -1);
+  if (homes.length) await markCounted(tx, driverId, { from: first, to: last });
 }
 
 const unpaid = sql`(${driverAwayDay.settledMethod} is null or ${driverAwayDay.settledMethod} = 'none')`;
 
-async function writeDays(tx: Tx, driverId: string, first: string, days: AwayDay[], now: Date) {
+async function writeDays(
+  tx: Tx,
+  driverId: string,
+  classification: string,
+  first: string,
+  days: AwayDay[],
+  now: Date,
+) {
   const mine = and(eq(driverAwayDay.driverId, driverId), gte(driverAwayDay.day, first), unpaid);
   // In the order of the days here and in approveSettlement, so the two can't
   // wait on each other.
@@ -101,7 +115,7 @@ async function writeDays(tx: Tx, driverId: string, first: string, days: AwayDay[
     };
     await tx
       .insert(driverAwayDay)
-      .values({ driverId, day: d.day, ...row })
+      .values({ driverId, day: d.day, classification, ...row })
       .onConflictDoUpdate({
         target: [driverAwayDay.driverId, driverAwayDay.day],
         set: row,
@@ -126,14 +140,15 @@ export async function runCount(db: Db, payload: CountPayload, retentionDays: num
   if (!(await perDiemOn(db))) return;
   const daysBack = payload.full ? MAX_DAYS_BACK : LAST_WEEK;
   const since = new Date(now.getTime() - (daysBack + LEAD) * DAY_MS);
-  // Those with a trip or a seat since then, and those with days already kept.
+  // Everyone who works here, for a day at home is counted too; of the others
+  // those with a trip or a seat since then, or days already kept.
   const crew = await db
     .select({ id: driver.id })
     .from(driver)
     .where(
       and(
         payload.after ? gt(driver.id, payload.after) : undefined,
-        sql`(exists (select 1 from ${truckSeat} s where s.driver_id = ${driver}.id
+        sql`(${driver.archivedAt} is null or exists (select 1 from ${truckSeat} s where s.driver_id = ${driver}.id
               and (s.unseated_at is null or s.unseated_at > ${since.toISOString()}::timestamptz))
           or exists (select 1 from ${trip} t where (t.driver_id = ${driver}.id or t.co_driver_id = ${driver}.id
                 or t.id in (select p.trip_id from trip_plan_driver p where p.driver_id = ${driver}.id))

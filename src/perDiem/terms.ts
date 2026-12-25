@@ -102,7 +102,7 @@ export async function perDiemOn(db: Read): Promise<boolean> {
   return row !== undefined;
 }
 
-export type CrewTerms = { terms: Effective; homes: Place[] };
+export type CrewTerms = { terms: Effective; homes: Place[]; classification: string };
 
 // What applies to each of these drivers, and the places that are home to them:
 // their terminal's (the default terminal's when they have none) and their own.
@@ -111,7 +111,7 @@ export async function termsFor(db: Read, driverIds: string[]): Promise<Map<strin
   if (!driverIds.length) return out;
   const rows = await db.select().from(perDiemTerms);
   const crew = await db
-    .select({ id: driver.id, terminalId: driver.terminalId })
+    .select({ id: driver.id, terminalId: driver.terminalId, classification: driver.classification })
     .from(driver)
     .where(inArray(driver.id, driverIds));
   const terminals = await db
@@ -133,7 +133,7 @@ export async function termsFor(db: Read, driverIds: string[]): Promise<Map<strin
     const homes = [at, places.find((p) => p.id === own.homeFacilityId)].flatMap((p) =>
       p && p.lat !== null && p.lng !== null ? [{ lat: p.lat, lng: p.lng }] : [],
     );
-    out.set(d.id, { terms: resolve([own, theirs, company]), homes });
+    out.set(d.id, { terms: resolve([own, theirs, company]), homes, classification: d.classification });
   }
   return out;
 }

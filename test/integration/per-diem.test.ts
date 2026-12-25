@@ -719,6 +719,63 @@ describe("statements and terms", () => {
   });
 });
 
+describe("the part of the year that was counted", () => {
+  const known = async (driverId: string, from: string, to: string) =>
+    (await ok(send(owner, "GET", `/v1/drivers/${driverId}/days-away?from=${from}&to=${to}`))).counted;
+  const later = (days: number) => new Date(Date.now() + days * 24 * HOUR);
+
+  it("starts as far back as days are counted, and has a gap while it was off", async () => {
+    // Never on a trip: at home every day, and that is counted too.
+    // The run goes on after the driver before, as in a company of many.
+    const after = (await newDriver()).id;
+    const d = await newDriver();
+    await runCount(t.db, { full: true, after }, 0);
+    expect(await known(d.id, day(-60), day(0))).toEqual([{ from: day(-35), to: day(-1) }]);
+    // Hourly runs carry it on; only what was asked for is told.
+    await runCount(t.db, { after }, 0, later(3));
+    expect(await known(d.id, day(-10), day(30))).toEqual([{ from: day(-10), to: day(2) }]);
+    // Off for two months, and on again.
+    await runCount(t.db, { full: true, after }, 0, later(63));
+    expect(await known(d.id, day(-60), day(70))).toEqual([
+      { from: day(-35), to: day(2) },
+      { from: day(28), to: day(62) },
+    ]);
+  });
+
+  it("goes no farther back than there are locations, and needs a home place", async () => {
+    const d = await newDriver();
+    const count = (id: string, retentionDays: number) =>
+      t.db.transaction((tx) => countDays(tx, id, 35, retentionDays));
+    await count(d.id, 10);
+    expect(await known(d.id, day(-60), day(0))).toEqual([{ from: day(-6), to: day(-1) }]);
+    // Several at once leave one stretch.
+    await Promise.all([count(d.id, 20), count(d.id, 0), count(d.id, 15)]);
+    expect(await known(d.id, day(-60), day(0))).toEqual([{ from: day(-35), to: day(-1) }]);
+    const bare = await ok(send(owner, "POST", "/v1/terminals", { name: "No place", timezone: ZONE }), 201);
+    const lost = await newDriver({ terminalId: bare.id });
+    await count(lost.id, 0);
+    expect(await known(lost.id, day(-60), day(0))).toEqual([]);
+  });
+
+  it("keeps what a driver worked as on each day", async () => {
+    const d = await newDriver();
+    const count = () => t.db.transaction((tx) => countDays(tx, d.id, 35, 0));
+    await tour(d.id, -6, -4, 100);
+    await count();
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { classification: "owner_operator" }));
+    await tour(d.id, -3, -2, 100);
+    await count();
+    const rows = await t.db.select().from(driverAwayDay).where(eq(driverAwayDay.driverId, d.id));
+    expect(rows.sort((a, b) => a.day.localeCompare(b.day)).map((r) => r.classification)).toEqual([
+      "company",
+      "company",
+      "company",
+      "owner_operator",
+      "owner_operator",
+    ]);
+  });
+});
+
 describe("the books", () => {
   it("keep per diem apart from wages", async () => {
     await ok(send(owner, "POST", "/v1/accounting/books", { startsOn: day(-60) }), 201);

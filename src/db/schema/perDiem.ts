@@ -121,6 +121,9 @@ export const driverAwayDay = pgTable(
     correctionReason: text("correction_reason"),
     correctedBy: uuid("corrected_by").references(() => principal.id),
     correctedAt: timestamp("corrected_at", { withTimezone: true }),
+    // What the driver worked as when the day was first counted: a later change
+    // makes no employee's day a contractor's. Null: from before this was kept.
+    classification: text("classification"),
     // The approved statement that counts it, and how that one paid.
     settlementId: uuid("settlement_id").references(() => settlement.id),
     settledMethod: text("settled_method", { enum: PER_DIEM_METHODS }),
@@ -141,5 +144,23 @@ export const driverAwayDay = pgTable(
     ),
     check("driver_away_day_settled_whole", sql`(${t.settlementId} is null) = (${t.settledMethod} is null)`),
     check("driver_away_day_span", sql`${t.awayTo} >= ${t.awayFrom}`),
+  ],
+);
+
+// The days that were counted for a driver: the first and last of each stretch.
+// A day in none of them says nothing of whether they were away.
+export const perDiemCounted = pgTable(
+  "per_diem_counted",
+  {
+    tenantId: tenantId(),
+    driverId: uuid("driver_id")
+      .notNull()
+      .references(() => driver.id, { onDelete: "cascade" }),
+    firstDay: date("first_day", { mode: "string" }).notNull(),
+    lastDay: date("last_day", { mode: "string" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.driverId, t.firstDay] }),
+    check("per_diem_counted_span", sql`${t.lastDay} >= ${t.firstDay}`),
   ],
 );

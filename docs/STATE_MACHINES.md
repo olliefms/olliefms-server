@@ -2266,7 +2266,7 @@ Invariants:
 
 ## 59. Per diem: a driver's day away
 
-Since migration 0107 (decisions PD1 to PD16, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
+Since migration 0107 (decisions PD1 to PD17, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2287,3 +2287,4 @@ Since migration 0107 (decisions PD1 to PD16, docs/design/per-diem.md; operations
 - **PD-I2.** A `per_diem` line never comes to more than the IRS limit of the days in its `detail`; the rest is `per_diem_excess`.
 - **PD-I3.** Only a driver classified `company`, on their own statement, has either line.
 - **PD-I4.** Switching per diem on pays no day before `startsOn`, which is that day unless given, and at most 35 days back.
+- **PD-I5.** Since migration 0108, `per_diem_counted` has the days counted for each driver, in stretches that never touch, written with the count itself. A day outside them says nothing. `classification` on a day is the driver's when it was first counted, and stays.

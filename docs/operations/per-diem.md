@@ -5,13 +5,17 @@ away from home overnight, paid on their [pay statement](settlements.md). Up to
 the IRS limit it is not wages, so neither the driver nor the company pays tax
 on it. OllieFMS works out the days itself, from where the driver's truck was
 and the trips it was on, and keeps them as the record the IRS asks for. The
-decisions behind it are PD1 to PD16 in [per-diem.md](../design/per-diem.md).
+decisions behind it are PD1 to PD17 in [per-diem.md](../design/per-diem.md).
 
 It is off until a company turns it on, and is part of the `driver_pay`
 [feature](feature-switches.md). There is no environment variable. Upgrading
 runs migration 0107 (`0107_per_diem`), which adds the `per_diem_terms` and
 `driver_away_day` tables and, for a company that keeps its books here, the
-account 5320 "Driver per diem".
+account 5320 "Driver per diem", and 0108 (`0108_per_diem_counted`), which adds
+the table of which days were counted for each driver, and what the driver worked
+as on each day. If per diem was already on when 0108 ran, the next daily run marks
+the last 35 days as counted. Days before that stay in the list and the report,
+which says of that time that it wasn't counted.
 
 This is not tax advice. Before replacing part of a driver's pay with per diem
 rather than adding to it, ask your accountant: the IRS treats per diem that
@@ -78,7 +82,19 @@ Owner-operators and lease-purchase drivers are paid none: money paid to a
 contractor is income to them, whatever it is called. Their days are counted all
 the same while anyone at the company is paid per diem, and
 `GET /v1/drivers/{id}/days-away/pdf?year=2026` prints a year of them for the
-driver's own taxes.
+driver's own taxes, with the IRS daily rate. Days they were paid tax-free, or
+worked as an employee earlier that year, have no amount: those can't be deducted.
+Change a driver's classification on the day it changes, for each day keeps the
+one the driver had when it was first counted.
+
+A company driver can print it too, as a record of days without amounts. An
+employee generally can't deduct meals on a federal return, whether per diem was
+paid or not (IRS Notice 2026-10, section 3).
+
+Days are counted only while someone at the company is paid per diem, from 35 days
+before it is switched on, and only for a driver with a home place. The report names the part of the year that wasn't
+counted, and `counted` in the list of days has the parts that were. For a whole
+year of days, an owner-operator needs their own log for the rest.
 
 ## How days are counted
 

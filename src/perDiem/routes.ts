@@ -14,6 +14,7 @@ import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { awayDayViewOf } from "../policy/perDiem.js";
 import { canReadDriverPay } from "../policy/settlements.js";
+import { countedIn } from "./counted.js";
 import { renderDaysAwayPdf } from "./pdf.js";
 import { correctDays, findCrew, listAwayDays } from "./store.js";
 import { type Level, MAX_DAYS_BACK, putTerms, readTerms } from "./terms.js";
@@ -165,7 +166,16 @@ const AwayDay = z
     settlementId: z.string().nullable().openapi({ description: "The approved statement that counted it" }),
   })
   .openapi("AwayDay");
-const AwayDays = z.object({ items: z.array(AwayDay) }).openapi("AwayDays");
+const AwayDays = z
+  .object({
+    items: z.array(AwayDay),
+    counted: z.array(z.object({ from: z.string(), to: z.string() })).openapi({
+      description:
+        "The days asked for that were counted, oldest first: that another day has no item says nothing, for " +
+        "nobody at the company was paid per diem then, or the driver had no home place to count from",
+    }),
+  })
+  .openapi("AwayDays");
 
 const MAX_RANGE = 366;
 const span = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
@@ -316,7 +326,8 @@ const pdfRoute = classifyRoute(
     operationId: "drivers.daysAway.pdf",
     summary: "Download a driver's days away in a year as a PDF",
     description:
-      "For an owner-operator's own taxes: the days, where they rested and the IRS daily rate. With " +
+      "The days, where they rested, and which part of the year was counted. For an owner-operator's own taxes it has " +
+      "the IRS daily rate too, but for days already paid tax-free; an employee can't deduct them. With " +
       "driver-settlements:read:self, the caller's own.",
     request: { params: Id, query: z.object({ year: z.coerce.number().int().min(2000).max(2100) }) },
     responses: {
@@ -400,22 +411,26 @@ export function mountPerDiemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(listRoute, async (c) => {
     const who = await mine(c, c.req.valid("param").id);
     const { from, to } = c.req.valid("query");
-    return c.json({ items: (await listAwayDays(deps.db, who.id, from, to)).map(awayDayViewOf) }, 200);
+    const items = (await listAwayDays(deps.db, who.id, from, to)).map(awayDayViewOf);
+    return c.json({ items, counted: await countedIn(deps.db, who.id, { from, to }) }, 200);
   });
   app.openapi(correctRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
     const input = c.req.valid("json");
     const out = await write(c, SCOPE.driverSettlementsWrite, "Driver", async (tx, p) => {
       const rows = id ? await correctDays(tx, p, id, input) : undefined;
-      return rows && { items: rows.map(awayDayViewOf) };
+      return rows && { items: rows.map(awayDayViewOf), counted: await countedIn(tx, id as string, input) };
     });
     return c.json(out, 200);
   });
   app.openapi(pdfRoute, async (c) => {
     const who = await mine(c, c.req.valid("param").id);
     const { year } = c.req.valid("query");
-    const rows = await listAwayDays(deps.db, who.id, `${year}-01-01`, `${year}-12-31`);
-    const pdf = await renderDaysAwayPdf(deps.db, who.name, year, rows);
+    const whole = { from: `${year}-01-01`, to: `${year}-12-31` };
+    const pdf = await renderDaysAwayPdf(deps.db, who, year, {
+      rows: await listAwayDays(deps.db, who.id, whole.from, whole.to),
+      counted: await countedIn(deps.db, who.id, whole),
+    });
     return c.body(pdf as Uint8Array<ArrayBuffer>, 200, {
       "content-type": "application/pdf",
       "content-length": String(pdf.byteLength),

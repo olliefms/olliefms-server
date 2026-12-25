@@ -1005,7 +1005,8 @@ dailyAmount, amountPerMile, leavingShare, returningShare (0|50|75|100, not on a 
 homeFacilityId (driver only)}`; PUT replaces, a field left out comes from the level above; answers `{own, effective}`.
 Days are counted hourly from truck locations and trips: GET /v1/drivers/{id}/days-away?from&to
 (`driver-settlements:read`, or `:self` for one's own) gives `{day, counts leaving|full|returning|null, found,
-needsReview, place, jurisdiction, tripId, correction, settlementId}`; POST …/days-away/corrections `{from, to, counts
+needsReview, place, jurisdiction, tripId, correction, settlementId}` in `items`, and `counted` [{from, to}], outside
+which no item says nothing; POST …/days-away/corrections `{from, to, counts
 leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`; 409 `settled` once paid); GET
 …/days-away/pdf?year. On a statement: line `per_diem` (tax-free, up to the IRS limit) and `per_diem_excess` (over it:
 wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { irsRate, perDay, perMile } from "../../src/perDiem/amounts.js";
 import { type Asked, awayDays, type Seen } from "../../src/perDiem/days.js";
+import { gaps, taxFigures } from "../../src/perDiem/pdf.js";
 import { resolve } from "../../src/perDiem/terms.js";
 
 // Per diem: the days a driver was away, and what they come to
@@ -58,6 +59,55 @@ const WEEK = [
   ...drive(MEMPHIS, HOME, at(11, 5.5), at(11, 14)),
   ...stay(HOME, at(11, 14.5), at(19, 23)),
 ];
+
+describe("the tax figures of a year's days", () => {
+  const on = (day: string, classification: string | null, settledMethod: string | null) => ({
+    day,
+    kind: "full" as const,
+    jurisdiction: "TN",
+    classification,
+    settledMethod,
+  });
+  it("are for a contractor's days alone, and never for one paid tax-free", () => {
+    const days = [
+      on("2026-12-01", "company", "per_day"),
+      on("2026-12-02", "company", "none"),
+      on("2026-12-03", "owner_operator", null),
+      on("2026-12-04", null, null),
+    ];
+    const now = taxFigures(days, "owner_operator");
+    expect(now.irs.limit).toBe(16_000);
+    expect(days.map(now.without)).toEqual(["Paid", "Employee", null, null]);
+    // Made an employee since: the contractor's day keeps its amount.
+    expect(taxFigures(days, "company")).toMatchObject({ contractor: true, irs: { limit: 8000 } });
+    expect(taxFigures(days.slice(0, 2), "company")).toMatchObject({ contractor: false, irs: { limit: 0 } });
+  });
+});
+
+describe("the days of a year not counted", () => {
+  const now = new Date("2026-12-28T18:00:00Z");
+  it("are those before, between and after what was", () => {
+    expect(gaps(2026, [{ from: "2026-01-01", to: "2026-12-27" }], now)).toEqual([]);
+    expect(gaps(2026, [{ from: "2026-11-20", to: "2026-12-27" }], now)).toEqual([
+      { from: "2026-01-01", to: "2026-11-19" },
+    ]);
+    expect(
+      gaps(
+        2025,
+        [
+          { from: "2025-01-01", to: "2025-03-31" },
+          { from: "2025-06-01", to: "2025-09-30" },
+        ],
+        now,
+      ),
+    ).toEqual([
+      { from: "2025-04-01", to: "2025-05-31" },
+      { from: "2025-10-01", to: "2025-12-31" },
+    ]);
+    expect(gaps(2025, [], now)).toEqual([{ from: "2025-01-01", to: "2025-12-31" }]);
+    expect(gaps(2027, [], now)).toEqual([]);
+  });
+});
 
 describe("days away", () => {
   it("counts Monday to Friday, with the day out and the day home apart", () => {

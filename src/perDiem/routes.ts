@@ -46,7 +46,7 @@ const share = (which: string) =>
     .nullable()
     .optional()
     .openapi({
-      type: "integer",
+      type: ["integer", "null"],
       description: `Percent of a day paid for the day a driver ${which}: 0, 50, 75 or 100. Paid per day only. Default 75`,
     });
 

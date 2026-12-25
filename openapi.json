@@ -13142,11 +13142,11 @@
             "description": "Within this many miles of a home place is home. Default 25"
           },
           "leavingShare": {
-            "type": "integer",
+            "type": ["integer", "null"],
             "description": "Percent of a day paid for the day a driver leaves home: 0, 50, 75 or 100. Paid per day only. Default 75"
           },
           "returningShare": {
-            "type": "integer",
+            "type": ["integer", "null"],
             "description": "Percent of a day paid for the day a driver gets back home: 0, 50, 75 or 100. Paid per day only. Default 75"
           }
         },

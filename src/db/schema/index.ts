@@ -32,6 +32,7 @@ export * from "./module.js";
 export * from "./notification.js";
 export * from "./payable.js";
 export * from "./payRates.js";
+export * from "./perDiem.js";
 export * from "./position.js";
 export * from "./principal.js";
 export * from "./receivable.js";

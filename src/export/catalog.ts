@@ -94,6 +94,10 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   driver_hours: { about: "Hours available, as they were entered" },
   settlement: { about: "Driver pay statements" },
   settlement_line: { about: "The lines of an approved statement" },
+  per_diem_terms: { about: "What per diem pays: the company's terms, a terminal's and a driver's own" },
+  driver_away_day: {
+    about: "Drivers' days away from home, where they rested, and what the office corrected",
+  },
   settlement_hold: { about: "Items held back from a statement" },
   pay_adjustment: { about: "Pay adjustments" },
   pay_deduction: { about: "Recurring deductions" },

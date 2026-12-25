@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
   driver,
@@ -19,6 +19,7 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
+import { type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips } from "../trips/store.js";
 
@@ -37,7 +38,7 @@ export type DraftLine = {
   // Signed; null for a trip whose pay can't be worked out yet.
   amount: number | null;
   // The key holds use: trip:<trip>:<driver>, expense:<id>, adjustment:<id>,
-  // deduction:<id>, carried:<settlement>.
+  // deduction:<id>, carried:<settlement>, per_diem:<driver>. Empty: it can't be held.
   itemKey: string;
   tripId: string | null;
   expenseId: string | null;
@@ -61,6 +62,8 @@ export type Worked = {
   carriedOut: number;
   // Trips whose pay can't be worked out yet: approval waits for them.
   incomplete: string[];
+  // Null: nothing of per diem on it.
+  perDiem: PerDiemWorked | null;
 };
 
 const c = (n: number) => Math.round(n * 100);
@@ -417,6 +420,18 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     });
   }
 
+  const perDiem = await perDiemOf(db, s, {
+    zone,
+    trips: trips.filter((t) =>
+      due.some(
+        (d) => d.tripId === t.id && d.driverId === s.driverId && !holds.has(`trip:${d.tripId}:${d.driverId}`),
+      ),
+    ),
+    settledTrips: new Set(tripRows.filter((t) => settled.has(`${t.id}:${s.driverId}`)).map((t) => t.id)),
+    held: holds.has(`per_diem:${s.driverId}`),
+  });
+  all.push(...perDiem.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
+
   const held = all.filter((l) => holds.has(l.itemKey));
   const kept = all.filter((l) => !holds.has(l.itemKey));
   const rank = (l: DraftLine) =>
@@ -424,7 +439,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       ? 0
       : l.kind === "reimbursement"
         ? 1
-        : l.kind === "adjustment" && (l.amount ?? 0) > 0
+        : (l.amount ?? 0) > 0
           ? 2
           : l.kind === "deduction" && l.detail?.optional
             ? 5
@@ -437,7 +452,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   // pay left allows, and any shortfall is carried forward.
   let earnings = 0;
   let required = 0;
-  const incomplete: string[] = [];
+  const incomplete: string[] = [...perDiem.worked.withoutMiles];
   for (const l of kept) {
     if (l.amount === null) {
       if (l.tripId) incomplete.push(l.tripId);
@@ -477,5 +492,6 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     netPay: money(Math.max(0, net)),
     carriedOut: money(Math.max(0, -net)),
     incomplete: [...new Set(incomplete)],
+    perDiem: perDiem.worked.method === "none" && !perDiem.worked.claims.length ? null : perDiem.worked,
   };
 }

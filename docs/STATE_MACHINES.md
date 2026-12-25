@@ -2263,3 +2263,26 @@ Invariants:
 - **FT7.** `tracking` off: every link reads as paused, no update is written, queued or sent, the journal cursor moves on, and each link moves past what was written before and not emailed, so there is no backlog.
 - **FT8.** Dispatch is not blocked or warned by compliance records with `compliance` off, by overdue maintenance with `maintenance` off, or by hours with `hours_of_service` off. Licence, medical card, registration, annual inspection and out of service count always.
 - **FT9.** A tablet's settings in use have off what the company has off; the settings themselves are kept.
+
+## 59. Per diem: a driver's day away
+
+Since migration 0107 (decisions PD1 to PD16, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | the job finds the driver away that day | Found, or Unclear when nothing says for sure |
+| (none) | `POST /v1/drivers/{id}/days-away/corrections` with `leaving`, `full` or `returning` | Corrected, `found` null |
+| Found, Unclear | the job runs again | as it finds now; gone when it no longer finds the day |
+| Found, Unclear | a correction (`as_found`: as it is) | Corrected |
+| Corrected | the job runs again | Corrected; only `found` and what goes with it change |
+| Corrected | `counts: null` | Found or Unclear; gone when the job never found it |
+| Found, Corrected | the driver's statement is approved, paying per diem | Settled (`per_day` or `per_mile`) |
+| Unclear | the same | refused, 409 `per-diem-review` |
+| Any | the statement of a driver not on per diem, or of the one they settle through, is approved | Settled with method `none`: closed, paying nothing; the job and corrections still write it |
+| Settled | a correction, unless its method is `none` | refused, 409 `settled` |
+| Settled | the statement is reopened, or deleted | as before approval |
+
+- **PD-I1.** A day is on at most one approved statement, and one that paid it never changes while that statement stands.
+- **PD-I2.** A `per_diem` line never comes to more than the IRS limit of the days in its `detail`; the rest is `per_diem_excess`.
+- **PD-I3.** Only a driver classified `company`, on their own statement, has either line.
+- **PD-I4.** Switching per diem on pays no day before `startsOn`, which is that day unless given, and at most 35 days back.

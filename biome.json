@@ -10,7 +10,7 @@
       "!src/ifta/boundaries.data.ts",
       "!src/geocoding/places.data.ts"
     ],
-    "maxSize": 4194304
+    "maxSize": 8388608
   },
   "overrides": [
     {

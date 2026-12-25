@@ -968,7 +968,7 @@ rated revenue and the driver's share).
 A statement: `number` (ST-YYYY-NNNN, from approval), `status`, `driverId`, `periodStart`, `periodEnd`, `payDate`,
 `driverNotes`, `internalNotes`, `earnings`, `deductions`, `netPay`, `carriedOut`, `lines`, `held`, `skipped`,
 `incompleteTripIds`, `escrow` balances, `approved`, `payment`. A line: `kind`
-trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance, `driverId` (a hired driver settling
+trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance|per_diem|per_diem_excess, `driverId` (a hired driver settling
 through this one), `occurredOn`, `description`, signed `amount` (null: the trip's pay can't be worked out yet),
 `due` (optional deductions), `itemKey` (drafts), the source id, and `detail` (trip pay: the trip's whole pay view).
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
@@ -998,6 +998,19 @@ weekly|biweekly|semimonthly|monthly, anchor (weekly, biweekly: a period's first 
 terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's
 `settlesThroughDriverId` (`pay:write`) puts their pay on that driver's statement. Events `settlement.*`,
 `pay_adjustment.*`, `pay_deduction.*`, `escrow_account.*`, `pay_schedule.updated`, shown to `driver-settlements:read`.
+
+Per diem (meal money for days away overnight; company drivers only). Terms: GET/PUT /v1/settings/per-diem,
+/v1/terminals/{id}/per-diem, /v1/drivers/{id}/per-diem (`pay:read`, `pay:write`) `{method none|per_day|per_mile,
+dailyAmount, amountPerMile, leavingShare, returningShare (0|50|75|100, not on a driver), startsOn, homeMiles,
+homeFacilityId (driver only)}`; PUT replaces, a field left out comes from the level above; answers `{own, effective}`.
+Days are counted hourly from truck locations and trips: GET /v1/drivers/{id}/days-away?from&to
+(`driver-settlements:read`, or `:self` for one's own) gives `{day, counts leaving|full|returning|null, found,
+needsReview, place, jurisdiction, tripId, correction, settlementId}`; POST …/days-away/corrections `{from, to, counts
+leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`; 409 `settled` once paid); GET
+…/days-away/pdf?year. On a statement: line `per_diem` (tax-free, up to the IRS limit) and `per_diem_excess` (over it:
+wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
+`per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
+`driver_away_day.updated` (`driver-settlements:read`).
 
 ## Maintenance
 

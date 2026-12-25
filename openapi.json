@@ -13297,7 +13297,7 @@
           "counts": {
             "type": ["string", "null"],
             "enum": ["none", "leaving", "full", "returning", "as_found", null],
-            "description": "What the days were; none: not away. as_found: right as they were found. null: takes a correction back"
+            "description": "What the days were; none: not away. as_found: right as they were found; days already corrected stay as they are. null: takes a correction back"
           },
           "reason": {
             "type": "string",

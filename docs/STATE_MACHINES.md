@@ -2274,6 +2274,7 @@ Since migration 0107 (decisions PD1 to PD16, docs/design/per-diem.md; operations
 | (none) | `POST /v1/drivers/{id}/days-away/corrections` with `leaving`, `full` or `returning` | Corrected, `found` null |
 | Found, Unclear | the job runs again | as it finds now; gone when it no longer finds the day |
 | Found, Unclear | a correction (`as_found`: as it is) | Corrected |
+| Corrected | a correction with `as_found` | Corrected, by whom and why unchanged |
 | Corrected | the job runs again | Corrected; only `found` and what goes with it change |
 | Corrected | `counts: null` | Found or Unclear; gone when the job never found it |
 | Found, Corrected | the driver's statement is approved, paying per diem | Settled (`per_day` or `per_mile`) |

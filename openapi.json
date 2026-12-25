@@ -13043,10 +13043,12 @@
                 "type": ["number", "null"]
               },
               "leavingShare": {
-                "type": ["integer", "null"]
+                "type": ["integer", "null"],
+                "enum": [0, 50, 75, 100, null]
               },
               "returningShare": {
-                "type": ["integer", "null"]
+                "type": ["integer", "null"],
+                "enum": [0, 50, 75, 100, null]
               },
               "startsOn": {
                 "type": ["string", "null"]
@@ -13084,10 +13086,12 @@
                 "type": ["number", "null"]
               },
               "leavingShare": {
-                "type": "integer"
+                "type": "integer",
+                "enum": [0, 50, 75, 100]
               },
               "returningShare": {
-                "type": "integer"
+                "type": "integer",
+                "enum": [0, 50, 75, 100]
               },
               "startsOn": {
                 "type": ["string", "null"]
@@ -13143,10 +13147,12 @@
           },
           "leavingShare": {
             "type": ["integer", "null"],
+            "enum": [0, 50, 75, 100, null],
             "description": "Percent of a day paid for the day a driver leaves home: 0, 50, 75 or 100. Paid per day only. Default 75"
           },
           "returningShare": {
             "type": ["integer", "null"],
+            "enum": [0, 50, 75, 100, null],
             "description": "Percent of a day paid for the day a driver gets back home: 0, 50, 75 or 100. Paid per day only. Default 75"
           }
         },

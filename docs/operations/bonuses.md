@@ -45,7 +45,7 @@ a mile with no preventable accident or violation, and on top 1 cent a mile at 95
 
 | Part | What it says |
 | --- | --- |
-| `who` | `classifications` (company drivers when left out; `null`: any), `driverIds`, and `minDaysEmployed` by the period's end |
+| `who` | `classifications` (company drivers when left out; `null`: any), `driverIds`, `fleetIds` (drivers in one of these [fleets](fleets.md)), and `minDaysEmployed` by the period's end. A driver has to fit all that are given |
 | `period` | `month`, `quarter` or `year` by the calendar, or `event`. It never changes |
 | `musts` | Miss one and the bonus pays nothing |
 | `base` | What it pays when the musts are met |

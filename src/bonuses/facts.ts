@@ -17,6 +17,7 @@ import {
   tripStop,
 } from "../db/schema/index.js";
 import { documentsOfLoads } from "../documents/evidence.js";
+import { fleetZone } from "../fleet/common.js";
 import { midnight } from "../fleet/days.js";
 import { wallClockMs } from "../loads/time.js";
 import { payOf } from "../policy/trips.js";
@@ -48,24 +49,18 @@ const localDay = (at: Date, zone: string) =>
 
 export type CrewMember = Employee & { zone: string; principalId: string | null };
 
-export async function companyZone(db: Db): Promise<string> {
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return home?.tz ?? "UTC";
-}
 export const today = (zone: string, now = new Date()) => localDay(now, zone);
 
 // The company's drivers, those who left included.
 export async function crewOf(db: Db, ids?: string[]): Promise<CrewMember[]> {
   if (ids && !ids.length) return [];
-  const home = await companyZone(db);
+  const home = await fleetZone(db);
   const rows = await db
     .select({
       id: driver.id,
       name: driver.name,
       classification: driver.classification,
+      fleetId: driver.fleetId,
       hiredOn: driver.hiredOn,
       terminatedOn: driver.terminatedOn,
       archivedAt: driver.archivedAt,
@@ -306,8 +301,8 @@ export async function factsOf(
     }
     const pay = new Map<string, number | null>();
     if (needs.pay)
+      // At the full rates, before per diem took from them.
       for (const some of parts(tripIds))
-        // At the full rates, before per diem took from them.
         for (const t of await findTrips(db, some))
           for (const d of t.drivers) pay.set(`${t.id}:${d.id}`, payOf(t, { ...d, wagePercent: null }).total);
 

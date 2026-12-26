@@ -51,6 +51,7 @@ export type BonusRules = {
   who: {
     classifications: string[] | null;
     driverIds: string[] | null;
+    fleetIds: string[] | null;
     minDaysEmployed: number | null;
   };
   // Every one has to be met for anything to be paid.
@@ -132,6 +133,7 @@ export type Employee = {
   id: string;
   name: string;
   classification: string;
+  fleetId: string | null;
   hiredOn: string | null;
   terminatedOn: string | null;
   // The day the driver was archived.
@@ -147,8 +149,13 @@ export const employedOn = (d: Employee, day: string) =>
 // The one place that says whom a program is for: a driver fits every list it has.
 // A list added later is missing from rules stored before, and asks nothing.
 export function meant(who: BonusRules["who"], d: Employee): boolean {
-  const among = (list: string[] | null | undefined, v: string) => !list || list.includes(v);
-  return among(who.classifications, d.classification) && among(who.driverIds, d.id);
+  const among = (list: string[] | null | undefined, v: string | null) =>
+    !list || (v !== null && list.includes(v));
+  return (
+    among(who.classifications, d.classification) &&
+    among(who.driverIds, d.id) &&
+    among(who.fleetIds, d.fleetId)
+  );
 }
 
 // ---- a driver's record ----

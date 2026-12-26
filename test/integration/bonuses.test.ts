@@ -733,6 +733,29 @@ describe("records that change around a decision", () => {
     );
   });
 
+  it("is for the drivers of a fleet, and stands when one leaves it", async () => {
+    const west = await ok(send(owner, "POST", "/v1/fleets", { name: `West ${++n}` }), 201);
+    const who = await newDriver({ fleetId: west.id });
+    const other = await newDriver();
+    for (const d of [who, other]) await haul(d.id, inMonth(-1, 3), 100);
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", {
+        name: `No fleet ${++n}`,
+        category: "other",
+        period: "month",
+        startsOn: month(0),
+        rules: { who: { fleetIds: [who.id] }, base: { basis: "amount", rate: 5 } },
+      }),
+      400,
+      "validation",
+    );
+    const prog = await program({ who: { fleetIds: [west.id] }, base: { basis: "amount", rate: 100 } });
+    expect((await review(prog.id)).items.map((i) => i.driverId)).toEqual([who.id]);
+    await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: LAST, seen: 100 }]));
+    await hire(who.id, { fleetId: null });
+    expect((await review(prog.id)).items).toEqual([]);
+  });
+
   it("takes an excuse for paperwork at a delivery only", async () => {
     const who = await newDriver();
     const trip = await haul(who.id, inMonth(-1, 3), 100);

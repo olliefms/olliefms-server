@@ -177,7 +177,16 @@ export async function getTenantSetting<T>(db: Pick<Db, "select">, key: string): 
   return row ? (row.value as T) : null;
 }
 
-export async function setTenantSetting(db: Pick<Db, "insert">, key: string, value: unknown): Promise<void> {
+// null takes the value away: the column holds no nulls.
+export async function setTenantSetting(
+  db: Pick<Db, "insert" | "delete">,
+  key: string,
+  value: unknown,
+): Promise<void> {
+  if (value === null) {
+    await db.delete(tenantSetting).where(eq(tenantSetting.key, key));
+    return;
+  }
   await db
     .insert(tenantSetting)
     .values({ key, value })

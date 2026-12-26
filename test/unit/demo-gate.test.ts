@@ -30,6 +30,7 @@ const OPEN_AREAS = new Set([
   "expenses",
   "facilities",
   "facility-tips",
+  "fleets",
   "factoring",
   "factors",
   "hos",

@@ -7,15 +7,15 @@ import {
   getTenantSetting,
   setTenantSetting,
   settlement,
-  terminal,
 } from "../db/schema/index.js";
+import { fleetZone } from "../fleet/common.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { dayIn } from "./compute.js";
 import { addDays } from "./schedule.js";
 import { ESCROW_ACCOUNT_KIND, SETTLEMENT_KIND } from "./store.js";
 
 // The daily settlement notices, riding the hourly compliance scan once a
-// local day (the default terminal's zone), from the scan's hour on:
+// local day (the company's zone), from the scan's hour on:
 // - settlement.pay_due (ST14): an approved, unpaid statement of an
 //   owner-operator or lease-purchase driver, from PAY_DUE_NOTICE_DAYS before
 //   its pay date. Federal leasing rules give 15 days from the paperwork.
@@ -39,11 +39,7 @@ const quarterOf = (day: string) => {
 const quarterStart = (y: number, q: number) => `${y}-${String(q * 3 + 1).padStart(2, "0")}-01`;
 
 export async function scanSettlements(db: Db, now = new Date(), fromHour = 6): Promise<number> {
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  const zone = home?.tz ?? "UTC";
+  const zone = await fleetZone(db);
   const hour = Number(
     new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "2-digit", hourCycle: "h23" }).format(now),
   );

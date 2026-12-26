@@ -5,6 +5,7 @@ import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { BONUS_EXCUSES } from "../db/schema/index.js";
+import { fleetZone } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, problemResponse, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -25,7 +26,7 @@ import {
   setReferral,
   undo,
 } from "./awards.js";
-import { companyZone, crewOf, today } from "./facts.js";
+import { crewOf, today } from "./facts.js";
 import {
   createProgram,
   deleteProgram,
@@ -430,7 +431,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     if (!id) throw noSuch(what);
     return id;
   };
-  const dayNow = async (db: Pick<Tx, "select"> = deps.db) => today(await companyZone(db));
+  const dayNow = async (db: Pick<Tx, "select"> = deps.db) => today(await fleetZone(db));
   const show = async (db: Pick<Tx, "select">, rows: NamedAward[]) => {
     const on = await statementsOfAdjustments(
       db,
@@ -720,4 +721,4 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 }
 
 const withoutNames = (r: BonusRules | undefined): BonusRules | null =>
-  r ? { ...r, who: { ...r.who, driverIds: null } } : null;
+  r ? { ...r, who: { ...r.who, driverIds: null, fleetIds: null } } : null;

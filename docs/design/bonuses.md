@@ -4,7 +4,7 @@ A record of what was chosen (2026-12-26) for bonus pay, asked for by Jim, who sa
 the [proposal](https://claude.ai/artifact/8jTYr24i2aHb8V4xP7Kp1R) first and decided
 that it is free for everyone. How to use it is in the
 [bonus guide](../operations/bonuses.md); the rules are in `docs/STATE_MACHINES.md`
-section 61.
+section 62.
 
 ## What others do
 
@@ -62,7 +62,7 @@ and a company can try a program on past months before it promises anything.
   mile is a mile of a completed trip, and each of a team gets all of them, as in their pay.
 - **BN14. A period without a trip pays nothing,** so that a set amount for "no accidents"
   isn't paid for a month at home.
-- **BN15. Who a program is for** is a list for each kind (classification, driver), all of
+- **BN15. Who a program is for** is a list for each kind (classification, driver, fleet), all of
   which a driver has to fit, answered in one function (`meant`). Terminals are left out:
   pay is moving away from them. A bonus already decided isn't asked again, so moving a
   driver changes nothing that was approved.
@@ -79,5 +79,5 @@ and a company can try a program on past months before it promises anything.
 
 - Overtime. A promised bonus raises the overtime rate of a driver who is owed overtime (29
   CFR 778.209); the statement names the period so that payroll can work it out.
-- What a driver was classified as in an earlier month isn't kept. A bonus not decided yet
+- What a driver was classified as, or which fleet they were in, in an earlier month isn't kept. A bonus not decided yet
   goes by what they are now.

@@ -1075,7 +1075,7 @@
           },
           "effectiveTimeZone": {
             "type": "string",
-            "description": "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day boundaries: their own, else their home terminal's, else the company's (the default terminal's), else UTC"
+            "description": "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day boundaries: their own, else their home terminal's, else the company's (its own, or its default terminal's), else UTC"
           },
           "effectiveTimeZoneSource": {
             "type": "string",
@@ -4301,6 +4301,181 @@
         },
         "additionalProperties": false
       },
+      "Fleet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "drivers": {
+            "type": "integer",
+            "description": "Active drivers in it now"
+          },
+          "trucks": {
+            "type": "integer",
+            "description": "Active trucks in it now"
+          },
+          "trailers": {
+            "type": "integer",
+            "description": "Active trailers in it now"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "archivedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "The principal that created it"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "notes",
+          "drivers",
+          "trucks",
+          "trailers",
+          "archived",
+          "archivedAt",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "FleetCreate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Unique among fleets, ignoring case"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "FleetPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Unique among fleets, ignoring case"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "true archives it, false restores it. One with active drivers, trucks or trailers cannot be archived (409 fleet-in-use)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FleetMoved": {
+        "type": "object",
+        "properties": {
+          "drivers": {
+            "type": "integer"
+          },
+          "trucks": {
+            "type": "integer"
+          },
+          "trailers": {
+            "type": "integer"
+          }
+        },
+        "required": ["drivers", "trucks", "trailers"]
+      },
+      "FleetMembers": {
+        "type": "object",
+        "properties": {
+          "driverIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 200,
+            "description": "Ids of drivers; needs drivers:write, at most 200"
+          },
+          "truckIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 200,
+            "description": "Ids of trucks; needs assets:write, at most 200"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 200,
+            "description": "Ids of trailers; needs assets:write, at most 200"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CompanyTimeZone": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": ["string", "null"],
+            "description": "The company's own; null: not set"
+          },
+          "effectiveTimeZone": {
+            "type": "string",
+            "description": "What the company's days are counted in"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["company", "terminal", "default"],
+            "description": "company: its own. terminal: the default terminal's. default: neither, so UTC."
+          }
+        },
+        "required": ["timeZone", "effectiveTimeZone", "source"]
+      },
+      "CompanyTimeZonePut": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": ["string", "null"],
+            "maxLength": 64,
+            "description": "An IANA name; null clears it",
+            "example": "America/Chicago"
+          }
+        },
+        "required": ["timeZone"],
+        "additionalProperties": false
+      },
       "Facility": {
         "type": "object",
         "properties": {
@@ -5095,6 +5270,10 @@
             "type": ["string", "null"],
             "description": "The home terminal. Pay periods follow its time zone."
           },
+          "fleetId": {
+            "type": ["string", "null"],
+            "description": "The fleet the driver runs with (GET /v1/fleets)"
+          },
           "truckId": {
             "type": ["string", "null"],
             "description": "The truck the driver is seated in now"
@@ -5213,6 +5392,7 @@
           "name",
           "principalId",
           "terminalId",
+          "fleetId",
           "truckId",
           "phone",
           "email",
@@ -5336,6 +5516,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "phone": {
             "type": ["string", "null"],
@@ -5497,6 +5682,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "phone": {
             "type": ["string", "null"],
@@ -6316,6 +6506,10 @@
             "type": ["string", "null"],
             "description": "The home terminal"
           },
+          "fleetId": {
+            "type": ["string", "null"],
+            "description": "The fleet it runs with (GET /v1/fleets)"
+          },
           "year": {
             "type": ["integer", "null"]
           },
@@ -6420,6 +6614,7 @@
           "id",
           "unitNumber",
           "terminalId",
+          "fleetId",
           "year",
           "make",
           "vin",
@@ -6492,6 +6687,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "year": {
             "type": ["integer", "null"],
@@ -6589,6 +6789,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "year": {
             "type": ["integer", "null"],
@@ -6705,6 +6910,10 @@
             "type": ["string", "null"],
             "description": "The home terminal"
           },
+          "fleetId": {
+            "type": ["string", "null"],
+            "description": "The fleet it runs with (GET /v1/fleets)"
+          },
           "year": {
             "type": ["integer", "null"]
           },
@@ -6816,6 +7025,7 @@
           "id",
           "unitNumber",
           "terminalId",
+          "fleetId",
           "year",
           "make",
           "vin",
@@ -6887,6 +7097,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "year": {
             "type": ["integer", "null"],
@@ -6983,6 +7198,11 @@
             "type": ["string", "null"],
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
+          },
+          "fleetId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "An active fleet's id (409 fleet-unavailable otherwise); null: none"
           },
           "year": {
             "type": ["integer", "null"],
@@ -8982,7 +9202,7 @@
           "invoicedOn": {
             "type": "string",
             "format": "date",
-            "description": "The invoice date. Left out: today in the default terminal's time zone, YYYY-MM-DD"
+            "description": "The invoice date. Left out: today in the company's time zone, YYYY-MM-DD"
           },
           "dueOn": {
             "type": "string",
@@ -13862,6 +14082,17 @@
                 "maxItems": 1000,
                 "default": null,
                 "description": "Only these drivers; null: whoever else fits"
+              },
+              "fleetIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "minItems": 1,
+                "maxItems": 1000,
+                "default": null,
+                "description": "Only drivers in one of these fleets now; null: whichever fleet, or none"
               },
               "minDaysEmployed": {
                 "type": ["integer", "null"],
@@ -51494,6 +51725,1383 @@
         "x-idempotent": true
       }
     },
+    "/v1/fleets": {
+      "get": {
+        "tags": ["fleets"],
+        "operationId": "fleets.list",
+        "summary": "List fleets, oldest first",
+        "description": "A fleet groups the drivers, trucks and trailers that run together, such as over the road or one customer's dedicated trucks. It is optional, and apart from the terminal, which says where they are based.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["false", "true", "any"],
+              "default": "false",
+              "description": "false (the default): active only; true: archived only; any: both"
+            },
+            "required": false,
+            "description": "false (the default): active only; true: archived only; any: both",
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fleets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Fleet"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:read"]
+      },
+      "post": {
+        "tags": ["fleets"],
+        "operationId": "fleets.create",
+        "summary": "Create a fleet",
+        "description": "Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fleet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another fleet has the name (name-taken), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/fleets/{id}": {
+      "get": {
+        "tags": ["fleets"],
+        "operationId": "fleets.get",
+        "summary": "Read one fleet",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fleet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such fleet (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:read"]
+      },
+      "patch": {
+        "tags": ["fleets"],
+        "operationId": "fleets.update",
+        "summary": "Change a fleet",
+        "description": "Only the fields given change; null clears an optional one. A patch that changes nothing writes nothing and answers with the fleet. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The fleet as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fleet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such fleet (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another fleet has the name (name-taken), active drivers or assets are in it (fleet-in-use), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:write"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/fleets/{id}/members": {
+      "post": {
+        "tags": ["fleets"],
+        "operationId": "fleets.addMembers",
+        "summary": "Put drivers, trucks and trailers in a fleet",
+        "description": "Each leaves the fleet it was in. All of them move or none does; one already in this fleet is left as it is. To take one out, clear its fleetId (PATCH /v1/drivers/{id}, /v1/trucks/{id} or /v1/trailers/{id}). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetMembers"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many of each moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetMoved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Drivers without drivers:write, or assets without assets:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such fleet (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The fleet is archived (fleet-unavailable), no such driver (driver-unavailable) or asset (asset-unavailable), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:drivers:write"]
+          },
+          {
+            "oidc": ["olliefms:assets:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:drivers:write", "olliefms:assets:write"],
+        "x-idempotent": true
+      }
+    },
+    "/v1/settings/time-zone": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.timeZone.get",
+        "summary": "The company's time zone",
+        "responses": {
+          "200": {
+            "description": "The time zone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyTimeZone"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:read"]
+      },
+      "put": {
+        "tags": ["settings"],
+        "operationId": "settings.timeZone.put",
+        "summary": "Set the company's time zone",
+        "description": "What the company's days are counted in: invoice and due dates, months and quarters, daily notices, and the pay days of a driver with no terminal. A terminal's own zone still wins for whoever is based there. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyTimeZonePut"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The time zone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyTimeZone"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a time zone (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:terminals:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:terminals:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
     "/v1/facilities": {
       "get": {
         "tags": ["facilities"],
@@ -53217,6 +54825,17 @@
           {
             "schema": {
               "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Only drivers in this fleet"
+            },
+            "required": false,
+            "description": "Only drivers in this fleet",
+            "name": "fleetId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["company", "owner_operator", "lease_purchase"],
               "description": "Only drivers of this kind"
             },
@@ -53470,7 +55089,7 @@
             }
           },
           "409": {
-            "description": "The terminal is missing or archived (terminal-unavailable), the principal cannot be linked (principal-unavailable), or idempotency-in-progress",
+            "description": "The terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), the principal cannot be linked (principal-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -53863,7 +55482,7 @@
             }
           },
           "409": {
-            "description": "The driver is seated in a truck and cannot be archived (driver-in-use), The terminal is missing or archived (terminal-unavailable), the principal cannot be linked (principal-unavailable), or idempotency-in-progress",
+            "description": "The driver is seated in a truck and cannot be archived (driver-in-use), The terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), the principal cannot be linked (principal-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -55088,6 +56707,17 @@
           {
             "schema": {
               "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Only assets in this fleet"
+            },
+            "required": false,
+            "description": "Only assets in this fleet",
+            "name": "fleetId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["true", "false"],
               "description": "true: out of service only; false: in service only"
             },
@@ -55380,7 +57010,7 @@
             }
           },
           "409": {
-            "description": "Another active one has the unit number (name-taken), the terminal is missing or archived (terminal-unavailable), or idempotency-in-progress",
+            "description": "Another active one has the unit number (name-taken), the terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -55790,7 +57420,7 @@
             }
           },
           "409": {
-            "description": "It is in use and cannot be archived (asset-in-use), Another active one has the unit number (name-taken), the terminal is missing or archived (terminal-unavailable), or idempotency-in-progress",
+            "description": "It is in use and cannot be archived (asset-in-use), Another active one has the unit number (name-taken), the terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -56684,6 +58314,17 @@
           {
             "schema": {
               "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Only assets in this fleet"
+            },
+            "required": false,
+            "description": "Only assets in this fleet",
+            "name": "fleetId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["true", "false"],
               "description": "true: out of service only; false: in service only"
             },
@@ -56998,7 +58639,7 @@
             }
           },
           "409": {
-            "description": "Another active one has the unit number (name-taken), the terminal is missing or archived (terminal-unavailable), or idempotency-in-progress",
+            "description": "Another active one has the unit number (name-taken), the terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -57408,7 +59049,7 @@
             }
           },
           "409": {
-            "description": "It is in use and cannot be archived (asset-in-use), Another active one has the unit number (name-taken), the terminal is missing or archived (terminal-unavailable), or idempotency-in-progress",
+            "description": "It is in use and cannot be archived (asset-in-use), Another active one has the unit number (name-taken), the terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -116947,6 +118588,17 @@
             "required": false,
             "description": "Only trips with a stop on this load",
             "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Only trips whose truck or a driver is in this fleet now"
+            },
+            "required": false,
+            "description": "Only trips whose truck or a driver is in this fleet now",
+            "name": "fleetId",
             "in": "query"
           },
           {

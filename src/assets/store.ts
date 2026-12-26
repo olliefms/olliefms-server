@@ -4,7 +4,14 @@ import type { Tx } from "../db/client.js";
 import { device, driver, facility, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
 import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
-import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
+import {
+  assertFleetOpen,
+  defaultTerminalId,
+  fleetEvent,
+  fleetToday,
+  lockFleet,
+  terminalFor,
+} from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   assetInUse,
@@ -79,6 +86,7 @@ const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName", "needsRevi
 export type AssetInput = {
   unitNumber: string;
   terminalId?: string | null | undefined;
+  fleetId?: string | null | undefined;
   year?: number | null | undefined;
   make?: string | null | undefined;
   vin?: string | null | undefined;
@@ -191,6 +199,7 @@ async function createAsset(
     input.terminalId === undefined
       ? await defaultTerminalId(tx)
       : await terminalFor(tx, input.terminalId, true);
+  if (input.fleetId) await assertFleetOpen(tx, input.fleetId);
   const outOfService = input.outOfService === true;
   if (!outOfService && input.outOfServiceReason) {
     throw invalid("outOfServiceReason needs outOfService: true");
@@ -204,6 +213,7 @@ async function createAsset(
         ...plainValues(kind, input),
         unitNumber: input.unitNumber,
         terminalId,
+        fleetId: input.fleetId ?? null,
         outOfServiceAt: outOfService ? now : null,
         outOfServiceReason: outOfService ? (input.outOfServiceReason ?? null) : null,
         createdBy: actor.principalId,
@@ -241,6 +251,9 @@ async function updateAsset(
   const moving = terminalId !== before.terminalId;
   if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
   if (moving) next.terminalId = terminalId;
+  const fleetId = patch.fleetId === undefined ? before.fleetId : patch.fleetId;
+  if (fleetId !== null && (fleetId !== before.fleetId || restoring)) await assertFleetOpen(tx, fleetId);
+  if (fleetId !== before.fleetId) next.fleetId = fleetId;
 
   const wasOut = before.outOfServiceAt !== null;
   const out = patch.outOfService ?? wasOut;
@@ -460,6 +473,7 @@ export type AssetListQuery = {
   archived: "false" | "true" | "any";
   q?: string | undefined;
   terminalId?: string | undefined;
+  fleetId?: string | undefined;
   outOfService?: boolean | undefined;
   // Inspection due or registration running out on or before this date.
   complianceDueBy?: string | undefined;
@@ -477,6 +491,7 @@ function assetFilter(t: AssetTable, q: AssetListQuery) {
         )
       : undefined,
     q.terminalId ? eq(t.terminalId, q.terminalId) : undefined,
+    q.fleetId ? eq(t.fleetId, q.fleetId) : undefined,
     q.outOfService === true ? isNotNull(t.outOfServiceAt) : undefined,
     q.outOfService === false ? isNull(t.outOfServiceAt) : undefined,
     q.complianceDueBy

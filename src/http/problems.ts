@@ -202,6 +202,8 @@ export const timezoneMismatch = (detail: string) => new Problem(409, "timezone-m
 export const facilityUnavailable = (detail: string) =>
   new Problem(409, "facility-unavailable", "Conflict", detail);
 export const terminalInUse = (detail: string) => new Problem(409, "terminal-in-use", "Conflict", detail);
+export const fleetInUse = (detail: string) => new Problem(409, "fleet-in-use", "Conflict", detail);
+export const fleetUnavailable = (detail: string) => new Problem(409, "fleet-unavailable", "Conflict", detail);
 export const terminalUnavailable = (detail: string) =>
   new Problem(409, "terminal-unavailable", "Conflict", detail);
 // A driver, truck or trailer that has history (a seat, a hitch, later a trip)

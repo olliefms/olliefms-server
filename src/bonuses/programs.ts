@@ -9,11 +9,13 @@ import {
   bonusProgram,
   bonusProgramVersion,
   driver,
+  fleet,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetZone } from "../fleet/common.js";
 import { Problem } from "../http/problems.js";
-import { companyZone, today } from "./facts.js";
+import { today } from "./facts.js";
 import { type BonusRules, type Fault, faultsOf, periodAt, plusDays, rulesOn } from "./rules.js";
 
 // Every write to a bonus program (docs/design/bonuses.md).
@@ -75,6 +77,12 @@ async function check(tx: Tx, period: BonusPeriod, rules: BonusRules) {
     if (known.length !== new Set(named).size)
       faults.push({ path: "rules.who.driverIds", message: "no such driver" });
   }
+  const { fleetIds } = rules.who;
+  if (fleetIds?.length) {
+    const known = await tx.select({ id: fleet.id }).from(fleet).where(inArray(fleet.id, fleetIds));
+    if (known.length !== new Set(fleetIds).size)
+      faults.push({ path: "rules.who.fleetIds", message: "no such fleet" });
+  }
   if (faults.length) throw refuse(faults);
 }
 
@@ -101,7 +109,7 @@ export type ProgramInput = {
 };
 
 export async function createProgram(tx: Tx, actor: SignedIn, input: ProgramInput, now = new Date()) {
-  const day = today(await companyZone(tx), now);
+  const day = today(await fleetZone(tx), now);
   checkSpan(input.period, input.startsOn, input.endsOn);
   if (input.startsOn < plusDays(day, -MAX_DAYS_BACK))
     throw refuse([{ path: "startsOn", message: `at most ${MAX_DAYS_BACK} days back` }]);
@@ -141,7 +149,7 @@ export async function updateProgram(
   const [locked] = await tx.select().from(bonusProgram).where(eq(bonusProgram.id, id)).for("update");
   const before = locked && (await findProgram(tx, id));
   if (!before) return undefined;
-  const day = today(await companyZone(tx), now);
+  const day = today(await fleetZone(tx), now);
   const begun = before.startsOn <= day;
   const changed: string[] = [];
   const set: Partial<ProgramRow> = {};

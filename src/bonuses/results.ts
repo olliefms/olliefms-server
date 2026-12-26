@@ -1,7 +1,8 @@
 import { and, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { bonusAward } from "../db/schema/index.js";
-import { type CrewMember, companyZone, crewOf, factsOf, needsOfRules, referredBy, today } from "./facts.js";
+import { fleetZone } from "../fleet/common.js";
+import { type CrewMember, crewOf, factsOf, needsOfRules, referredBy, today } from "./facts.js";
 import { listPrograms, type Program } from "./programs.js";
 import {
   type BonusResult,
@@ -161,7 +162,7 @@ export async function review(
   now: Date,
   only: { from?: string | undefined; programId?: string | undefined; driver?: CrewMember } = {},
 ): Promise<Review[]> {
-  const day = today(await companyZone(db), now);
+  const day = today(await fleetZone(db), now);
   const programs = await listPrograms(db, only.programId);
   const asked = programs.flatMap((program) => {
     const from = only.from ?? reviewFrom(program.period, day);
@@ -244,7 +245,7 @@ export async function bonusNow(
   now: Date,
   decided = false,
 ): Promise<Map<string, Due>> {
-  const day = today(await companyZone(db), now);
+  const day = today(await fleetZone(db), now);
   const crew = await crewOf(db, [...new Set(wanted.map((w) => w.driverId))]);
   const asked: Array<{ program: Program; span: Span }> = [];
   if (program.period === "event") asked.push({ program, span: { from: program.startsOn, to: day } });

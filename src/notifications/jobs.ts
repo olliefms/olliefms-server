@@ -16,6 +16,7 @@ import {
 import { scanFactoring } from "../factoring/scan.js";
 import type { Feature } from "../features/catalog.js";
 import { featureOn } from "../features/store.js";
+import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { scanIftaDue } from "../ifta/due.js";
 import { queueIftaDistanceIfOn } from "../ifta/job.js";
@@ -87,13 +88,9 @@ export type ComplianceItem = {
 };
 
 // Every compliance date there is, with the time zone it is judged in: its
-// terminal's, else the default terminal's, else UTC.
+// terminal's, else the company's (fleetZone).
 export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  const fallback = home?.tz ?? "UTC";
+  const fallback = await fleetZone(db);
   const out: ComplianceItem[] = [];
   const drivers = await db
     .select({

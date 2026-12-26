@@ -1,8 +1,9 @@
 import type { Db } from "../db/client.js";
 import { getTenantSetting, setTenantSetting } from "../db/schema/index.js";
+import { fleetZone } from "../fleet/common.js";
 import { hourIn } from "../fleet/days.js";
 import { raiseFromJob } from "../notifications/raise.js";
-import { companyZone, today } from "./facts.js";
+import { today } from "./facts.js";
 import { BONUS_PROGRAM_KIND } from "./programs.js";
 import { type Review, review } from "./results.js";
 import { periodName, plusDays } from "./rules.js";
@@ -16,7 +17,7 @@ export const BONUS_REVIEW_READY = "bonus.review_ready";
 const NEWS_DAYS = 35;
 
 export async function scanBonuses(db: Db, now = new Date(), fromHour = 6): Promise<number> {
-  const zone = await companyZone(db);
+  const zone = await fleetZone(db);
   const day = today(zone, now);
   if (hourIn(now, zone) < fromHour) return 0;
   if ((await getTenantSetting<string>(db, SCAN_KEY)) === day) return 0;

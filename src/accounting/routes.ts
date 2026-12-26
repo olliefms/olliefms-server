@@ -6,7 +6,14 @@ import { ACCOUNT_TYPES, BOOK_BASES, ENTRY_KINDS, LINE_BASES } from "../db/schema
 import { fleetToday } from "../fleet/common.js";
 import { IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
-import { decodeCursor, encodeCursor, listParamsSchema, page } from "../http/pagination.js";
+import {
+  cursorParamsSchema,
+  decodeCursor,
+  encodeCursor,
+  listParamsSchema,
+  page,
+  pageSchema,
+} from "../http/pagination.js";
 import { booksNotOpen, notFound, Problem } from "../http/problems.js";
 import { csv } from "../ifta/output.js";
 import {
@@ -578,7 +585,7 @@ const accountLedgerRoute = route(
     description: "Oldest first. Income and expenses start again each fiscal year.",
     request: {
       params: Id,
-      query: listParamsSchema.extend({
+      query: cursorParamsSchema.extend({
         from: day.optional().openapi({ description: "Left out: the fiscal year's first day" }),
         to: day.optional().openapi({ description: "Left out: today" }),
         basis: basisQuery,
@@ -640,7 +647,7 @@ const entriesRoute = route(
     responses: {
       200: {
         description: "Entries",
-        content: json(z.object({ items: z.array(Entry), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Entry)),
       },
       400: problemResponse("A filter is invalid (validation), or the cursor (invalid-cursor)"),
       409: notOpen,
@@ -872,7 +879,7 @@ const exportsRoute = route(
     responses: {
       200: {
         description: "Batches",
-        content: json(z.object({ items: z.array(Export), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Export)),
       },
       400: problemResponse("The cursor is invalid (invalid-cursor)"),
     },
@@ -1027,8 +1034,8 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     await current();
     const { cursor, ...q } = c.req.valid("query");
     const rows = await listEntries(db, { ...q, before: decoded(numberCursor, cursor)?.n });
-    const { items, nextCursor } = page(rows, q.limit, (r) => ({ n: r.number }));
-    return c.json({ items: items.map(presentEntry), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (r) => ({ n: r.number }));
+    return c.json({ items: items.map(presentEntry), ...more }, 200);
   });
   app.openapi(entryRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
@@ -1125,9 +1132,9 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   });
   app.openapi(exportsRoute, async (c) => {
     const q = c.req.valid("query");
-    const rows = await listExports(db, q.limit, decoded(numberCursor, q.cursor)?.n);
-    const { items, nextCursor } = page(rows, q.limit, (r) => ({ n: r.number }));
-    return c.json({ items: items.map(presentExport), nextCursor }, 200);
+    const rows = await listExports(db, { ...q, before: decoded(numberCursor, q.cursor)?.n });
+    const { items, ...more } = page(rows, q.limit, (r) => ({ n: r.number }));
+    return c.json({ items: items.map(presentExport), ...more }, 200);
   });
   app.openapi(exportCsvRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);

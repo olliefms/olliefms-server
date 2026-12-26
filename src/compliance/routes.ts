@@ -27,7 +27,7 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { presentCompliance } from "../policy/compliance.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -266,7 +266,7 @@ const listRoute = route(
     responses: {
       200: {
         description: "Records",
-        content: json(z.object({ items: z.array(Record_), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Record_)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -688,6 +688,8 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
         tx,
         {
           limit: q.limit,
+          offset: q.offset,
+          total: q.total,
           kind: q.kind,
           type: q.type,
           status: q.status,
@@ -703,8 +705,8 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
         await complianceClock(tx),
       ),
     );
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentCompliance(p, row) as Body), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentCompliance(p, row) as Body), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

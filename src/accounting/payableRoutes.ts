@@ -5,7 +5,7 @@ import { BILL_PAYMENT_METHODS, EXPENSE_CATEGORIES, FORM_1099_BOXES } from "../db
 import { IDEMPOTENT, idField, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
-import { decodeCursor, decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeCursor, decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { booksNotOpen, notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { presentBill, presentBillPayment, presentVendor } from "../policy/payables.js";
@@ -326,8 +326,7 @@ const Totals1099 = z
   .openapi("Form1099Totals");
 
 const Id = z.object({ id: z.string() });
-const listed = <T extends z.ZodTypeAny>(item: T) =>
-  json(z.object({ items: z.array(item), nextCursor: z.string().nullable() }));
+const listed = <T extends z.ZodTypeAny>(item: T) => json(pageSchema(item));
 const badList = problemResponse("A filter is invalid (validation), or the cursor (invalid-cursor)");
 const body = <T extends z.ZodTypeAny>(schema: T) => ({ content: json(schema), required: true });
 
@@ -642,8 +641,8 @@ export function mountPayableRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       throw new Problem(400, "invalid-cursor", "Invalid Cursor", "The cursor could not be decoded");
     }
     const rows = await listVendors(db, { ...q, after: after?.data });
-    const { items, nextCursor } = page(rows, q.limit, (r) => ({ name: r.name, id: r.id }));
-    return c.json({ items: items.map(presentVendor), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (r) => ({ name: r.name, id: r.id }));
+    return c.json({ items: items.map(presentVendor), ...more }, 200);
   });
   app.openapi(vendorRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
@@ -669,8 +668,8 @@ export function mountPayableRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(billsRoute, async (c) => {
     const { cursor, ...q } = c.req.valid("query");
     const rows = await listBills(db, { ...q, before: before(cursor) });
-    const { items, nextCursor } = page(rows, q.limit, byId);
-    return c.json({ items: items.map(presentBill), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, byId);
+    return c.json({ items: items.map(presentBill), ...more }, 200);
   });
   app.openapi(billRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
@@ -704,19 +703,19 @@ export function mountPayableRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   });
   app.openapi(expensesRoute, async (c) => {
     const { cursor, ...q } = c.req.valid("query");
-    const { items, nextCursor } = page(
+    const { items, ...more } = page(
       await unbilledExpenses(db, { ...q, before: before(cursor) }),
       q.limit,
       byId,
     );
-    return c.json({ items: items.map((e) => ({ ...e, amount: Number(e.amount) })), nextCursor }, 200);
+    return c.json({ items: items.map((e) => ({ ...e, amount: Number(e.amount) })), ...more }, 200);
   });
 
   app.openapi(paymentsRoute, async (c) => {
     const { cursor, ...q } = c.req.valid("query");
     const rows = await listBillPayments(db, { ...q, before: before(cursor) });
-    const { items, nextCursor } = page(rows, q.limit, byId);
-    return c.json({ items: items.map(presentBillPayment), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, byId);
+    return c.json({ items: items.map(presentBillPayment), ...more }, 200);
   });
   app.openapi(paymentRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);

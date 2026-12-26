@@ -20,6 +20,7 @@ import {
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { maintenanceInUse, maintenanceState, Problem } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 
@@ -837,8 +838,7 @@ export async function findMaintenance(
   return (await decorate(db, rows))[0];
 }
 
-export type MaintenanceQuery = {
-  limit: number;
+export type MaintenanceQuery = Paging & {
   after?: string | undefined;
   status?: MaintenanceStatus | undefined;
   category?: MaintenanceCategory | undefined;
@@ -855,26 +855,25 @@ export type MaintenanceQuery = {
 export async function listMaintenance(
   db: Pick<Tx, "select">,
   q: MaintenanceQuery,
-): Promise<MaintenanceRecordView[]> {
+): Promise<Listed<MaintenanceRecordView>> {
+  const filters = and(
+    q.status ? eq(maintenanceRecord.status, q.status) : undefined,
+    q.open === true ? inArray(maintenanceRecord.status, ["open", "in_progress"]) : undefined,
+    q.category ? eq(maintenanceRecord.category, q.category) : undefined,
+    q.truckId ? eq(maintenanceRecord.truckId, q.truckId) : undefined,
+    q.trailerId ? eq(maintenanceRecord.trailerId, q.trailerId) : undefined,
+    q.serviceId ? eq(maintenanceRecord.serviceId, q.serviceId) : undefined,
+    q.from ? gte(maintenanceRecord.completedOn, q.from) : undefined,
+    q.to ? lte(maintenanceRecord.completedOn, q.to) : undefined,
+  );
   const rows = await db
     .select()
     .from(maintenanceRecord)
-    .where(
-      and(
-        q.status ? eq(maintenanceRecord.status, q.status) : undefined,
-        q.open === true ? inArray(maintenanceRecord.status, ["open", "in_progress"]) : undefined,
-        q.category ? eq(maintenanceRecord.category, q.category) : undefined,
-        q.truckId ? eq(maintenanceRecord.truckId, q.truckId) : undefined,
-        q.trailerId ? eq(maintenanceRecord.trailerId, q.trailerId) : undefined,
-        q.serviceId ? eq(maintenanceRecord.serviceId, q.serviceId) : undefined,
-        q.from ? gte(maintenanceRecord.completedOn, q.from) : undefined,
-        q.to ? lte(maintenanceRecord.completedOn, q.to) : undefined,
-        q.after ? gt(maintenanceRecord.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(maintenanceRecord.id, q.after) : undefined))
     .orderBy(asc(maintenanceRecord.id))
-    .limit(q.limit + 1);
-  return decorate(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await decorate(db, rows), total: await countOf(db, q, maintenanceRecord, filters) };
 }
 
 // The record an expense names, for the expense store: exists, and its unit.

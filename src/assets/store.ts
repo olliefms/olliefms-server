@@ -13,6 +13,7 @@ import {
   terminalFor,
 } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import {
   assetInUse,
   assetUnavailable,
@@ -467,8 +468,7 @@ export async function findTrailer(db: Pick<Tx, "select">, id: string) {
 // A LIKE pattern that matches the text given anywhere, literally.
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
-export type AssetListQuery = {
-  limit: number;
+export type AssetListQuery = Paging & {
   after?: string | undefined;
   archived: "false" | "true" | "any";
   q?: string | undefined;
@@ -497,7 +497,6 @@ function assetFilter(t: AssetTable, q: AssetListQuery) {
     q.complianceDueBy
       ? or(lte(t.inspectionDueOn, q.complianceDueBy), lte(t.registrationExpiresOn, q.complianceDueBy))
       : undefined,
-    q.after ? gt(t.id, q.after) : undefined,
   );
 }
 
@@ -505,13 +504,15 @@ export async function listTrucks(
   db: Pick<Tx, "select">,
   q: AssetListQuery & { ownership?: string | undefined },
 ) {
+  const filters = and(assetFilter(truck, q), q.ownership ? eq(truck.ownership, q.ownership) : undefined);
   const rows = await db
     .select()
     .from(truck)
-    .where(and(assetFilter(truck, q), q.ownership ? eq(truck.ownership, q.ownership) : undefined))
+    .where(and(filters, q.after ? gt(truck.id, q.after) : undefined))
     .orderBy(asc(truck.id))
-    .limit(q.limit + 1);
-  return withCrew(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withCrew(db, rows), total: await countOf(db, q, truck, filters) };
 }
 
 export async function listTrailers(
@@ -521,19 +522,19 @@ export async function listTrailers(
   // Spelled out with table names, as drizzle leaves subquery columns unqualified.
   const droppedAt = sql`(select h.dropped_facility_id from trailer_hitch h where h.trailer_id = trailer.id
     order by h.hooked_at desc, h.id desc limit 1)`;
+  const filters = and(
+    assetFilter(trailer, q),
+    q.type ? eq(trailer.type, q.type) : undefined,
+    q.droppedFacilityId ? sql`${droppedAt} = ${q.droppedFacilityId}` : undefined,
+  );
   const rows = await db
     .select()
     .from(trailer)
-    .where(
-      and(
-        assetFilter(trailer, q),
-        q.type ? eq(trailer.type, q.type) : undefined,
-        q.droppedFacilityId ? sql`${droppedAt} = ${q.droppedFacilityId}` : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(trailer.id, q.after) : undefined))
     .orderBy(asc(trailer.id))
-    .limit(q.limit + 1);
-  return withTruck(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withTruck(db, rows), total: await countOf(db, q, trailer, filters) };
 }
 
 // The truck, locked for update, or undefined when there is none.

@@ -22,7 +22,9 @@ const list: Command = {
   prepare(input) {
     const onlyOff = input.flag("disabled");
     return async ({ db }) => {
-      const rows = (await listWebhooks(db, { limit: PAGE })).filter((r) => !onlyOff || r.status !== "active");
+      const rows = (await listWebhooks(db, { limit: PAGE })).rows.filter(
+        (r) => !onlyOff || r.status !== "active",
+      );
       const data = rows.map((r) => ({
         id: r.id,
         principalId: r.principalId,

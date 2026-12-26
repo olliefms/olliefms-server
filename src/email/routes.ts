@@ -12,7 +12,7 @@ import type { Tx } from "../db/client.js";
 import { EMAIL_STATUSES } from "../db/schema/index.js";
 import { problemResponse } from "../http/fields.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
-import { decodeCursor, decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
+import { decodeCursor, decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { CompanyTheme } from "../themes/routes.js";
@@ -193,8 +193,7 @@ const json = (schema: z.ZodTypeAny, description: string) => ({
 const body = (schema: z.ZodTypeAny) => ({
   body: { content: { "application/json": { schema } }, required: true },
 });
-const listOf = <T extends z.ZodTypeAny>(item: T) =>
-  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+const listOf = <T extends z.ZodTypeAny>(item: T) => pageSchema(item);
 const def = <R extends Parameters<typeof createRoute>[0]>(cfg: R) => classifyRoute(createRoute(cfg), admin);
 const tags = ["email"];
 
@@ -566,39 +565,29 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(messagesRoute, async (c) => {
     caller(c);
-    const { limit, cursor, status } = c.req.valid("query");
+    const { limit, offset, total, cursor, status } = c.req.valid("query");
     const rows = await listMessages(deps.db, {
       limit,
+      offset,
+      total,
       ...(cursor ? { before: decodeIdCursor(cursor).id } : {}),
       ...(status ? { status } : {}),
     });
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentMessage),
-        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
-      },
-      200,
-    );
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(presentMessage), ...more }, 200);
   });
 
   app.openapi(suppressionsRoute, async (c) => {
     caller(c);
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, offset, total, cursor } = c.req.valid("query");
     const rows = await listSuppressions(deps.db, {
       limit,
+      offset,
+      total,
       ...(cursor ? { after: String(decodeCursor<{ address: string }>(cursor).address) } : {}),
     });
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentSuppression),
-        nextCursor: rows.length > limit && last ? encodeCursor({ address: last.address }) : null,
-      },
-      200,
-    );
+    const { items, ...more } = page(rows, limit, (row) => ({ address: row.address }));
+    return c.json({ items: items.map(presentSuppression), ...more }, 200);
   });
 
   app.openapi(unsuppressRoute, async (c) => {

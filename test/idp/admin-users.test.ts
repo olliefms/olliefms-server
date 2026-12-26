@@ -21,6 +21,7 @@ import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
 import { seedDevice, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor, signInWithPassword } from "../helpers/tokens.js";
 
 // /v1/idp/users: the built-in accounts over HTTP. Reads need users:read,
@@ -778,4 +779,11 @@ describe("display names", () => {
     expect(joined.status).toBe(201);
     expect(joined.body.displayName).toBe("Ra‍j‌u");
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await make("pages", ["owner"]);
+  const { headers } = await accessTokenFor(t, "pages");
+  await expectPages(t.app, headers, "/v1/idp/users");
 });

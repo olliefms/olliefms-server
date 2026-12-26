@@ -34,6 +34,7 @@ import { iftaKeepFromFilings } from "../../src/positions/store.js";
 import { asSystem } from "../../src/tenancy/context.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // The IFTA return (decisions IF8-IF13): rates, fuel from expenses, the
@@ -803,4 +804,9 @@ describe("due notice (IF15)", () => {
     expect(rows.some((r) => r.recipientPrincipalId === d?.id)).toBe(false);
     expect(rows.some((r) => r.recipientPrincipalId === ownerPrincipal)).toBe(true);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/ifta/trip-sheets?archived=any");
 });

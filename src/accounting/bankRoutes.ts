@@ -4,7 +4,15 @@ import type { AppDeps } from "../core/http/deps.js";
 import { BANK_ACCOUNT_KINDS, type BankCsvFormat } from "../db/schema/index.js";
 import { IDEMPOTENT, idField, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
-import { decodeCursor, decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import {
+  cursorPageSchema,
+  cursorParamsSchema,
+  decodeCursor,
+  decodeIdCursor,
+  listParamsSchema,
+  page,
+  pageSchema,
+} from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import {
@@ -388,8 +396,7 @@ const ReconcileBody = z
   .openapi("BankReconcile");
 
 const Id = z.object({ id: z.string() });
-const listed = <T extends z.ZodTypeAny>(item: T) =>
-  json(z.object({ items: z.array(item), nextCursor: z.string().nullable() }));
+const listed = <T extends z.ZodTypeAny>(item: T) => json(pageSchema(item));
 const badList = problemResponse("A filter is invalid (validation), or the cursor (invalid-cursor)");
 const body = <T extends z.ZodTypeAny>(schema: T) => ({ content: json(schema), required: true });
 const noAccount = missing("bank account");
@@ -567,9 +574,9 @@ const suggestionsRoute = route(
     description:
       "Proposals only. Send the ones that are right to the matches of the account before asking for the next page: " +
       "each page is worked out by itself and may offer an item again.",
-    request: { params: Id, query: listParamsSchema.extend({ to: day.optional() }) },
+    request: { params: Id, query: cursorParamsSchema.extend({ to: day.optional() }) },
     responses: {
-      200: { description: "Suggestions", content: listed(Suggested) },
+      200: { description: "Suggestions", content: json(cursorPageSchema(Suggested)) },
       400: badList,
       404: noAccount,
       409: notOpen,
@@ -830,9 +837,10 @@ export function mountBankRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(importsRoute, async (c) => {
     const row = await there(c.req.valid("param").id);
-    const { limit, cursor } = c.req.valid("query");
-    const { items, nextCursor } = page(await listImports(db, row.id, limit, before(cursor)), limit, byId);
-    return c.json({ items: items.map(presentImport), nextCursor }, 200);
+    const { limit, offset, total, cursor } = c.req.valid("query");
+    const rows = await listImports(db, row.id, { limit, offset, total, before: before(cursor) });
+    const { items, ...more } = page(rows, limit, byId);
+    return c.json({ items: items.map(presentImport), ...more }, 200);
   });
   app.openapi(previewRoute, async (c) => {
     const row = await there(c.req.valid("param").id);
@@ -882,8 +890,8 @@ export function mountBankRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const row = await there(c.req.valid("param").id);
     const { cursor, ...q } = c.req.valid("query");
     const rows = await listLines(db, row.id, { ...q, after: afterLine(cursor) });
-    const { items, nextCursor } = page(rows, q.limit, byDay);
-    return c.json({ items: items.map(presentBankLine), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, byDay);
+    return c.json({ items: items.map(presentBankLine), ...more }, 200);
   });
   app.openapi(patchLineRoute, async (c) => {
     const id = wanted(c.req.valid("param").id, "Line");
@@ -903,8 +911,8 @@ export function mountBankRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const { rows } = await reading(async (tx) => ({
       rows: await suggestions(tx, row, { limit, after, to }),
     }));
-    const { items, nextCursor } = page(rows, limit, (s) => byDay(s.line));
-    return c.json({ items: items.map(presentSuggestion), nextCursor }, 200);
+    const { items, ...more } = page({ rows }, limit, (s) => byDay(s.line));
+    return c.json({ items: items.map(presentSuggestion), ...more }, 200);
   });
 
   app.openapi(matchRoute, async (c) => {
@@ -932,15 +940,17 @@ export function mountBankRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   });
   app.openapi(matchesRoute, async (c) => {
     const row = await there(c.req.valid("param").id);
-    const { limit, cursor, reconciliationId, byHand } = c.req.valid("query");
+    const { limit, offset, total, cursor, reconciliationId, byHand } = c.req.valid("query");
     const rows = await listMatches(db, row.id, {
       limit,
+      offset,
+      total,
       before: before(cursor),
       reconciliationId,
       byHand: byHand === "true",
     });
-    const { items, nextCursor } = page(rows, limit, byId);
-    return c.json({ items: items.map(presentMatch), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, byId);
+    return c.json({ items: items.map(presentMatch), ...more }, 200);
   });
   app.openapi(undoMatchRoute, async (c) => {
     const id = wanted(c.req.valid("param").id, "Match");

@@ -53,6 +53,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { accountingState, booksNotOpen, Problem } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { isRuleKey, RULE_KEYS, type RuleKey, ruleDef, STARTER_ACCOUNTS } from "./chart.js";
@@ -480,8 +481,7 @@ export async function findEntry(db: Read, id: string): Promise<EntryRecord | und
   return (await whole(db, await db.select().from(ledgerEntry).where(eq(ledgerEntry.id, id))))[0];
 }
 
-export type EntryQuery = {
-  limit: number;
+export type EntryQuery = Paging & {
   before?: number | undefined;
   from?: string | undefined;
   to?: string | undefined;
@@ -495,32 +495,31 @@ export type EntryQuery = {
 };
 
 // Newest first, by number.
-export async function listEntries(db: Read, q: EntryQuery): Promise<EntryRecord[]> {
+export async function listEntries(db: Read, q: EntryQuery): Promise<Listed<EntryRecord>> {
+  const filters = and(
+    q.from ? gte(ledgerEntry.entryOn, q.from) : undefined,
+    q.to ? lte(ledgerEntry.entryOn, q.to) : undefined,
+    q.kind ? eq(ledgerEntry.kind, q.kind) : undefined,
+    q.sourceKind ? eq(ledgerEntry.sourceKind, q.sourceKind) : undefined,
+    q.sourceId ? eq(ledgerEntry.sourceId, q.sourceId) : undefined,
+    q.accountId
+      ? sql`exists (select 1 from ledger_line l where l.entry_id = ${ledgerEntry}.id and l.account_id = ${q.accountId}::uuid)`
+      : undefined,
+    q.q ? ilike(ledgerEntry.memo, `%${q.q.replace(/[\\%_]/g, "\\$&")}%`) : undefined,
+    q.late === undefined
+      ? undefined
+      : q.late
+        ? sql`${ledgerEntry.entryOn} > ${ledgerEntry.belongsOn}`
+        : eq(ledgerEntry.entryOn, ledgerEntry.belongsOn),
+  );
   const rows = await db
     .select()
     .from(ledgerEntry)
-    .where(
-      and(
-        q.before === undefined ? undefined : lt(ledgerEntry.number, q.before),
-        q.from ? gte(ledgerEntry.entryOn, q.from) : undefined,
-        q.to ? lte(ledgerEntry.entryOn, q.to) : undefined,
-        q.kind ? eq(ledgerEntry.kind, q.kind) : undefined,
-        q.sourceKind ? eq(ledgerEntry.sourceKind, q.sourceKind) : undefined,
-        q.sourceId ? eq(ledgerEntry.sourceId, q.sourceId) : undefined,
-        q.accountId
-          ? sql`exists (select 1 from ledger_line l where l.entry_id = ${ledgerEntry}.id and l.account_id = ${q.accountId}::uuid)`
-          : undefined,
-        q.q ? ilike(ledgerEntry.memo, `%${q.q.replace(/[\\%_]/g, "\\$&")}%`) : undefined,
-        q.late === undefined
-          ? undefined
-          : q.late
-            ? sql`${ledgerEntry.entryOn} > ${ledgerEntry.belongsOn}`
-            : eq(ledgerEntry.entryOn, ledgerEntry.belongsOn),
-      ),
-    )
+    .where(and(filters, q.before === undefined ? undefined : lt(ledgerEntry.number, q.before)))
     .orderBy(desc(ledgerEntry.number))
-    .limit(q.limit + 1);
-  return whole(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await whole(db, rows), total: await countOf(db, q, ledgerEntry, filters) };
 }
 
 export const linkUnavailable = (field: string, detail: string) =>
@@ -698,13 +697,16 @@ export async function createExport(
   return batch;
 }
 
-export const listExports = (db: Read, limit: number, before?: number) =>
-  db
+export async function listExports(db: Read, q: Paging & { before?: number | undefined }) {
+  const rows = await db
     .select()
     .from(ledgerExport)
-    .where(before === undefined ? undefined : lt(ledgerExport.number, before))
+    .where(q.before === undefined ? undefined : lt(ledgerExport.number, q.before))
     .orderBy(desc(ledgerExport.number))
-    .limit(limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, ledgerExport, undefined) };
+}
 
 export async function findExport(db: Read, id: string): Promise<ExportRow | undefined> {
   const [row] = await db.select().from(ledgerExport).where(eq(ledgerExport.id, id));

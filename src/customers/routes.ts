@@ -10,7 +10,7 @@ import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses, optionalLine } fr
 import { address, addressInput } from "../http/address.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { exposureOf } from "../invoices/store.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -214,7 +214,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Customers",
-        content: json(z.object({ items: z.array(Customer), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Customer)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -363,15 +363,17 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q } = c.req.valid("query");
+    const { limit, offset, total, cursor, archived, q } = c.req.valid("query");
     const rows = await listCustomers(deps.db, {
       limit,
+      offset,
+      total,
       archived,
       q,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: await presentAll(deps.db, p, items), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: await presentAll(deps.db, p, items), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

@@ -32,6 +32,7 @@ import {
   unlockRequest,
 } from "../helpers/devices.js";
 import { createUser, onWire } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -763,4 +764,9 @@ describe("the legacy device sessions", () => {
     expect(capabilities).toContain("auth.device-credentials");
     expect(capabilities).not.toContain("auth.device-sessions");
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, ownerH, "/v1/devices");
 });

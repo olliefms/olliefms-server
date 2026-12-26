@@ -17,6 +17,7 @@ import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { externalApp, provision } from "../helpers/external.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // The notification mechanism (plan §4.2, §7.2 Notifications and Streams). No
@@ -451,6 +452,8 @@ describe("own notifications only", () => {
     expect(oldest.items.map((n) => n.id)).toEqual(made.slice(0, 2));
     expect((await list(pager.headers, `?order=newest&cursor=${oldest.nextCursor}`)).status).toBe(400);
     expect((await list(pager.headers, "?order=desc")).status).toBe(400);
+    await expectPages(t.app, pager.headers, "/v1/notifications", 5);
+    await expectPages(t.app, pager.headers, "/v1/notifications?order=newest&unread=true", 5);
   });
 
   it("marks all read up to an id: only the caller's own, and none that came later", async () => {

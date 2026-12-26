@@ -14,6 +14,7 @@ import { writeEvent } from "../events/journal.js";
 import { featureOn } from "../features/store.js";
 import { lockFleet } from "../fleet/common.js";
 import { type HoursInput, type HoursRow, OLDEST_MS, ownDriverIds, recordHours } from "../hos/store.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { driverUnavailable, Problem, tripState } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -237,8 +238,7 @@ export async function findCheckCall(
   return r ? recordOf(r) : undefined;
 }
 
-export type CheckCallQuery = {
-  limit: number;
+export type CheckCallQuery = Paging & {
   after?: string | undefined;
   tripId?: string | undefined;
   since?: Date | undefined;
@@ -247,7 +247,10 @@ export type CheckCallQuery = {
 };
 
 // Oldest first, by id (the order they were written).
-export async function listCheckCalls(db: Pick<Tx, "select">, q: CheckCallQuery): Promise<CheckCallRecord[]> {
+export async function listCheckCalls(
+  db: Pick<Tx, "select">,
+  q: CheckCallQuery,
+): Promise<Listed<CheckCallRecord>> {
   const owner: SQL | undefined =
     q.owner === undefined
       ? undefined
@@ -256,20 +259,22 @@ export async function listCheckCalls(db: Pick<Tx, "select">, q: CheckCallQuery):
         : "driverId" in q.owner
           ? or(eq(trip.driverId, q.owner.driverId), eq(trip.coDriverId, q.owner.driverId))
           : eq(trip.truckId, q.owner.truckId);
+  const filters = and(
+    owner,
+    q.tripId ? eq(checkCall.tripId, q.tripId) : undefined,
+    q.since ? gt(checkCall.createdAt, q.since) : undefined,
+  );
   const rows = await db
     .select(withOwners)
     .from(checkCall)
     .innerJoin(trip, eq(trip.id, checkCall.tripId))
     .leftJoin(driverHours, eq(driverHours.id, checkCall.hoursId))
-    .where(
-      and(
-        owner,
-        q.tripId ? eq(checkCall.tripId, q.tripId) : undefined,
-        q.since ? gt(checkCall.createdAt, q.since) : undefined,
-        q.after ? gt(checkCall.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(checkCall.id, q.after) : undefined))
     .orderBy(asc(checkCall.id))
-    .limit(q.limit + 1);
-  return rows.map(recordOf);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return {
+    rows: rows.map(recordOf),
+    total: await countOf(db, q, sql`${checkCall} join ${trip} on ${eq(trip.id, checkCall.tripId)}`, filters),
+  };
 }

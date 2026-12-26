@@ -8,7 +8,7 @@ import type { Tx } from "../db/client.js";
 import { type FacilityContact, STOP_TYPES, TIMEZONE_SOURCES, WEEKDAYS } from "../db/schema/index.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { notFound } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
@@ -404,7 +404,7 @@ const listRoute = classifyRoute(
         description: "Facilities",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(Facility), nextCursor: z.string().nullable() }),
+            schema: pageSchema(Facility),
           },
         },
       },
@@ -566,17 +566,19 @@ const contactsOf = (list: z.infer<typeof contacts> | undefined): FacilityContact
 export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q, state, tag } = c.req.valid("query");
+    const { limit, offset, total, cursor, archived, q, state, tag } = c.req.valid("query");
     const rows = await listFacilities(deps.db, {
       limit,
+      offset,
+      total,
       archived,
       q,
       state,
       tag,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentFacility(p, row) as FacilityBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentFacility(p, row) as FacilityBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

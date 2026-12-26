@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events, facility, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -333,4 +334,10 @@ describe("facilities", () => {
     expect((await send("PATCH", "/v1/facilities/nope", dispatcher, { notes: "x" })).status).toBe(404);
     expect((await send("DELETE", "/v1/facilities/nope", owner)).status).toBe(404);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/facilities");
+  await expectPages(t.app, owner, "/v1/facilities?q=a");
 });

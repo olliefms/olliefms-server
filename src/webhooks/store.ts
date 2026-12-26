@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { webhook, webhookDelivery } from "../db/schema/index.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookPlaces } from "../notifications/fanout.js";
@@ -62,20 +63,20 @@ export async function findWebhook(db: Pick<Db, "select">, id: string): Promise<W
 
 export async function listWebhooks(
   db: Pick<Db, "select">,
-  q: { principalId?: string; limit: number; after?: string },
-): Promise<WebhookRow[]> {
-  return db
+  q: Paging & { principalId?: string; after?: string },
+): Promise<Listed<WebhookRow>> {
+  const filters = and(
+    isNull(webhook.deletedAt),
+    q.principalId ? eq(webhook.principalId, q.principalId) : undefined,
+  );
+  const rows = await db
     .select()
     .from(webhook)
-    .where(
-      and(
-        isNull(webhook.deletedAt),
-        q.principalId ? eq(webhook.principalId, q.principalId) : undefined,
-        q.after ? gt(webhook.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(webhook.id, q.after) : undefined))
     .orderBy(asc(webhook.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, webhook, filters) };
 }
 
 const lockWebhook = async (tx: Tx, id: string) => {
@@ -202,20 +203,20 @@ export async function pingWebhook(tx: Tx, id: string, may: (row: WebhookRow) => 
 export async function listDeliveries(
   db: Pick<Db, "select">,
   webhookId: string,
-  q: { limit: number; before?: string; status?: string },
-): Promise<DeliveryRow[]> {
-  return db
+  q: Paging & { before?: string; status?: string },
+): Promise<Listed<DeliveryRow>> {
+  const filters = and(
+    eq(webhookDelivery.webhookId, webhookId),
+    q.status ? eq(webhookDelivery.status, q.status as DeliveryRow["status"]) : undefined,
+  );
+  const rows = await db
     .select()
     .from(webhookDelivery)
-    .where(
-      and(
-        eq(webhookDelivery.webhookId, webhookId),
-        q.before ? lt(webhookDelivery.id, q.before) : undefined,
-        q.status ? eq(webhookDelivery.status, q.status as DeliveryRow["status"]) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(webhookDelivery.id, q.before) : undefined))
     .orderBy(desc(webhookDelivery.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, webhookDelivery, filters) };
 }
 
 // Sends one delivery again now, whatever became of it.

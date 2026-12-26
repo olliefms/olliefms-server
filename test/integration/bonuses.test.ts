@@ -14,6 +14,7 @@ import {
 import { midnight } from "../../src/fleet/days.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Driver bonuses (docs/design/bonuses.md): programs, scores from the records,
@@ -836,4 +837,10 @@ describe("records that change around a decision", () => {
     await refused(send(owner, "PUT", at(pickup), { reason: "x" }), 400, "validation");
     await ok(send(owner, "PUT", at(trip.delivery), { reason: "Scanner broke" }));
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/bonus-awards");
+  await expectPages(t.app, owner, "/v1/safety-records");
 });

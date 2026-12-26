@@ -17,7 +17,7 @@ import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses } from "../fleet/h
 import { foreignOrigin } from "../http/cors.js";
 import { problemResponse } from "../http/fields.js";
 import { refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page as pageOf, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { findLoad, lockLoad } from "../loads/store.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -555,7 +555,7 @@ const hookDeliveriesRoute = classifyRoute(
     responses: {
       200: {
         description: "Newest first",
-        content: json(z.object({ items: z.array(Delivery), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Delivery)),
       },
       404: problemResponse("No such customer or webhook (not-found)"),
     },
@@ -1152,22 +1152,15 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(hookDeliveriesRoute, async (c) => {
     caller(c);
     const hook = await hookOf(deps.db, c.req.valid("param"));
-    const { limit, cursor } = c.req.valid("query");
-    const rows = await listTrackingDeliveries(
-      deps.db,
-      hook.id,
+    const { limit, offset, total, cursor } = c.req.valid("query");
+    const rows = await listTrackingDeliveries(deps.db, hook.id, {
       limit,
-      cursor ? decodeIdCursor(cursor).id : undefined,
-    );
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentDelivery),
-        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
-      },
-      200,
-    );
+      offset,
+      total,
+      before: cursor ? decodeIdCursor(cursor).id : undefined,
+    });
+    const { items, ...more } = pageOf(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(presentDelivery), ...more }, 200);
   });
 
   // ---- public ----

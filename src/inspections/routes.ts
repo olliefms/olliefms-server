@@ -18,7 +18,7 @@ import { featuresOff } from "../features/store.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
 import { featureOff, notFound, tabletFeatureOff } from "../http/problems.js";
 import { Defect, mayAttachFor } from "../maintenance/defectRoutes.js";
 import { openDefectsOn, ownEquipment } from "../maintenance/defects.js";
@@ -285,7 +285,7 @@ const ReviewBody = z
   .openapi("InspectionReview");
 
 const Id = z.object({ id: z.string() });
-const listOf = z.object({ items: z.array(Inspection), nextCursor: z.string().nullable() });
+const listOf = pageSchema(Inspection);
 const flag = z
   .enum(["true", "false"])
   .transform((v) => v === "true")
@@ -669,12 +669,14 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     const rows = who
       ? await listReports(deps.db, {
           limit: q.limit,
+          offset: q.offset,
+          total: q.total,
           ...who,
           ...(q.cursor ? { before: decodeIdCursor(q.cursor).id } : {}),
         })
-      : [];
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((r) => shown(p, r)), nextCursor }, 200);
+      : nothingListed(q);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((r) => shown(p, r)), ...more }, 200);
   });
 
   app.openapi(ownPdfRoute, async (c) => sendPdf(c, await ownOne(crew(c), c.req.valid("param").id)));
@@ -718,8 +720,8 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
       ...q,
       ...(cursor ? { before: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((r) => shown(p, r)), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((r) => shown(p, r)), ...more }, 200);
   });
 
   app.openapi(checklistRoute, async (c) => c.json(withStandard(await checklistOf(deps.db)), 200));

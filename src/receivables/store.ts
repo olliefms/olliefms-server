@@ -16,6 +16,7 @@ import {
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { invoicePaid, invoiceVoid, notFound, Problem } from "../http/problems.js";
 import {
   eachLoadUpdated,
@@ -924,8 +925,7 @@ const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch
 
 export async function listPayments(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     customerId?: string | undefined;
     receivedFrom?: string | undefined;
@@ -934,29 +934,26 @@ export async function listPayments(
     includeVoid?: boolean | undefined;
     q?: string | undefined;
   },
-): Promise<PaymentRecord[]> {
+): Promise<Listed<PaymentRecord>> {
+  const filters = and(
+    q.customerId ? eq(payment.customerId, q.customerId) : undefined,
+    q.receivedFrom ? sql`${payment.receivedOn} >= ${q.receivedFrom}` : undefined,
+    q.receivedTo ? lte(payment.receivedOn, q.receivedTo) : undefined,
+    q.includeVoid ? undefined : isNull(payment.voidedAt),
+    q.unapplied
+      ? sql`${payment.amount} > coalesce((select sum(a.amount) from ${paymentApplication} a where a.payment_id = ${payment}.id and a.reversed_at is null), 0)
+              + coalesce((select sum(r.amount) from ${paymentRefund} r where r.payment_id = ${payment}.id and r.reversed_at is null), 0)`
+      : undefined,
+    q.q ? or(ilike(payment.reference, containing(q.q)), ilike(payment.notes, containing(q.q))) : undefined,
+  );
   const rows = await db
     .select()
     .from(payment)
-    .where(
-      and(
-        q.customerId ? eq(payment.customerId, q.customerId) : undefined,
-        q.receivedFrom ? sql`${payment.receivedOn} >= ${q.receivedFrom}` : undefined,
-        q.receivedTo ? lte(payment.receivedOn, q.receivedTo) : undefined,
-        q.includeVoid ? undefined : isNull(payment.voidedAt),
-        q.unapplied
-          ? sql`${payment.amount} > coalesce((select sum(a.amount) from ${paymentApplication} a where a.payment_id = ${payment}.id and a.reversed_at is null), 0)
-              + coalesce((select sum(r.amount) from ${paymentRefund} r where r.payment_id = ${payment}.id and r.reversed_at is null), 0)`
-          : undefined,
-        q.q
-          ? or(ilike(payment.reference, containing(q.q)), ilike(payment.notes, containing(q.q)))
-          : undefined,
-        q.after ? gt(payment.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(payment.id, q.after) : undefined))
     .orderBy(asc(payment.id))
-    .limit(q.limit + 1);
-  return withRows(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withRows(db, rows), total: await countOf(db, q, payment, filters) };
 }
 
 // An invoice's money: every application and adjustment on it, live or

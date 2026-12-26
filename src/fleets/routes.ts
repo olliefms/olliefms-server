@@ -6,7 +6,7 @@ import type { AppDeps } from "../core/http/deps.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { fleetChangesPlan } from "../payPlans/store.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -110,7 +110,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Fleets",
-        content: json(z.object({ items: z.array(Fleet), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Fleet)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -215,14 +215,16 @@ type FleetBody = z.infer<typeof Fleet>;
 export function mountFleetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived } = c.req.valid("query");
+    const { limit, offset, total, cursor, archived } = c.req.valid("query");
     const rows = await listFleets(deps.db, {
       limit,
+      offset,
+      total,
       archived,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentFleet(p, row) as FleetBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentFleet(p, row) as FleetBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

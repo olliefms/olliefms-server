@@ -5,7 +5,7 @@ import { featuresOff } from "../features/store.js";
 import { caller } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { problemResponse } from "../http/fields.js";
-import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeCursor, listParamsSchema, page, totalField } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import {
   type AttentionItem,
@@ -256,6 +256,7 @@ const listRoute = classifyRoute(
             asOf: z.string().datetime(),
             items: z.array(Item),
             nextCursor: z.string().nullable(),
+            total: totalField,
           }),
         ),
       },
@@ -356,19 +357,16 @@ export function mountAttentionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, section, kind, urgency } = c.req.valid("query");
+    const { limit, cursor, offset, total, section, kind, urgency } = c.req.valid("query");
     const after = cursor ? afterPlace(cursor) : null;
     const now = new Date();
     const { items } = await itemsFor(deps, p, section, now);
-    const rows = items
-      .filter(
-        (i) =>
-          (!kind || i.kind === kind) &&
-          (!urgency || i.urgency === urgency) &&
-          (!after || compare(placeOf(i), after) > 0),
-      )
+    const matching = items
+      .filter((i) => (!kind || i.kind === kind) && (!urgency || i.urgency === urgency))
       .sort((a, b) => compare(placeOf(a), placeOf(b)));
-    const { items: shown, nextCursor } = page(rows, limit, placeOf);
-    return c.json({ asOf: now.toISOString(), items: shown as z.infer<typeof Item>[], nextCursor }, 200);
+    const rows = after ? matching.filter((i) => compare(placeOf(i), after) > 0) : matching.slice(offset ?? 0);
+    const listed = { rows, total: total ? matching.length : undefined };
+    const { items: shown, ...more } = page(listed, limit, placeOf);
+    return c.json({ asOf: now.toISOString(), items: shown as z.infer<typeof Item>[], ...more }, 200);
   });
 }

@@ -16,6 +16,7 @@ import { type TestApp, testApp } from "../helpers/app.js";
 import { unzipped } from "../helpers/archive.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Pushed tracking updates (R26, decisions B12 to B16): the journal follower,
@@ -278,6 +279,7 @@ describe("tracking webhooks", () => {
         ["arrived", "succeeded"],
       ]),
     );
+    await expectPages(t.app, dispatcher, `${base}/${hook.id}/deliveries`);
 
     // Tracking off: what is still queued is skipped, not sent.
     await stopTimes(trip.id, stops[0]?.id as string, {

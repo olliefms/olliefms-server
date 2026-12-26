@@ -8,6 +8,7 @@ import { EmailSendError, type EmailTransport, type OutboundMessage } from "../..
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Outbound email and the tenant brand (R26, decisions B1-B3, B18, B19): the
@@ -317,4 +318,16 @@ describe("suppression rows", () => {
     const rows = await t.db.select().from(emailSuppression);
     for (const r of rows) expect(r.address).toBe(r.address.toLowerCase());
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/system/email/messages");
+  await t.db.insert(emailSuppression).values(
+    ["b@example.com", "a@example.com", "c@example.com"].map((address) => ({
+      address,
+      reason: "manual" as const,
+    })),
+  );
+  await expectPages(t.app, owner, "/v1/system/email/suppressions");
 });

@@ -16,7 +16,7 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { measureViewOf, safetyRecordViewOf } from "../policy/safety.js";
@@ -165,7 +165,7 @@ const route = {
         }),
       },
       responses: {
-        200: ok("The records", z.object({ items: z.array(Record_), nextCursor: z.string().nullable() })),
+        200: ok("The records", pageSchema(Record_)),
         400: problemResponse("A bad query (validation) or cursor (invalid-cursor)"),
       },
     }),
@@ -316,8 +316,8 @@ export function mountSafetyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       ...q,
       after: cursor ? decodeIdCursor(cursor).id : undefined,
     });
-    const out = page(rows, q.limit, (r) => ({ id: r.id }));
-    return c.json({ items: out.items.map(safetyRecordViewOf), nextCursor: out.nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (r) => ({ id: r.id }));
+    return c.json({ items: items.map(safetyRecordViewOf), ...more }, 200);
   });
   app.openapi(route.create, async (c) => {
     const input = c.req.valid("json");

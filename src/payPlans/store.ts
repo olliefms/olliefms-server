@@ -7,6 +7,7 @@ import { writeEvent } from "../events/journal.js";
 import { assertFeature } from "../features/gate.js";
 import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import { nameTaken, payPlanInUse, payPlansInUse, payPlanUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { keepingFirstDays } from "../perDiem/terms.js";
@@ -266,21 +267,20 @@ export const findPlan = async (db: Pick<Tx, "select">, id: string) =>
 
 export async function listPlans(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; archived: "false" | "true" | "any" },
+  q: Paging & { after?: string | undefined; archived: "false" | "true" | "any" },
 ) {
+  const filters = and(
+    q.archived === "false" ? isNull(payPlan.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(payPlan.archivedAt) : undefined,
+  );
   const rows = await db
     .select()
     .from(payPlan)
-    .where(
-      and(
-        q.archived === "false" ? isNull(payPlan.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(payPlan.archivedAt) : undefined,
-        q.after ? gt(payPlan.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(payPlan.id, q.after) : undefined))
     .orderBy(asc(payPlan.id))
-    .limit(q.limit + 1);
-  return withUse(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withUse(db, rows), total: await countOf(db, q, payPlan, filters) };
 }
 
 // ---------------------------------------------------------------------------

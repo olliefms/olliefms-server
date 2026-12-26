@@ -4,6 +4,7 @@ import { SCOPE } from "../../src/core/auth/scopes.js";
 import { events, facility, terminal } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -272,4 +273,9 @@ describe("the first terminals, created at once", () => {
       await fresh.stop();
     }
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/terminals");
 });

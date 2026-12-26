@@ -15,6 +15,7 @@ import { scanMaintenanceDue } from "../../src/maintenance/due.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Maintenance (decisions MA1-MA9): records are work orders on one truck or
@@ -763,4 +764,10 @@ describe("guards", () => {
     await t.db.update(truckTable).set({ archivedAt: new Date() }).where(eq(truckTable.id, truck.id));
     await refused(open(owner, { truckId: truck.id }), 422, "link-unavailable");
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/maintenance");
+  await expectPages(t.app, owner, "/v1/maintenance/programs");
 });

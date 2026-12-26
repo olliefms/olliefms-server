@@ -6,6 +6,7 @@ import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -882,4 +883,10 @@ describe("planning a trip", () => {
     const other = await ok(send(dispatcher, "PUT", `/v1/trips/${quiet.id}/dispatch`));
     expect(((other.warnings ?? []) as string[]).filter((w) => w.startsWith("Hours of service:"))).toEqual([]);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/hos/hours");
+  await expectPages(t.app, owner, "/v1/hos/available");
 });

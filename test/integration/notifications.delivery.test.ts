@@ -28,6 +28,7 @@ import type { Resolved } from "../../src/webhooks/ssrf.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // R25 delivery end to end: causing writes raise notifications, the fanout job
@@ -699,6 +700,7 @@ describe("webhooks", () => {
     });
     await cancel(dispatched.id);
     await drain();
+    await expectPages(t.app, dispatcher, `/v1/webhooks/${hook.id}/deliveries`, 1);
   });
 
   it("keeps a failed delivery for a retry, and a rotated secret still signs for a day", async () => {
@@ -984,4 +986,14 @@ describe("a role taken away after a notification was queued", () => {
     await drain();
     expect(typesSent()).toEqual(["compliance.expiring"]);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, dispatcher, "/v1/notifications");
+  for (const n of [1, 2]) {
+    await ok(send(dispatcher, "POST", "/v1/webhooks", { url: `${HOOK_URL}/${n}` }), 201);
+  }
+  await expectPages(t.app, dispatcher, "/v1/webhooks");
+  await expectPages(t.app, owner, "/v1/admin/webhooks");
 });

@@ -45,6 +45,7 @@ import { fleetToday } from "../fleet/common.js";
 import { dayEnd, dayStart } from "../fleet/days.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import type { ListOrder, TimeWindow } from "../http/listFilters.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import {
   facilityUnavailable,
   loadCancelled,
@@ -1131,8 +1132,7 @@ async function pickupBetween(db: Pick<Tx, "select">, from?: string, to?: string)
 
 export async function listLoads(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     order?: ListOrder | undefined;
     statuses?: LoadStatus[] | undefined;
@@ -1150,43 +1150,42 @@ export async function listLoads(
     // Only the loads on this driver's or truck's trips (own reach), or none.
     carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
   },
-): Promise<LoadRecord[]> {
-  if (q.carrier === "none") return [];
+): Promise<Listed<LoadRecord>> {
+  if (q.carrier === "none") return nothingListed(q);
   const pickedUp = q.pickupFrom || q.pickupTo ? await pickupBetween(db, q.pickupFrom, q.pickupTo) : undefined;
   const newest = q.order === "newest";
+  const filters = and(
+    q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
+    q.statuses ? inArray(load.status, q.statuses) : undefined,
+    q.window ? inWindow(q.window, new Date(), q.window.etas) : undefined,
+    q.customerId ? eq(load.customerId, q.customerId) : undefined,
+    q.facilityId
+      ? exists(
+          db
+            .select({ one: sql`1` })
+            .from(loadStop)
+            .where(and(eq(loadStop.loadId, load.id), eq(loadStop.facilityId, q.facilityId))),
+        )
+      : undefined,
+    q.tag ? sql`${load.tags} @> array[${q.tag}]::text[]` : undefined,
+    q.q ? loadMatches(q.q) : undefined,
+    pickedUp
+      ? exists(
+          db
+            .select({ one: sql`1` })
+            .from(loadStop)
+            .where(and(eq(loadStop.loadId, load.id), eq(loadStop.position, 1), pickedUp)),
+        )
+      : undefined,
+  );
   const rows = await db
     .select(loadColumns)
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
     .leftJoin(invoice, eq(invoice.id, load.invoiceId))
-    .where(
-      and(
-        q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
-        q.statuses ? inArray(load.status, q.statuses) : undefined,
-        q.window ? inWindow(q.window, new Date(), q.window.etas) : undefined,
-        q.customerId ? eq(load.customerId, q.customerId) : undefined,
-        q.facilityId
-          ? exists(
-              db
-                .select({ one: sql`1` })
-                .from(loadStop)
-                .where(and(eq(loadStop.loadId, load.id), eq(loadStop.facilityId, q.facilityId))),
-            )
-          : undefined,
-        q.tag ? sql`${load.tags} @> array[${q.tag}]::text[]` : undefined,
-        q.q ? loadMatches(q.q) : undefined,
-        pickedUp
-          ? exists(
-              db
-                .select({ one: sql`1` })
-                .from(loadStop)
-                .where(and(eq(loadStop.loadId, load.id), eq(loadStop.position, 1), pickedUp)),
-            )
-          : undefined,
-        q.after ? (newest ? lt : gt)(load.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? (newest ? lt : gt)(load.id, q.after) : undefined))
     .orderBy(newest ? desc(load.id) : asc(load.id))
-    .limit(q.limit + 1);
-  return withChildren(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withChildren(db, rows), total: await countOf(db, q, load, filters) };
 }

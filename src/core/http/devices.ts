@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import type { Db, Tx } from "../../db/client.js";
 import { adminAudit } from "../../db/schema/index.js";
 import { refuseIdempotencyKey, replayOrRun } from "../../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { credentialsRejected, deviceRevoked, notFound, Problem } from "../../http/problems.js";
 import { UUID_RE } from "../../ids.js";
@@ -19,7 +19,7 @@ import {
   type DeviceWithStatus,
   enrolDevice,
   findDevice,
-  listDevices,
+  pageDevices,
   revokeDevice,
   rotateDeviceSecret,
   unlockDevice,
@@ -172,7 +172,7 @@ const listRoute = classifyRoute(
         description: "Devices",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(Device), nextCursor: z.string().nullable() }),
+            schema: pageSchema(Device),
           },
         },
       },
@@ -390,15 +390,17 @@ export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, truckId } = c.req.valid("query");
-    const rows = await listDevices(deps.db, {
+    const { limit, offset, total, cursor, truckId } = c.req.valid("query");
+    const rows = await pageDevices(deps.db, {
+      limit,
+      offset,
+      total,
       truckId: truckId?.toLowerCase(),
       after: cursor ? decodeIdCursor(cursor).id : undefined,
-      limit: limit + 1,
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     const prefix = c.get("scopePrefix");
-    return c.json({ items: items.map((row) => view(p, row, prefix)), nextCursor }, 200);
+    return c.json({ items: items.map((row) => view(p, row, prefix)), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

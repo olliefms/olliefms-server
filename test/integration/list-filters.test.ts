@@ -6,6 +6,7 @@ import { listLoads } from "../../src/loads/store.js";
 import { listTrips } from "../../src/trips/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // GET /v1/trips and GET /v1/loads: the time window, order, text search and
@@ -398,11 +399,11 @@ describe("the time window", () => {
             ? { to: new Date(to) }
             : { from: new Date(from), to: new Date(to) };
       const [f, u] = [window.from?.getTime(), window.to?.getTime()];
-      const got = (await listTrips(t.db, { limit: 500, window })).map((r) => r.id);
+      const got = (await listTrips(t.db, { limit: 500, window })).rows.map((r) => r.id);
       expect(got, `trips ${JSON.stringify(window)}`).toEqual(expected(tripSpans, f, u));
       matched += got.length;
       for (const etas of [true, false]) {
-        const found = await listLoads(t.db, { limit: 500, window: { ...window, etas } });
+        const { rows: found } = await listLoads(t.db, { limit: 500, window: { ...window, etas } });
         expect(
           found.map((r) => r.id),
           `loads ${etas} ${JSON.stringify(window)}`,
@@ -596,4 +597,13 @@ describe("search", () => {
       await refused(send(driverUser, "GET", `/v1/loads?${q}`), 403, "insufficient_scope");
     }
   });
+});
+
+// After everything above, on the records it left.
+it("counts what the window and the search find", async () => {
+  const from = encodeURIComponent(new Date(Date.now() - 30 * DAY).toISOString());
+  for (const path of ["/v1/trips", "/v1/loads"]) {
+    await expectPages(t.app, owner, `${path}?from=${from}`);
+    await expectPages(t.app, owner, `${path}?q=dallas&order=newest`);
+  }
 });

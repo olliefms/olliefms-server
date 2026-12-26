@@ -20,7 +20,7 @@ import { contentDisposition } from "../documents/routes.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { countNow } from "../perDiem/count.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -567,7 +567,7 @@ const listSettlementsRoute = classifyRoute(
       }),
     },
     responses: {
-      200: ok("Statements", z.object({ items: z.array(Settlement), nextCursor: z.string().nullable() })),
+      200: ok("Statements", pageSchema(Settlement)),
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -789,7 +789,7 @@ const listAdjustmentsRoute = classifyRoute(
       }),
     },
     responses: {
-      200: ok("Adjustments", z.object({ items: z.array(Adjustment), nextCursor: z.string().nullable() })),
+      200: ok("Adjustments", pageSchema(Adjustment)),
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -1091,13 +1091,15 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     const q = c.req.valid("query");
     const rows = await listSettlements(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       driverId: q.driverId,
       status: q.status,
       own: settlementListFilter(p),
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((r) => presentSettlement(p, r) as SettlementBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((r) => presentSettlement(p, r) as SettlementBody), ...more }, 200);
   });
 
   app.openapi(getSettlementRoute, async (c) => {
@@ -1238,16 +1240,18 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     const q = c.req.valid("query");
     const rows = await listAdjustments(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       driverId: q.driverId,
       open: q.open,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
     const on = await statementsOfAdjustments(
       deps.db,
       items.map((r) => r.id),
     );
-    return c.json({ items: items.map((r) => adjustmentViewOf(r, on.get(r.id) ?? null)), nextCursor }, 200);
+    return c.json({ items: items.map((r) => adjustmentViewOf(r, on.get(r.id) ?? null)), ...more }, 200);
   });
 
   app.openapi(getAdjustmentRoute, async (c) => {

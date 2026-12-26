@@ -8,7 +8,7 @@ import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from ".
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { MinimumPayEffective, TermsPut as MinimumPayPut } from "../minimumPay/routes.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
@@ -205,7 +205,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Pay plans",
-        content: json(z.object({ items: z.array(PayPlan), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(PayPlan)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -348,14 +348,16 @@ type PlanBody = z.infer<typeof PayPlan>;
 export function mountPayPlanRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived } = c.req.valid("query");
+    const { limit, offset, total, cursor, archived } = c.req.valid("query");
     const rows = await listPlans(deps.db, {
       limit,
+      offset,
+      total,
       archived,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentPayPlan(p, row) as PlanBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentPayPlan(p, row) as PlanBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

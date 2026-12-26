@@ -2,6 +2,7 @@ import { and, asc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { tenant } from "../db/schema/index.js";
 import type { ClosedReason, DeleteReason } from "../db/schema/tenant.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { runInTenant } from "./context.js";
 import { isActiveSql } from "./state.js";
 
@@ -19,14 +20,16 @@ export async function listTenants(db: Pick<Db, "select">): Promise<TenantRow[]> 
 // One page of the list, in id order, one more than limit when there is more.
 export async function pageTenants(
   db: Pick<Db, "select">,
-  { limit, after }: { limit: number; after?: string },
-): Promise<TenantRow[]> {
-  return db
+  q: Paging & { after?: string },
+): Promise<Listed<TenantRow>> {
+  const rows = await db
     .select()
     .from(tenant)
-    .where(after === undefined ? undefined : gt(tenant.id, after))
+    .where(q.after === undefined ? undefined : gt(tenant.id, q.after))
     .orderBy(asc(tenant.id))
-    .limit(limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, tenant, undefined) };
 }
 
 export async function activeTenants(db: Pick<Db, "select">): Promise<TenantRow[]> {

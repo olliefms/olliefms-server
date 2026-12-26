@@ -6,7 +6,7 @@ import { HOS_DUTY_STATUSES, STOP_TYPES } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { driverUnavailable, insufficientScope, notFound, Problem } from "../http/problems.js";
 import { formatInZone } from "../loads/time.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -332,8 +332,7 @@ const PlanBody = z
 
 const scoped = (...scopes: Scope[]) => ({ kind: "scoped", scopes }) as const;
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
-const listOf = <T extends z.ZodTypeAny>(item: T) =>
-  json(z.object({ items: z.array(item), nextCursor: z.string().nullable() }));
+const listOf = <T extends z.ZodTypeAny>(item: T) => json(pageSchema(item));
 const reads = [SCOPE.hosRead, SCOPE.hosReadSelf] as const;
 
 const enterRoute = classifyRoute(
@@ -591,28 +590,32 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, driverId } = c.req.valid("query");
+    const { limit, offset, total, cursor, driverId } = c.req.valid("query");
     const own = await ownDriverIds(deps.db, p);
     const rows = await listHours(deps.db, {
       limit,
+      offset,
+      total,
       driverId,
       only: readsAllHours(p) ? "all" : own,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentHours(p, row, own) as HoursBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentHours(p, row, own) as HoursBody), ...more }, 200);
   });
 
   app.openapi(availableRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, offset, total, cursor } = c.req.valid("query");
     const own = await ownDriverIds(deps.db, p);
     const ids = await activeDriverIds(deps.db, {
       limit,
+      offset,
+      total,
       only: readsAllHours(p) ? "all" : own,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(ids, limit, (id) => ({ id }));
+    const { items, ...more } = page(ids, limit, (id) => ({ id }));
     const now = Date.now();
     const found = await hoursNow(deps.db, items, now);
     const { limit: cycleLimit } = CYCLES[(await tenantTunables(deps.db)).hosCycle];
@@ -626,7 +629,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           estimate: h.estimate && estimateView(h.estimate, cycleLimit),
           restBroken: h.restBroken,
         })),
-        nextCursor,
+        ...more,
       },
       200,
     );

@@ -18,7 +18,7 @@ import { findDocument } from "../documents/store.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine, regionCode } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { forbidden, insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDocument } from "../policy/documents.js";
@@ -333,7 +333,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Expenses",
-        content: json(z.object({ items: z.array(Expense), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Expense)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -626,6 +626,8 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const q = c.req.valid("query");
     const rows = await listExpenses(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       ownDriverId: expenseListFilter(p),
       status: q.status,
       category: q.category,
@@ -642,8 +644,8 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       to: q.to,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentExpense(p, row) as ExpenseBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentExpense(p, row) as ExpenseBody), ...more }, 200);
   });
 
   app.openapi(totalsRoute, async (c) => {

@@ -11,6 +11,7 @@ import { recordPositions } from "../../src/positions/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -641,4 +642,10 @@ describe("check calls", () => {
     const list = await ok(send(other.device, "GET", `/v1/check-calls?tripId=${trip.id}`));
     expect(list.items).toEqual([]);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/check-calls");
+  await expectPages(t.app, driverUser, "/v1/check-calls");
 });

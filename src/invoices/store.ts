@@ -22,6 +22,7 @@ import { writeEvent } from "../events/journal.js";
 import { factorForCustomer, liveScheduleOf } from "../factoring/assign.js";
 import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import {
   invoiceNumberTaken,
   invoicePaid,
@@ -639,8 +640,7 @@ const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch
 
 export async function listInvoices(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     status?: InvoiceStatus | undefined;
     kind?: InvoiceKind | undefined;
@@ -651,34 +651,33 @@ export async function listInvoices(
     supplementsId?: string | undefined;
     q?: string | undefined;
   },
-): Promise<InvoiceRecord[]> {
+): Promise<Listed<InvoiceRecord>> {
+  const filters = and(
+    q.status ? eq(invoice.status, q.status) : undefined,
+    q.kind ? eq(invoice.kind, q.kind) : undefined,
+    q.overdueOn
+      ? and(inArray(invoice.status, ["issued", "partial"]), lt(invoice.dueOn, q.overdueOn))
+      : undefined,
+    q.customerId ? eq(invoice.customerId, q.customerId) : undefined,
+    q.supplementsId ? eq(invoice.supplementsId, q.supplementsId) : undefined,
+    q.loadId
+      ? exists(
+          db
+            .select({ one: sql`1` })
+            .from(invoiceLoad)
+            .where(and(sql`${invoiceLoad.invoiceId} = "invoice"."id"`, eq(invoiceLoad.loadId, q.loadId))),
+        )
+      : undefined,
+    q.q ? ilike(invoice.invoiceNumber, containing(q.q)) : undefined,
+  );
   const rows = await db
     .select()
     .from(invoice)
-    .where(
-      and(
-        q.status ? eq(invoice.status, q.status) : undefined,
-        q.kind ? eq(invoice.kind, q.kind) : undefined,
-        q.overdueOn
-          ? and(inArray(invoice.status, ["issued", "partial"]), lt(invoice.dueOn, q.overdueOn))
-          : undefined,
-        q.customerId ? eq(invoice.customerId, q.customerId) : undefined,
-        q.supplementsId ? eq(invoice.supplementsId, q.supplementsId) : undefined,
-        q.loadId
-          ? exists(
-              db
-                .select({ one: sql`1` })
-                .from(invoiceLoad)
-                .where(and(sql`${invoiceLoad.invoiceId} = "invoice"."id"`, eq(invoiceLoad.loadId, q.loadId))),
-            )
-          : undefined,
-        q.q ? ilike(invoice.invoiceNumber, containing(q.q)) : undefined,
-        q.after ? gt(invoice.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(invoice.id, q.after) : undefined))
     .orderBy(asc(invoice.id))
-    .limit(q.limit + 1);
-  return withLines(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withLines(db, rows), total: await countOf(db, q, invoice, filters) };
 }
 
 // What each customer owes or has booked, in cents, against its credit limit:

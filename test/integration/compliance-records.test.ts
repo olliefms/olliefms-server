@@ -6,6 +6,7 @@ import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { scanCompliance } from "../../src/notifications/jobs.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Permits, filings and insurance policies (decisions PI1-PI15): one record
@@ -505,4 +506,10 @@ describe("scan", () => {
       path: `/compliance/records/${rec.id}`,
     });
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/compliance/records");
+  await expectPages(t.app, owner, "/v1/compliance/records?status=active");
 });

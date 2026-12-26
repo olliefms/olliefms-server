@@ -28,6 +28,7 @@ import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -791,8 +792,7 @@ export async function findExpense(db: Pick<Tx, "select">, id: string): Promise<E
   return (await withDocuments(db, rows))[0];
 }
 
-export type ExpenseQuery = {
-  limit: number;
+export type ExpenseQuery = Paging & {
   after?: string | undefined;
   // Only this driver's (a :self reader), or none.
   ownDriverId?: string | "none" | undefined;
@@ -812,33 +812,32 @@ export type ExpenseQuery = {
 };
 
 // Oldest first, by id: the review queue is status=submitted.
-export async function listExpenses(db: Pick<Tx, "select">, q: ExpenseQuery): Promise<ExpenseRecord[]> {
-  if (q.ownDriverId === "none") return [];
+export async function listExpenses(db: Pick<Tx, "select">, q: ExpenseQuery): Promise<Listed<ExpenseRecord>> {
+  if (q.ownDriverId === "none") return nothingListed(q);
+  const filters = and(
+    q.ownDriverId ? eq(expense.driverId, q.ownDriverId) : undefined,
+    q.status ? eq(expense.status, q.status) : undefined,
+    q.category ? eq(expense.category, q.category) : undefined,
+    q.driverId ? eq(expense.driverId, q.driverId) : undefined,
+    q.truckId ? eq(expense.truckId, q.truckId) : undefined,
+    q.trailerId ? eq(expense.trailerId, q.trailerId) : undefined,
+    q.tripId ? eq(expense.tripId, q.tripId) : undefined,
+    q.loadId ? eq(expense.loadId, q.loadId) : undefined,
+    q.maintenanceId ? eq(expense.maintenanceId, q.maintenanceId) : undefined,
+    q.paidBy ? eq(expense.paidBy, q.paidBy) : undefined,
+    q.chargeTo ? eq(expense.chargeTo, q.chargeTo) : undefined,
+    q.billable === undefined ? undefined : eq(expense.billable, q.billable),
+    q.from ? gte(expense.incurredOn, q.from) : undefined,
+    q.to ? lte(expense.incurredOn, q.to) : undefined,
+  );
   const rows = await db
     .select()
     .from(expense)
-    .where(
-      and(
-        q.ownDriverId ? eq(expense.driverId, q.ownDriverId) : undefined,
-        q.status ? eq(expense.status, q.status) : undefined,
-        q.category ? eq(expense.category, q.category) : undefined,
-        q.driverId ? eq(expense.driverId, q.driverId) : undefined,
-        q.truckId ? eq(expense.truckId, q.truckId) : undefined,
-        q.trailerId ? eq(expense.trailerId, q.trailerId) : undefined,
-        q.tripId ? eq(expense.tripId, q.tripId) : undefined,
-        q.loadId ? eq(expense.loadId, q.loadId) : undefined,
-        q.maintenanceId ? eq(expense.maintenanceId, q.maintenanceId) : undefined,
-        q.paidBy ? eq(expense.paidBy, q.paidBy) : undefined,
-        q.chargeTo ? eq(expense.chargeTo, q.chargeTo) : undefined,
-        q.billable === undefined ? undefined : eq(expense.billable, q.billable),
-        q.from ? gte(expense.incurredOn, q.from) : undefined,
-        q.to ? lte(expense.incurredOn, q.to) : undefined,
-        q.after ? gt(expense.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(expense.id, q.after) : undefined))
     .orderBy(asc(expense.id))
-    .limit(q.limit + 1);
-  return withDocuments(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withDocuments(db, rows), total: await countOf(db, q, expense, filters) };
 }
 
 export const TOTAL_GROUPS = ["category", "truck", "trailer", "trip", DRIVER_KIND, "load"] as const;

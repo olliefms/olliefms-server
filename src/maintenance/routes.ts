@@ -18,7 +18,7 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { mountInspectionRoutes } from "../inspections/routes.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -444,7 +444,7 @@ const listRoute = route(
     responses: {
       200: {
         description: "Records",
-        content: json(z.object({ items: z.array(Maintenance), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Maintenance)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -631,7 +631,7 @@ const listProgramsRoute = route(
     responses: {
       200: {
         description: "Programs",
-        content: json(z.object({ items: z.array(Program), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Program)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -812,6 +812,8 @@ export function mountMaintenanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
     const q = c.req.valid("query");
     const rows = await listMaintenance(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       status: q.status,
       open: q.open,
       category: q.category,
@@ -822,8 +824,8 @@ export function mountMaintenanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
       to: q.to,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentMaintenance(p, row) as RecordBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentMaintenance(p, row) as RecordBody), ...more }, 200);
   });
 
   app.openapi(dueRoute, async (c) => {
@@ -937,12 +939,14 @@ export function mountMaintenanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
     const q = c.req.valid("query");
     const rows = await listPrograms(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       archived: q.archived,
       appliesTo: q.appliesTo,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentProgram(p, row) as ProgramBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentProgram(p, row) as ProgramBody), ...more }, 200);
   });
 
   app.openapi(getProgramRoute, async (c) => {

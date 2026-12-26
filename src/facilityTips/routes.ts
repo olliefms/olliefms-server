@@ -10,7 +10,7 @@ import { TIP_ANSWERS, TIP_SOURCES, TIP_TOPIC_NAMES, TIP_TOPICS, TIP_VERDICTS } f
 import { caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { cursorPageSchema, cursorParamsSchema, decodeIdCursor, page } from "../http/pagination.js";
 import { forbidden, insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { isCrew, isTipOffice, presentTip, reachesStops } from "../policy/facilityTips.js";
@@ -191,7 +191,7 @@ const flag = z
   .enum(["true", "false"])
   .transform((v) => v === "true")
   .optional();
-const ListQuery = listParamsSchema.extend({
+const ListQuery = cursorParamsSchema.extend({
   facilityId: idField.optional(),
   topic: z.enum(TIP_TOPIC_NAMES).optional(),
   hidden: flag.openapi({ description: "true: only hidden tips, which are left out otherwise" }),
@@ -301,7 +301,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Tips",
-        content: json(z.object({ items: z.array(Tip), nextCursor: z.string().nullable() })),
+        content: json(cursorPageSchema(Tip)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -482,7 +482,7 @@ export function mountFacilityTipRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
       ...(needsReview ? { needsReview: true } : {}),
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
+    const { items, nextCursor } = page({ rows }, q.limit, (row) => ({ id: row.id }));
     const { person } = await tellerOf(deps.db, p);
     return c.json({ items: items.map((t) => presentTip(p, t, person) as TipBody), nextCursor }, 200);
   });

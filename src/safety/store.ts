@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 
 // The driver safety record (docs/design/bonuses.md, BN7), and the monthly
@@ -156,8 +157,7 @@ export async function voidSafetyRecord(tx: Tx, actor: SignedIn, id: string, reas
 export const findSafetyRecord = async (db: Pick<Tx, "select">, id: string) =>
   (await db.select().from(driverSafetyRecord).where(eq(driverSafetyRecord.id, id)))[0];
 
-export type SafetyQuery = {
-  limit: number;
+export type SafetyQuery = Paging & {
   after?: string | undefined;
   driverId?: string | undefined;
   kind?: SafetyKind | undefined;
@@ -168,20 +168,21 @@ export type SafetyQuery = {
 };
 export async function listSafetyRecords(db: Pick<Tx, "select">, q: SafetyQuery) {
   const t = driverSafetyRecord;
-  const where: Array<SQL | undefined> = [
+  const filters = and(
     q.driverId ? eq(t.driverId, q.driverId) : undefined,
     q.kind ? eq(t.kind, q.kind) : undefined,
     q.from ? gte(t.occurredOn, q.from) : undefined,
     q.to ? lte(t.occurredOn, q.to) : undefined,
     q.undecided ? and(isNull(t.finding), isNull(t.voidedAt)) : undefined,
-    q.after ? lt(t.id, q.after) : undefined,
-  ];
-  return db
+  );
+  const rows = await db
     .select()
     .from(t)
-    .where(and(...where))
+    .where(and(filters, q.after ? lt(t.id, q.after) : undefined))
     .orderBy(desc(t.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, t, filters) };
 }
 
 // ---- monthly measures ----

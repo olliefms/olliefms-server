@@ -27,6 +27,7 @@ import { endPool } from "../helpers/db.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -1075,4 +1076,12 @@ describe("CLI principal disable and enable", () => {
     expect((await cli(t, ["principal", "enable", fleet.id])).code).toBe(0);
     expect(await sessionsOf(fleet.id)).toHaveLength(1);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  const { headers } = await owner();
+  await driver();
+  await manager();
+  await expectPages(t.app, headers, "/v1/principals");
 });

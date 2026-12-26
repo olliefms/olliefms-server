@@ -26,7 +26,7 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -432,7 +432,7 @@ const listPaymentsRoute = r(
     responses: {
       200: {
         description: "Payments",
-        content: json(z.object({ items: z.array(Payment), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Payment)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -851,11 +851,13 @@ export function mountReceivablesRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
   };
 
   app.openapi(listPaymentsRoute, async (c) => {
-    const { limit, cursor, customerId, receivedFrom, receivedTo, unapplied, includeVoid, q } =
+    const { limit, offset, total, cursor, customerId, receivedFrom, receivedTo, unapplied, includeVoid, q } =
       c.req.valid("query");
     const rows = canReadReceivables(caller(c))
       ? await listPayments(deps.db, {
           limit,
+          offset,
+          total,
           customerId,
           receivedFrom,
           receivedTo,
@@ -864,9 +866,9 @@ export function mountReceivablesRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
           q,
           ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
         })
-      : [];
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentPayment(row) as PaymentBody), nextCursor }, 200);
+      : nothingListed({ limit, total });
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentPayment(row) as PaymentBody), ...more }, 200);
   });
 
   app.openapi(getPaymentRoute, async (c) => {

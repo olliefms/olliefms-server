@@ -11,6 +11,7 @@ import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // The split of administration (issue #78, docs/operations/operator-access.md):
@@ -428,4 +429,9 @@ describe("a company's fleet settings", () => {
       expect(res.body.requiredScope).toBe(`olliefms:${SCOPE.systemAdmin}`);
     }
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, operator, "/v1/instance/tenants");
 });

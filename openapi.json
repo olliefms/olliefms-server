@@ -30367,6 +30367,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["active", "disabled"]
             },
@@ -30411,6 +30433,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -32856,6 +32882,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["interactive", "service", "dynamic", "metadata"]
             },
@@ -32880,6 +32928,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -34980,6 +35032,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -35004,6 +35078,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -37911,6 +37989,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["oldest", "newest"],
               "default": "oldest",
@@ -37949,6 +38049,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -39339,6 +39443,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -39357,6 +39483,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -40424,6 +40554,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["pending", "succeeded", "failed", "skipped"]
             },
@@ -40448,6 +40600,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -40749,6 +40905,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -40780,6 +40958,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -41064,6 +41246,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["active", "disabled"]
             },
@@ -41182,6 +41386,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -44078,6 +44286,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["queued", "sent", "failed", "suppressed", "cancelled"]
             },
@@ -44102,6 +44332,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -44220,6 +44454,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -44238,6 +44494,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -45732,6 +45992,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -45750,6 +46032,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -51399,6 +51685,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -51417,6 +51725,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -52201,6 +52513,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -52228,6 +52562,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -53000,6 +53338,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -53027,6 +53387,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -54047,6 +54411,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -54074,6 +54460,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -55673,6 +56063,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -55736,6 +56148,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -57333,6 +57749,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -57416,6 +57854,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -59226,6 +59668,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -59320,6 +59784,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -60833,6 +61301,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -60949,6 +61439,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -62243,6 +62737,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -62282,6 +62798,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -63054,6 +63574,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "array",
               "items": {
                 "type": "string",
@@ -63187,6 +63729,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -65011,6 +65557,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["issued", "partial", "paid", "void"]
             },
@@ -65096,6 +65664,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -67205,6 +67777,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -67283,6 +67877,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -76040,6 +76638,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["submitted", "approved", "rejected", "voided"],
               "description": "submitted: the review queue"
@@ -76192,6 +76812,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -78055,6 +78679,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -78088,6 +78734,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -80410,6 +81060,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -80445,6 +81117,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -88783,6 +89459,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -88816,6 +89514,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -90740,6 +91442,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -90802,6 +91526,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -92221,6 +92949,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["open", "in_progress", "completed", "cancelled"]
             },
@@ -92327,6 +93077,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -94338,6 +95092,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false"
@@ -94372,6 +95148,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -96424,6 +97204,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["open", "scheduled", "resolved"]
             },
@@ -96495,6 +97297,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -97361,6 +98167,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -97379,6 +98207,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -98001,6 +98833,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["pre_trip", "post_trip"]
             },
@@ -98102,6 +98956,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -98973,6 +99831,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["permit", "filing", "insurance"]
             },
@@ -99114,6 +99994,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -103065,6 +103949,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -103121,6 +104027,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -106041,6 +106951,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -106065,6 +106997,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -106213,6 +107149,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -106231,6 +107189,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -106979,6 +107941,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -107083,6 +108067,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -111371,6 +112359,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "format": "date"
             },
@@ -111475,6 +112485,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -114006,6 +115020,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -114024,6 +115060,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -114311,6 +115351,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
@@ -114350,6 +115412,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -115125,6 +116191,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -115201,6 +116289,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -116240,6 +117332,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
@@ -116323,6 +117437,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -116470,6 +117588,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -116514,6 +117654,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -118443,6 +119587,28 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
           }
         ],
         "responses": {
@@ -118461,6 +119627,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -119304,6 +120474,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["open", "matched", "ignored"]
             },
@@ -119358,6 +120550,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -120301,6 +121497,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -120336,6 +121554,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -122045,6 +123267,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "array",
               "items": {
                 "type": "string",
@@ -122172,6 +123416,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -125994,6 +127242,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": ["trips", "loads", "billing", "maintenance", "compliance"],
               "description": "All of them when left out"
@@ -126062,6 +127332,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["asOf", "items", "nextCursor"]
@@ -126866,6 +128140,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
@@ -126901,6 +128197,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -128031,6 +129331,28 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "rate_confirmation",
@@ -128186,6 +129508,10 @@
                     },
                     "nextCursor": {
                       "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
                     }
                   },
                   "required": ["items", "nextCursor"]

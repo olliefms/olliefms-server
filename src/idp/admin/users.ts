@@ -24,7 +24,7 @@ import {
 import type { Tx } from "../../db/client.js";
 import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
 import { principal as principalTable } from "../../db/schema/index.js";
-import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { countOf, decodeIdCursor, listParamsSchema, page, pageSchema } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { notFound, Problem } from "../../http/problems.js";
 import { UUID_RE } from "../../ids.js";
@@ -247,7 +247,7 @@ const listRoute = classifyRoute(
     middleware: [requireScope(SCOPE.usersRead)],
     request: { query: ListQuery },
     responses: {
-      200: ok("Users", z.object({ items: z.array(Account), nextCursor: z.string().nullable() })),
+      200: ok("Users", pageSchema(Account)),
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -591,7 +591,14 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = adminCaller(c, "user accounts");
-    const { limit, cursor, status, role, username } = c.req.valid("query");
+    const { limit, cursor, offset, total, status, role, username } = c.req.valid("query");
+    const filters = and(
+      status === "active" ? accountActive : undefined,
+      // "is not true", so a missing principal counts as not active.
+      status === "disabled" ? sql`(${accountActive}) is not true` : undefined,
+      role ? arrayContains(userTable.roles, [role]) : undefined,
+      username !== undefined ? eq(userTable.username, username) : undefined,
+    );
     const rows = await deps.db
       .select({
         ...USER_COLUMNS,
@@ -601,22 +608,16 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       })
       .from(userTable)
       .leftJoin(principalTable, builtinPrincipalOf(userTable.id))
-      .where(
-        and(
-          status === "active" ? accountActive : undefined,
-          // "is not true", so a missing principal counts as not active.
-          status === "disabled" ? sql`(${accountActive}) is not true` : undefined,
-          role ? arrayContains(userTable.roles, [role]) : undefined,
-          username !== undefined ? eq(userTable.username, username) : undefined,
-          cursor ? gt(userTable.id, decodeIdCursor(cursor).id) : undefined,
-        ),
-      )
+      .where(and(filters, cursor ? gt(userTable.id, decodeIdCursor(cursor).id) : undefined))
       .orderBy(asc(userTable.id))
-      .limit(limit + 1);
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+      .limit(limit + 1)
+      .offset(offset ?? 0);
+    const from = sql`${userTable} left join ${principalTable} on ${builtinPrincipalOf(userTable.id)}`;
+    const listed = { rows, total: await countOf(deps.db, { limit, total }, from, filters) };
+    const { items, ...more } = page(listed, limit, (row) => ({ id: row.id }));
     return respond(c, {
       status: 200,
-      body: { items: items.map((row) => presentAccount(p, viewOf(row, prefix))), nextCursor },
+      body: { items: items.map((row) => presentAccount(p, viewOf(row, prefix))), ...more },
     });
   });
 

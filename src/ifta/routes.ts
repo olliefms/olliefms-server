@@ -19,7 +19,7 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { iftaState, insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -360,7 +360,7 @@ const sheetList = route(
     responses: {
       200: {
         description: "Trip sheets",
-        content: json(z.object({ items: z.array(Sheet), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Sheet)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -863,6 +863,8 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const rows = await deps.db.transaction((tx) =>
       listSheets(tx, {
         limit: q.limit,
+        offset: q.offset,
+        total: q.total,
         ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
         truckId:
           q.truckId === undefined ? undefined : (idOf(q.truckId) ?? "00000000-0000-0000-0000-000000000000"),
@@ -871,12 +873,9 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         archived: q.archived === "any" ? undefined : q.archived === "true",
       }),
     );
-    const { items, nextCursor } = page(rows, q.limit, (r) => ({ id: r.id }));
+    const { items, ...more } = page(rows, q.limit, (r) => ({ id: r.id }));
     const p = caller(c);
-    return c.json(
-      { items: items.map((r) => presentTripSheet(p, r) as z.infer<typeof Sheet>), nextCursor },
-      200,
-    );
+    return c.json({ items: items.map((r) => presentTripSheet(p, r) as z.infer<typeof Sheet>), ...more }, 200);
   });
 
   app.openapi(sheetGet, async (c) => {

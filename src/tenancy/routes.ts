@@ -12,7 +12,7 @@ import { FeaturesIn } from "../features/fields.js";
 import { type FeaturesPatch, setFeatures } from "../features/store.js";
 import { problemResponse, singleLine } from "../http/fields.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -392,7 +392,7 @@ const listRoute = classifyRoute(
     middleware: [requireScope(SCOPE.instanceRead)],
     request: { query: listParamsSchema },
     responses: {
-      200: json(z.object({ items: z.array(Tenant), nextCursor: z.string().nullable() }), "In id order"),
+      200: json(pageSchema(Tenant), "In id order"),
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -685,13 +685,15 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
 
   app.openapi(listRoute, async (c) => {
     caller(c);
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, offset, total, cursor } = c.req.valid("query");
     const rows = await pageTenants(deps.db, {
       limit,
+      offset,
+      total,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map(present), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(present), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

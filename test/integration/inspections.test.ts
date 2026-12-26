@@ -6,6 +6,7 @@ import { STANDARD_ITEMS } from "../../src/inspections/items.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Driver vehicle inspection reports (decisions IR1 to IR16,
@@ -183,6 +184,7 @@ describe("a signed report", () => {
       ).items,
     ).toHaveLength(1);
     expect((await ok(send(me.headers, "GET", "/v1/me/inspections"))).items).toHaveLength(1);
+    await expectPages(t.app, me.headers, "/v1/me/inspections", 1);
 
     for (const [h, path] of [
       [owner, `/v1/maintenance/inspections/${saved.id}/pdf`],
@@ -852,4 +854,12 @@ describe("the truck's tablet", () => {
       "tablet-feature-off",
     );
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/maintenance/inspections");
+  await expectPages(t.app, owner, "/v1/maintenance/inspections?awaitsReview=true", 0);
+  await expectPages(t.app, owner, "/v1/maintenance/inspections?withDefects=true");
+  await expectPages(t.app, owner, "/v1/maintenance/defects");
 });

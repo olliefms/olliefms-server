@@ -20,10 +20,10 @@ describe("pagination", () => {
   });
   it("pages by limit+1 convention", () => {
     const rows = [{ id: "1" }, { id: "2" }, { id: "3" }];
-    const r = page(rows, 2, (row) => ({ id: row.id }));
+    const r = page({ rows }, 2, (row) => ({ id: row.id }));
     expect(r.items).toEqual([{ id: "1" }, { id: "2" }]);
     expect(r.nextCursor).not.toBeNull();
     expect(decodeCursor(r.nextCursor as string)).toEqual({ id: "2" });
-    expect(page(rows.slice(0, 2), 2, (row) => ({ id: row.id })).nextCursor).toBeNull();
+    expect(page({ rows: rows.slice(0, 2) }, 2, (row) => ({ id: row.id })).nextCursor).toBeNull();
   });
 });

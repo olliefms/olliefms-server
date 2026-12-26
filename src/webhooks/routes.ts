@@ -8,7 +8,7 @@ import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { problemResponse } from "../http/fields.js";
 import { refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { refreshAudience } from "../notifications/audience.js";
@@ -127,8 +127,7 @@ const admin = { kind: "scoped", scopes: [SCOPE.systemAdmin] } as const;
 const SECRET = "Its answer is a secret, so an Idempotency-Key is refused with 400.";
 
 const notFoundResponse = problemResponse("No such webhook of the caller's (not-found)");
-const listOf = <T extends z.ZodTypeAny>(item: T) =>
-  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+const listOf = <T extends z.ZodTypeAny>(item: T) => pageSchema(item);
 
 const def = <R extends Parameters<typeof createRoute>[0]>(
   cfg: R,
@@ -388,21 +387,16 @@ export function mountWebhookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     await refreshAudience(deps.db, p);
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, offset, total, cursor } = c.req.valid("query");
     const rows = await listWebhooks(deps.db, {
       principalId: p.principalId,
       limit,
+      offset,
+      total,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentWebhook),
-        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
-      },
-      200,
-    );
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(presentWebhook), ...more }, 200);
   });
 
   app.openapi(createRouteDef, async (c) => {
@@ -503,23 +497,18 @@ export function mountWebhookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(deliveriesRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
-    const { limit, cursor, status } = c.req.valid("query");
+    const { limit, offset, total, cursor, status } = c.req.valid("query");
     const hook = id ? await findWebhook(deps.db, id) : undefined;
     if (!hook || !ownsWebhook(p, hook)) throw noSuchWebhook();
     const rows = await listDeliveries(deps.db, hook.id, {
       limit,
+      offset,
+      total,
       ...(cursor ? { before: decodeIdCursor(cursor).id } : {}),
       ...(status ? { status } : {}),
     });
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentDelivery),
-        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
-      },
-      200,
-    );
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(presentDelivery), ...more }, 200);
   });
 
   app.openapi(retryRoute, async (c) => {
@@ -545,20 +534,15 @@ export function mountWebhookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(adminListRoute, async (c) => {
     const p = caller(c);
     if (!administersWebhooks(p)) throw noSuchWebhook();
-    const { limit, cursor } = c.req.valid("query");
+    const { limit, offset, total, cursor } = c.req.valid("query");
     const rows = await listWebhooks(deps.db, {
       limit,
+      offset,
+      total,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const items = rows.slice(0, limit);
-    const last = items.at(-1);
-    return c.json(
-      {
-        items: items.map(presentWebhookForAdmin),
-        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
-      },
-      200,
-    );
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(presentWebhookForAdmin), ...more }, 200);
   });
 
   app.openapi(adminDisableRoute, async (c) => {

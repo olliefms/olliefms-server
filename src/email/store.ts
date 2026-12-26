@@ -7,6 +7,7 @@ import {
   emailMessage,
   emailSuppression,
 } from "../db/schema/index.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { uuidv7 } from "../ids.js";
 import { enqueue } from "../jobs/queue.js";
 
@@ -88,26 +89,25 @@ export async function findMessage(db: Pick<Db, "select">, id: string): Promise<M
 
 export async function listMessages(
   db: Pick<Db, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     before?: string;
     status?: EmailStatus;
     related?: { kind: string; id: string };
   },
-): Promise<MessageRow[]> {
-  return db
+): Promise<Listed<MessageRow>> {
+  const filters = and(
+    q.status ? eq(emailMessage.status, q.status) : undefined,
+    q.related ? eq(emailMessage.relatedKind, q.related.kind) : undefined,
+    q.related ? eq(emailMessage.relatedId, q.related.id) : undefined,
+  );
+  const rows = await db
     .select()
     .from(emailMessage)
-    .where(
-      and(
-        q.before ? lt(emailMessage.id, q.before) : undefined,
-        q.status ? eq(emailMessage.status, q.status) : undefined,
-        q.related ? eq(emailMessage.relatedKind, q.related.kind) : undefined,
-        q.related ? eq(emailMessage.relatedId, q.related.id) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(emailMessage.id, q.before) : undefined))
     .orderBy(desc(emailMessage.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, emailMessage, filters) };
 }
 
 export async function addSuppression(
@@ -132,14 +132,16 @@ export async function removeSuppression(db: Pick<Db, "delete">, address: string)
 
 export async function listSuppressions(
   db: Pick<Db, "select">,
-  q: { limit: number; after?: string },
-): Promise<SuppressionRow[]> {
-  return db
+  q: Paging & { after?: string },
+): Promise<Listed<SuppressionRow>> {
+  const rows = await db
     .select()
     .from(emailSuppression)
     .where(q.after ? sql`${emailSuppression.address} > ${q.after}` : undefined)
     .orderBy(emailSuppression.address)
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, emailSuppression, undefined) };
 }
 
 // Deletes messages older than the retention, finished or not.

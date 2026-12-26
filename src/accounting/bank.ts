@@ -16,6 +16,7 @@ import {
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { accountingState } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { fingerprints, type StatementLine } from "./bankCsv.js";
@@ -254,13 +255,17 @@ export async function importLines(
   return batch;
 }
 
-export const listImports = (db: Read, id: string, limit: number, before?: string) =>
-  db
+export async function listImports(db: Read, id: string, q: Paging & { before?: string | undefined }) {
+  const filters = eq(bankImport.bankAccountId, id);
+  const rows = await db
     .select()
     .from(bankImport)
-    .where(and(eq(bankImport.bankAccountId, id), before ? lt(bankImport.id, before) : undefined))
+    .where(and(filters, q.before ? lt(bankImport.id, q.before) : undefined))
     .orderBy(desc(bankImport.id))
-    .limit(limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, bankImport, filters) };
+}
 
 // Takes a file back out: the wrong account's, or read with the wrong columns.
 export async function undoImport(tx: Tx, actor: SignedIn, importId: string): Promise<ImportRow | undefined> {
@@ -340,38 +345,41 @@ async function wholeLines(db: Read, rows: LineRow[]): Promise<LineRecord[]> {
 export async function listLines(
   db: Read,
   id: string,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: { on: string; id: string } | undefined;
     status?: LineStatus | undefined;
     from?: string | undefined;
     to?: string | undefined;
     q?: string | undefined;
   },
-): Promise<LineRecord[]> {
+): Promise<Listed<LineRecord>> {
   const status: Record<LineStatus, SQL | undefined> = {
     open: and(isNull(bankLine.ignoredAt), unmatched),
     matched: sql`not (${unmatched})`,
     ignored: sql`${bankLine.ignoredAt} is not null`,
   };
+  const filters = and(
+    eq(bankLine.bankAccountId, id),
+    q.status ? status[q.status] : undefined,
+    q.from ? gte(bankLine.postedOn, q.from) : undefined,
+    q.to ? lte(bankLine.postedOn, q.to) : undefined,
+    q.q ? or(ilike(bankLine.description, like(q.q)), ilike(bankLine.reference, like(q.q))) : undefined,
+  );
   const rows = await db
     .select()
     .from(bankLine)
     .where(
       and(
-        eq(bankLine.bankAccountId, id),
-        q.status ? status[q.status] : undefined,
-        q.from ? gte(bankLine.postedOn, q.from) : undefined,
-        q.to ? lte(bankLine.postedOn, q.to) : undefined,
-        q.q ? or(ilike(bankLine.description, like(q.q)), ilike(bankLine.reference, like(q.q))) : undefined,
+        filters,
         q.after
           ? sql`(${bankLine.postedOn}, ${bankLine.id}) > (${q.after.on}::date, ${q.after.id}::uuid)`
           : undefined,
       ),
     )
     .orderBy(asc(bankLine.postedOn), asc(bankLine.id))
-    .limit(q.limit + 1);
-  return wholeLines(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await wholeLines(db, rows), total: await countOf(db, q, bankLine, filters) };
 }
 
 const proved = (row: BankAccountRow, on: string) => {
@@ -662,29 +670,25 @@ export async function findMatch(db: Read, id: string): Promise<MatchRecord | und
 export async function listMatches(
   db: Read,
   id: string,
-  q: {
-    limit: number;
+  q: Paging & {
     before?: string | undefined;
     reconciliationId?: string | undefined;
     byHand?: boolean | undefined;
   },
-): Promise<MatchRecord[]> {
-  return wholeMatches(
-    db,
-    await db
-      .select()
-      .from(bankMatch)
-      .where(
-        and(
-          eq(bankMatch.bankAccountId, id),
-          q.before ? lt(bankMatch.id, q.before) : undefined,
-          q.reconciliationId ? eq(bankMatch.reconciliationId, q.reconciliationId) : undefined,
-          q.byHand ? isNull(bankMatch.bankLineId) : undefined,
-        ),
-      )
-      .orderBy(desc(bankMatch.id))
-      .limit(q.limit + 1),
+): Promise<Listed<MatchRecord>> {
+  const filters = and(
+    eq(bankMatch.bankAccountId, id),
+    q.reconciliationId ? eq(bankMatch.reconciliationId, q.reconciliationId) : undefined,
+    q.byHand ? isNull(bankMatch.bankLineId) : undefined,
   );
+  const rows = await db
+    .select()
+    .from(bankMatch)
+    .where(and(filters, q.before ? lt(bankMatch.id, q.before) : undefined))
+    .orderBy(desc(bankMatch.id))
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await wholeMatches(db, rows), total: await countOf(db, q, bankMatch, filters) };
 }
 
 // Takes a match back, with the entry written for its difference.
@@ -728,7 +732,7 @@ export async function suggestions(
   row: BankAccountRow,
   q: { limit: number; after?: { on: string; id: string } | undefined; to?: string | undefined },
 ): Promise<Suggestion[]> {
-  const lines = await listLines(db, row.id, { ...q, status: "open" });
+  const { rows: lines } = await listLines(db, row.id, { ...q, status: "open" });
   if (!lines.length) return [];
   // Where lines went that the books had nothing for, latest first.
   const before = await db.execute(sql`

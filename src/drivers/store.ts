@@ -13,6 +13,7 @@ import {
 } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { assertPlanOpen, planForNew } from "../payPlans/store.js";
@@ -381,8 +382,7 @@ const paidBy = (planId: string) => sql`coalesce(driver.pay_plan_id,
 
 export async function listDrivers(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     archived: "false" | "true" | "any";
     q?: string | undefined;
@@ -391,25 +391,27 @@ export async function listDrivers(
     payPlanId?: string | undefined;
     classification?: string | undefined;
   },
-): Promise<DriverWithSeat[]> {
+): Promise<Listed<DriverWithSeat>> {
+  const filters = and(
+    q.archived === "false" ? isNull(driver.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(driver.archivedAt) : undefined,
+    q.q ? ilike(driver.name, containing(q.q)) : undefined,
+    q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
+    q.fleetId ? eq(driver.fleetId, q.fleetId) : undefined,
+    q.payPlanId ? paidBy(q.payPlanId) : undefined,
+    q.classification ? eq(driver.classification, q.classification) : undefined,
+  );
   const rows = await db
     .select({ row: driver, truckId: currentTruck })
     .from(driver)
-    .where(
-      and(
-        q.archived === "false" ? isNull(driver.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(driver.archivedAt) : undefined,
-        q.q ? ilike(driver.name, containing(q.q)) : undefined,
-        q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
-        q.fleetId ? eq(driver.fleetId, q.fleetId) : undefined,
-        q.payPlanId ? paidBy(q.payPlanId) : undefined,
-        q.classification ? eq(driver.classification, q.classification) : undefined,
-        q.after ? gt(driver.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(driver.id, q.after) : undefined))
     .orderBy(asc(driver.id))
-    .limit(q.limit + 1);
-  return rows.map((r) => ({ ...r.row, truckId: r.truckId }));
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return {
+    rows: rows.map((r) => ({ ...r.row, truckId: r.truckId })),
+    total: await countOf(db, q, driver, filters),
+  };
 }
 
 // The driver a principal is linked to, for :self reach. An archived driver

@@ -33,6 +33,12 @@ export type PerDiemMethod = (typeof PER_DIEM_METHODS)[number];
 // What part of the day a driver leaves home, or gets back, is paid.
 export const PER_DIEM_SHARES = [0, 50, 75, 100] as const;
 
+// Where it comes from. on_top: extra. lower_rate: trips are paid at a part of
+// their regular rates, set before they are dispatched, and per diem beside it.
+// from_total: the same total, part of it paid as per diem.
+export const PER_DIEM_FUNDINGS = ["on_top", "lower_rate", "from_total"] as const;
+export type PerDiemFunding = (typeof PER_DIEM_FUNDINGS)[number];
+
 // What a company pays, and what a terminal or a driver has of their own: one
 // row each, the company's naming neither. Null: as the level above has it.
 export const perDiemTerms = pgTable(
@@ -50,6 +56,14 @@ export const perDiemTerms = pgTable(
     // Percent of a day; the company's and a terminal's only.
     leavingShare: integer("leaving_share"),
     returningShare: integer("returning_share"),
+    // The company's and a terminal's only, like the shares: the same for everyone.
+    funding: text("funding", { enum: PER_DIEM_FUNDINGS }),
+    // lower_rate: what trips pay, in percent of the regular rates.
+    wagePercent: numeric("wage_percent", { precision: 7, scale: 4 }),
+    // Only drivers who joined are paid per diem.
+    driversChoose: boolean("drivers_choose"),
+    // A driver's only.
+    joined: boolean("joined"),
     // The first day paid.
     startsOn: date("starts_on", { mode: "string" }),
     // How far from a home place is still home.
@@ -79,6 +93,8 @@ export const perDiemTerms = pgTable(
       "per_diem_terms_shares",
       sql`${t.leavingShare} in (0, 50, 75, 100) and ${t.returningShare} in (0, 50, 75, 100)`,
     ),
+    check("per_diem_terms_funding_known", sql`${t.funding} in (${listOf(PER_DIEM_FUNDINGS)})`),
+    check("per_diem_terms_wage_percent", sql`${t.wagePercent} > 0 and ${t.wagePercent} < 100`),
     check("per_diem_terms_home_miles", sql`${t.homeMiles} between 1 and 200`),
   ],
 );

@@ -1,7 +1,14 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { driver, facility, type PerDiemMethod, perDiemTerms, terminal } from "../db/schema/index.js";
+import {
+  driver,
+  facility,
+  type PerDiemFunding,
+  type PerDiemMethod,
+  perDiemTerms,
+  terminal,
+} from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
@@ -26,6 +33,10 @@ export type TermsFields = {
   amountPerMile: number | null;
   leavingShare: number | null;
   returningShare: number | null;
+  funding: PerDiemFunding | null;
+  wagePercent: number | null;
+  driversChoose: boolean | null;
+  joined: boolean | null;
   startsOn: string | null;
   homeMiles: number | null;
   homeFacilityId: string | null;
@@ -36,6 +47,9 @@ export type Effective = {
   amountPerMile: number | null;
   leavingShare: number;
   returningShare: number;
+  funding: PerDiemFunding;
+  wagePercent: number | null;
+  driversChoose: boolean;
   startsOn: string | null;
   homeMiles: number;
 };
@@ -45,6 +59,10 @@ const NONE: TermsFields = {
   amountPerMile: null,
   leavingShare: null,
   returningShare: null,
+  funding: null,
+  wagePercent: null,
+  driversChoose: null,
+  joined: null,
   startsOn: null,
   homeMiles: null,
   homeFacilityId: null,
@@ -59,6 +77,10 @@ const fieldsOf = (r: typeof perDiemTerms.$inferSelect | undefined): TermsFields 
         amountPerMile: r.amountPerMile === null ? null : Number(r.amountPerMile),
         leavingShare: r.leavingShare,
         returningShare: r.returningShare,
+        funding: r.funding,
+        wagePercent: r.wagePercent === null ? null : Number(r.wagePercent),
+        driversChoose: r.driversChoose,
+        joined: r.joined,
         startsOn: r.startsOn,
         homeMiles: r.homeMiles,
         homeFacilityId: r.homeFacilityId,
@@ -75,10 +97,21 @@ export function resolve(levels: TermsFields[]): Effective {
     amountPerMile: first("amountPerMile"),
     leavingShare: first("leavingShare") ?? DEFAULTS.leavingShare,
     returningShare: first("returningShare") ?? DEFAULTS.returningShare,
+    funding: first("funding") ?? "on_top",
+    wagePercent: first("wagePercent"),
+    driversChoose: first("driversChoose") ?? false,
     startsOn: first("startsOn"),
     homeMiles: first("homeMiles") ?? DEFAULTS.homeMiles,
   };
 }
+
+// What applies to a driver: nothing until they join, where drivers choose.
+function resolveCrew(own: TermsFields, higher: TermsFields[]): Effective {
+  const terms = resolve([own, ...higher]);
+  return terms.driversChoose && own.joined !== true ? { ...terms, method: "none" } : terms;
+}
+const resolveAt = (l: Level, own: TermsFields, higher: TermsFields[]) =>
+  l.kind === "crew" ? resolveCrew(own, higher) : resolve([own, ...higher]);
 
 const whereOf = (l: Level) =>
   l.kind === "company"
@@ -102,7 +135,7 @@ export async function perDiemOn(db: Read): Promise<boolean> {
   return row !== undefined;
 }
 
-export type CrewTerms = { terms: Effective; homes: Place[]; classification: string };
+export type CrewTerms = { terms: Effective; homes: Place[]; paid: boolean; classification: string };
 
 // What applies to each of these drivers, and the places that are home to them:
 // their terminal's (the default terminal's when they have none) and their own.
@@ -111,7 +144,12 @@ export async function termsFor(db: Read, driverIds: string[]): Promise<Map<strin
   if (!driverIds.length) return out;
   const rows = await db.select().from(perDiemTerms);
   const crew = await db
-    .select({ id: driver.id, terminalId: driver.terminalId, classification: driver.classification })
+    .select({
+      id: driver.id,
+      terminalId: driver.terminalId,
+      classification: driver.classification,
+      through: driver.settlesThroughDriverId,
+    })
     .from(driver)
     .where(inArray(driver.id, driverIds));
   const terminals = await db
@@ -133,8 +171,32 @@ export async function termsFor(db: Read, driverIds: string[]): Promise<Map<strin
     const homes = [at, places.find((p) => p.id === own.homeFacilityId)].flatMap((p) =>
       p && p.lat !== null && p.lng !== null ? [{ lat: p.lat, lng: p.lng }] : [],
     );
-    out.set(d.id, { terms: resolve([own, theirs, company]), homes, classification: d.classification });
+    const terms = resolveCrew(own, [theirs, company]);
+    out.set(d.id, {
+      terms,
+      homes,
+      classification: d.classification,
+      // Only a company driver, on their own statement.
+      paid: terms.method !== "none" && d.classification === "company" && d.through === null,
+    });
   }
+  return out;
+}
+
+// How a trip is paid to each of these drivers when dispatched now: where their
+// per diem comes from and, beside a lower rate, the percent of their rates. One
+// not on per diem is left out.
+export type Sent = { funding: PerDiemFunding; wagePercent: number | null };
+export async function sentNow(db: Read, driverIds: string[], now = new Date()) {
+  const out = new Map<string, Sent>();
+  if (!driverIds.length || !(await perDiemOn(db))) return out;
+  const today = await fleetToday(db, now);
+  for (const [id, { terms, paid }] of await termsFor(db, driverIds))
+    if (paid && terms.startsOn !== null && terms.startsOn <= today)
+      out.set(id, {
+        funding: terms.funding,
+        wagePercent: terms.funding === "lower_rate" ? (terms.wagePercent ?? 100) : null,
+      });
   return out;
 }
 
@@ -165,7 +227,7 @@ async function exists(db: Read, l: Level): Promise<boolean> {
 export async function readTerms(db: Read, l: Level): Promise<TermsView | undefined> {
   if (!(await exists(db, l))) return undefined;
   const own = await ownTerms(db, l);
-  return { own, effective: resolve([own, ...(await above(db, l))]) };
+  return { own, effective: resolveAt(l, own, await above(db, l)) };
 }
 
 // Terminals and drivers with a method of their own take the rest from above:
@@ -194,12 +256,20 @@ async function settleBelow(tx: Tx, l: Level, startsOn: string) {
         `${name ?? at} is paid ${on.method} by terms of their own and takes the amount from here`,
         path,
       );
+    if (on.funding === "lower_rate" && on.wagePercent === null)
+      throw badInput(`${name ?? at} is paid at a lower rate and takes the percent from here`, "wagePercent");
     if (on.startsOn === null)
       await tx.update(perDiemTerms).set({ startsOn }).where(eq(perDiemTerms.id, row.id));
   }
 }
 
-export type TermsInput = { [K in keyof TermsFields]?: TermsFields[K] | undefined };
+export type TermsInput = { [K in keyof TermsFields]?: TermsFields[K] | undefined } & {
+  acceptTaxRisk?: boolean | undefined;
+};
+
+// Left out, these stay: an app from before them would change how people are
+// paid by saving an amount.
+const KEPT: Array<keyof TermsFields> = ["funding", "wagePercent", "driversChoose", "joined"];
 
 // Replaces the terms of one level: what is left out goes back to the level above.
 export async function putTerms(
@@ -215,7 +285,8 @@ export async function putTerms(
   if (!was) return undefined;
   const next: TermsFields = { ...NONE };
   for (const key of Object.keys(NONE) as Array<keyof TermsFields>)
-    (next as Record<string, unknown>)[key] = input[key] ?? null;
+    (next as Record<string, unknown>)[key] =
+      input[key] === undefined && KEPT.includes(key) ? was.own[key] : (input[key] ?? null);
   const today = await fleetToday(tx, now);
   const higher = await above(tx, l);
   if (next.startsOn !== null && (next.startsOn !== was.own.startsOn || was.effective.method === "none")) {
@@ -223,7 +294,14 @@ export async function putTerms(
     if (next.startsOn < first.toISOString().slice(0, 10))
       throw badInput(`startsOn may be at most ${MAX_DAYS_BACK} days back`, "startsOn");
   }
-  const on = resolve([next, ...higher]);
+  // No longer for the drivers who joined only. The others start today, never
+  // from when the first ones did, and those paid already keep their first day.
+  const everyone = was.effective.driversChoose && !resolveAt(l, next, higher).driversChoose;
+  const crew =
+    everyone && l.kind !== "crew" ? (await tx.select({ id: driver.id }).from(driver)).map((d) => d.id) : [];
+  const before = await termsFor(tx, crew);
+  if (crew.length && (next.startsOn === null || next.startsOn === was.own.startsOn)) next.startsOn = today;
+  const on = resolveAt(l, next, higher);
   // Switched on without a day: from today, never from whenever the level above
   // began. Already on: as it was, so days waiting for a statement stay payable.
   if (on.method !== "none" && next.startsOn === null) {
@@ -234,6 +312,13 @@ export async function putTerms(
     throw badInput("Per day needs a dailyAmount", "dailyAmount");
   if (on.method === "per_mile" && on.amountPerMile === null)
     throw badInput("Per mile needs an amountPerMile", "amountPerMile");
+  if (on.funding === "lower_rate" && on.wagePercent === null)
+    throw badInput("A lower rate needs a wagePercent", "wagePercent");
+  if (next.funding === "from_total" && was.effective.funding !== "from_total" && input.acceptTaxRisk !== true)
+    throw badInput(
+      "The IRS can treat per diem taken out of a fixed total as wages, all of it (Rev. Rul. 2012-25). Ask your accountant, then send acceptTaxRisk true",
+      "acceptTaxRisk",
+    );
   if (next.homeFacilityId !== null && next.homeFacilityId !== was.own.homeFacilityId) {
     const [f] = await tx
       .select({ lat: facility.lat })
@@ -250,12 +335,29 @@ export async function putTerms(
       ...next,
       dailyAmount: next.dailyAmount === null ? null : next.dailyAmount.toFixed(2),
       amountPerMile: next.amountPerMile === null ? null : next.amountPerMile.toFixed(4),
+      wagePercent: next.wagePercent === null ? null : next.wagePercent.toFixed(4),
       terminalId: l.kind === "terminal" ? l.id : null,
       driverId: l.kind === "crew" ? l.id : null,
       updatedBy: actor.principalId,
     });
   }
   await settleBelow(tx, l, was.effective.startsOn ?? today);
+  for (const [id, { terms }] of await termsFor(tx, crew)) {
+    const had = before.get(id)?.terms;
+    if (terms.method === "none" || !had || had.startsOn === null) continue;
+    const joined = had.method !== "none";
+    // Not under this level, or paid from before already.
+    if (joined && terms.startsOn !== null && terms.startsOn <= had.startsOn) continue;
+    const startsOn = joined ? had.startsOn : on.startsOn;
+    if (startsOn === null || startsOn === terms.startsOn) continue;
+    const own = await tx
+      .update(perDiemTerms)
+      .set({ startsOn })
+      .where(eq(perDiemTerms.driverId, id))
+      .returning();
+    if (!own.length)
+      await tx.insert(perDiemTerms).values({ driverId: id, startsOn, updatedBy: actor.principalId });
+  }
   writeEvent(tx, {
     type: `${PER_DIEM_TERMS_KIND}.updated`,
     entityKind: PER_DIEM_TERMS_KIND,
@@ -267,5 +369,5 @@ export async function putTerms(
     },
   });
   await queuePerDiemCount(tx, { full: true });
-  return { own: next, effective: resolve([next, ...higher]) };
+  return { own: next, effective: resolveAt(l, next, higher) };
 }

@@ -148,7 +148,8 @@ export async function replayOrRun<P extends Principal>(
         method,
         path,
         status: result.status,
-        body: result.body as object,
+        // An answer without a body (204) is null, which the column refuses.
+        body: (result.body ?? {}) as object,
         principalFingerprint: caller,
         createdAt: new Date(),
       })

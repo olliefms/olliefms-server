@@ -8,7 +8,6 @@ import {
   escrowAccount,
   escrowEntry,
   expense,
-  getTenantSetting,
   type PayAdjustmentKind,
   type PayDeductionFrequency,
   type PayDeductionKind,
@@ -21,7 +20,6 @@ import {
   settlementHold,
   settlementLine,
   settlementNumberCounter,
-  terminal,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -30,7 +28,16 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { daysToClose, FROM_PAY } from "../perDiem/statement.js";
-import { dayIn, payeesOf, payZoneOf, type Worked, workOut } from "./compute.js";
+import {
+  dayIn,
+  PAY_SCHEDULE_SETTING,
+  payeesOf,
+  payZoneOf,
+  scheduleOf,
+  tenantPaySchedule,
+  type Worked,
+  workOut,
+} from "./compute.js";
 import { assertNotSettled } from "./lock.js";
 import { isPayFrequency, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
 
@@ -43,7 +50,6 @@ export const SETTLEMENT_KIND = "settlement";
 export const PAY_ADJUSTMENT_KIND = "pay_adjustment";
 export const PAY_DEDUCTION_KIND = "pay_deduction";
 export const ESCROW_ACCOUNT_KIND = "escrow_account";
-export const PAY_SCHEDULE_SETTING = "settlements.pay_schedule";
 
 export type SettlementRow = typeof settlement.$inferSelect;
 export type SettlementLineRow = typeof settlementLine.$inferSelect;
@@ -76,10 +82,6 @@ const c = (v: number | string) => Math.round(Number(v) * 100);
 // ---------------------------------------------------------------------------
 // Pay schedules (ST5)
 
-export async function tenantPaySchedule(db: Pick<Tx, "select">): Promise<PaySchedule | null> {
-  return getTenantSetting<PaySchedule>(db, PAY_SCHEDULE_SETTING);
-}
-
 export async function setTenantPaySchedule(tx: Tx, actor: SignedIn, s: PaySchedule | null): Promise<void> {
   checkSchedule(s);
   const before = await tenantPaySchedule(tx);
@@ -103,22 +105,6 @@ export function checkSchedule(s: PaySchedule | null) {
       "A weekly or biweekly schedule needs an anchor: the first day of any one period",
       "anchor",
     );
-}
-
-// The schedule a driver is paid on: their terminal's, else the tenant's.
-export async function scheduleOf(db: Pick<Tx, "select">, driverId: string): Promise<PaySchedule | null> {
-  const [row] = await db
-    .select({
-      frequency: terminal.payFrequency,
-      anchor: terminal.payPeriodAnchor,
-      offset: terminal.payDayOffsetDays,
-    })
-    .from(driver)
-    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
-    .where(eq(driver.id, driverId));
-  if (row?.frequency && isPayFrequency(row.frequency))
-    return { frequency: row.frequency, anchor: row.anchor, payDayOffsetDays: row.offset ?? 0 };
-  return tenantPaySchedule(db);
 }
 
 // ---------------------------------------------------------------------------

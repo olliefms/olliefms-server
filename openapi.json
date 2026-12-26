@@ -12131,7 +12131,8 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Days guaranteed on which the driver was on no trip. A trip cancelled before its first stop fills none, nor does one still open more than a week after its last stop"
               },
               "tripsToCome": {
                 "type": "array",
@@ -13627,7 +13628,7 @@
               "startsOn",
               "from"
             ],
-            "description": "What applies here, and the level it is from; null: nothing is set"
+            "description": "What applies here, and the level it is from; null: nothing is set, or the driver settles through another"
           }
         },
         "required": ["own", "effective"]
@@ -72711,7 +72712,7 @@
         "tags": ["settlements"],
         "operationId": "settlements.update",
         "summary": "Change a statement's dates, days missed or notes",
-        "description": "Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. Accepts Idempotency-Key.",
+        "description": "Dates, minimumPayDaysMissed and driverNotes, which prints on the statement, change on a draft only (409 settlement-state); internalNotes change any time. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

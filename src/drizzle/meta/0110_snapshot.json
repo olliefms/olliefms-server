@@ -1,5 +1,5 @@
 {
-  "id": "fb2e2492-8a07-484f-a0c8-f9e3c776890c",
+  "id": "7b552d16-7816-41ec-9a5e-c7376bfa9c28",
   "prevId": "e8013d00-31fc-4baf-831f-d5f875f58950",
   "version": "7",
   "dialect": "postgresql",
@@ -25237,18 +25237,23 @@
         }
       },
       "indexes": {
-        "settlement_line_minimum_pay": {
-          "name": "settlement_line_minimum_pay",
+        "settlement_line_driver_idx": {
+          "name": "settlement_line_driver_idx",
           "columns": [
             {
               "expression": "driver_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"settlement_line\".\"kind\" in ('minimum_pay', 'minimum_pay_credit')",
           "concurrently": false,
           "method": "btree",
           "with": {}

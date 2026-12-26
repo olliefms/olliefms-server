@@ -31,7 +31,7 @@ The rest is optional:
 
 | Field | Default | What it does |
 | --- | --- | --- |
-| `per` | `week` | `week`: the figure is for 7 days, whatever the pay period's length. `period`: for the whole pay period |
+| `per` | `week` | `week`: the figure is for 7 days, whatever the pay period's length. `period`: for a whole pay period of the driver's schedule; a statement for other days, such as an early final one, has its share |
 | `ratePerMile` | the driver's `loadedRatePerMile`, else their terminal's | With `miles`: what a missing mile pays. Set it when drivers aren't paid by the mile |
 | `daysPerWeek` | 5 | The days a driver is to be available in a week |
 | `whenMissed` | `reduce` | What days not available do: `reduce` the minimum by their share, or `lose` it for that period |
@@ -81,7 +81,9 @@ available throughout, so the whole minimum is owed. With five days a week and
 `reduce`, two days missed make $1,000 into $600. Changing the period's dates
 clears it. Someone hired or terminated partway is guaranteed the days they were
 employed, with nothing to enter for the rest. Days an earlier statement was for
-are never guaranteed again.
+are never guaranteed again, that of a driver they settled through included.
+A trip cancelled before its first stop doesn't fill days, nor does one still open
+more than a week after its last stop: complete or cancel those.
 
 ### A trip paid later
 
@@ -89,7 +91,7 @@ A trip is paid on the statement of the period it ends in. One driven over the
 cutoff leaves the first period short, and that is made up; when the trip is then
 paid, a `minimum_pay_credit` line takes back what was made up for the days
 driven in the first period. It is never more than was made up, nor more than that part of the
-trip pays. For example, at $1,000 a week:
+trip pays at the driver's full rates. For example, at $1,000 a week:
 
 | | First week | Second week |
 | --- | --- | --- |
@@ -102,7 +104,8 @@ In the second week only the four days driven in it, $1,200, count towards that
 week's minimum. The same goes for a trip whose paperwork came late and one held
 over. Tell drivers
 of this before you turn it on. With `creditsLaterTrips: false` they
-keep both.
+keep both. Switching it later doesn't change what was made up before: a trip
+gives back by the setting its days were made up under.
 
 ## Inspecting and fixing
 

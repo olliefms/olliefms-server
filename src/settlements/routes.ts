@@ -34,6 +34,7 @@ import {
   presentSettlement,
   settlementListFilter,
 } from "../policy/settlements.js";
+import { tenantPaySchedule } from "./compute.js";
 import { renderSettlementPdf } from "./pdf.js";
 import {
   approveSettlement,
@@ -61,7 +62,6 @@ import {
   setTenantPaySchedule,
   statementDriver,
   statementsOfAdjustments,
-  tenantPaySchedule,
   updateAdjustment,
   updateDeduction,
   updateEscrowAccount,
@@ -200,7 +200,11 @@ const Settlement = z
         }),
         daysToWork: z.number().openapi({ description: "The days the driver was to be available" }),
         daysMissed: z.number().nullable().openapi({ description: "As minimumPayDaysMissed" }),
-        daysWithoutTrip: z.array(z.string()),
+        daysWithoutTrip: z.array(z.string()).openapi({
+          description:
+            "Days guaranteed on which the driver was on no trip. A trip cancelled before its first stop fills none, " +
+            "nor does one still open more than a week after its last stop",
+        }),
         tripsToCome: z.array(z.string()).openapi({
           description:
             "Trips driven in the period and on no statement yet (under way, not completed, or held over): they are paid later",
@@ -655,7 +659,7 @@ const patchSettlementRoute = classifyRoute(
     path: "/v1/settlements/{id}",
     operationId: "settlements.update",
     summary: "Change a statement's dates, days missed or notes",
-    description: `Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
+    description: `Dates, minimumPayDaysMissed and driverNotes, which prints on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
     request: { params: Id, ...body(SettlementPatch) },
     responses: {
       200: ok("The statement", Settlement),

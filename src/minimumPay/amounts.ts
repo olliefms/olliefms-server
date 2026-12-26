@@ -42,20 +42,30 @@ export function coveredDays(
 // days they weren't available out of those they were to work.
 export function minimumFor(
   g: Guarantee,
-  period: Days,
-  // The part of it that is theirs to be guaranteed; null: none of it.
+  // The days that are theirs to be guaranteed; null: none.
   covered: Days | null,
   daysMissed: number,
+  // The pay period a day is in on the driver's schedule. A statement for other
+  // days, such as one off the schedule, guarantees its share of that period.
+  periodOf: (day: string) => Days,
 ): { minimum: number; daysToWork: number } {
   if (!covered) return { minimum: 0, daysToWork: 0 };
   const days = daysIn(covered.first, covered.last);
   const daysToWork = (g.daysPerWeek * days) / 7;
-  const full = (g.value * days) / (g.per === "week" ? 7 : daysIn(period.first, period.last));
+  const lengthOf = (day: string) => {
+    const p = periodOf(day);
+    return daysIn(p.first, p.last);
+  };
+  const share =
+    g.per === "week"
+      ? days / 7
+      : eachDay(covered.first, covered.last).reduce((n, d) => n + 1 / lengthOf(d), 0);
   const missed = Math.min(daysMissed, daysToWork);
-  const share = missed === 0 ? 1 : g.whenMissed === "lose" ? 0 : (daysToWork - missed) / daysToWork;
-  return { minimum: full * share, daysToWork };
+  const kept = missed === 0 ? 1 : g.whenMissed === "lose" ? 0 : (daysToWork - missed) / daysToWork;
+  return { minimum: g.value * share * kept, daysToWork };
 }
 
+// Its days are those it guaranteed, not its whole period.
 export type EarlierTopUp = Days & {
   settlementId: string;
   number: string;
@@ -85,7 +95,7 @@ export function creditsFor(topUps: EarlierTopUp[], trips: PaidTrip[]): Credit[] 
     let left = s.left;
     for (const t of trips) {
       const part = overlap(s, t) / daysIn(t.first, t.last);
-      // Never more than that part of the trip pays.
+      // Never more than that part of the trip pays at the full rates.
       const cents = Math.round(Math.min(left, t.worth(s.settlementId) * part, t.pay * part));
       if (cents <= 0) continue;
       left -= cents;

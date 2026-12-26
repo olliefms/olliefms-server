@@ -6,6 +6,7 @@ import {
   escrowAccount,
   escrowEntry,
   expense,
+  getTenantSetting,
   OPTIONAL_DEDUCTIONS,
   type PayAdjustmentKind,
   type PayDeductionKind,
@@ -23,6 +24,7 @@ import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay
 import { FROM_PAY, type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips, percentPaid } from "../trips/store.js";
+import { isPayFrequency, type PaySchedule, periodOf } from "./schedule.js";
 
 // What a statement counts (ST6, ST10): everything payable for its driver (and
 // the hired drivers who settle through them, ST7) dated on or before its
@@ -90,6 +92,27 @@ export async function payZoneOf(db: Db, driverId: string): Promise<string> {
     .from(terminal)
     .where(eq(terminal.isDefault, true));
   return home?.tz ?? "UTC";
+}
+
+export const PAY_SCHEDULE_SETTING = "settlements.pay_schedule";
+export async function tenantPaySchedule(db: Pick<Tx, "select">): Promise<PaySchedule | null> {
+  return getTenantSetting<PaySchedule>(db, PAY_SCHEDULE_SETTING);
+}
+
+// The schedule a driver is paid on: their terminal's, else the tenant's.
+export async function scheduleOf(db: Pick<Tx, "select">, driverId: string): Promise<PaySchedule | null> {
+  const [row] = await db
+    .select({
+      frequency: terminal.payFrequency,
+      anchor: terminal.payPeriodAnchor,
+      offset: terminal.payDayOffsetDays,
+    })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(eq(driver.id, driverId));
+  if (row?.frequency && isPayFrequency(row.frequency))
+    return { frequency: row.frequency, anchor: row.anchor, payDayOffsetDays: row.offset ?? 0 };
+  return tenantPaySchedule(db);
 }
 
 // The statement's driver and the hired drivers who settle through them.
@@ -474,8 +497,13 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
           !holds.has(`adjustment:${a.id}`),
       )
       .reduce((n, a) => n + c(Number(a.amount)), 0) / 100;
+  const schedule = await scheduleOf(db, s.driverId);
   const minimumPay = await minimumPayOf(db, s, {
     zone,
+    periodOf: (day) => {
+      const p = schedule && periodOf(schedule, day);
+      return p ? { first: p.start, last: p.end } : { first: s.periodStart, last: s.periodEnd };
+    },
     trips: ownTrips,
     otherPay: ownPay("other_earning"),
     bonuses: ownPay("bonus"),

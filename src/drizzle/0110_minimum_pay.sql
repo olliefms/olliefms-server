@@ -33,7 +33,7 @@ ALTER TABLE "minimum_pay_terms" ADD CONSTRAINT "minimum_pay_terms_driver_id_driv
 ALTER TABLE "minimum_pay_terms" ADD CONSTRAINT "minimum_pay_terms_updated_by_principal_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "minimum_pay_terms_once" ON "minimum_pay_terms" USING btree (tenant_id,coalesce("driver_id", '00000000-0000-0000-0000-000000000000'::uuid));--> statement-breakpoint
 CREATE INDEX "minimum_pay_terms_driver_idx" ON "minimum_pay_terms" USING btree ("driver_id");--> statement-breakpoint
-CREATE INDEX "settlement_line_minimum_pay" ON "settlement_line" USING btree ("driver_id") WHERE "settlement_line"."kind" in ('minimum_pay', 'minimum_pay_credit');--> statement-breakpoint
+CREATE INDEX "settlement_line_driver_idx" ON "settlement_line" USING btree ("driver_id","kind");--> statement-breakpoint
 ALTER TABLE "settlement" ADD CONSTRAINT "settlement_minimum_pay_days" CHECK ("settlement"."minimum_pay_days_missed" >= 0);--> statement-breakpoint
 ALTER TABLE "settlement_line" ADD CONSTRAINT "settlement_line_kind_known" CHECK ("settlement_line"."kind" in ('trip_pay', 'reimbursement', 'expense_deduction', 'adjustment', 'deduction', 'carried_balance', 'per_diem', 'per_diem_excess', 'minimum_pay', 'minimum_pay_credit'));--> statement-breakpoint
 ALTER TABLE "minimum_pay_terms" ENABLE ROW LEVEL SECURITY--> statement-breakpoint

@@ -9,6 +9,10 @@ export type CrewTrip = TripSpan & {
   from: number;
   // Still on it: it goes on their statement, not another's.
   present: boolean;
+  // Its last arrival or departure; null: it got to no stop.
+  lastStopAt: number | null;
+  // Not delivered, completed or cancelled.
+  open: boolean;
   // The trucks it went with, one after the other.
   rides: Ride[];
 };
@@ -32,6 +36,9 @@ export async function crewTrips(
       deliveredAt: trip.deliveredAt,
       completedAt: trip.completedAt,
       cancelledAt: trip.cancelledAt,
+      lastStop: sql<
+        string | null
+      >`(select max(greatest(s.actual_arrival, s.actual_departure)) from ${tripStop} s where s.trip_id = ${trip}.id)`,
       present: sql<boolean>`${driverId}::uuid in (${trip.driverId}, coalesce(${trip.coDriverId}, ${trip.driverId}))`,
       firstIn: sql<
         string | null
@@ -99,6 +106,8 @@ export async function crewTrips(
     out.push({
       id: t.id,
       present: t.present,
+      lastStopAt: t.lastStop ? new Date(t.lastStop).getTime() : null,
+      open: !(t.deliveredAt ?? t.completedAt ?? t.cancelledAt),
       ...(mine as Span),
       began: began === null || began >= mine.to ? null : Math.max(mine.from, began),
       rides,

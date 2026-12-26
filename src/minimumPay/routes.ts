@@ -103,7 +103,10 @@ const Terms = z
     effective: z
       .object({ ...fields, from: z.enum(["own", "company"]) })
       .nullable()
-      .openapi({ description: "What applies here, and the level it is from; null: nothing is set" }),
+      .openapi({
+        description:
+          "What applies here, and the level it is from; null: nothing is set, or the driver settles through another",
+      }),
   })
   .openapi("MinimumPayTerms");
 

@@ -98,16 +98,18 @@ async function ownTerms(db: Read, l: Level): Promise<Terms | null> {
 }
 
 // The terms of a level and what applies there; undefined: no such driver. The
-// company's are for company drivers: whoever hires out their own truck has a
+// company's are for company drivers, and nothing applies to one who settles
+// through another, whose statement their pay is on: whoever hires out their own truck has a
 // guarantee only by terms of their own.
 export async function readTerms(db: Read, l: Level): Promise<TermsView | undefined> {
   const own = await ownTerms(db, l);
   if (l.kind === "company") return { own, effective: own && { ...own, from: "company" } };
   const [d] = await db
-    .select({ classification: driver.classification })
+    .select({ classification: driver.classification, through: driver.settlesThroughDriverId })
     .from(driver)
     .where(eq(driver.id, l.id));
   if (!d) return undefined;
+  if (d.through) return { own, effective: null };
   if (own) return { own, effective: { ...own, from: "own" } };
   const theirs = d.classification === "company" ? await ownTerms(db, { kind: "company" }) : null;
   return { own, effective: theirs && { ...theirs, from: "company" } };

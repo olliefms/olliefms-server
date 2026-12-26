@@ -38,15 +38,19 @@ days had no trip, so whoever approves it can see what they are paying for.
   an owner-operator is a contract term, so it is set on that driver.
 - **MP4. For a week or for the pay period.** A week's counts by days, so it fits
   half-month periods. The minimum is measured over the whole period: a good week
-  makes up for a poor one in a two-week period.
+  makes up for a poor one in a two-week period. A pay period's is spread over
+  the days of the period on the driver's schedule, so a statement off the
+  schedule guarantees its share and not the whole again.
 - **MP5. Days not available lower it, or lose it.** By the company's choice; in
   proportion to the days a week the driver is to work, five by default.
 - **MP6. Somebody says how many days were missed.** Nothing here records time off,
   and no trip can mean "no freight" (owed) or "at home" (not owed). So approval
   asks, but only when pay is being made up and trips don't account for a full
-  week. Guessing would pay for vacations or short drivers who waited.
+  week. A trip cancelled before its first stop accounts for no day, nor does one
+  left open more than a week after its last stop. Guessing would pay for vacations or short drivers who waited.
 - **MP7. Only days employed, and on no earlier statement, are guaranteed.** Two
-  statements may cover the same day, when a schedule changes for one.
+  statements may cover the same day, when a schedule changes for one. The
+  statement of a driver they settled through counts as theirs once it paid them.
 - **MP8. Stop and detention pay and other pay count towards it, bonuses don't,**
   each a switch. A bonus that a short week swallows is no incentive.
 - **MP9. Per diem never counts.** It repays expenses. If it counted, the top-up
@@ -60,8 +64,10 @@ days had no trip, so whoever approves it can see what they are paying for.
   the days it was driven, never more than was made up or than that part pays. It
   covers trips under way at the cutoff, late paperwork and trips the office held
   over. For the same reason only the days a trip was driven in this period count
-  now, so last week's work never uses up this week's minimum. On by default; a company that means its top-ups to be kept switches it
-  off.
+  now, so last week's work never uses up this week's minimum. On by default; a company
+  that means its top-ups to be kept switches it off. The switch as it was when
+  the days were made up decides, so changing it never pays a trip twice or not at
+  all.
 - **MP11. Terms apply to what isn't approved yet**, from the first period that
   begins on `startsOn`: today unless given, so switching it on doesn't reach into
   the week under way, and at most 35 days back. While a minimum applies the day

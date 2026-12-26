@@ -339,7 +339,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) => `Review the ${str(d.name, "bonus")} for ${str(d.period, "the period")}`,
     body: (d) =>
-      `${str(d.drivers, "1")} ${Number(d.drivers) === 1 ? "driver" : "drivers"}, ${dollars(d.total)} so far. Nothing is paid until it is approved.`,
+      `For ${str(d.drivers, "1")} driver${Number(d.drivers) === 1 ? "" : "s"}, ${dollars(d.total)} so far. Nothing is paid until it is approved.`,
     path: () => "/bonuses",
   },
   "settlement.pay_due": {

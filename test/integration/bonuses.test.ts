@@ -632,3 +632,113 @@ describe("notices", () => {
     expect(JSON.stringify(jobs)).toContain("bonus.review_ready");
   });
 });
+
+describe("records that change around a decision", () => {
+  const daysAgo = (d: number) => new Date(Date.parse(today) - d * 24 * HOUR).toISOString().slice(0, 10);
+  const hire = (id: string, body: Record<string, unknown>) =>
+    ok(send(owner, "PATCH", `/v1/drivers/${id}`, body));
+
+  it("doesn't ask for a sign-on bonus again when the hire date changes", async () => {
+    const who = await newDriver({ hiredOn: daysAgo(80) });
+    const prog = await program(
+      { who: { driverIds: [who.id] }, event: { on: "hired", installments: [{ days: 30, amount: 500 }] } },
+      { period: "event", startsOn: daysAgo(300) },
+    );
+    const award = (
+      await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: "hired:30", seen: 500 }]))
+    ).items[0];
+    expect(award.to).toBe(daysAgo(50));
+    // Later, earlier, and so early that the list no longer looks there.
+    for (const days of [60, 90, 200]) {
+      await hire(who.id, { hiredOn: daysAgo(days) });
+      expect((await review(prog.id)).items).toEqual([]);
+    }
+    // Not 30 days ago yet: there is no such bonus for now.
+    await hire(who.id, { hiredOn: daysAgo(5) });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "changed", result: null, award: { id: award.id } },
+    ]);
+    await ok(send(owner, "POST", `/v1/bonus-awards/${award.id}/keep`, { seen: null }));
+    expect((await review(prog.id)).items).toEqual([]);
+  });
+
+  it("flags a bonus whose driver turns out to have left before the period's end", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100);
+    const prog = await program({
+      who: { driverIds: [who.id], minDaysEmployed: 30 },
+      base: { basis: "amount", rate: 100 },
+    });
+    await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: LAST, seen: 100 }]));
+    expect((await review(prog.id)).items).toEqual([]);
+    await hire(who.id, { terminatedOn: inMonth(-1, 10) });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "changed", result: { amount: 0, notEmployed: true } },
+    ]);
+  });
+
+  it("waits for a trip to be closed before a set amount is paid for it", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100, { open: true });
+    const prog = await program({ who: { driverIds: [who.id] }, base: { basis: "amount", rate: 100 } });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "waiting", result: { amount: null, waiting: [{ for: "trip_open" }] } },
+    ]);
+  });
+
+  it("takes the rules it gave back as no change", async () => {
+    const prog = await program({ base: { basis: "per_mile", rate: 0.02 } });
+    const same = await ok(
+      send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules: prog.rules, endsOn: lastOf(0) }),
+    );
+    expect(same).toMatchObject({ next: null, endsOn: lastOf(0) });
+  });
+
+  it("refuses numbers and days that make no sense", async () => {
+    const bad = (rules: unknown) =>
+      refused(
+        send(owner, "POST", "/v1/bonus-programs", {
+          name: `Bad ${++n}`,
+          category: "other",
+          period: "month",
+          startsOn: month(0),
+          rules,
+        }),
+        400,
+        "validation",
+      );
+    await bad({ base: { basis: "amount", rate: 1e-9 } });
+    await bad({ base: { basis: "per_mile", rate: 2 } });
+    const prog = await program({ base: { basis: "amount", rate: 10 } });
+    await refused(
+      send(owner, "GET", `/v1/bonus-programs/${prog.id}/results?on=9999-12-31`),
+      400,
+      "validation",
+    );
+  });
+
+  it("is decided once when two decide at the same time", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100);
+    const prog = await program({ who: { driverIds: [who.id] }, base: { basis: "amount", rate: 100 } });
+    const item = { programId: prog.id, driverId: who.id, key: LAST, seen: 100 };
+    const both = await Promise.all([decide("approved", [item]), decide("approved", [item])]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const paid = await ok(send(owner, "GET", `/v1/pay-adjustments?driverId=${who.id}`));
+    expect(paid.items).toHaveLength(1);
+    await refused(
+      send(owner, "PATCH", `/v1/pay-adjustments/${paid.items[0].id}`, { occurredOn: "2030-01-01" }),
+      409,
+      "bonus-decided",
+    );
+  });
+
+  it("takes an excuse for paperwork at a delivery only", async () => {
+    const who = await newDriver();
+    const trip = await haul(who.id, inMonth(-1, 3), 100);
+    const at = (stop: string) => `/v1/trips/${trip.id}/stops/${stop}/bonus-excuses/paperwork`;
+    const pickup = (trip as Rec).stops[0].id;
+    await refused(send(owner, "PUT", at(pickup), { reason: "x" }), 400, "validation");
+    await ok(send(owner, "PUT", at(trip.delivery), { reason: "Scanner broke" }));
+  });
+});

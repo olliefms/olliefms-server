@@ -14032,6 +14032,10 @@
             "type": "boolean",
             "description": "No trip in the period, so nothing is paid for it"
           },
+          "notEmployed": {
+            "type": "boolean",
+            "description": "Decided already, but the driver didn't work here on its last day after all, or not for long enough: it comes to 0"
+          },
           "event": {
             "type": ["object", "null"],
             "properties": {
@@ -14058,6 +14062,7 @@
           "measured",
           "capped",
           "noTrips",
+          "notEmployed",
           "event"
         ]
       },
@@ -14537,7 +14542,7 @@
                 },
                 "seen": {
                   "type": ["number", "null"],
-                  "description": "The amount that was shown; null: it could not be worked out yet"
+                  "description": "The amount that was shown; null: it could not be worked out yet, or is no longer there"
                 },
                 "amount": {
                   "type": "number",
@@ -14567,7 +14572,7 @@
         "properties": {
           "seen": {
             "type": ["number", "null"],
-            "description": "The amount that was shown; null: it could not be worked out yet"
+            "description": "The amount that was shown; null: it could not be worked out yet, or is no longer there"
           }
         },
         "required": ["seen"],

@@ -70,6 +70,10 @@ and a company can try a program on past months before it promises anything.
   the same split as pay rates and statements. The safety office keeps the safety record
   without seeing pay.
 
+- **BN18. Sign-on, referral and anniversary bonuses are paid once for a driver,** also when
+  their hire date changes. A corrected date and a second hiring look the same in the
+  record, and paying twice is the worse mistake; a new sign-on bonus is added by hand.
+
 ## Not done
 
 - Overtime. A promised bonus raises the overtime rate of a driver who is owed overtime (29

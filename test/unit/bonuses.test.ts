@@ -91,6 +91,11 @@ describe("what a bonus pays", () => {
     expect(run({ base: { basis: "percent", rate: 2.5 } }, { trips }).amount).toBe(25);
   });
 
+  it("rounds half a cent up", () => {
+    const base = { basis: "per_mile", rate: 0.015 } as const;
+    expect(run({ base }, { trips: [trip({ miles: 513 })] }).amount).toBe(7.7);
+  });
+
   it("pays nothing when a must is missed, and never more than its most", () => {
     const base = { basis: "amount", rate: 500 } as const;
     expect(run({ base, musts: [{ measure: "miles", goal: 1001 }] })).toMatchObject({

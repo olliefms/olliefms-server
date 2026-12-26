@@ -1117,7 +1117,7 @@ export async function updateAdjustment(tx: Tx, actor: SignedIn, id: string, patc
     changed.push("documentsWaivedReason");
   }
   if (!changed.length) return before;
-  if (changed.includes("amount") || changed.includes("note")) await assertNoBonus(tx, id);
+  if (["amount", "note", "occurredOn"].some((f) => changed.includes(f))) await assertNoBonus(tx, id);
   await checkAdjustmentLinks(tx, { ...before, ...next } as PayAdjustmentRow);
   const [row] = (await tx.update(payAdjustment).set(next).where(eq(payAdjustment.id, id)).returning()) as [
     PayAdjustmentRow,

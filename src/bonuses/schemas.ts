@@ -12,9 +12,11 @@ import { BONUS_BASES, MEASURE_NAMES } from "./rules.js";
 
 // What bonuses look like over HTTP (src/bonuses/routes.ts).
 
-const places = (n: number, digits: number) =>
-  Math.abs(Math.round(n * 10 ** digits) - n * 10 ** digits) < 1e-6;
-export const day = z.string().date();
+const places = (n: number, digits: number) => Number(n.toFixed(digits)) === n;
+export const day = z
+  .string()
+  .date()
+  .refine((d) => d >= "1950" && d < "2200", "must be from 1950 to 2199");
 const dollars = z
   .number()
   .positive()
@@ -189,10 +191,9 @@ export const PreviewBody = z
   })
   .openapi("BonusPreview");
 
-const seen = z
-  .number()
-  .nullable()
-  .openapi({ description: "The amount that was shown; null: it could not be worked out yet" });
+const seen = z.number().nullable().openapi({
+  description: "The amount that was shown; null: it could not be worked out yet, or is no longer there",
+});
 export const DecideBody = z
   .object({
     decision: z.enum(BONUS_DECISIONS),
@@ -318,6 +319,11 @@ export const Result = z
     ),
     capped: z.boolean(),
     noTrips: z.boolean().openapi({ description: "No trip in the period, so nothing is paid for it" }),
+    notEmployed: z.boolean().openapi({
+      description:
+        "Decided already, but the driver didn't work here on its last day after all, or not for long enough: it " +
+        "comes to 0",
+    }),
     event: z.object({ on: z.string(), day: z.string(), about: z.string().nullable() }).nullable(),
   })
   .openapi("BonusResult");

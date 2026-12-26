@@ -4,7 +4,7 @@ The admin and deployer guide to bonus pay: safety, performance, fuel, clean insp
 referral, anniversary and sign-on bonuses, or any other a company thinks of. OllieFMS
 keeps score from the trips and records, shows drivers where they stand, and puts what the
 office approves on the [pay statement](settlements.md). The decisions behind it are BN1 to
-BN17 in [bonuses.md](../design/bonuses.md).
+BN18 in [bonuses.md](../design/bonuses.md).
 
 Nothing is paid until a company sets up a program and approves what it comes to. Bonuses
 are part of the `driver_pay` [feature](feature-switches.md); the safety record and driver
@@ -55,7 +55,8 @@ a mile with no preventable accident or violation, and on top 1 cent a mile at 95
 | `paperworkHours` | How long after leaving a delivery its POD is on time; 24 when left out |
 
 Pay is `per_mile` (dollars for each mile, loaded and deadhead), `amount` (dollars) or
-`percent` (of what the driver's trips paid, never of per diem or reimbursements).
+`percent` (of what the driver's trips paid, never of per diem or reimbursements). A rate is
+at most 1 dollar a mile, so that cents typed as dollars are caught.
 
 A driver earns a period's bonus if they still worked at the company on its last day and
 had a trip in it. Trips count on the day they were delivered, in the driver's pay time
@@ -67,7 +68,7 @@ zone, once completed. Each of a team gets all the trip's miles, as in their pay.
 | --- | --- |
 | `miles`, `trips`, `loads` | Completed trips |
 | `on_time_percent` | Pickups and deliveries with an appointment and an arrival time |
-| `paperwork_percent` | Each load delivered: when its POD was added (a BOL, for customers that take one) |
+| `paperwork_percent` | Each load delivered: when its first POD was added; for customers that take a BOL, also one added after the truck got to the delivery |
 | `inspections_percent` | Trips with an [inspection report](inspection-reports.md) signed in the truck, from a day before to a day after |
 | `preventable_accidents`, `violations`, `failed_inspections`, `complaints`, `clean_inspections` | The safety record |
 | `fuel_mpg`, `idle_percent`, `speeding_events`, `hard_braking_events`, `safety_score` | The monthly driver measures |
@@ -87,6 +88,11 @@ With `"period": "event"`, `rules.event` takes the place of musts, base and extra
 | `anniversary` | Each year since the hire date; `perYear` multiplies by the years | `{ "on": "anniversary", "amount": 150, "perYear": true }` |
 | `hired` | A sign-on bonus, so many days after the hire date | `{ "on": "hired", "installments": [{ "days": 30, "amount": 500 }, { "days": 180, "amount": 1000 }] }` |
 | `referral` | The driver who referred a new one, so many days after that one was hired | `{ "on": "referral", "installments": [{ "days": 90, "amount": 750 }] }` |
+
+A driver without a hire date has no sign-on, referral or anniversary bonus, so fill it in.
+Each of these is paid once for a driver, however often their hire date changes: for one
+who left and came back, add a new sign-on bonus by hand as a
+[pay adjustment](settlements.md#pay-adjustments).
 
 A sign-on or referral bonus is for drivers hired on or after `startsOn`, and pays while
 they (and whoever referred them) are still here. Say who referred a driver with
@@ -149,7 +155,7 @@ paperwork, name the load's delivery stop. `DELETE` counts it again. Drivers read
 
 ## Approving
 
-From the day after a period ends, `GET /v1/bonus-awards/review`
+From the day after a period ends (by the driver's own time zone), `GET /v1/bonus-awards/review`
 (`driver-settlements:read`) lists what waits for the office, and holders of that scope get
 a `bonus.review_ready` notification. It looks back 3 months, 2 quarters, a year, or 100
 days for events; `from` looks back further. Drivers who earned nothing aren't on it: see
@@ -159,7 +165,7 @@ days for events; `from` looks back further. Drivers who earned nothing aren't on
 | --- | --- | --- |
 | `to_review` | Worked out | Approve or decline it |
 | `waiting` | `result.waiting` says what is missing: a trip not closed, miles, pay, a finding, a month's measure, paperwork still in time, a hire date | Fill it in, or pay an amount by hand with a reason |
-| `changed` | A record changed after you decided | Undo the decision and decide again, or `POST /v1/bonus-awards/{id}/keep` |
+| `changed` | A record changed after you decided, such as an accident or the driver's last day | Undo the decision and decide again, or `POST /v1/bonus-awards/{id}/keep` |
 
 `POST /v1/bonus-awards` (`driver-settlements:write`) approves or declines up to 200 at once,
 all or none. `seen` is the amount you were shown: if it no longer comes to that, nothing is
@@ -168,7 +174,7 @@ the driver reads.
 
 An approved bonus becomes a pay adjustment dated the last day of the period, and goes on
 the driver's next statement as a line of its own, `Bonus: Safe and on time, Q1 2027`, with
-how it was worked out in the line's `detail.bonus`. The adjustment's amount and note change
+how it was worked out in the line's `detail.bonus`. The adjustment's amount, note and day change
 only here (409 `bonus-decided`): `POST /v1/bonus-awards/{id}/undo` voids it, unless an
 approved statement pays it already (409 `settled`). Nothing is ever taken back by itself.
 

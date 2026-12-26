@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, arrayOverlaps, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
   bonusExcuse,
@@ -178,9 +178,11 @@ async function stopsOf(db: Db, tripIds: string[]): Promise<Map<string, Stop[]>> 
   return out;
 }
 
-// When each load's delivery paperwork first came in.
-async function paperwork(db: Db, loadIds: string[]): Promise<Map<string, Date>> {
-  const out = new Map<string, Date>();
+// When paperwork that can prove each load's delivery came in: PODs, and BOLs
+// for the customers that take one.
+type Paper = { type: string; at: number };
+async function paperwork(db: Db, loadIds: string[]): Promise<Map<string, Paper[]>> {
+  const out = new Map<string, Paper[]>();
   for (const ids of parts(loadIds)) {
     const [papers, terms] = [
       await documentsOfLoads(db, ids),
@@ -195,9 +197,8 @@ async function paperwork(db: Db, loadIds: string[]): Promise<Map<string, Date>> 
       ),
     ];
     const wanted = [...papers.entries()].flatMap(([loadId, docs]) => {
-      const pods = docs.filter((d) => d.type === "pod");
-      const those = pods.length ? pods : terms.get(loadId) ? docs.filter((d) => d.type === "bol") : [];
-      return those.map((d) => ({ loadId, id: d.id }));
+      const those = docs.filter((d) => d.type === "pod" || (d.type === "bol" && terms.get(loadId)));
+      return those.map((d) => ({ loadId, id: d.id, type: d.type }));
     });
     for (const some of parts(wanted)) {
       const at = new Map(
@@ -213,10 +214,9 @@ async function paperwork(db: Db, loadIds: string[]): Promise<Map<string, Date>> 
             )
         ).map((r) => [r.id, r.at]),
       );
-      for (const { loadId, id } of some) {
+      for (const { loadId, id, type } of some) {
         const when = at.get(id);
-        const first = out.get(loadId);
-        if (when && (!first || when < first)) out.set(loadId, when);
+        if (when) out.set(loadId, [...(out.get(loadId) ?? []), { type, at: when.getTime() }]);
       }
     }
   }
@@ -279,7 +279,7 @@ export async function factsOf(
           excuses.set(`${x.what}:${x.tripStopId}`, x.reason);
     const inBy = needs.papers
       ? await paperwork(db, [...new Set([...stops.values()].flat().map((s) => s.loadId))])
-      : new Map<string, Date>();
+      : new Map<string, Paper[]>();
     // Who was in the truck of each report, and when it was signed.
     const reports = new Map<string, number[]>();
     if (needs.inspections) {
@@ -294,6 +294,10 @@ export async function factsOf(
           and(
             gte(inspectionReport.inspectedAt, new Date(midnight(span.from, "UTC") - 32 * DAY)),
             lt(inspectionReport.inspectedAt, new Date(midnight(span.to, "UTC") + 3 * DAY)),
+            // One driver's page doesn't read the whole fleet's.
+            crew.length <= PART
+              ? or(inArray(inspectionReport.driverId, ids), arrayOverlaps(inspectionReport.driverIds, ids))
+              : undefined,
           ),
         );
       for (const r of signed)
@@ -331,13 +335,22 @@ export async function factsOf(
         ),
         papers: [...deliveries.values()].map((s) => {
           const left = (s.departure as Date).getTime();
-          const at = inBy.get(s.loadId);
+          // A BOL from before the truck got there was signed at the pickup.
+          const there = (s.arrival ?? (s.departure as Date)).getTime();
+          const at = (inBy.get(s.loadId) ?? [])
+            .filter((d) => d.type === "pod" || d.at >= there)
+            .reduce<number | null>((first, d) => (first === null || d.at < first ? d.at : first), null);
+          // Said of any of the load's deliveries on this trip.
+          const excuse = mine
+            .filter((o) => o.type === "delivery" && o.loadId === s.loadId)
+            .map((o) => excuses.get(`paperwork:${o.id}`))
+            .find((r) => r !== undefined);
           return {
             stopId: s.id,
             name: s.name,
-            hours: at ? Math.max(0, (at.getTime() - left) / HOUR) : null,
+            hours: at === null ? null : Math.max(0, (at - left) / HOUR),
             since: (now.getTime() - left) / HOUR,
-            excused: excuses.get(`paperwork:${s.id}`) ?? null,
+            excused: excuse ?? null,
           };
         }),
       };

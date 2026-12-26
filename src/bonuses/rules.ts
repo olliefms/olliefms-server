@@ -246,10 +246,15 @@ export type BonusResult = {
   capped: boolean;
   // No trip in the period: nothing is paid for it.
   noTrips: boolean;
+  // Decided already, and the driver turns out not to have worked here on the
+  // period's last day, or not for long enough: nothing is due.
+  notEmployed: boolean;
   event: { on: EventRule["on"]; day: string; about: string | null } | null;
 };
 
-const cents = (n: number) => Math.round((n + Number.EPSILON * Math.sign(n)) * 100) / 100;
+// To the cent, half a cent up. Twelve digits first: 513 x 0.015 is 7.695, and
+// a computer's 7.694999999999999.
+const cents = (n: number) => Math.round(Number((n * 100).toPrecision(12))) / 100;
 const MOST_ITEMS = 100;
 
 type Found = Measured & {
@@ -467,6 +472,9 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
   const noTrips = f.trips.length === 0;
 
   if (r.who.minDaysEmployed !== null && d.hiredOn === null) waiting.push({ for: "hire_date" });
+  // A trip counts once it is closed: with none closed yet, nothing is certain.
+  if (f.trips.every((t) => t.open))
+    for (const t of f.trips) waiting.push({ for: "trip_open", tripId: t.id, tripNumber: t.number });
 
   let failed = noTrips;
   const musts = r.musts.map(({ measure, goal }) => {
@@ -547,9 +555,19 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
     measured: [...found.values()].map(({ waiting: _, exact: __, ...m }) => m),
     capped,
     noTrips,
+    notEmployed: false,
     event: null,
   };
 }
+
+// What a decided bonus comes to once its driver no longer had the time in.
+export const withoutPay = (r: BonusResult): BonusResult => ({
+  ...r,
+  amount: 0,
+  soFar: 0,
+  waiting: [],
+  notEmployed: true,
+});
 
 // The part of a driver's facts that belongs to a span.
 export const factsIn = (f: DriverFacts, s: Span): DriverFacts => {
@@ -578,6 +596,7 @@ export const eventResult = (
   measured: [],
   capped: false,
   noTrips: false,
+  notEmployed: false,
   event,
 });
 
@@ -615,17 +634,21 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
   for (const s of a.safety) {
     if (s.kind !== "roadside_inspection" || !within(s.day) || !runsOn(s.day)) continue;
     const rule = ruleOn(s.day);
-    if (rule?.event.on !== "clean_inspection" || !may(rule.who, s.day)) continue;
-    if (s.finding === "violations") continue;
+    if (rule?.event.on !== "clean_inspection" || s.finding === "violations") continue;
     const e = rule.event;
     const about = { on: e.on, day: s.day, about: s.id };
+    const undated = rule.who.minDaysEmployed !== null && d.hiredOn === null;
+    if (!may(undated ? { ...rule.who, minDaysEmployed: null } : rule.who, s.day)) continue;
+    const waiting: Waiting[] = [
+      ...(s.finding === null ? [{ for: "finding" as const, recordId: s.id, day: s.day }] : []),
+      ...(undated ? [{ for: "hire_date" as const }] : []),
+    ];
     out.push({
       key: `inspection:${s.id}`,
       day: s.day,
-      result:
-        s.finding === null
-          ? eventResult(null, about, [{ for: "finding", recordId: s.id, day: s.day }])
-          : eventResult(e.levels.find((l) => l.level === s.level)?.amount ?? e.amount, about),
+      result: waiting.length
+        ? eventResult(null, about, waiting)
+        : eventResult(e.levels.find((l) => l.level === s.level)?.amount ?? e.amount, about),
     });
   }
 
@@ -668,6 +691,9 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
 
 // ---- rules that make sense ----
 
+// Far above any bonus: 2 meant as cents is caught.
+const MOST_PER_MILE = 1;
+
 export type Fault = { path: string; message: string };
 // What is wrong with a program's rules beyond the shape of each field.
 export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
@@ -684,7 +710,11 @@ export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
     if (r.event) say("event", "only a program whose period is event has one");
     if (!r.base && !r.extras.length) say("base", "say what it pays: a base, extras or both");
   }
-  if (r.base?.basis === "percent" && r.base.rate > 100) say("base.rate", "a percent is at most 100");
+  const rateFits = (path: string, basis: BonusBasis, rate: number) => {
+    if (basis === "percent" && rate > 100) say(path, "a percent is at most 100");
+    if (basis === "per_mile" && rate > MOST_PER_MILE) say(path, `at most ${MOST_PER_MILE} dollars a mile`);
+  };
+  if (r.base) rateFits("base.rate", r.base.basis, r.base.rate);
   r.musts.forEach((m, i) => {
     goalFits(`musts.${i}.goal`, m.measure, m.goal);
     if (r.musts.findIndex((o) => o.measure === m.measure) !== i)
@@ -696,8 +726,7 @@ export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
     const steps = [...e.steps].sort((a, b) => harder(e.measure, b.goal, a.goal));
     e.steps.forEach((s, k) => {
       goalFits(`extras.${i}.steps.${k}.goal`, e.measure, s.goal);
-      if (e.basis === "percent" && s.rate > 100)
-        say(`extras.${i}.steps.${k}.rate`, "a percent is at most 100");
+      rateFits(`extras.${i}.steps.${k}.rate`, e.basis, s.rate);
     });
     if (steps.some((s, k) => k > 0 && s.rate <= (steps[k - 1] as { rate: number }).rate))
       say(`extras.${i}.steps`, "a harder goal pays more than an easier one");

@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { asc, eq, inArray } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import {
   type BonusPeriod,
   bonusAward,
@@ -16,6 +18,8 @@ import { type BonusRules, type Fault, faultsOf, periodAt, plusDays, rulesOn } fr
 
 // Every write to a bonus program (docs/design/bonuses.md).
 
+// One decision at a time in a company, so that none is made twice.
+export const BONUS_LOCK = 0x626f6e7573;
 export const BONUS_PROGRAM_KIND = "bonus_program";
 export type ProgramRow = typeof bonusProgram.$inferSelect;
 export type ProgramVersion = { effectiveFrom: string; rules: BonusRules };
@@ -161,7 +165,8 @@ export async function updateProgram(
         ? plusDays(day, 1)
         : plusDays(periodAt(before.period, day).to, 1);
     const last = before.versions.at(-1);
-    if (JSON.stringify(last?.rules) !== JSON.stringify(patch.rules)) {
+    // The database keeps them with their keys in another order.
+    if (!isDeepStrictEqual(last?.rules, patch.rules)) {
       const end = set.endsOn === undefined ? before.endsOn : set.endsOn;
       if (end && from > end)
         throw programState("This program ends before new rules would begin. Set up a new one");
@@ -194,6 +199,7 @@ export async function updateProgram(
 
 // Only one set up by mistake: once a bonus of it was decided, it ends instead.
 export async function deleteProgram(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
+  await lockForTenant(tx, BONUS_LOCK);
   const [row] = await tx.select().from(bonusProgram).where(eq(bonusProgram.id, id)).for("update");
   if (!row) return false;
   const [used] = await tx

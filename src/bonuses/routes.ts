@@ -35,7 +35,7 @@ import {
   refuse,
   updateProgram,
 } from "./programs.js";
-import { awardsOf, type Due, review, workOutBonuses } from "./results.js";
+import { awardsIn, type Due, review, workOutBonuses } from "./results.js";
 import { type BonusRules, faultsOf, periodAt, plusDays, rulesOn } from "./rules.js";
 import {
   AwardOut,
@@ -539,9 +539,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const now = await dayNow();
     const on = c.req.valid("query").on ?? now;
     const span = periodAt(p.period === "event" ? "year" : p.period, on);
-    const awards = (await awardsOf(deps.db, [p.id])).filter(
-      (a) => a.toDay >= span.from && a.toDay <= span.to,
-    );
+    const awards = await awardsIn(deps.db, p.id, span);
     const decided = new Set(awards.map((a) => `${a.programId}:${a.driverId}:${a.key}`));
     const due = await workOutBonuses(
       deps.db,

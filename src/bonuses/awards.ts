@@ -10,6 +10,7 @@ import {
   bonusProgram,
   driver,
   driverReferral,
+  loadStop,
   tripStop,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
@@ -17,7 +18,7 @@ import { writeEvent } from "../events/journal.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { createAdjustment, voidAdjustment } from "../settlements/store.js";
-import { findProgram, type Program, refuse } from "./programs.js";
+import { BONUS_LOCK, findProgram, type Program, refuse } from "./programs.js";
 import { type AwardRow, bonusNow, computedOf } from "./results.js";
 import { periodName } from "./rules.js";
 
@@ -30,8 +31,6 @@ export const BONUS_EXCUSE_KIND = "bonus_excuse";
 export const DRIVER_REFERRAL_KIND = "driver_referral";
 export const BONUS_APPROVED = "bonus.approved";
 
-// One decision at a time in a company, so that none is made twice.
-const BONUS_LOCK = 0x626f6e7573;
 const amountColumn = (n: number) => n.toFixed(2);
 const conflict = (slug: string, detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, slug, "Conflict", detail, extra);
@@ -70,7 +69,7 @@ export async function decide(
   now = new Date(),
 ): Promise<AwardRow[]> {
   await lockForTenant(tx, BONUS_LOCK);
-  const out: AwardRow[] = [];
+  const out: Array<{ index: number; row: AwardRow }> = [];
   const changed: Array<{ item: number; amount: number | null }> = [];
   for (const programId of [...new Set(items.map((i) => i.programId))]) {
     const at = items.findIndex((i) => i.programId === programId);
@@ -172,7 +171,7 @@ export async function decide(
           target: { kind: "principal", principalId: due.driver.principalId },
           key: `${BONUS_APPROVED}:${row.id}`,
         });
-      out.push(row);
+      out.push({ index, row });
     }
   }
   if (changed.length)
@@ -181,7 +180,7 @@ export async function decide(
       "A record behind these bonuses changed since they were shown. Look at them again",
       { changed },
     );
-  return out;
+  return out.sort((a, b) => a.index - b.index).map((o) => o.row);
 }
 
 const lockAward = async (tx: Tx, id: string) =>
@@ -214,7 +213,8 @@ export async function keep(tx: Tx, actor: SignedIn, id: string, seen: number | n
   const found = await bonusNow(tx, program, [before], now, true);
   const due = found.get(`${before.driverId}:${before.key}`);
   const current = due ? due.result.amount : 0;
-  if (current !== seen)
+  // The list shows null for one that is gone.
+  if (current !== seen && !(due === undefined && seen === null))
     throw conflict(
       "bonus-changed",
       "A record behind this bonus changed since it was shown. Look at it again",
@@ -274,10 +274,11 @@ export async function setExcuse(
   now = new Date(),
 ): Promise<ExcuseRow | null | undefined> {
   const [stop] = await tx
-    .select({ id: tripStop.id, loadStopId: tripStop.loadStopId })
+    .select({ id: tripStop.id, type: loadStop.type })
     .from(tripStop)
+    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
     .where(and(eq(tripStop.id, where.stopId), eq(tripStop.tripId, where.tripId)))
-    .for("key share");
+    .for("key share", { of: tripStop });
   if (!stop) return undefined;
   const same = and(eq(bonusExcuse.tripStopId, stop.id), eq(bonusExcuse.what, where.what));
   const event = (excused: boolean) =>
@@ -293,8 +294,10 @@ export async function setExcuse(
     if (gone.length) event(false);
     return null;
   }
-  if (!stop.loadStopId)
+  if (!stop.type)
     throw refuse([{ path: "stopId", message: "only a load's pickup or delivery counts towards a bonus" }]);
+  if (where.what === "paperwork" && stop.type !== "delivery")
+    throw refuse([{ path: "stopId", message: "paperwork counts at the load's delivery" }]);
   const [was] = await tx.select().from(bonusExcuse).where(same);
   if (was?.reason === reason) return was;
   const values = { reason, excusedBy: actor.principalId, excusedAt: now };

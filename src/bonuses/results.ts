@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { bonusAward } from "../db/schema/index.js";
 import { type CrewMember, companyZone, crewOf, factsOf, needsOfRules, referredBy, today } from "./facts.js";
@@ -17,6 +17,7 @@ import {
   rulesOn,
   type Span,
   score,
+  withoutPay,
 } from "./rules.js";
 
 // What programs come to for drivers, worked out from the records each time it
@@ -46,6 +47,26 @@ export async function workOutBonuses<P extends Runs>(
   now: Date,
   decided: ReadonlySet<string> = new Set(),
 ): Promise<Due<P>[]> {
+  // Programs that read the same records together, so that one by the year
+  // doesn't make those by the month read a year.
+  const groups = new Map<string, typeof asked>();
+  for (const a of asked) {
+    const { pay } = needsOfRules(a.program.versions.map((v) => v.rules));
+    const key = `${a.program.period}:${pay}`;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  const out: Due<P>[] = [];
+  for (const group of groups.values()) out.push(...(await workOutGroup(db, group, crew, now, decided)));
+  return out;
+}
+
+async function workOutGroup<P extends Runs>(
+  db: Db,
+  asked: Array<{ program: P; span: Span }>,
+  crew: CrewMember[],
+  now: Date,
+  decided: ReadonlySet<string>,
+): Promise<Due<P>[]> {
   const out: Due<P>[] = [];
   const spans = asked.flatMap(({ program, span }) => {
     const from = later(span.from, program.period === "event" ? span.from : program.startsOn);
@@ -62,6 +83,8 @@ export async function workOutBonuses<P extends Runs>(
   const facts = await factsOf(db, crew, whole, needsOfRules(rules), now);
   const referred = rules.some((r) => r.event?.on === "referral") ? await referredBy(db, crew) : new Map();
 
+  const withDecisions = new Set([...decided].map((id) => id.split(":", 2).join(":")));
+
   for (const { program, span } of spans) {
     if (program.period === "event") {
       for (const driver of crew) {
@@ -75,7 +98,7 @@ export async function workOutBonuses<P extends Runs>(
         };
         const plain = eventsOf(ask);
         const has = new Set(plain.map((e) => e.key));
-        const more = [...decided].some((k) => k.startsWith(idOf(program.id, driver.id, "")))
+        const more = withDecisions.has(`${program.id}:${driver.id}`)
           ? eventsOf({ ...ask, anyone: true }).filter(
               (e) => !has.has(e.key) && decided.has(idOf(program.id, driver.id, e.key)),
             )
@@ -91,34 +114,24 @@ export async function workOutBonuses<P extends Runs>(
       const { who } = version.rules;
       for (const driver of crew) {
         const key = periodKey(period.from);
-        const eligible =
+        const was = decided.has(idOf(program.id, driver.id, key));
+        const employed =
           employedOn(driver, period.to) &&
-          meant(who, driver) &&
           (who.minDaysEmployed === null ||
             driver.hiredOn === null ||
             daysBetween(driver.hiredOn, period.to) >= who.minDaysEmployed);
-        if (!eligible && !decided.has(idOf(program.id, driver.id, key))) continue;
+        if (!was && !(employed && meant(who, driver))) continue;
         const mine = factsIn(facts.get(driver.id) ?? NO_FACTS, period);
-        out.push({ program, driver, key, ...period, result: score(version.rules, mine, driver, period) });
+        const result = score(version.rules, mine, driver, period);
+        out.push({ program, driver, key, ...period, result: employed ? result : withoutPay(result) });
       }
     }
   }
   return out;
 }
 
-// Decisions that stand, on periods or events that ended since a day.
-export const awardsSince = (db: Db, from: string, driverId?: string): Promise<AwardRow[]> =>
-  db
-    .select()
-    .from(bonusAward)
-    .where(
-      and(
-        isNull(bonusAward.undoneAt),
-        gte(bonusAward.toDay, from),
-        driverId ? eq(bonusAward.driverId, driverId) : undefined,
-      ),
-    )
-    .orderBy(desc(bonusAward.toDay), desc(bonusAward.id));
+// Trips count by the driver's own day, so a period ends for each in their zone.
+const isOver = (d: { to: string; driver: CrewMember }, now: Date) => d.to < today(d.driver.zone, now);
 
 // How far back the review list looks when it isn't told: whole periods.
 const BACK = { month: 3, quarter: 2, year: 1 } as const;
@@ -131,7 +144,7 @@ export function reviewFrom(period: Program["period"], day: string): string {
 }
 
 export type Review = Omit<Due, "result"> & {
-  // Null: what a decision was for is no longer there.
+  // Null: what a decision was for is no longer there, and it comes to 0.
   result: BonusResult | null;
   // to_review: worked out, and not decided. waiting: something is missing.
   // changed: a record changed since the office decided.
@@ -162,9 +175,23 @@ export async function review(
   });
   if (!asked.length) return [];
   const since = asked.map((a) => a.span.from).reduce((a, b) => (a < b ? a : b));
-  const awards = (await awardsSince(db, since, only.driver?.id)).filter((a) =>
-    asked.some((x) => x.program.id === a.programId && a.fromDay >= x.span.from),
-  );
+  // An event keeps its key when a hire date is changed, and then falls on
+  // another day: its decision counts whatever day that was made for.
+  const events = asked.flatMap((a) => (a.program.period === "event" ? [a.program.id] : []));
+  const awards = await db
+    .select()
+    .from(bonusAward)
+    .where(
+      and(
+        isNull(bonusAward.undoneAt),
+        inArray(
+          bonusAward.programId,
+          asked.map((a) => a.program.id),
+        ),
+        or(gte(bonusAward.toDay, since), events.length ? inArray(bonusAward.programId, events) : undefined),
+        only.driver ? eq(bonusAward.driverId, only.driver.id) : undefined,
+      ),
+    );
   const keyOf = (a: AwardRow) => idOf(a.programId, a.driverId, a.key);
   const byKey = new Map(awards.map((a) => [keyOf(a), a]));
   const crew = only.driver ? [only.driver] : await crewOf(db);
@@ -174,27 +201,37 @@ export async function review(
   for (const d of due) {
     const id = idOf(d.program.id, d.driver.id, d.key);
     seen.add(id);
+    if (d.program.period !== "event" && !isOver(d, now)) continue;
     const award = byKey.get(id) ?? null;
     if (award) {
       if (computedOf(award) !== d.result.amount) out.push({ ...d, status: "changed", award });
     } else if (d.result.amount === null) out.push({ ...d, status: "waiting", award });
     else if (d.result.amount > 0) out.push({ ...d, status: "to_review", award });
   }
-  for (const a of awards) {
-    if (seen.has(keyOf(a)) || computedOf(a) === 0) continue;
-    const program = programs.find((p) => p.id === a.programId);
-    const driver = crew.find((d) => d.id === a.driverId);
-    if (program && driver)
+  // Decisions of these days whose bonus wasn't found there: gone, or, for an
+  // event, on another day now.
+  const left = awards.filter(
+    (a) => !seen.has(keyOf(a)) && asked.some((x) => x.program.id === a.programId && a.fromDay >= x.span.from),
+  );
+  for (const { program } of asked) {
+    const mine = left.filter((a) => a.programId === program.id);
+    if (!mine.length) continue;
+    const moved = program.period === "event" ? await bonusNow(db, program, mine, now, true) : new Map();
+    for (const a of mine) {
+      const driver = crew.find((d) => d.id === a.driverId);
+      const result: BonusResult | null = moved.get(`${a.driverId}:${a.key}`)?.result ?? null;
+      if (!driver || computedOf(a) === (result ? result.amount : 0)) continue;
       out.push({
         program,
         driver,
         key: a.key,
         from: a.fromDay,
         to: a.toDay,
-        result: null,
+        result,
         status: "changed",
         award: a,
       });
+    }
   }
   return out.sort((a, b) => b.to.localeCompare(a.to) || a.program.name.localeCompare(b.program.name));
 }
@@ -226,20 +263,21 @@ export async function bonusNow(
   return new Map(
     due
       .filter((d) => ids.has(idOf(program.id, d.driver.id, d.key)))
+      .filter((d) => program.period === "event" || isOver(d, now))
       .map((d) => [`${d.driver.id}:${d.key}`, d]),
   );
 }
 
-export const awardsOf = (db: Db, programIds: string[], driverId?: string): Promise<AwardRow[]> =>
-  programIds.length
-    ? db
-        .select()
-        .from(bonusAward)
-        .where(
-          and(
-            isNull(bonusAward.undoneAt),
-            inArray(bonusAward.programId, programIds),
-            driverId ? eq(bonusAward.driverId, driverId) : undefined,
-          ),
-        )
-    : Promise.resolve([]);
+// The decisions that stand on a program's bonuses of a span.
+export const awardsIn = (db: Db, programId: string, span: Span): Promise<AwardRow[]> =>
+  db
+    .select()
+    .from(bonusAward)
+    .where(
+      and(
+        isNull(bonusAward.undoneAt),
+        eq(bonusAward.programId, programId),
+        gte(bonusAward.toDay, span.from),
+        lte(bonusAward.toDay, span.to),
+      ),
+    );

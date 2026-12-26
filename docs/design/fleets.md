@@ -1,7 +1,7 @@
 # Fleets apart from terminals: decisions
 
 A record of what was chosen on 2026-12-26, and why. How to use it:
-[fleets](../operations/fleets.md). The rules are in docs/STATE_MACHINES.md section 60.
+[fleets](../operations/fleets.md). The rules are in docs/STATE_MACHINES.md section 61.
 
 The owner doubted that setting driver pay on a terminal, an idea taken from LoadOps, is
 intuitive. One record did three jobs: where a driver is based, who they are grouped with, and

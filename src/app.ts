@@ -94,6 +94,7 @@ import { mountIftaRoutes } from "./ifta/routes.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
 import { mountMaintenanceRoutes } from "./maintenance/routes.js";
+import { mountMinimumPayRoutes } from "./minimumPay/routes.js";
 import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
@@ -620,6 +621,7 @@ export function buildApp(given: AppDeps) {
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountPerDiemRoutes(app, bound);
+  mountMinimumPayRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
   mountIftaRoutes(app, bound);

@@ -1,5 +1,5 @@
 {
-  "id": "fdcf765e-b8d8-469d-a733-7e72363a2425",
+  "id": "7b552d16-7816-41ec-9a5e-c7376bfa9c28",
   "prevId": "e8013d00-31fc-4baf-831f-d5f875f58950",
   "version": "7",
   "dialect": "postgresql",
@@ -1454,12 +1454,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -1628,21 +1622,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "trailer_fleet_idx": {
-          "name": "trailer_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -1652,19 +1631,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_fleet_id_fleet_id_fk": {
-          "name": "trailer_fleet_id_fleet_id_fk",
-          "tableFrom": "trailer",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -1974,12 +1940,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -2148,21 +2108,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "truck_fleet_idx": {
-          "name": "truck_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -2172,19 +2117,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_fleet_id_fleet_id_fk": {
-          "name": "truck_fleet_id_fleet_id_fk",
-          "tableFrom": "truck",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -8176,12 +8108,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "phone": {
           "name": "phone",
           "type": "text",
@@ -8481,21 +8407,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "driver_fleet_idx": {
-          "name": "driver_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -8518,19 +8429,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "driver_fleet_id_fleet_id_fk": {
-          "name": "driver_fleet_id_fleet_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -11878,99 +11776,6 @@
           "value": "\"factoring_schedule_invoice\".\"amount\" > 0"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.fleet": {
-      "name": "fleet",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "fleet_name_unique": {
-          "name": "fleet_name_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "fleet_created_by_principal_id_fk": {
-          "name": "fleet_created_by_principal_id_fk",
-          "tableFrom": "fleet",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.driver_hours": {
@@ -18894,6 +18699,231 @@
       },
       "isRLSEnabled": false
     },
+    "public.minimum_pay_terms": {
+      "name": "minimum_pay_terms",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "basis": {
+          "name": "basis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(10, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "miles": {
+          "name": "miles",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rate_per_mile": {
+          "name": "rate_per_mile",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "per": {
+          "name": "per",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "days_per_week": {
+          "name": "days_per_week",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "when_missed": {
+          "name": "when_missed",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts_empty_miles": {
+          "name": "counts_empty_miles",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts_stop_pay": {
+          "name": "counts_stop_pay",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts_other_pay": {
+          "name": "counts_other_pay",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counts_bonuses": {
+          "name": "counts_bonuses",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "credits_later_trips": {
+          "name": "credits_later_trips",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "starts_on": {
+          "name": "starts_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "minimum_pay_terms_once": {
+          "name": "minimum_pay_terms_once",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"driver_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "minimum_pay_terms_driver_idx": {
+          "name": "minimum_pay_terms_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "minimum_pay_terms_tenant_id_tenant_id_fk": {
+          "name": "minimum_pay_terms_tenant_id_tenant_id_fk",
+          "tableFrom": "minimum_pay_terms",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "minimum_pay_terms_driver_id_driver_id_fk": {
+          "name": "minimum_pay_terms_driver_id_driver_id_fk",
+          "tableFrom": "minimum_pay_terms",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "minimum_pay_terms_updated_by_principal_id_fk": {
+          "name": "minimum_pay_terms_updated_by_principal_id_fk",
+          "tableFrom": "minimum_pay_terms",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "minimum_pay_terms_basis_known": {
+          "name": "minimum_pay_terms_basis_known",
+          "value": "\"minimum_pay_terms\".\"basis\" in ('none', 'pay', 'miles')"
+        },
+        "minimum_pay_terms_per_known": {
+          "name": "minimum_pay_terms_per_known",
+          "value": "\"minimum_pay_terms\".\"per\" in ('week', 'period')"
+        },
+        "minimum_pay_terms_when_missed_known": {
+          "name": "minimum_pay_terms_when_missed_known",
+          "value": "\"minimum_pay_terms\".\"when_missed\" in ('reduce', 'lose')"
+        },
+        "minimum_pay_terms_whole": {
+          "name": "minimum_pay_terms_whole",
+          "value": "(\"minimum_pay_terms\".\"basis\" = 'pay') = (\"minimum_pay_terms\".\"amount\" is not null) and (\"minimum_pay_terms\".\"basis\" = 'miles') = (\"minimum_pay_terms\".\"miles\" is not null)\n        and (\"minimum_pay_terms\".\"rate_per_mile\" is null or \"minimum_pay_terms\".\"basis\" = 'miles')"
+        },
+        "minimum_pay_terms_amounts": {
+          "name": "minimum_pay_terms_amounts",
+          "value": "\"minimum_pay_terms\".\"amount\" > 0 and \"minimum_pay_terms\".\"miles\" > 0 and \"minimum_pay_terms\".\"rate_per_mile\" > 0"
+        },
+        "minimum_pay_terms_days": {
+          "name": "minimum_pay_terms_days",
+          "value": "\"minimum_pay_terms\".\"days_per_week\" between 1 and 7"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.module_connect_state": {
       "name": "module_connect_state",
       "schema": "",
@@ -24764,6 +24794,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "minimum_pay_days_missed": {
+          "name": "minimum_pay_days_missed",
+          "type": "numeric(4, 1)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "approved_at": {
           "name": "approved_at",
           "type": "timestamp with time zone",
@@ -25014,6 +25050,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "settlement_minimum_pay_days": {
+          "name": "settlement_minimum_pay_days",
+          "value": "\"settlement\".\"minimum_pay_days_missed\" >= 0"
+        },
         "settlement_period": {
           "name": "settlement_period",
           "value": "\"settlement\".\"period_end\" >= \"settlement\".\"period_start\""
@@ -25197,6 +25237,27 @@
         }
       },
       "indexes": {
+        "settlement_line_driver_idx": {
+          "name": "settlement_line_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "settlement_line_position": {
           "name": "settlement_line_position",
           "columns": [
@@ -25417,7 +25478,7 @@
       "checkConstraints": {
         "settlement_line_kind_known": {
           "name": "settlement_line_kind_known",
-          "value": "\"settlement_line\".\"kind\" in ('trip_pay', 'reimbursement', 'expense_deduction', 'adjustment', 'deduction', 'carried_balance', 'per_diem', 'per_diem_excess')"
+          "value": "\"settlement_line\".\"kind\" in ('trip_pay', 'reimbursement', 'expense_deduction', 'adjustment', 'deduction', 'carried_balance', 'per_diem', 'per_diem_excess', 'minimum_pay', 'minimum_pay_credit')"
         }
       },
       "isRLSEnabled": false

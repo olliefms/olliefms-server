@@ -987,7 +987,7 @@ rated revenue and the driver's share).
 A statement: `number` (ST-YYYY-NNNN, from approval), `status`, `driverId`, `periodStart`, `periodEnd`, `payDate`,
 `driverNotes`, `internalNotes`, `earnings`, `deductions`, `netPay`, `carriedOut`, `lines`, `held`, `skipped`,
 `incompleteTripIds`, `escrow` balances, `approved`, `payment`. A line: `kind`
-trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance|per_diem|per_diem_excess, `driverId` (a hired driver settling
+trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance|per_diem|per_diem_excess|minimum_pay|minimum_pay_credit, `driverId` (a hired driver settling
 through this one), `occurredOn`, `description`, signed `amount` (null: the trip's pay can't be worked out yet),
 `due` (optional deductions), `itemKey` (drafts), the source id, and `detail` (trip pay: the trip's whole pay view).
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
@@ -995,7 +995,7 @@ driverNotes?, internalNotes?}` starts a draft for the schedule's period holding 
 dates: as given); POST /v1/settlements/run `{periodEnd?, terminalId?}` drafts every driver with something to settle;
 PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{earnings?, deductions?, netPay?, carriedOut?, perDiemTaxFree?}`
 (send all four as reviewed: 409 `settlement-changed` when the draft comes to something else now; number, stored lines,
-escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`, `escrow-minimum`); POST …/reopen (same number;
+escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `per-diem-review`, `minimum-pay-review`, `escrow-balance`, `escrow-minimum`); POST …/reopen (same number;
 409 once paid or when a later statement is approved); POST …/payment `{paidOn, method ach|check|cash|card|other,
 reference?}`; DELETE (drafts only). A draft counts every trip completed or cancelled after dispatch, reviewed expense
 with a pay effect, adjustment and due recurring deduction dated on or before the period's end and on no approved
@@ -1037,6 +1037,18 @@ wages), and `perDiem {taxFree, overLimit, fromPay (taken from trip pay by an `ad
 daysToReview, daysWaiting (their trip's pay is still to come), homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
 `per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
+
+Minimum pay (a guarantee in dollars or miles). Terms: GET/PUT/DELETE /v1/settings/minimum-pay and
+/v1/drivers/{id}/minimum-pay (`pay:read`, `pay:write`) `{basis none|pay|miles, amount
+(pay), miles, ratePerMile? (miles; else the driver's loadedRatePerMile), per week|period, daysPerWeek 1-7 (5),
+whenMissed reduce|lose, countsEmptyMiles, countsStopPay, countsOtherPay, countsBonuses (false), creditsLaterTrips,
+startsOn}`; a driver's own terms count whole in place of the company's (answers `{own, effective}`), which
+are for company drivers only. On a statement: line `minimum_pay` (the top-up, wages), and
+`minimum_pay_credit` (negative: an earlier statement already made pay up for the days of a trip paid now). A draft's
+`minimumPay {basis, minimum, counted, short, ratePerMile, topUp, credited, daysToWork, daysMissed, daysWithoutTrip,
+tripsToCome, needsReview, rateMissing}`; PATCH the draft's `minimumPayDaysMissed` (0 to 31 by halves; 0: available
+throughout) to say how many days the driver wasn't available. Approval answers 409 `minimum-pay-review` while
+`needsReview` or `rateMissing`. Event `minimum_pay_terms.updated` (`pay:read`).
 
 ## Maintenance
 

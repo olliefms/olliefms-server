@@ -151,7 +151,7 @@ export async function totals1099(db: Db, year: number, payee: string) {
           and x.driver_id = s.driver_id and x.rule_key like 'driver_pay.%'
         order by e.number, x.position limit 1), d.classification) in ('owner_operator', 'lease_purchase')
       and coalesce(s.paid_on, case when s.net_pay = 0 then s.period_end end) between ${from}::date and ${to}::date
-      and (l.kind = 'trip_pay' or (l.kind = 'adjustment' and l.amount > 0
+      and (l.kind in ('trip_pay', 'minimum_pay', 'minimum_pay_credit') or (l.kind = 'adjustment' and l.amount > 0
         and coalesce(l.detail ->> 'adjustmentKind', '') <> 'escrow_withdrawal'))
     group by d.id, d.name`);
   const payees: Payee1099[] = [

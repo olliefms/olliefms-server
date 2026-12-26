@@ -58,6 +58,8 @@ period's end and on no approved statement:
 - **Recurring deductions** that are due (below).
 - **Per diem**, for company drivers where it is turned on: see
   [per diem](per-diem.md).
+- **Minimum pay**, where one is guaranteed: what the driver's pay or miles fell
+  short of it, see [minimum pay](minimum-pay.md).
 - **A carried balance**: what the driver's previous statement could not pay.
 
 The **period end is a cutoff**. Anything dated after it waits for the next
@@ -109,7 +111,8 @@ forward.
   it approves whatever the draft comes to. Approval waits until every trip's pay can be
   worked out (409 `pay-incomplete` names the trips: set the missing rate
   ([on a closed trip too](trips.md#correcting-pay-on-a-closed-trip)), or
-  hold the trip over), refuses a withdrawal larger than the escrow
+  hold the trip over) and, when pay is made up to a [minimum](minimum-pay.md),
+  until someone says how many days the driver missed (409 `minimum-pay-review`), refuses a withdrawal larger than the escrow
   balance (409 `escrow-balance`) or below its minimum (409 `escrow-minimum`),
   or a move into or out of a closed account
   (409 `escrow-closed`), and answers 409 `settlement-changed` if an item

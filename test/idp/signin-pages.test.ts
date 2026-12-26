@@ -313,7 +313,7 @@ describe("the sign-in page", () => {
     expect(page.headers.get("referrer-policy")).toBe("same-origin");
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     // Script only from a file; no handler or style attribute; no inline style.
-    expect(text.match(/<script[^>]*>/g)).toEqual(['<script src="/idp/assets/passkey.js" defer>']);
+    expect(text.match(/<script[^>]*>/gi)).toEqual(['<script src="/idp/assets/passkey.js" defer>']);
     expect(text).not.toMatch(/\son[a-z]+\s*=/i);
     expect(text).not.toMatch(/\sstyle\s*=/i);
     expect(text).not.toContain("<style");

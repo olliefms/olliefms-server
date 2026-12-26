@@ -57,7 +57,7 @@ before a close:
 
 ## Upgrading
 
-Migration 0110 adds the `fleet` table and an empty `fleet_id` on drivers, trucks and trailers. Nothing existing
+Migration 0111 adds the `fleet` table and an empty `fleet_id` on drivers, trucks and trailers. Nothing existing
 changes, no environment variable is added, and every company goes on with its default terminal's time zone until it
 sets its own. The time zone is kept in the tenant setting `company.time_zone`. While an older server still runs beside
 the new one, it doesn't know that setting and goes by the default terminal, so set it once the upgrade is over.

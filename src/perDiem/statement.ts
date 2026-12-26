@@ -277,7 +277,9 @@ export async function perDiemOf(
   });
   const linesFor = (
     whole: { total: number; taxFree: number; excess: number; limit: number },
+    // What it pays (days, miles), and the rate of each.
     what: string,
+    each: string,
     itemKey: string,
     detail: Record<string, unknown>,
     fixedTotal: boolean,
@@ -286,6 +288,8 @@ export async function perDiemOf(
     // over the limit stays the pay it is.
     const r = fixedTotal ? { ...whole, taxFree: Math.min(whole.taxFree, pool), excess: 0 } : whole;
     const takes = fixedTotal ? r.taxFree : 0;
+    // The rate only where it makes the amount: not when the IRS limit or the pay does.
+    const says = `Per diem, ${what}${r.taxFree === r.total ? ` at ${each}` : ""}`;
     if (!(given.held && itemKey)) {
       const plus = (was: number, cents: number) => dollars(Math.round(was * 100) + cents);
       worked.fromPay = plus(worked.fromPay, takes);
@@ -299,7 +303,7 @@ export async function perDiemOf(
             {
               ...base,
               kind: "per_diem" as const,
-              description: `Per diem, ${what}`,
+              description: says,
               amount: dollars(r.taxFree),
             },
           ]
@@ -309,7 +313,7 @@ export async function perDiemOf(
             {
               ...base,
               kind: "per_diem_excess" as const,
-              description: `Per diem over the IRS limit of $${dollars(r.limit).toFixed(2)}, taxable`,
+              description: "Per diem over IRS limit, taxable",
               amount: dollars(r.excess),
             },
           ]
@@ -319,7 +323,7 @@ export async function perDiemOf(
             {
               ...base,
               kind: "adjustment" as const,
-              description: `Trip pay taken out as per diem, ${what}`,
+              description: "Less per diem",
               amount: -dollars(takes),
               detail: { [FROM_PAY]: true },
             },
@@ -349,7 +353,8 @@ export async function perDiemOf(
       const units = r.rows.reduce((n, x) => n + x.share, 0) / 100;
       return linesFor(
         r,
-        `${plural(paid.length, "day")} away paid as ${units} at $${amount.toFixed(2)}`,
+        plural(units, "day"),
+        `$${amount.toFixed(2)}`,
         `per_diem:${s.driverId}`,
         { method: "per_day", dailyAmount: terms.dailyAmount, days: r.rows.map(dayDetail) },
         fixed,
@@ -438,7 +443,8 @@ export async function perDiemOf(
     const r = perMile(days, miles, amount);
     return linesFor(
       r,
-      `${miles.toLocaleString("en-US")} miles at $${amount.toFixed(4).replace(/0{1,2}$/, "")}`,
+      `${miles.toLocaleString("en-US")} miles`,
+      `$${amount.toFixed(4).replace(/0{1,2}$/, "")}`,
       "",
       {
         method: "per_mile",

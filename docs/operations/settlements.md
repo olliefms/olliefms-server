@@ -63,6 +63,12 @@ period's end and on no approved statement:
   short of it, see [minimum pay](minimum-pay.md).
 - **A carried balance**: what the driver's previous statement could not pay.
 
+Lines are short. A trip's line says in a few words what its pay goes by: `Mileage (23 Empty, 437 Loaded)`,
+`25% of Revenue`, `10 Hours` or `Flat Rate`, and `80% rates` beside a lower rate.
+Both kinds of miles are shown whether or not both are paid, and the percent only
+when fuel surcharge and accessorials pay the same one. Extra stops, detention and TONU pay are in the same amount; the line's `detail`
+has each part. An approved statement keeps the words it was approved with.
+
 The **period end is a cutoff**. Anything dated after it waits for the next
 statement; anything dated before it that no approved statement counted yet
 (paperwork that came in late) goes on this one. Nothing is lost between

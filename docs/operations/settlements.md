@@ -233,7 +233,7 @@ tax withholding are not part of the open core.
 ## Notices
 
 Raised from the hourly `compliance.scan` job once a day from 06:00 in the
-default terminal's time zone (tenant setting `settlements_scan` records the
+[company's time zone](fleets.md#the-companys-time-zone) (tenant setting `settlements_scan` records the
 day), each once:
 
 | Type | To | When |

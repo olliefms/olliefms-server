@@ -116,7 +116,7 @@ completed, else from when it was started or entered, whichever is earlier.
 ## Reminders and dispatch
 
 - The hourly `compliance.scan` job also raises `maintenance.due`, once a day
-  per tenant from 06:00 in the default terminal's time zone, for each service
+  per tenant from 06:00 in the company's time zone, for each service
   that is due soon or overdue: once when it becomes due soon and once when it
   becomes overdue, until a record completes it. It goes to everyone holding
   `maintenance:read` (owner, fleet manager, dispatcher, safety), never to

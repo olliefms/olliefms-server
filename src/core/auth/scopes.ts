@@ -372,8 +372,11 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description: "Hard-delete a facility that no stop references",
     reach: "all",
   },
-  [SCOPE.terminalsRead]: { description: "Read terminal records", reach: "all" },
-  [SCOPE.terminalsWrite]: { description: "Create and update terminals", reach: "all" },
+  [SCOPE.terminalsRead]: { description: "Read terminals, fleets and the company time zone", reach: "all" },
+  [SCOPE.terminalsWrite]: {
+    description: "Create and update terminals and fleets, and set the company time zone",
+    reach: "all",
+  },
 
   // Documents
   [SCOPE.blobsRead]: {

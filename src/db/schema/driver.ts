@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
+import { fleet } from "./fleet.js";
 import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
@@ -40,6 +41,8 @@ export const driver = pgTable(
     // The home terminal: pay periods follow its time zone, and a pay rate the
     // driver does not override is the terminal's.
     terminalId: uuid("terminal_id").references(() => terminal.id),
+    // The group the driver runs with, if any.
+    fleetId: uuid("fleet_id").references(() => fleet.id),
     phone: text("phone"),
     email: text("email"),
     licenseNumber: text("license_number"),
@@ -97,6 +100,7 @@ export const driver = pgTable(
     check("driver_settles_through_other", sql`${table.settlesThroughDriverId} <> ${table.id}`),
     uniqueIndex("driver_principal_unique").on(table.principalId),
     index("driver_terminal_idx").on(table.terminalId),
+    index("driver_fleet_idx").on(table.fleetId),
     check("driver_cdl_class", sql`${table.cdlClass} in ('A', 'B', 'C')`),
     check(
       "driver_cdl_endorsements",

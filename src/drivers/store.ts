@@ -3,7 +3,14 @@ import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { driver, principal, settlement, truckSeat } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
-import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
+import {
+  assertFleetOpen,
+  defaultTerminalId,
+  fleetEvent,
+  fleetToday,
+  lockFleet,
+  terminalFor,
+} from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
@@ -23,6 +30,7 @@ export type DriverInput = {
   name: string;
   principalId?: string | null | undefined;
   terminalId?: string | null | undefined;
+  fleetId?: string | null | undefined;
   phone?: string | null | undefined;
   email?: string | null | undefined;
   licenseNumber?: string | null | undefined;
@@ -144,6 +152,7 @@ export async function createDriver(
     input.terminalId === undefined
       ? await defaultTerminalId(tx)
       : await terminalFor(tx, input.terminalId, true);
+  if (input.fleetId) await assertFleetOpen(tx, input.fleetId);
   assertEmploymentDates(input.hiredOn ?? null, input.terminatedOn ?? null);
   if (input.settlesThroughDriverId) await assertSettlesThrough(tx, null, input.settlesThroughDriverId);
   const { set: rates } = payRateChanges(null, input.payRates);
@@ -154,6 +163,7 @@ export async function createDriver(
         name: input.name,
         principalId: input.principalId ?? null,
         terminalId,
+        fleetId: input.fleetId ?? null,
         phone: input.phone ?? null,
         email: input.email ?? null,
         licenseNumber: input.licenseNumber ?? null,
@@ -276,6 +286,9 @@ export async function updateDriver(
   // Moved to, or restored onto, a terminal: it must be active.
   if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
   if (moving) next.terminalId = terminalId;
+  const fleetId = patch.fleetId === undefined ? before.fleetId : patch.fleetId;
+  if (fleetId !== null && (fleetId !== before.fleetId || restoring)) await assertFleetOpen(tx, fleetId);
+  if (fleetId !== before.fleetId) next.fleetId = fleetId;
   if (
     patch.settlesThroughDriverId !== undefined &&
     patch.settlesThroughDriverId !== before.settlesThroughDriverId
@@ -350,6 +363,7 @@ export async function listDrivers(
     archived: "false" | "true" | "any";
     q?: string | undefined;
     terminalId?: string | undefined;
+    fleetId?: string | undefined;
     classification?: string | undefined;
   },
 ): Promise<DriverWithSeat[]> {
@@ -362,6 +376,7 @@ export async function listDrivers(
         q.archived === "true" ? isNotNull(driver.archivedAt) : undefined,
         q.q ? ilike(driver.name, containing(q.q)) : undefined,
         q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
+        q.fleetId ? eq(driver.fleetId, q.fleetId) : undefined,
         q.classification ? eq(driver.classification, q.classification) : undefined,
         q.after ? gt(driver.id, q.after) : undefined,
       ),

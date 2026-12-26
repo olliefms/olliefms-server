@@ -167,7 +167,7 @@ const CreateBody = z
         "live invoice bills. Left-out number: the original's with -S1, -S2 and so on",
     }),
     invoiceNumber: invoiceNumber.optional(),
-    invoicedOn: day("The invoice date. Left out: today in the default terminal's time zone").optional(),
+    invoicedOn: day("The invoice date. Left out: today in the company's time zone").optional(),
     dueOn: day("Left out: the invoice date plus the customer's payment terms").optional(),
     notes: multiLine(10_000).nullable().optional(),
     waiveDocuments: z

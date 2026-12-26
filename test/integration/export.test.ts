@@ -107,6 +107,7 @@ beforeAll(async () => {
   await json(send(owner, "PATCH", "/v1/settings/fleet", { GEOFENCE: "off" }));
   await json(send(owner, "PATCH", "/v1/settings/features", { driver_tips: false }));
   await setTenantSetting(t.db, "email.smtp", { password: "sealed" });
+  await setTenantSetting(t.db, "company.time_zone", "America/Denver");
   const form = new FormData();
   form.set(
     "metadata",
@@ -182,6 +183,7 @@ describe("the records", () => {
     // The company's settings are in it; the SMTP server's and the scan marks are not.
     const settings = text("data/tenant_setting.jsonl").split("\n").filter(Boolean);
     expect(settings.map((l) => (JSON.parse(l) as { key: string }).key).sort()).toEqual([
+      "company.time_zone",
       "features",
       "truckTablets",
       "tunable:GEOFENCE",

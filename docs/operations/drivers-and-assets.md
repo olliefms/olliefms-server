@@ -200,7 +200,7 @@ statement ([settlements](settlements.md#hired-drivers-settling-through-an-owner-
   the last day of employment. Termination is kept apart from archiving: 49 CFR
   391.51 keeps a driver's qualification file three years after employment
   ends, so keep the record, with its date, rather than deleting it. From that
-  date (in the default terminal's time zone) the driver cannot be seated in a
+  date (in the company's time zone) the driver cannot be seated in a
   truck or put on a trip (409 `driver-unavailable`), and it cannot be set to today or earlier
   while they are seated (409 `driver-in-use`); a future date (notice) can.
   They stay seated past a future date until someone takes them off: nothing
@@ -246,6 +246,8 @@ statement ([settlements](settlements.md#hired-drivers-settling-through-an-owner-
   `assets:delete`, owners and fleet managers) only while it has no history: no
   seat, no hitch, no device (even a revoked one) and, later, no trip. Otherwise 409
   `driver-in-use` or `asset-in-use`: archive it instead.
+- **Grouping by who runs together**: put them in a [fleet](fleets.md). It is
+  apart from the terminal, and optional.
 - **Retiring a terminal**: move or archive the drivers, trucks and trailers
   based there first; otherwise 409 `terminal-in-use`.
 

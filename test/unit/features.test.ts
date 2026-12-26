@@ -49,6 +49,7 @@ const CORE = new Set([
   "events",
   "export",
   "facilities",
+  "fleets",
   "idp",
   "instance",
   "loads",

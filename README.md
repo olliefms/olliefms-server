@@ -1032,6 +1032,10 @@ provider's roles. A statement downloads as a PDF
 pay. The admin guide:
 [docs/operations/settlements.md](docs/operations/settlements.md).
 
+Drivers, trucks and trailers can be grouped in fleets, and the company can set its
+own time zone (`PUT /v1/settings/time-zone`, `terminals:write`):
+[docs/operations/fleets.md](docs/operations/fleets.md).
+
 Company drivers can be paid per diem, by the day or by the mile, for the days
 they are away overnight. The server counts the days from truck locations and
 trips and splits what is over the IRS limit off as taxable pay. Off until a

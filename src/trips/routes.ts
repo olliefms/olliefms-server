@@ -785,6 +785,9 @@ const ListQuery = listParamsSchema
     driverId: idField.optional(),
     truckId: idField.optional(),
     loadId: idField.optional().openapi({ description: "Only trips with a stop on this load" }),
+    fleetId: idField.optional().openapi({
+      description: "Only trips whose truck or a driver is in this fleet now",
+    }),
     ...windowParams("trips"),
     q: singleLine(200)
       .optional()
@@ -1262,7 +1265,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, driverId, truckId, loadId, from, to, q, order } = c.req.valid("query");
+    const { limit, cursor, status, driverId, truckId, loadId, fleetId, from, to, q, order } =
+      c.req.valid("query");
     const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(tripReach(p), {
       all: () => undefined,
       nothing: () => "none",
@@ -1282,6 +1286,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         driverId,
         truckId,
         loadId,
+        fleetId,
         owner,
         ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
       }),

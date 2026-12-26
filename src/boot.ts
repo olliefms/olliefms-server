@@ -60,6 +60,8 @@ import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { planHandler } from "./trips/planJob.js";
+import { measureHandler, queueMeasure } from "./usage/measure.js";
+import { startMeter } from "./usage/meter.js";
 import {
   queueUploadPrune,
   sweepHandler,
@@ -99,6 +101,7 @@ export function jobHandlers(
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),
+    measureHandler(db),
     appsPruneHandler(db),
     fanoutHandler(db, {
       config: n,
@@ -242,6 +245,8 @@ export async function boot(
   await queueEmailPrune(db);
   // Daily: v2 exports sent to be imported and left lying (src/v2import/).
   await queueUploadPrune(db);
+  // At once and daily: how much of the files and the database is each company's.
+  await queueMeasure(db);
   // Hourly: warns the owners of a company that is to be deleted.
   await queueDeletionNotices(db);
   // Every minute: broker tracking updates (the journal, webhooks, email).
@@ -282,6 +287,7 @@ export async function boot(
       }, FORGET_EVERY_MS)
     : undefined;
   forgetting?.unref();
+  const meter = startMeter(db);
   const stopping = new AbortController();
   // One listener for each open stream.
   setMaxListeners(0, stopping.signal);
@@ -318,6 +324,7 @@ export async function boot(
       await eventBus.stop();
       // Else the pool waits for them, however long they take.
       endDownloads();
+      await meter.stop();
       await pool.end();
     },
   };

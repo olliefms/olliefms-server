@@ -17,6 +17,7 @@ import { asSystem, DEFAULT_TENANT_ID, runInTenant } from "../../src/tenancy/cont
 import { queueDeletionNotices } from "../../src/tenancy/deletionNotices.js";
 import { createTenant } from "../../src/tenancy/store.js";
 import { queueTrackingTick } from "../../src/tracking/updates.js";
+import { queueMeasure } from "../../src/usage/measure.js";
 import { queueUploadPrune } from "../../src/v2import/jobs.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
@@ -60,6 +61,7 @@ const RECURRING = {
   "positions.prune": queuePrune,
   "tenancy.deletion-notices": queueDeletionNotices,
   "tracking.tick": queueTrackingTick,
+  "usage.measure": queueMeasure,
   "v2.prune": queueUploadPrune,
 };
 

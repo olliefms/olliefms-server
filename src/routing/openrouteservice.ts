@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { noteAllowance } from "../usage/meter.js";
 import type { Point } from "./legs.js";
 import { lineOf } from "./line.js";
 import { kmhOf, OPEN_ROAD_KMH, paceOf, type Step, stepsOf } from "./pace.js";
@@ -61,6 +62,13 @@ function allowanceWatch(warn: (message: string) => void): (res: Response) => voi
     const limit = count(res, "limit");
     const left = count(res, "remaining");
     const reset = count(res, "reset") * 1000;
+    if (limit > 0 && left >= 0 && reset > 0 && reset < 8e15)
+      noteAllowance({
+        limit: Math.round(limit),
+        remaining: Math.round(left),
+        resetsAt: new Date(reset).toISOString(),
+        at: new Date().toISOString(),
+      });
     low = left <= limit * LITTLE_LEFT && reset > Date.now() ? low + 1 : 0;
     if (low < 2 || Date.now() < warnedUntil) return;
     // A clock set wrong there must not silence this for good.

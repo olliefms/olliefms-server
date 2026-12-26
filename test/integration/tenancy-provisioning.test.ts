@@ -304,6 +304,27 @@ describe("a company's first owner", () => {
     expect(slugOf(await invite("named", { username: "olive", email: "o@x.invalid" }))).toBe("reserved-email");
   });
 
+  it("tells the operator what each company uses, for days that make sense", async () => {
+    const usage = (from: string, to: string, headers?: Record<string, string>) =>
+      call("GET", `/v1/instance/usage?${new URLSearchParams({ from, to })}`, undefined, headers);
+    const reader = await serviceHeaders([SCOPE.instanceRead]);
+    const res = await usage("2026-12-01", "2026-12-31", reader);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ from: "2026-12-01", to: "2026-12-31", measuredAt: null });
+    expect((res.body.tenants as Json[]).map((x) => x.slug)).toContain("default");
+    expect(
+      (await usage("2026-12-01", "2026-12-31", await serviceHeaders([SCOPE.instanceWrite]))).status,
+    ).toBe(403);
+    expect((await usage("2026-12-01", "2026-12-31", {})).status).toBe(401);
+    for (const [from, to] of [
+      ["2026-12-31", "2026-12-01"],
+      ["2025-01-01", "2026-12-31"],
+      ["2026-02-30", "2026-03-01"],
+      ["0001-01-01", "0001-01-02"],
+    ] as const)
+      expect((await usage(from, to, reader)).status).toBe(400);
+  });
+
   it("is refused for the default, a suspended or an unknown tenant, and with an Idempotency-Key", async () => {
     expect(slugOf(await invite("default"))).toBe("default-tenant");
     await newTenant("asleep");

@@ -14781,7 +14781,7 @@
             "type": "integer"
           },
           "event": {
-            "anyOf": [
+            "oneOf": [
               {
                 "type": "object",
                 "properties": {
@@ -24442,7 +24442,15 @@
             "type": ["string", "null"]
           },
           "csvFormat": {
-            "$ref": "#/components/schemas/BankCsvFormat"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankCsvFormat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last file was read; used when none is given"
           },
           "createdBy": {
             "type": "string"
@@ -24473,7 +24481,7 @@
         ]
       },
       "BankCsvFormat": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "columns": {
             "type": "object",
@@ -24609,8 +24617,7 @@
             "description": "true: the file shows charges above zero, as many card files do"
           }
         },
-        "additionalProperties": false,
-        "description": "How its last file was read; used when none is given"
+        "additionalProperties": false
       },
       "BankAccountCreate": {
         "type": "object",

@@ -251,7 +251,7 @@ const EventOut = z
     z.object({ on: z.literal("hired"), installments }),
     z.object({ on: z.literal("referral"), installments }),
   ])
-  .openapi("BonusProgramEvent");
+  .nullable();
 const Rules = z
   .object({
     who: z.object({
@@ -276,7 +276,7 @@ const Rules = z
     maxAmount: z.number().nullable(),
     graceMinutes: z.number().int(),
     paperworkHours: z.number().int(),
-    event: z.union([EventOut, z.null()]),
+    event: EventOut,
   })
   .openapi("BonusProgramRules", { description: "As in BonusRules, with every field given" });
 export const ProgramOut = z

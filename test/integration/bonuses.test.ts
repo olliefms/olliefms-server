@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { scanBonuses } from "../../src/bonuses/scan.js";
-import { ProgramOut } from "../../src/bonuses/schemas.js";
+import { DriverBonuses, ProgramOut } from "../../src/bonuses/schemas.js";
 import {
   bonusProgramVersion,
   document,
@@ -265,6 +265,7 @@ describe("a bonus from the trips to the pay statement", () => {
       { program: { id: prog.id }, from: month(0), rules: { who: { driverIds: null } } },
     ]);
     expect(mine.waiting.map((w: Rec) => w.key)).toContain(LAST);
+    expect(DriverBonuses.parse(mine)).toEqual(mine);
     const other = await newDriver();
     await refused(send(driverH, "GET", `/v1/drivers/${other.id}/bonuses`), 404, "not-found");
     await refused(send(driverH, "GET", "/v1/bonus-programs"), 403, "insufficient_scope");
@@ -485,6 +486,7 @@ describe("a program", () => {
       rules: { base: { rate: 100 } },
       next: { from: month(1), rules: { base: { rate: 150 } } },
     });
+    expect(ProgramOut.parse(now)).toEqual(now);
     await refused(
       send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { endsOn: lastOf(-1) }),
       409,

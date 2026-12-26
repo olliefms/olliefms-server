@@ -121,7 +121,7 @@ export const NOTIFICATION_TYPES = {
     title: (d) => `${str(d.tripNumber, "A trip")} is running late`,
     body: (d) =>
       `${str(d.stopName, "A stop")}: about ${Number(d.lateMinutes) || 0} min late` +
-      (d.opensAt ? `. Closed at that time; opens  ${str(d.opensAt).slice(0, 16).replace("T", " ")}` : "") +
+      (d.opensAt ? `. Closed at that time; opens ${str(d.opensAt).slice(0, 16).replace("T", " ")}` : "") +
       (d.appointmentRequired ? ". Appointment only" : ""),
     path: tripPath,
   },
@@ -372,7 +372,7 @@ export const NOTIFICATION_TYPES = {
       d.stage === "past"
         ? `${str(d.factorName, "The factor")} may now charge back ${str(d.invoiceNumber, "an invoice")}`
         : `${str(d.invoiceNumber, "An invoice")} reaches recourse with ${str(d.factorName, "the factor")} on ${str(d.recourseOn)}`,
-    body: (d) => `${str(d.customerName, "The customer")}  still owes ${dollars(d.balance)}.`.slice(0, 200),
+    body: (d) => `${str(d.customerName, "The customer")} still owes ${dollars(d.balance)}.`.slice(0, 200),
     path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
   },
   "factoring.submit_failed": {

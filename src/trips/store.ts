@@ -634,6 +634,7 @@ export type TripListQuery = {
   driverId?: string | undefined;
   truckId?: string | undefined;
   loadId?: string | undefined;
+  fleetId?: string | undefined;
   // Only the trips of this driver or truck (own reach), or none.
   owner?: { driverId: string } | { truckId: string } | "none" | undefined;
 };
@@ -648,6 +649,13 @@ const carriesLoad = (db: Pick<Tx, "select">, loadId: string | SQL) =>
   );
 
 const ofDriver = (driverId: string) => or(eq(trip.driverId, driverId), eq(trip.coDriverId, driverId));
+
+// Trips whose truck or a driver is in the fleet now.
+const inFleet = (db: Pick<Tx, "select">, fleetId: string) => {
+  const crew = db.select({ id: driver.id }).from(driver).where(eq(driver.fleetId, fleetId));
+  const units = db.select({ id: truck.id }).from(truck).where(eq(truck.fleetId, fleetId));
+  return or(inArray(trip.driverId, crew), inArray(trip.coDriverId, crew), inArray(trip.truckId, units));
+};
 
 export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<TripRecord[]> {
   if (q.owner === "none") return [];
@@ -667,6 +675,7 @@ export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promi
         q.driverId ? ofDriver(q.driverId) : undefined,
         q.truckId ? eq(trip.truckId, q.truckId) : undefined,
         q.loadId ? carriesLoad(db, q.loadId) : undefined,
+        q.fleetId ? inFleet(db, q.fleetId) : undefined,
         q.window ? inWindow(q.window, new Date()) : undefined,
         q.search ? tripMatches(q.search.text, q.search.stops) : undefined,
         q.after ? (newest ? lt : gt)(trip.id, q.after) : undefined,

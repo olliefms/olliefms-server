@@ -28,7 +28,7 @@ No environment variable. Factoring is set up per tenant through the API:
   `letter_of_release` document) when the factor lets the customer go.
 
 The daily recourse warning and the factor report pull ride the hourly
-`compliance.scan` job from 06:00 in the default terminal's time zone, like
+`compliance.scan` job from 06:00 in the company's time zone, like
 the collections reminder; the day it last ran is kept in the tenant setting
 `factoring_scan` (written by the server; do not edit it).
 

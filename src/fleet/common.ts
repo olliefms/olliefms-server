@@ -2,9 +2,9 @@ import { eq } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { terminal } from "../db/schema/index.js";
+import { fleet, getTenantSetting, terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
-import { terminalUnavailable } from "../http/problems.js";
+import { fleetUnavailable, terminalUnavailable } from "../http/problems.js";
 import type { DRIVER_KIND } from "./kinds.js";
 
 // What driver and asset writes share (src/drivers/store.ts, src/assets/store.ts).
@@ -37,19 +37,38 @@ export async function terminalFor(
   return terminalId;
 }
 
-// The date where the fleet is at a moment: in the default terminal's time
-// zone, or UTC when there is no default terminal. YYYY-MM-DD.
+// The group (src/fleets) a driver or asset is to run with. One named must exist
+// and not be archived. Read under the fleet lock, which archiving one takes too.
+export async function assertFleetOpen(tx: Tx, fleetId: string): Promise<void> {
+  const [group] = await tx.select({ archivedAt: fleet.archivedAt }).from(fleet).where(eq(fleet.id, fleetId));
+  if (!group) throw fleetUnavailable("No fleet has this id");
+  if (group.archivedAt !== null) throw fleetUnavailable("The fleet is archived; restore it first");
+}
+
+// The date where the company is at a moment, in its time zone (fleetZone).
+// YYYY-MM-DD.
 export async function fleetToday(tx: Pick<Tx, "select">, now: Date): Promise<string> {
   return new Intl.DateTimeFormat("en-CA", { timeZone: await fleetZone(tx) }).format(now);
 }
 
-// The fleet's time zone: the default terminal's, or UTC when there is none.
-export async function fleetZone(tx: Pick<Tx, "select">): Promise<string> {
+export const COMPANY_TIME_ZONE_SETTING = "company.time_zone";
+
+// The company's time zone and where it comes from: its own setting, else the
+// default terminal's, else UTC. The only place that decides it.
+export async function companyZone(
+  tx: Pick<Tx, "select">,
+): Promise<{ zone: string; source: "company" | "terminal" | "default" }> {
+  const own = await getTenantSetting<string>(tx, COMPANY_TIME_ZONE_SETTING);
+  if (own) return { zone: own, source: "company" };
   const [home] = await tx
     .select({ timezone: terminal.timezone })
     .from(terminal)
     .where(eq(terminal.isDefault, true));
-  return home?.timezone ?? "UTC";
+  return home ? { zone: home.timezone, source: "terminal" } : { zone: "UTC", source: "default" };
+}
+
+export async function fleetZone(tx: Pick<Tx, "select">): Promise<string> {
+  return (await companyZone(tx)).zone;
 }
 
 export async function defaultTerminalId(tx: Tx): Promise<string | null> {

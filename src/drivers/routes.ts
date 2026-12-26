@@ -96,6 +96,10 @@ const Driver = z
       .string()
       .nullable()
       .openapi({ description: "The home terminal. Pay periods follow its time zone." }),
+    fleetId: z
+      .string()
+      .nullable()
+      .openapi({ description: "The fleet the driver runs with (GET /v1/fleets)" }),
     truckId: z.string().nullable().openapi({ description: "The truck the driver is seated in now" }),
     phone: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
     email: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
@@ -169,6 +173,9 @@ const fieldsIn = {
   terminalId: idField.nullable().openapi({
     description: "An active terminal's id (409 terminal-unavailable otherwise)",
   }),
+  fleetId: idField.nullable().openapi({
+    description: "An active fleet's id (409 fleet-unavailable otherwise); null: none",
+  }),
   phone: optionalLine(40),
   email: z.string().trim().max(254).email().nullable(),
   licenseNumber: optionalLine(40),
@@ -214,6 +221,7 @@ const CreateBody = z
     name: singleLine(200),
     principalId: fieldsIn.principalId.optional(),
     terminalId: fieldsIn.terminalId.optional(),
+    fleetId: fieldsIn.fleetId.optional(),
     phone: fieldsIn.phone.optional(),
     email: fieldsIn.email.optional(),
     licenseNumber: fieldsIn.licenseNumber.optional(),
@@ -242,6 +250,7 @@ const PatchBody = z
     name: singleLine(200).optional(),
     principalId: fieldsIn.principalId.optional(),
     terminalId: fieldsIn.terminalId.optional(),
+    fleetId: fieldsIn.fleetId.optional(),
     phone: fieldsIn.phone.optional(),
     email: fieldsIn.email.optional(),
     licenseNumber: fieldsIn.licenseNumber.optional(),
@@ -279,6 +288,7 @@ const ListQuery = listParamsSchema.extend({
   archived: archivedFilter,
   q: singleLine(200).optional().openapi({ description: "Text found anywhere in the name, ignoring case" }),
   terminalId: idField.optional().openapi({ description: "Only drivers based at this terminal" }),
+  fleetId: idField.optional().openapi({ description: "Only drivers in this fleet" }),
   classification: z
     .enum(DRIVER_CLASSIFICATIONS)
     .optional()
@@ -327,7 +337,7 @@ const getRoute = classifyRoute(
 );
 
 const conflicts =
-  "The terminal is missing or archived (terminal-unavailable), the principal cannot be linked " +
+  "The terminal or fleet is missing or archived (terminal-unavailable, fleet-unavailable), the principal cannot be linked " +
   "(principal-unavailable), or idempotency-in-progress";
 
 const createDriverRoute = classifyRoute(
@@ -508,12 +518,13 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q, terminalId, classification } = c.req.valid("query");
+    const { limit, cursor, archived, q, terminalId, fleetId, classification } = c.req.valid("query");
     const rows = await listDrivers(deps.db, {
       limit,
       archived,
       q,
       terminalId,
+      fleetId,
       classification,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });

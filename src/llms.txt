@@ -409,10 +409,29 @@ Exactly one terminal is the default once any exists: the first one created becom
 another moves it. Unsetting the default, archiving it, or making an archived terminal the default is 409
 `default-terminal`.
 
+## Fleets
+
+A fleet is an optional group of drivers, trucks and trailers that run together (over the road, regional, one customer's
+dedicated trucks); a terminal says where they are based. Each is in one fleet at most: its `fleetId`, null for none.
+GET /v1/fleets (cursor pages, oldest first; `archived` as for terminals) and GET /v1/fleets/{id} need `terminals:read`
+and count the active `drivers`, `trucks` and `trailers` in it. POST /v1/fleets `{name, notes?}` and PATCH
+/v1/fleets/{id} (`archived: true|false` too) need `terminals:write`. A name is unique ignoring case (409 `name-taken`);
+a fleet with active members cannot be archived (409 `fleet-in-use`), and an archived one takes nobody (409
+`fleet-unavailable`). There is no delete. POST /v1/fleets/{id}/members `{driverIds?, truckIds?, trailerIds?}`, at most
+200 of each, moves them all in or none; it needs `drivers:write` for drivers and `assets:write` for trucks and
+trailers. To take one out, PATCH its `fleetId` to null. `fleetId` filters /v1/drivers, /v1/trucks, /v1/trailers and
+/v1/trips (trips whose truck, driver or co-driver is in it now).
+
+## The company's time zone
+
+GET /v1/settings/time-zone (`terminals:read`): `{timeZone, effectiveTimeZone, source: company|terminal|default}`. It is
+what the company's days are counted in where nothing nearer has a zone: its own when set, else the default terminal's,
+else UTC. PUT `{timeZone}` (`terminals:write`) sets it; null clears it.
+
 ## Drivers
 
-GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `classification`; `archived` as for terminals)
-and GET /v1/drivers/{id} need `drivers:read`. POST /v1/drivers `{name, terminalId?, principalId?, phone?, email?,
+GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `fleetId`; `classification`; `archived` as for terminals)
+and GET /v1/drivers/{id} need `drivers:read`. POST /v1/drivers `{name, terminalId?, fleetId?, principalId?, phone?, email?,
 licenseNumber?, licenseState?, licenseExpiresOn?, cdlClass?, cdlEndorsements?, medicalCardExpiresOn?, classification?,
 hiredOn?, terminatedOn?, dateOfBirth?, hasPet?, smokes?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
 `drivers:write` (owner, fleet manager, dispatcher, safety). Without `terminalId` a new driver is based at the default
@@ -423,7 +442,7 @@ missing principal, a device or service account, or one linked to another driver 
 or null; `cdlEndorsements` is a list of `H` (hazmat), `N` (tank), `P` (passenger), `S` (school bus), `T`
 (doubles/triples), `X` (tank and hazmat), answered sorted without repeats. `classification` is `company` (the default),
 `owner_operator` or `lease_purchase`. `terminatedOn` is the last day of employment, apart from archiving: not before
-`hiredOn` (400); once it has come (in the default terminal's time zone) the driver cannot be seated or put on a trip (409
+`hiredOn` (400); once it has come (in the company's time zone) the driver cannot be seated or put on a trip (409
 `driver-unavailable`), and it cannot be set to such a date on a seated driver (409 `driver-in-use`). `hasPet` and `smokes` are the driver's
 own declarations (true, false, or null for not declared); `declaredAt` is when either last changed.
 `licenseNumber` and `dateOfBirth` are answered only with `compliance:read` (and to the driver at /v1/me/driver). The answer has
@@ -460,10 +479,10 @@ needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates give
 ## Trucks and trailers
 
 GET /v1/trucks and GET /v1/trailers (cursor pages, oldest first; `q` finds text in the unit number, VIN or plate;
-`terminalId`; `outOfService=true|false`; `complianceDueBy=YYYY-MM-DD`, inspection due or registration running out on or
+`terminalId`; `fleetId`; `outOfService=true|false`; `complianceDueBy=YYYY-MM-DD`, inspection due or registration running out on or
 before it; `archived`; trucks also `ownership`; trailers also `type` and `droppedFacilityId`) and GET /v1/trucks/{id},
 /v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher, safety):
-a truck is `{unitNumber, terminalId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
+a truck is `{unitNumber, terminalId?, fleetId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
 inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?, iftaCoverage?, axles?,
 registeredWeightLbs?, sleeperBerth? (null: not known)}`, `ownership` being `fleet` (default), `leased` or `owner_operator`, and `iftaCoverage` who
 reports its fuel tax: `own` (default; this fleet's IFTA return), `carrier` (leased onto a carrier that files) or
@@ -625,7 +644,7 @@ answers 204 for an open load no trip names (409 `load-on-trip`); an invoiced loa
 
 A trip is one run of a truck and its driver (or a team) through stops. GET /v1/trips (cursor pages; `order` oldest (default)|newest, as for loads;
 `status` planned|assigned|dispatched|in_transit|delivered|completed|cancelled, several with commas; `driverId`; `truckId`;
-`loadId`, trips with a stop on that load; `from`/`to`, instants with an offset (`to` not included), trips whose span meets
+`fleetId`, trips whose truck, driver or co-driver is in that fleet now; `loadId`, trips with a stop on that load; `from`/`to`, instants with an offset (`to` not included), trips whose span meets
 that window: a reached stop counts from arrival to departure, one not reached from the earlier to the later of its ETA and
 appointment, and a trip dispatched and not delivered always takes in now (403 `insufficient_scope` naming `stops:read`
 for a caller not shown the stops); `q` finds text in the trip number, truck or trailer unit, driver name and, for a caller
@@ -820,7 +839,7 @@ A standard or summary invoice issues like this: it
 copies the load's revenue lines and the customer's name, billing address, invoice emails and MC number in as
 `lines` and `billTo`, so later changes to either never change it, and the load becomes `invoiced`. Without a
 number the next `INV-<year>-<n>` is used; numbers are unique among all invoices, voided ones included, ignoring
-case (409 `invoice-number-taken`). `invoicedOn` defaults to today in the default terminal's time zone, `dueOn` to
+case (409 `invoice-number-taken`). `invoicedOn` defaults to today in the company's time zone, `dueOn` to
 that plus the customer's `paymentTermsDays` (0 when none); a due date before the invoice date is 400. What can be
 invoiced is what was earned: an administrative load any time; an open freight load once every delivery stop has
 been departed on a trip not cancelled, else 409 `load-not-delivered`; a load cancelled as a TONU,
@@ -1205,7 +1224,7 @@ the truck, its trailers, the crew and the truck's open trips; no insurance money
 licence or medical card), not `path`; a push message carries `selfPath` beside `path`.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
-(`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
+(`terminal.created`, `terminal.updated`, `fleet.created`, `fleet.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,
 `load.deleted`, `invoice.created`, `invoice.updated`; an update's `payload.changed` names the fields it changed, and
 `payload.before` and `payload.after` hold each one's old and new value in the record's own API shape, e.g.
@@ -1221,7 +1240,8 @@ documents of them all, their stops and, for a load, a trip that carries it alone
 `status` and `cancellation` or `invoice`, and a correction or payment of its invoice is `load.updated` naming
 `invoice`; a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]`, the lists
 before and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry the payload too, masked the same way).
-Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
+Terminal and facility events are shown to callers holding that kind's `:read` scope, fleet and `company_time_zone.updated`
+events to `terminals:read`, driver events to
 `drivers:read`, truck and trailer events to `assets:read`, customer events to `customers:read`, load events
 and invoice events to `loads:read`. All of these routes
 accept Idempotency-Key. A write is judged on the caller's account as it is now, not only on the token: an account

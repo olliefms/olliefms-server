@@ -15,6 +15,7 @@ import {
 import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
 import { facility } from "./facility.js";
+import { fleet } from "./fleet.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
 import { terminal } from "./terminal.js";
@@ -32,6 +33,8 @@ const assetColumns = () => ({
   // The fleet's own number for it, unique among active ones ignoring case.
   unitNumber: text("unit_number").notNull(),
   terminalId: uuid("terminal_id").references(() => terminal.id),
+  // The group it runs with, if any.
+  fleetId: uuid("fleet_id").references(() => fleet.id),
   year: integer("year"),
   make: text("make"),
   vin: text("vin"),
@@ -91,6 +94,7 @@ export const truck = pgTable(
       .on(TENANT_COLUMN, sql`lower(${table.unitNumber})`)
       .where(sql`${table.archivedAt} is null`),
     index("truck_terminal_idx").on(table.terminalId),
+    index("truck_fleet_idx").on(table.fleetId),
     check("truck_year_range", sql`${table.year} between 1900 and 2100`),
     check(
       "truck_ifta_coverage_known",
@@ -155,6 +159,7 @@ export const trailer = pgTable(
       )
       .where(sql`${table.archivedAt} is null`),
     index("trailer_terminal_idx").on(table.terminalId),
+    index("trailer_fleet_idx").on(table.fleetId),
     check("trailer_year_range", sql`${table.year} between 1900 and 2100`),
     check("trailer_length_range", sql`${table.lengthFeet} > 0 and ${table.lengthFeet} <= 100`),
     check(

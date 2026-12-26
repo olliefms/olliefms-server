@@ -106,6 +106,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   escrow_entry: { about: "Money in and out of escrow" },
 
   // Fleet
+  fleet: { about: "Fleets: groups of drivers, trucks and trailers" },
   truck: { about: "Trucks" },
   trailer: { about: "Trailers" },
   truck_seat: { about: "Which driver was in which truck, and when" },

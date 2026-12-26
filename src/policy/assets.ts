@@ -15,6 +15,7 @@ type AssetCommon = {
   id: string;
   unitNumber: string;
   terminalId: string | null;
+  fleetId: string | null;
   year: number | null;
   make: string | null;
   vin: string | null;
@@ -60,6 +61,7 @@ const COMMON = [
   "id",
   "unitNumber",
   "terminalId",
+  "fleetId",
   "year",
   "make",
   "vin",
@@ -115,6 +117,7 @@ function commonOf(row: TruckWithCrew | TrailerWithTruck): AssetCommon {
     id: row.id,
     unitNumber: row.unitNumber,
     terminalId: row.terminalId,
+    fleetId: row.fleetId,
     year: row.year,
     make: row.make,
     vin: row.vin,

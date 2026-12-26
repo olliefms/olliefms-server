@@ -418,11 +418,7 @@ const SCAN_KEY = "maintenance_scan";
 // zone), from the compliance scan's hour on. The dedupe key names the
 // record or start it counts from and the state, so each is raised once.
 export async function scanMaintenanceDue(db: Db, now = new Date(), fromHour = 6): Promise<number> {
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  const zone = home?.tz ?? "UTC";
+  const zone = await fleetZone(db);
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: zone,
     year: "numeric",

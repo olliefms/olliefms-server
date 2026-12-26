@@ -99,7 +99,7 @@ year of days, an owner-operator needs their own log for the rest.
 ## How days are counted
 
 The `per_diem.count` job runs hourly for the last week, and once a day (at 4 in
-the morning, in the default terminal's time zone) for the last 35 days, so a
+the morning, in the company's time zone) for the last 35 days, so a
 tablet that was offline is caught up. Starting or approving a statement counts
 its driver's days first.
 

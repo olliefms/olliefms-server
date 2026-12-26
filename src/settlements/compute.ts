@@ -19,6 +19,7 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
+import { fleetZone } from "../fleet/common.js";
 import { type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips } from "../trips/store.js";
@@ -74,7 +75,7 @@ export const dayIn = (at: Date, zone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
 
 // The time zone a driver's pay days are counted in: their terminal's, else
-// the default terminal's, else UTC.
+// the company's (fleetZone).
 export async function payZoneOf(db: Db, driverId: string): Promise<string> {
   const [row] = await db
     .select({ tz: terminal.timezone })
@@ -82,11 +83,7 @@ export async function payZoneOf(db: Db, driverId: string): Promise<string> {
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(eq(driver.id, driverId));
   if (row?.tz) return row.tz;
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return home?.tz ?? "UTC";
+  return fleetZone(db);
 }
 
 // The statement's driver and the hired drivers who settle through them.

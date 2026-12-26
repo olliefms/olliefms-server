@@ -2288,3 +2288,20 @@ Since migration 0107 (decisions PD1 to PD17, docs/design/per-diem.md; operations
 - **PD-I3.** Only a driver classified `company`, on their own statement, has either line.
 - **PD-I4.** Switching per diem on pays no day before `startsOn`, which is that day unless given, and at most 35 days back.
 - **PD-I5.** Since migration 0108, `per_diem_counted` has the days counted for each driver, in stretches that never touch, written with the count itself. A day outside them says nothing. `classification` on a day is the driver's when it was first counted, and stays.
+
+## 60. Fleet
+
+Since migration 0109 (decisions FL1 to FL9, docs/design/fleets.md; operations: docs/operations/fleets.md). One `fleet` row per group of drivers, trucks and trailers; which one each is in is `fleet_id` on its own row. Rows are never deleted. Writes go through `src/fleets/store.ts`, which takes `FLEET_WRITE_LOCK` first, as driver and asset writes do.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/fleets` | Active |
+| Active | `PATCH` `archived: true` | Archived |
+| Active | `PATCH` `archived: true` while an active driver, truck or trailer is in it | refused, 409 `fleet-in-use` |
+| Archived | `PATCH` `archived: false` | Active |
+
+- **FL-I1.** A driver, truck or trailer is in at most one fleet, and an active one is never in an archived fleet: creating it in one, moving it to one and restoring it into one are 409 `fleet-unavailable`. The shared lock keeps an archive and a move from crossing.
+- **FL-I2.** Names are unique ignoring case (unique index `fleet_name_unique`), archived fleets included: 409 `name-taken`.
+- **FL-I3.** `POST /v1/fleets/{id}/members` moves everyone named or no one, each by its own `driver.updated`, `truck.updated` or `trailer.updated` event naming `fleetId`.
+- **FL-I4.** A trip keeps no fleet: a list by `fleetId` asks who is in the fleet now.
+- **FL-I5.** `companyZone` (`src/fleet/common.ts`) alone decides the company's time zone: the tenant setting `company.time_zone`, else the default terminal's, else UTC. A change writes `company_time_zone.updated`.

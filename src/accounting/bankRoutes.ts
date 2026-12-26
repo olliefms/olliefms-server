@@ -125,7 +125,7 @@ const Account = z
     last4: z.string().nullable(),
     archived: z.boolean(),
     reconciledThrough: z.string().nullable(),
-    csvFormat: Format.nullable().openapi({
+    csvFormat: z.union([Format, z.null()]).openapi({
       description: "How its last file was read; used when none is given",
     }),
     createdBy: z.string(),

@@ -1,4 +1,10 @@
-import type { BonusPeriod, DriverMeasure, SafetyFinding, SafetyKind } from "../db/schema/index.js";
+import type {
+  BonusPeriod,
+  DriverClassification,
+  DriverMeasure,
+  SafetyFinding,
+  SafetyKind,
+} from "../db/schema/index.js";
 
 // Driver bonuses (docs/design/bonuses.md): what a program's rules are, the
 // periods they run by, and what a driver's record comes to under them. Pure:
@@ -49,11 +55,10 @@ export type EventRule =
 export type BonusRules = {
   // Null: whoever it is.
   who: {
-    classifications: string[] | null;
+    classifications: DriverClassification[] | null;
     driverIds: string[] | null;
     fleetIds: string[] | null;
-    // Not in rules stored before there were pay plans.
-    payPlanIds?: string[] | null | undefined;
+    payPlanIds: string[] | null;
     minDaysEmployed: number | null;
   };
   // Every one has to be met for anything to be paid.
@@ -152,10 +157,8 @@ export const employedOn = (d: Employee, day: string) =>
   (d.archivedOn === null || d.archivedOn > day);
 
 // The one place that says whom a program is for: a driver fits every list it has.
-// A list added later is missing from rules stored before, and asks nothing.
 export function meant(who: BonusRules["who"], d: Employee): boolean {
-  const among = (list: string[] | null | undefined, v: string | null) =>
-    !list || (v !== null && list.includes(v));
+  const among = (list: string[] | null, v: string | null) => !list || (v !== null && list.includes(v));
   return (
     among(who.classifications, d.classification) &&
     among(who.driverIds, d.id) &&

@@ -3033,6 +3033,173 @@
         "required": ["reason"],
         "additionalProperties": false
       },
+      "InstanceUsage": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "countedFrom": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The first day anything was counted, whatever `from` is; null: nothing yet"
+          },
+          "measuredOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "When files and the database were last measured by the last day; null: not by then"
+          },
+          "databaseBytes": {
+            "type": ["integer", "null"],
+            "description": "The whole database on measuredOn, with the server's own part, which no tenant's databaseBytes has"
+          },
+          "routingAllowance": {
+            "type": ["object", "null"],
+            "properties": {
+              "limit": {
+                "type": "integer"
+              },
+              "remaining": {
+                "type": "integer"
+              },
+              "resetsAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the service said so"
+              }
+            },
+            "required": ["limit", "remaining", "resetsAt", "at"],
+            "description": "What the hosted routing service (openrouteservice) last said is left of its allowance, whoever used it. null: it has said nothing since the allowance last began anew, or is not used"
+          },
+          "mapRequestDays": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "requests": {
+                  "type": "integer"
+                }
+              },
+              "required": ["day", "requests"]
+            },
+            "description": "Requests to the routing service, all tenants together, on days there were any"
+          },
+          "deletedTenants": {
+            "type": "object",
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "description": "Requests to this server"
+              },
+              "serverMs": {
+                "type": "integer",
+                "description": "Milliseconds until the answers to them began, waiting included"
+              },
+              "sentBytes": {
+                "type": "integer",
+                "description": "Bytes handed to the connection in answer to them"
+              },
+              "mapRequests": {
+                "type": "integer",
+                "description": "Requests to the routing service"
+              },
+              "addressLookups": {
+                "type": "integer",
+                "description": "Requests to the geocoding services"
+              },
+              "emails": {
+                "type": "integer",
+                "description": "Emails sent through the server's own mail server, not the tenant's"
+              }
+            },
+            "required": ["requests", "serverMs", "sentBytes", "mapRequests", "addressLookups", "emails"],
+            "description": "What tenants used that are deleted since, demos that ended among them, added up"
+          },
+          "tenants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "demo": {
+                  "type": "boolean"
+                },
+                "requests": {
+                  "type": "integer",
+                  "description": "Requests to this server"
+                },
+                "serverMs": {
+                  "type": "integer",
+                  "description": "Milliseconds until the answers to them began, waiting included"
+                },
+                "sentBytes": {
+                  "type": "integer",
+                  "description": "Bytes handed to the connection in answer to them"
+                },
+                "mapRequests": {
+                  "type": "integer",
+                  "description": "Requests to the routing service"
+                },
+                "addressLookups": {
+                  "type": "integer",
+                  "description": "Requests to the geocoding services"
+                },
+                "emails": {
+                  "type": "integer",
+                  "description": "Emails sent through the server's own mail server, not the tenant's"
+                },
+                "fileBytes": {
+                  "type": ["integer", "null"],
+                  "description": "Its files, when last measured by the last day; null: not measured by then"
+                },
+                "databaseBytes": {
+                  "type": ["integer", "null"],
+                  "description": "Its part of the database with indexes, measured with fileBytes"
+                }
+              },
+              "required": [
+                "slug",
+                "demo",
+                "requests",
+                "serverMs",
+                "sentBytes",
+                "mapRequests",
+                "addressLookups",
+                "emails",
+                "fileBytes",
+                "databaseBytes"
+              ]
+            },
+            "description": "Every tenant that wasn't deleted, by slug"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "countedFrom",
+          "measuredOn",
+          "databaseBytes",
+          "routingAllowance",
+          "mapRequestDays",
+          "deletedTenants",
+          "tenants"
+        ]
+      },
       "FeatureSetting": {
         "type": "object",
         "properties": {
@@ -5012,7 +5179,15 @@
                 "$ref": "#/components/schemas/PerDiemTermsPut"
               },
               "minimumPay": {
-                "$ref": "#/components/schemas/MinimumPayTermsPut"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MinimumPayTermsPut"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null: as if the plan had none of its own"
               }
             },
             "required": ["planId"],
@@ -5097,7 +5272,7 @@
         "additionalProperties": false
       },
       "MinimumPayTermsPut": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "basis": {
             "type": "string",
@@ -14642,8 +14817,7 @@
             "enum": ["upcoming", "running", "ended"]
           },
           "rules": {
-            "type": "object",
-            "description": "As in BonusRules, every field given"
+            "$ref": "#/components/schemas/BonusProgramRules"
           },
           "next": {
             "type": ["object", "null"],
@@ -14652,11 +14826,10 @@
                 "type": "string"
               },
               "rules": {
-                "type": "object",
-                "description": "As in BonusRules, every field given"
+                "$ref": "#/components/schemas/BonusProgramRules"
               }
             },
-            "required": ["from"],
+            "required": ["from", "rules"],
             "description": "Changed rules, and the day they begin to count"
           },
           "createdBy": {
@@ -14680,11 +14853,256 @@
           "startsOn",
           "endsOn",
           "status",
+          "rules",
           "next",
           "createdBy",
           "createdAt",
           "updatedAt"
         ]
+      },
+      "BonusProgramRules": {
+        "type": "object",
+        "properties": {
+          "who": {
+            "type": "object",
+            "properties": {
+              "classifications": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string",
+                  "enum": ["company", "owner_operator", "lease_purchase"]
+                },
+                "description": "null: any"
+              },
+              "driverIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fleetIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "payPlanIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "minDaysEmployed": {
+                "type": ["integer", "null"]
+              }
+            },
+            "required": ["classifications", "driverIds", "fleetIds", "payPlanIds", "minDaysEmployed"]
+          },
+          "musts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "measure": {
+                  "$ref": "#/components/schemas/BonusMeasure"
+                },
+                "goal": {
+                  "type": "number"
+                }
+              },
+              "required": ["measure", "goal"]
+            }
+          },
+          "base": {
+            "type": ["object", "null"],
+            "properties": {
+              "basis": {
+                "type": "string",
+                "enum": ["per_mile", "amount", "percent"]
+              },
+              "rate": {
+                "type": "number"
+              }
+            },
+            "required": ["basis", "rate"]
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "measure": {
+                  "$ref": "#/components/schemas/BonusMeasure"
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": ["per_mile", "amount", "percent"]
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "goal": {
+                        "type": "number"
+                      },
+                      "rate": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["goal", "rate"]
+                  }
+                }
+              },
+              "required": ["measure", "basis", "steps"]
+            }
+          },
+          "maxAmount": {
+            "type": ["number", "null"]
+          },
+          "graceMinutes": {
+            "type": "integer"
+          },
+          "paperworkHours": {
+            "type": "integer"
+          },
+          "event": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["clean_inspection"]
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "levels": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "level": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["level", "amount"]
+                    },
+                    "description": "Another amount for an inspection of that level"
+                  }
+                },
+                "required": ["on", "amount", "levels"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["anniversary"]
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "perYear": {
+                    "type": "boolean",
+                    "description": "The amount for each year worked, instead of the same every year"
+                  }
+                },
+                "required": ["on", "amount", "perYear"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["hired"]
+                  },
+                  "installments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "days": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["days", "amount"]
+                    }
+                  }
+                },
+                "required": ["on", "installments"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["referral"]
+                  },
+                  "installments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "days": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["days", "amount"]
+                    }
+                  }
+                },
+                "required": ["on", "installments"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "who",
+          "musts",
+          "base",
+          "extras",
+          "maxAmount",
+          "graceMinutes",
+          "paperworkHours",
+          "event"
+        ],
+        "description": "As in BonusRules, with every field given"
+      },
+      "BonusMeasure": {
+        "type": "string",
+        "enum": [
+          "miles",
+          "trips",
+          "loads",
+          "on_time_percent",
+          "paperwork_percent",
+          "inspections_percent",
+          "clean_inspections",
+          "preventable_accidents",
+          "violations",
+          "failed_inspections",
+          "complaints",
+          "fuel_mpg",
+          "idle_percent",
+          "speeding_events",
+          "hard_braking_events",
+          "safety_score"
+        ],
+        "description": "Worked out from trips: miles, trips, loads, on_time_percent, paperwork_percent, inspections_percent. From the safety record: clean_inspections, preventable_accidents, violations, failed_inspections, complaints. From the monthly driver measures: fuel_mpg, idle_percent, speeding_events, hard_braking_events, safety_score. Fewer is better for preventable_accidents, violations, failed_inspections, complaints, idle_percent, speeding_events and hard_braking_events: their goal is a most, every other goal is a least"
       },
       "BonusProgramCreate": {
         "type": "object",
@@ -15034,28 +15452,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "BonusMeasure": {
-        "type": "string",
-        "enum": [
-          "miles",
-          "trips",
-          "loads",
-          "on_time_percent",
-          "paperwork_percent",
-          "inspections_percent",
-          "clean_inspections",
-          "preventable_accidents",
-          "violations",
-          "failed_inspections",
-          "complaints",
-          "fuel_mpg",
-          "idle_percent",
-          "speeding_events",
-          "hard_braking_events",
-          "safety_score"
-        ],
-        "description": "Worked out from trips: miles, trips, loads, on_time_percent, paperwork_percent, inspections_percent. From the safety record: clean_inspections, preventable_accidents, violations, failed_inspections, complaints. From the monthly driver measures: fuel_mpg, idle_percent, speeding_events, hard_braking_events, safety_score. Fewer is better for preventable_accidents, violations, failed_inspections, complaints, idle_percent, speeding_events and hard_braking_events: their goal is a most, every other goal is a least"
       },
       "BonusPreviewResult": {
         "type": "object",
@@ -15921,14 +16317,21 @@
                   "type": "string"
                 },
                 "rules": {
-                  "type": "object",
-                  "description": "As in BonusRules, every field given"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BonusProgramRules"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Without the drivers, fleets and pay plans they name: those are the office's to see"
                 },
                 "result": {
                   "$ref": "#/components/schemas/BonusResult"
                 }
               },
-              "required": ["program", "key", "from", "to", "result"]
+              "required": ["program", "key", "from", "to", "rules", "result"]
             },
             "description": "The periods the driver is in, as they stand; and bonuses with a day to come"
           },
@@ -24225,7 +24628,15 @@
             "type": ["string", "null"]
           },
           "csvFormat": {
-            "$ref": "#/components/schemas/BankCsvFormat"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BankCsvFormat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last file was read; used when none is given"
           },
           "createdBy": {
             "type": "string"
@@ -24256,7 +24667,7 @@
         ]
       },
       "BankCsvFormat": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "columns": {
             "type": "object",
@@ -24392,8 +24803,7 @@
             "description": "true: the file shows charges above zero, as many card files do"
           }
         },
-        "additionalProperties": false,
-        "description": "How its last file was read; used when none is given"
+        "additionalProperties": false
       },
       "BankAccountCreate": {
         "type": "object",
@@ -47754,6 +48164,159 @@
           }
         ],
         "x-required-scopes": ["olliefms:instance:write"]
+      }
+    },
+    "/v1/instance/usage": {
+      "get": {
+        "tags": ["instance"],
+        "operationId": "instance.usage.get",
+        "summary": "What each tenant uses of what costs money",
+        "description": "For the server's operator, at the default tenant's address only. Sums over days, kept for 400 days. Counted for seeing who is expensive to serve, not for charging: up to a minute behind, and a server that is killed loses that minute.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "The first day (UTC)"
+            },
+            "required": true,
+            "description": "The first day (UTC)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "The last day (UTC), in it: at most 400 days in all"
+            },
+            "required": true,
+            "description": "The last day (UTC), in it: at most 400 days in all",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad period (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:instance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:instance:read"]
       }
     },
     "/v1/settings/features": {

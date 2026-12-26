@@ -25,6 +25,9 @@ const SYSTEM_CALLERS = [
   "src/tenancy/context.ts", // defines it
   "src/tenancy/deletionNotices.ts", // queues the instance deletion notices job
   "src/tracking/updates.ts", // queues the instance tracking.tick job
+  "src/usage/measure.ts", // measures each company's part of the database, an instance job
+  "src/usage/meter.ts", // writes down every company's use at once
+  "src/usage/store.ts", // GET /v1/instance/usage, for the operator: numbers only
   "src/v2import/jobs.ts", // queues the instance v2.prune job
   "src/webhooks/cli.ts", // push rotate-key: the instance's VAPID key and every tenant's subscriptions
 ];

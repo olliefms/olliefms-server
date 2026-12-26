@@ -38,6 +38,12 @@ export const refuse = (faults: Fault[]) =>
   });
 const programState = (detail: string) => new Problem(409, "bonus-program-state", "Conflict", detail);
 
+// A list added later is missing from rules stored before it, and asks nothing.
+const whole = (r: BonusRules): BonusRules => ({
+  ...r,
+  who: { ...r.who, payPlanIds: r.who.payPlanIds ?? null },
+});
+
 export async function listPrograms(db: Db, id?: string): Promise<Program[]> {
   const rows = await db
     .select()
@@ -59,7 +65,7 @@ export async function listPrograms(db: Db, id?: string): Promise<Program[]> {
     ...r,
     versions: versions
       .filter((v) => v.programId === r.id)
-      .map(({ effectiveFrom, rules }) => ({ effectiveFrom, rules })),
+      .map(({ effectiveFrom, rules }) => ({ effectiveFrom, rules: whole(rules) })),
   }));
 }
 export const findProgram = async (db: Db, id: string) => (await listPrograms(db, id))[0];

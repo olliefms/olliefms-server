@@ -325,7 +325,8 @@ maintenance, inspections, compliance, hours_of_service, scale_tickets, tracking,
 
 `system:admin` reaches one company. The tenants a server serves are its operator's: GET /v1/instance/tenants (cursor
 pages), /v1/instance/tenants/{slug} and /v1/instance/tenants/{slug}/truck-activity?from=&to= (`{from, to, trucks}`:
-how many trucks arrived at or left a trip's stop then; at most 400 days) need `instance:read`; POST `{slug, name, baseUrl?,
+how many trucks arrived at or left a trip's stop then; at most 400 days) and /v1/instance/usage?from=&to= (UTC days, both
+included: requests, map requests, emails, bytes sent and stored, by tenant) need `instance:read`; POST `{slug, name, baseUrl?,
 features?}` (`features` as in PATCH /v1/settings/features, such as `{"ifta": false}`; 201; 409 `tenant-exists`), POST /v1/instance/tenants/{slug}/owner-invitation `{username, displayName?, email?, ttlSeconds?}`
 (201 `{userId, username, created, url, purpose, expiresAt}`: the company's first owner and a one-time secret link to
 set the account up; again with the same username until they have; then 409 `owner-exists`; built-in accounts only; no

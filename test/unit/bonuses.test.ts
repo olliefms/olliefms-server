@@ -31,7 +31,13 @@ const ANN: Employee = {
   archivedOn: null,
 };
 const rules = (r: Partial<BonusRules> = {}): BonusRules => ({
-  who: { classifications: ["company"], driverIds: null, fleetIds: null, minDaysEmployed: null },
+  who: {
+    classifications: ["company"],
+    driverIds: null,
+    fleetIds: null,
+    payPlanIds: null,
+    minDaysEmployed: null,
+  },
   musts: [],
   base: null,
   extras: [],
@@ -236,7 +242,13 @@ describe("what counts", () => {
   });
 
   it("asks for a hire date when the program needs days employed", () => {
-    const who = { classifications: null, driverIds: null, fleetIds: null, minDaysEmployed: 90 };
+    const who = {
+      classifications: null,
+      driverIds: null,
+      fleetIds: null,
+      payPlanIds: null,
+      minDaysEmployed: 90,
+    };
     expect(run({ who, base: { basis: "amount", rate: 1 } }, {}, { ...ANN, hiredOn: null }).waiting).toEqual([
       { for: "hire_date" },
     ]);

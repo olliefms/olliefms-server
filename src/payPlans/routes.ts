@@ -130,7 +130,11 @@ const PreviewBody = z
         paySchedule: settings.paySchedule,
         isDefault: z.literal(true).optional(),
         perDiem: PerDiemPut.optional(),
-        minimumPay: MinimumPayPut.nullable().optional(),
+        // Not .nullable(), which would make the named schema itself allow null.
+        minimumPay: z
+          .union([MinimumPayPut, z.null()])
+          .optional()
+          .openapi({ description: "Null: as if the plan had none of its own" }),
       })
       .strict(),
     z.object({ fromTerminals: z.literal(true) }).strict(),

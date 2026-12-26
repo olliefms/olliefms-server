@@ -1,3 +1,5 @@
+import { noteUsage } from "../usage/meter.js";
+
 // The services that turn an address into coordinates. Each answers a match, no
 // match, or throws GeocoderUnavailable when it could not answer at all (down,
 // slow, refusing, or answering something unreadable). Only an answer counts:
@@ -58,6 +60,7 @@ function retryAfterMs(res: Response): number | undefined {
 }
 
 async function getJson(source: GeocodeSource, fetch: Fetch, url: URL, headers: Record<string, string>) {
+  noteUsage("address_lookups");
   let res: Response;
   try {
     res = await fetch(url.toString(), { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });

@@ -8,6 +8,7 @@ import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { noteWarned, warningStands } from "../tenancy/deletion.js";
+import { noteUsage } from "../usage/meter.js";
 import { getBrand, logoBytes } from "./brand.js";
 import { documentAttachments } from "./documentPdf.js";
 import { getTenantSmtp, openTenantPassword } from "./settings.js";
@@ -231,6 +232,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
   } finally {
     if (which === "tenant") transport.close?.();
   }
+  if (which === "server") noteUsage("emails");
   await finish(db, m.id, { ...DROP_BODY, status: "sent", sentAt: now, lastError: null, transport: which });
   if (m.purpose === "company.deletion") await noteWarned(db, m.createdAt);
   await noteEmailOutcome(db, m, "sent");

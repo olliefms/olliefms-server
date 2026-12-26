@@ -18,8 +18,9 @@ import { featuresOff } from "../features/store.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
 import { featureOff, notFound, tabletFeatureOff } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { Defect, mayAttachFor } from "../maintenance/defectRoutes.js";
 import { openDefectsOn, ownEquipment } from "../maintenance/defects.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -297,6 +298,7 @@ const day = (description: string) =>
     .optional()
     .openapi({ description: `${description}, where the fleet is (YYYY-MM-DD)` });
 const Filters = listParamsSchema.extend({
+  sort: sortParam(["inspectedAt"]),
   kind: z.enum(INSPECTION_KINDS).optional(),
   truckId: idField.optional().openapi({ description: "The truck driven" }),
   trailerId: idField.optional().openapi({ description: "A trailer the report covers" }),
@@ -483,7 +485,7 @@ const listRoute = route(
     summary: "List inspection reports, newest first",
     request: { query: Filters },
     responses: {
-      200: { description: "Reports", content: json(listOf) },
+      200: { description: "Reports", content: json(sortedPageSchema(Inspection)) },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   },
@@ -672,7 +674,7 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
           offset: q.offset,
           total: q.total,
           ...who,
-          ...(q.cursor ? { before: decodeIdCursor(q.cursor).id } : {}),
+          ...placeOf({ cursor: q.cursor }),
         })
       : nothingListed(q);
     const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
@@ -715,10 +717,10 @@ export function mountInspectionRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { cursor, ...q } = c.req.valid("query");
+    const { cursor, sort, ...q } = c.req.valid("query");
     const rows = await listReports(deps.db, {
       ...q,
-      ...(cursor ? { before: decodeIdCursor(cursor).id } : {}),
+      ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((r) => shown(p, r)), ...more }, 200);

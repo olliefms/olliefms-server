@@ -7813,6 +7813,25 @@
           "droppedFacilityId": {
             "type": ["string", "null"],
             "description": "While it is not hooked: the facility it was dropped at, when the dropper said"
+          },
+          "droppedFacility": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "city": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name", "city", "state"],
+            "description": "The facility of droppedFacilityId. Only with facilities:read"
           }
         },
         "required": [
@@ -55523,6 +55542,17 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["name", "-name", "city", "-city"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
               "description": "false (the default): active only; true: archived only; any: both"
@@ -55589,6 +55619,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -57209,6 +57243,24 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "name",
+                "-name",
+                "licenseExpiresOn",
+                "-licenseExpiresOn",
+                "medicalCardExpiresOn",
+                "-medicalCardExpiresOn"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
               "description": "false (the default): active only; true: archived only; any: both"
@@ -57295,6 +57347,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -59128,6 +59184,24 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "unitNumber",
+                "-unitNumber",
+                "inspectionDueOn",
+                "-inspectionDueOn",
+                "registrationExpiresOn",
+                "-registrationExpiresOn"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
               "description": "false (the default): active only; true: archived only; any: both"
@@ -59225,6 +59299,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -60761,6 +60839,24 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "unitNumber",
+                "-unitNumber",
+                "inspectionDueOn",
+                "-inspectionDueOn",
+                "registrationExpiresOn",
+                "-registrationExpiresOn"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
               "description": "false (the default): active only; true: archived only; any: both"
@@ -60880,6 +60976,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -62197,6 +62297,17 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["name", "-name"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["false", "true", "any"],
               "default": "false",
               "description": "false (the default): active only; true: archived only; any: both"
@@ -62239,6 +62350,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -63148,6 +63263,28 @@
             "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
             "name": "order",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "loadNumber",
+                "-loadNumber",
+                "customerName",
+                "-customerName",
+                "firstAppointment",
+                "-firstAppointment",
+                "lastAppointment",
+                "-lastAppointment",
+                "rateTotal",
+                "-rateTotal"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
           }
         ],
         "responses": {
@@ -63170,6 +63307,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -65017,6 +65158,28 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "invoiceNumber",
+                "-invoiceNumber",
+                "customerName",
+                "-customerName",
+                "invoicedOn",
+                "-invoicedOn",
+                "dueOn",
+                "-dueOn",
+                "balance",
+                "-balance"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["issued", "partial", "paid", "void"]
             },
             "required": false,
@@ -65105,6 +65268,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -78153,6 +78320,17 @@
             "required": false,
             "name": "status",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["payDate", "-payDate", "driverName", "-driverName", "netPay", "-netPay"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
           }
         ],
         "responses": {
@@ -78175,6 +78353,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -98293,6 +98475,17 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["inspectedAt", "-inspectedAt"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": ["pre_trip", "post_trip"]
             },
             "required": false,
@@ -98397,6 +98590,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]
@@ -122835,6 +123032,17 @@
             "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
             "name": "order",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["tripNumber", "-tripNumber", "start", "-start", "end", "-end"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
           }
         ],
         "responses": {
@@ -122857,6 +123065,10 @@
                     "total": {
                       "type": "integer",
                       "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
                     }
                   },
                   "required": ["items", "nextCursor"]

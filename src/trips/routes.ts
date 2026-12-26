@@ -38,7 +38,6 @@ import { hoursWarnings } from "../hos/trip.js";
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import {
-  decodeOrderedCursor,
   orderedCursor,
   orderParam,
   statusesParam,
@@ -47,8 +46,9 @@ import {
   windowOf,
   windowParams,
 } from "../http/listFilters.js";
-import { listParamsSchema, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -802,6 +802,7 @@ const ListQuery = listParamsSchema
           "city and state (such as Dallas, TX)",
       }),
     order: orderParam,
+    sort: sortParam(["tripNumber", "start", "end"]),
   })
   .refine(windowInOrder, WINDOW_ORDER);
 export const planVersion = z
@@ -843,7 +844,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Trips",
-        content: json(pageSchema(Trip)),
+        content: json(sortedPageSchema(Trip)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
@@ -1269,8 +1270,22 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, status, driverId, truckId, loadId, fleetId, from, to, q, order } =
-      c.req.valid("query");
+    const {
+      limit,
+      offset,
+      total,
+      cursor,
+      status,
+      driverId,
+      truckId,
+      loadId,
+      fleetId,
+      from,
+      to,
+      q,
+      order,
+      sort,
+    } = c.req.valid("query");
     const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(tripReach(p), {
       all: () => undefined,
       nothing: () => "none",
@@ -1279,13 +1294,14 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     });
     const stops = showsListedStops(p);
     const window = windowOf({ from, to });
-    if (window && !stops) throw insufficientScope(SCOPE.stopsRead, prefix(c));
+    if ((window || (sort && !sort.endsWith("tripNumber"))) && !stops) {
+      throw insufficientScope(SCOPE.stopsRead, prefix(c));
+    }
     const { standings, ...listed } = await readWithPlans((tx) =>
       listTrips(tx, {
         limit,
         offset,
         total,
-        order,
         statuses: status,
         window,
         search: q === undefined ? undefined : { text: q, stops },
@@ -1294,7 +1310,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         loadId,
         fleetId,
         owner,
-        ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
+        ...placeOf({ cursor, sort, order }),
       }),
     );
     const { items, ...more } = page(listed, limit, (row) => orderedCursor(row.id, order));

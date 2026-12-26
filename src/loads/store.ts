@@ -1,18 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
@@ -44,7 +30,7 @@ import type { Site } from "../facilities/hours.js";
 import { fleetToday } from "../fleet/common.js";
 import { dayEnd, dayStart } from "../fleet/days.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import type { ListOrder, TimeWindow } from "../http/listFilters.js";
+import type { TimeWindow } from "../http/listFilters.js";
 import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import {
   facilityUnavailable,
@@ -56,6 +42,7 @@ import {
   loadOnTrip,
   Problem,
 } from "../http/problems.js";
+import { byAmount, byInstant, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { type Fills, refill } from "../routing/legs.js";
 import { loadFieldOf, loadRoutesOf, loadStillAsked } from "../routing/store.js";
 import { seedFromCustomer } from "../tracking/store.js";
@@ -1130,30 +1117,43 @@ async function pickupBetween(db: Pick<Tx, "select">, from?: string, to?: string)
   return or(...ranges) ?? sql`false`;
 }
 
+// When a load's first or last stop is to be served.
+const appointmentOf = (way: SQL) => sql`(select ls.appointment_start from ${loadStop} ls
+  where ls.load_id = ${load}.id order by ls.position ${way} limit 1)`;
+
+// What the list can be sorted by (src/http/sorting.ts).
+const LOAD_SORTS = {
+  loadNumber: [naturally(load.loadNumber)],
+  customerName: [naturally(customer.name)],
+  firstAppointment: [byInstant(appointmentOf(sql`asc`))],
+  lastAppointment: [byInstant(appointmentOf(sql`desc`))],
+  rateTotal: [
+    byAmount(sql`(select coalesce(sum(r.amount), 0) from ${loadRateItem} r where r.load_id = ${load}.id)`),
+  ],
+};
+
 export async function listLoads(
   db: Pick<Tx, "select">,
-  q: Paging & {
-    after?: string | undefined;
-    order?: ListOrder | undefined;
-    statuses?: LoadStatus[] | undefined;
-    // etas: trips' ETAs count towards a load's span.
-    window?: (TimeWindow & { etas: boolean }) | undefined;
-    customerId?: string | undefined;
-    facilityId?: string | undefined;
-    tag?: string | undefined;
-    q?: string | undefined;
-    // Dates (YYYY-MM-DD) the first pickup's appointment falls between, both
-    // ends included, in the stop's own time zone. The first stop is always a
-    // pickup (D4), so it is the stop at position 1.
-    pickupFrom?: string | undefined;
-    pickupTo?: string | undefined;
-    // Only the loads on this driver's or truck's trips (own reach), or none.
-    carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
-  },
+  q: Paging &
+    Place & {
+      statuses?: LoadStatus[] | undefined;
+      // etas: trips' ETAs count towards a load's span.
+      window?: (TimeWindow & { etas: boolean }) | undefined;
+      customerId?: string | undefined;
+      facilityId?: string | undefined;
+      tag?: string | undefined;
+      q?: string | undefined;
+      // Dates (YYYY-MM-DD) the first pickup's appointment falls between, both
+      // ends included, in the stop's own time zone. The first stop is always a
+      // pickup (D4), so it is the stop at position 1.
+      pickupFrom?: string | undefined;
+      pickupTo?: string | undefined;
+      // Only the loads on this driver's or truck's trips (own reach), or none.
+      carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
+    },
 ): Promise<Listed<LoadRecord>> {
   if (q.carrier === "none") return nothingListed(q);
   const pickedUp = q.pickupFrom || q.pickupTo ? await pickupBetween(db, q.pickupFrom, q.pickupTo) : undefined;
-  const newest = q.order === "newest";
   const filters = and(
     q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
     q.statuses ? inArray(load.status, q.statuses) : undefined,
@@ -1178,14 +1178,19 @@ export async function listLoads(
         )
       : undefined,
   );
+  const by = sorting(load.id, LOAD_SORTS, q);
   const rows = await db
-    .select(loadColumns)
+    .select({ ...loadColumns, key: by.key })
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
     .leftJoin(invoice, eq(invoice.id, load.invoiceId))
-    .where(and(filters, q.after ? (newest ? lt : gt)(load.id, q.after) : undefined))
-    .orderBy(newest ? desc(load.id) : asc(load.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withChildren(db, rows), total: await countOf(db, q, load, filters) };
+  return {
+    rows: await withChildren(db, rows),
+    total: await countOf(db, q, load, filters),
+    ...sortedBy(q, rows),
+  };
 }

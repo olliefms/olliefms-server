@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ilike, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, ilike, isNotNull, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -13,6 +13,7 @@ import type { Address } from "../http/address.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { customerUnavailable, nameTaken } from "../http/problems.js";
+import { naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 
 // Every write to the customer table. Each runs in its caller's transaction
 // and queues its one event, which the journal writes at commit. Names are unique among active customers, ignoring
@@ -264,25 +265,33 @@ export async function findCustomer(db: Pick<Tx, "select">, id: string): Promise<
 
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
+// What the list can be sorted by (src/http/sorting.ts).
+const CUSTOMER_SORTS = { name: [naturally(customer.name)] };
+
 export async function listCustomers(
   db: Pick<Tx, "select">,
-  q: Paging & {
-    after?: string | undefined;
-    archived: "false" | "true" | "any";
-    q?: string | undefined;
-  },
+  q: Paging &
+    Place & {
+      archived: "false" | "true" | "any";
+      q?: string | undefined;
+    },
 ): Promise<Listed<CustomerRow>> {
   const filters = and(
     q.archived === "false" ? isNull(customer.archivedAt) : undefined,
     q.archived === "true" ? isNotNull(customer.archivedAt) : undefined,
     q.q ? ilike(customer.name, containing(q.q)) : undefined,
   );
+  const by = sorting(customer.id, CUSTOMER_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: customer, key: by.key })
     .from(customer)
-    .where(and(filters, q.after ? gt(customer.id, q.after) : undefined))
-    .orderBy(asc(customer.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows, total: await countOf(db, q, customer, filters) };
+  return {
+    rows: rows.map((r) => r.row),
+    total: await countOf(db, q, customer, filters),
+    ...sortedBy(q, rows),
+  };
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { device, driver, facility, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
@@ -23,6 +23,7 @@ import {
   Problem,
   rosterHistoryConflict,
 } from "../http/problems.js";
+import { byDay, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { openTripOf } from "../trips/inUse.js";
 
 const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
@@ -50,10 +51,12 @@ export type TrailerRow = typeof trailer.$inferSelect;
 export type TruckWithCrew = TruckRow & { driverIds: string[]; trailerIds: string[] };
 // A trailer with the truck it is hooked to now, if any, and while it is not
 // hooked, when and where it was last dropped.
+export type DroppedFacility = { id: string; name: string; city: string; state: string };
 export type TrailerWithTruck = TrailerRow & {
   truckId: string | null;
   droppedAt: Date | null;
   droppedFacilityId: string | null;
+  droppedFacility: DroppedFacility | null;
 };
 
 type Kind = "truck" | "trailer";
@@ -392,11 +395,18 @@ const withCrew = async (db: Pick<Tx, "select">, rows: TruckRow[]): Promise<Truck
 // starts before a trailer's last recorded change, so the latest hooked is the
 // latest of all.
 async function lastHitchOf(db: Pick<Tx, "select">, trailerIds: string[]) {
-  const out = new Map<string, typeof trailerHitch.$inferSelect>();
+  const out = new Map<
+    string,
+    { hitch: typeof trailerHitch.$inferSelect; facility: DroppedFacility | null }
+  >();
   if (!trailerIds.length) return out;
   const rows = await db
-    .select()
+    .select({
+      hitch: trailerHitch,
+      facility: { id: facility.id, name: facility.name, city: facility.city, state: facility.state },
+    })
     .from(trailerHitch)
+    .leftJoin(facility, eq(facility.id, trailerHitch.droppedFacilityId))
     .where(
       and(
         inArray(trailerHitch.trailerId, trailerIds),
@@ -404,7 +414,7 @@ async function lastHitchOf(db: Pick<Tx, "select">, trailerIds: string[]) {
           order by h.hooked_at desc, h.id desc limit 1)`,
       ),
     );
-  for (const r of rows) out.set(r.trailerId, r);
+  for (const r of rows) out.set(r.hitch.trailerId, r);
   return out;
 }
 
@@ -414,13 +424,14 @@ const withTruck = async (db: Pick<Tx, "select">, rows: TrailerRow[]): Promise<Tr
     rows.map((r) => r.id),
   );
   return rows.map((r) => {
-    const h = last.get(r.id);
+    const { hitch: h, facility: yard = null } = last.get(r.id) ?? {};
     const hooked = h !== undefined && h.droppedAt === null;
     return {
       ...r,
       truckId: hooked ? h.truckId : null,
       droppedAt: !hooked && h ? h.droppedAt : null,
       droppedFacilityId: !hooked && h ? h.droppedFacilityId : null,
+      droppedFacility: hooked ? null : yard,
     };
   });
 };
@@ -468,16 +479,16 @@ export async function findTrailer(db: Pick<Tx, "select">, id: string) {
 // A LIKE pattern that matches the text given anywhere, literally.
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
-export type AssetListQuery = Paging & {
-  after?: string | undefined;
-  archived: "false" | "true" | "any";
-  q?: string | undefined;
-  terminalId?: string | undefined;
-  fleetId?: string | undefined;
-  outOfService?: boolean | undefined;
-  // Inspection due or registration running out on or before this date.
-  complianceDueBy?: string | undefined;
-};
+export type AssetListQuery = Paging &
+  Place & {
+    archived: "false" | "true" | "any";
+    q?: string | undefined;
+    terminalId?: string | undefined;
+    fleetId?: string | undefined;
+    outOfService?: boolean | undefined;
+    // Inspection due or registration running out on or before this date.
+    complianceDueBy?: string | undefined;
+  };
 
 function assetFilter(t: AssetTable, q: AssetListQuery) {
   return and(
@@ -500,20 +511,42 @@ function assetFilter(t: AssetTable, q: AssetListQuery) {
   );
 }
 
+// What the list can be sorted by (src/http/sorting.ts).
+const TRUCK_SORTS = {
+  unitNumber: [naturally(truck.unitNumber)],
+  inspectionDueOn: [byDay(truck.inspectionDueOn)],
+  registrationExpiresOn: [byDay(truck.registrationExpiresOn)],
+};
+
 export async function listTrucks(
   db: Pick<Tx, "select">,
   q: AssetListQuery & { ownership?: string | undefined },
 ) {
   const filters = and(assetFilter(truck, q), q.ownership ? eq(truck.ownership, q.ownership) : undefined);
+  const by = sorting(truck.id, TRUCK_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: truck, key: by.key })
     .from(truck)
-    .where(and(filters, q.after ? gt(truck.id, q.after) : undefined))
-    .orderBy(asc(truck.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withCrew(db, rows), total: await countOf(db, q, truck, filters) };
+  return {
+    rows: await withCrew(
+      db,
+      rows.map((r) => r.row),
+    ),
+    total: await countOf(db, q, truck, filters),
+    ...sortedBy(q, rows),
+  };
 }
+
+// What the list can be sorted by (src/http/sorting.ts).
+const TRAILER_SORTS = {
+  unitNumber: [naturally(trailer.unitNumber)],
+  inspectionDueOn: [byDay(trailer.inspectionDueOn)],
+  registrationExpiresOn: [byDay(trailer.registrationExpiresOn)],
+};
 
 export async function listTrailers(
   db: Pick<Tx, "select">,
@@ -527,14 +560,22 @@ export async function listTrailers(
     q.type ? eq(trailer.type, q.type) : undefined,
     q.droppedFacilityId ? sql`${droppedAt} = ${q.droppedFacilityId}` : undefined,
   );
+  const by = sorting(trailer.id, TRAILER_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: trailer, key: by.key })
     .from(trailer)
-    .where(and(filters, q.after ? gt(trailer.id, q.after) : undefined))
-    .orderBy(asc(trailer.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withTruck(db, rows), total: await countOf(db, q, trailer, filters) };
+  return {
+    rows: await withTruck(
+      db,
+      rows.map((r) => r.row),
+    ),
+    total: await countOf(db, q, trailer, filters),
+    ...sortedBy(q, rows),
+  };
 }
 
 // The truck, locked for update, or undefined when there is none.

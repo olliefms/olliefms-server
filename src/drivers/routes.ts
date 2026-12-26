@@ -16,8 +16,9 @@ import {
 } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { fleetChangesPlan } from "../payPlans/store.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -296,6 +297,7 @@ const PatchBody = z
   .openapi("DriverPatch");
 
 const ListQuery = listParamsSchema.extend({
+  sort: sortParam(["name", "licenseExpiresOn", "medicalCardExpiresOn"]),
   archived: archivedFilter,
   q: singleLine(200).optional().openapi({ description: "Text found anywhere in the name, ignoring case" }),
   terminalId: idField.optional().openapi({ description: "Only drivers based at this terminal" }),
@@ -328,7 +330,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Drivers",
-        content: json(pageSchema(Driver)),
+        content: json(sortedPageSchema(Driver)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -536,8 +538,19 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, archived, q, terminalId, fleetId, payPlanId, classification } =
-      c.req.valid("query");
+    const {
+      limit,
+      offset,
+      total,
+      cursor,
+      sort,
+      archived,
+      q,
+      terminalId,
+      fleetId,
+      payPlanId,
+      classification,
+    } = c.req.valid("query");
     if (payPlanId) assertStillHolds(p, SCOPE.payRead, c.get("scopePrefix"));
     const rows = await listDrivers(deps.db, {
       limit,
@@ -549,7 +562,7 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       fleetId,
       payPlanId,
       classification,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentDriver(p, row) as DriverBody), ...more }, 200);

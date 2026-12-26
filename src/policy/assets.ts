@@ -1,4 +1,4 @@
-import type { TrailerWithTruck, TruckWithCrew } from "../assets/store.js";
+import type { DroppedFacility, TrailerWithTruck, TruckWithCrew } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
@@ -6,6 +6,7 @@ import type { IftaCoverage, TrailerOwnership, TrailerType, TruckOwnership } from
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
 
 // Who may see and change trucks and trailers, and what of one is shown. Every
 // field is shown to a caller who may read assets; assets:write answers with
@@ -55,6 +56,7 @@ export type TrailerView = AssetCommon & {
   truckId: string | null;
   droppedAt: string | null;
   droppedFacilityId: string | null;
+  droppedFacility: DroppedFacility | null;
 };
 
 const COMMON = [
@@ -161,10 +163,16 @@ const trailerViewOf = (row: TrailerWithTruck): TrailerView => ({
   truckId: row.truckId,
   droppedAt: row.droppedAt?.toISOString() ?? null,
   droppedFacilityId: row.droppedFacilityId,
+  droppedFacility: row.droppedFacility,
 });
 
 const truckMask = (p: SignedIn) => (mayRead(p) ? TRUCK_SHOWN : fields<TruckView>()());
-const trailerMask = (p: SignedIn) => (mayRead(p) ? TRAILER_SHOWN : fields<TrailerView>()());
+const trailerMask = (p: SignedIn) =>
+  mayRead(p)
+    ? scopeMask(p.scopes, TRAILER_SHOWN, [
+        { scope: SCOPE.facilitiesRead, fields: fields<TrailerView>()("droppedFacility") },
+      ])
+    : fields<TrailerView>()();
 
 export const presentTruck = (p: SignedIn, row: TruckWithCrew) =>
   present(internal(truckViewOf(row)), truckMask(p));

@@ -1,4 +1,4 @@
-import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, arrayContains, eq, ilike, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -17,6 +17,7 @@ import { timeZoneAt } from "../geocoding/timezone.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
 import { countOf, type Paging } from "../http/pagination.js";
 import { facilityInUse, Problem } from "../http/problems.js";
+import { naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
 import { lockTerminals } from "../terminals/store.js";
@@ -467,15 +468,21 @@ export const findFacility = async (db: Pick<Tx, "select">, id: string) =>
 // A LIKE pattern that matches the text given anywhere, literally.
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
+// What the list can be sorted by (src/http/sorting.ts).
+const FACILITY_SORTS = {
+  name: [naturally(facility.name)],
+  city: [naturally(facility.city), naturally(facility.state)],
+};
+
 export async function listFacilities(
   db: Pick<Tx, "select">,
-  q: Paging & {
-    after?: string | undefined;
-    archived: "false" | "true" | "any";
-    q?: string | undefined;
-    state?: string | undefined;
-    tag?: string | undefined;
-  },
+  q: Paging &
+    Place & {
+      archived: "false" | "true" | "any";
+      q?: string | undefined;
+      state?: string | undefined;
+      tag?: string | undefined;
+    },
 ) {
   const filters = and(
     q.archived === "false" ? isNull(facility.archivedAt) : undefined,
@@ -490,12 +497,17 @@ export async function listFacilities(
     q.state ? eq(facility.state, q.state) : undefined,
     q.tag ? arrayContains(facility.tags, [q.tag]) : undefined,
   );
+  const by = sorting(facility.id, FACILITY_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: facility, key: by.key })
     .from(facility)
-    .where(and(filters, q.after ? gt(facility.id, q.after) : undefined))
-    .orderBy(asc(facility.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows, total: await countOf(db, q, facility, filters) };
+  return {
+    rows: rows.map((r) => r.row),
+    total: await countOf(db, q, facility, filters),
+    ...sortedBy(q, rows),
+  };
 }

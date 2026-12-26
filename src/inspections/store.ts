@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -27,6 +27,7 @@ import { dayEnd, dayStart } from "../fleet/days.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
+import { byInstant, type Place, sortedBy, sorting } from "../http/sorting.js";
 import {
   acknowledged,
   attachToDefect,
@@ -772,23 +773,26 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
 export const findReport = async (db: Pick<Tx, "select">, id: string): Promise<ReportRecord | undefined> =>
   (await findReports(db, [id]))[0];
 
-export type ReportQuery = Paging & {
-  before?: string | undefined;
-  kind?: InspectionKind | undefined;
-  truckId?: string | undefined;
-  trailerId?: string | undefined;
-  driverId?: string | undefined;
-  withDefects?: boolean | undefined;
-  awaitsReview?: boolean | undefined;
-  from?: string | undefined;
-  to?: string | undefined;
-};
+export type ReportQuery = Paging &
+  Place & {
+    kind?: InspectionKind | undefined;
+    truckId?: string | undefined;
+    trailerId?: string | undefined;
+    driverId?: string | undefined;
+    withDefects?: boolean | undefined;
+    awaitsReview?: boolean | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  };
 
 const covers = (cond: SQL | undefined) =>
   sql`exists (select 1 from ${inspectionUnit} where ${inspectionUnit}.report_id = ${inspectionReport}.id and ${cond})`;
 
 // Newest received first. truckId: the truck driven, whether or not the report
 // covers it. from and to are days where the fleet is.
+// What the list can be sorted by (src/http/sorting.ts).
+const REPORT_SORTS = { inspectedAt: [byInstant(inspectionReport.inspectedAt)] };
+
 export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promise<Listed<ReportRecord>> {
   const zone = q.from || q.to ? await fleetZone(db) : "UTC";
   const lists = sql`exists (select 1 from ${inspectionUnit} join ${inspectionDefect}
@@ -809,11 +813,12 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
     q.from ? sql`${inspectionReport.inspectedAt} >= ${dayStart(q.from, zone)}` : undefined,
     q.to ? sql`${inspectionReport.inspectedAt} < ${dayEnd(q.to, zone)}` : undefined,
   );
+  const by = sorting(inspectionReport.id, REPORT_SORTS, { ...q, order: "newest" });
   const rows = await db
-    .select({ id: inspectionReport.id })
+    .select({ id: inspectionReport.id, key: by.key })
     .from(inspectionReport)
-    .where(and(filters, q.before ? lt(inspectionReport.id, q.before) : undefined))
-    .orderBy(desc(inspectionReport.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
   return {
@@ -822,6 +827,7 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
       rows.map((r) => r.id),
     ),
     total: await countOf(db, q, inspectionReport, filters),
+    ...sortedBy(q, rows),
   };
 }
 

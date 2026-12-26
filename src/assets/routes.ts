@@ -16,8 +16,9 @@ import {
 } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { canReadAsset, presentTrailer, presentTruck } from "../policy/assets.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { followTrucks } from "../trips/store.js";
@@ -134,6 +135,11 @@ const Trailer = z
     droppedFacilityId: z.string().nullable().openapi({
       description: "While it is not hooked: the facility it was dropped at, when the dropper said",
     }),
+    droppedFacility: z
+      .object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() })
+      .nullable()
+      .optional()
+      .openapi({ description: "The facility of droppedFacilityId. Only with facilities:read" }),
   })
   .openapi("Trailer");
 
@@ -303,6 +309,7 @@ const outOfServiceFilter = z
   .openapi({ description: "true: out of service only; false: in service only" });
 
 const listQuery = listParamsSchema.extend({
+  sort: sortParam(["unitNumber", "inspectionDueOn", "registrationExpiresOn"]),
   archived: archivedFilter,
   q: singleLine(100)
     .optional()
@@ -329,7 +336,7 @@ const read = { kind: "scoped", scopes: [SCOPE.assetsRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.assetsWrite] } as const;
 const remove = { kind: "scoped", scopes: [SCOPE.assetsDelete] } as const;
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
-const listOf = <T extends z.ZodTypeAny>(item: T) => pageSchema(item);
+const listOf = <T extends z.ZodTypeAny>(item: T) => sortedPageSchema(item);
 
 const writeConflicts =
   "Another active one has the unit number (name-taken), the terminal or fleet is missing or archived " +
@@ -533,13 +540,13 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(truckRoutes.list, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, ...q } = c.req.valid("query");
+    const { limit, offset, total, cursor, sort, ...q } = c.req.valid("query");
     const rows = await listTrucks(deps.db, {
       limit,
       offset,
       total,
       ...q,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentTruck(p, row) as TruckBody), ...more }, 200);
@@ -634,13 +641,13 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(trailerRoutes.list, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, ...q } = c.req.valid("query");
+    const { limit, offset, total, cursor, sort, ...q } = c.req.valid("query");
     const rows = await listTrailers(deps.db, {
       limit,
       offset,
       total,
       ...q,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentTrailer(p, row) as TrailerBody), ...more }, 200);

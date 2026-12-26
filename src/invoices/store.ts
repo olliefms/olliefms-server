@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, ilike, inArray, isNull, lt, max, sql } from "drizzle-orm";
+import { and, asc, eq, exists, ilike, inArray, isNull, lt, max, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -34,6 +34,7 @@ import {
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
+import { byAmount, byDay, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import {
   billedLines,
   cents,
@@ -638,19 +639,28 @@ export async function findInvoice(db: Pick<Tx, "select">, id: string): Promise<I
 
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
+// What the list can be sorted by (src/http/sorting.ts).
+const INVOICE_SORTS = {
+  invoiceNumber: [naturally(invoice.invoiceNumber)],
+  customerName: [naturally(invoice.billToName)],
+  invoicedOn: [byDay(invoice.invoicedOn)],
+  dueOn: [byDay(invoice.dueOn)],
+  balance: [byAmount(invoice.balance)],
+};
+
 export async function listInvoices(
   db: Pick<Tx, "select">,
-  q: Paging & {
-    after?: string | undefined;
-    status?: InvoiceStatus | undefined;
-    kind?: InvoiceKind | undefined;
-    // Issued and due before this date.
-    overdueOn?: string | undefined;
-    customerId?: string | undefined;
-    loadId?: string | undefined;
-    supplementsId?: string | undefined;
-    q?: string | undefined;
-  },
+  q: Paging &
+    Place & {
+      status?: InvoiceStatus | undefined;
+      kind?: InvoiceKind | undefined;
+      // Issued and due before this date.
+      overdueOn?: string | undefined;
+      customerId?: string | undefined;
+      loadId?: string | undefined;
+      supplementsId?: string | undefined;
+      q?: string | undefined;
+    },
 ): Promise<Listed<InvoiceRecord>> {
   const filters = and(
     q.status ? eq(invoice.status, q.status) : undefined,
@@ -670,14 +680,22 @@ export async function listInvoices(
       : undefined,
     q.q ? ilike(invoice.invoiceNumber, containing(q.q)) : undefined,
   );
+  const by = sorting(invoice.id, INVOICE_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: invoice, key: by.key })
     .from(invoice)
-    .where(and(filters, q.after ? gt(invoice.id, q.after) : undefined))
-    .orderBy(asc(invoice.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withLines(db, rows), total: await countOf(db, q, invoice, filters) };
+  return {
+    rows: await withLines(
+      db,
+      rows.map((r) => r.row),
+    ),
+    total: await countOf(db, q, invoice, filters),
+    ...sortedBy(q, rows),
+  };
 }
 
 // What each customer owes or has booked, in cents, against its credit limit:

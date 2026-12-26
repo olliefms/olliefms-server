@@ -68,3 +68,5 @@ From their public API references on 2026-12-26:
 Where this is better: one list serves both. A person jumps to any page and sees
 the exact count, a program reads on by a cursor that never repeats or skips a
 record, and nobody pays for a count they didn't ask for.
+
+Sorting by a column is in [list-sorting.md](list-sorting.md).

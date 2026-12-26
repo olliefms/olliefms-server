@@ -73,7 +73,11 @@ export const orderParam = z.enum(LIST_ORDERS).default("oldest").openapi({
 // The cursor of a list in either order. It names its order when that is not
 // the default, so one from a newest-first page can't be read the other way.
 const orderOf = z.enum(["newest"]).optional();
-const cursorSchema = z.object({ id: z.string().regex(UUID_RE), order: orderOf });
+const cursorSchema = z.object({
+  id: z.string().regex(UUID_RE),
+  order: orderOf,
+  sort: z.undefined().optional(), // a sorted page's (./sorting.ts) is no place here
+});
 // For a list by a bigserial id.
 const numberCursorSchema = z.object({
   id: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),

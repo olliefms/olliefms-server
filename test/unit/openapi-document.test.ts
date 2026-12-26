@@ -102,7 +102,44 @@ const contradictions = (doc: object): string[] => {
   return found;
 };
 
+// Request bodies that may be null, as "PUT /v1/things".
+const nullBodies = (doc: unknown) => {
+  type Schema = { $ref?: string; type?: string | string[]; anyOf?: Schema[]; oneOf?: Schema[] };
+  type Body = { content: Record<string, { schema?: Schema }> };
+  const { paths, components } = doc as {
+    paths: Record<string, Record<string, { requestBody?: Body }>>;
+    components: { schemas: Record<string, Schema> };
+  };
+  const maybeNull = (s: Schema): boolean => {
+    const named = s.$ref && components.schemas[s.$ref.split("/").at(-1) as string];
+    if (named) return maybeNull(named);
+    return [s.type].flat().includes("null") || [...(s.anyOf ?? []), ...(s.oneOf ?? [])].some(maybeNull);
+  };
+  return Object.entries(paths).flatMap(([path, item]) =>
+    Object.entries(item)
+      .filter(([, op]) =>
+        Object.values(op.requestBody?.content ?? {}).some((c) => c.schema && maybeNull(c.schema)),
+      )
+      .map(([method]) => `${method.toUpperCase()} ${path}`),
+  );
+};
+
 describe("the committed openapi.json", () => {
+  // zod's nullable() of a named schema makes the name itself nullable, wherever
+  // it is used: write z.union([Named, z.null()]) instead.
+  it("has no request body that may be null", () => {
+    expect(nullBodies(committed(join(ROOT, "openapi.json")))).toEqual([]);
+  });
+
+  it("would notice one of those too", () => {
+    const content = { "application/json": { schema: { $ref: "#/components/schemas/Terms" } } };
+    const doc = {
+      paths: { "/v1/terms": { put: { requestBody: { content } }, get: {} } },
+      components: { schemas: { Terms: { type: ["object", "null"] } } },
+    };
+    expect(nullBodies(doc)).toEqual(["PUT /v1/terms"]);
+  });
+
   // zod's extend() of a named strict object is published this way: spread its
   // shape into a new object instead.
   it("has no schema that refuses its own fields", () => {

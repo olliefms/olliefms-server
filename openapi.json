@@ -5012,7 +5012,15 @@
                 "$ref": "#/components/schemas/PerDiemTermsPut"
               },
               "minimumPay": {
-                "$ref": "#/components/schemas/MinimumPayTermsPut"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MinimumPayTermsPut"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null: as if the plan had none of its own"
               }
             },
             "required": ["planId"],
@@ -5097,7 +5105,7 @@
         "additionalProperties": false
       },
       "MinimumPayTermsPut": {
-        "type": ["object", "null"],
+        "type": "object",
         "properties": {
           "basis": {
             "type": "string",
@@ -14623,8 +14631,7 @@
             "enum": ["upcoming", "running", "ended"]
           },
           "rules": {
-            "type": "object",
-            "description": "As in BonusRules, every field given"
+            "$ref": "#/components/schemas/BonusProgramRules"
           },
           "next": {
             "type": ["object", "null"],
@@ -14633,11 +14640,10 @@
                 "type": "string"
               },
               "rules": {
-                "type": "object",
-                "description": "As in BonusRules, every field given"
+                "$ref": "#/components/schemas/BonusProgramRules"
               }
             },
-            "required": ["from"],
+            "required": ["from", "rules"],
             "description": "Changed rules, and the day they begin to count"
           },
           "createdBy": {
@@ -14661,11 +14667,256 @@
           "startsOn",
           "endsOn",
           "status",
+          "rules",
           "next",
           "createdBy",
           "createdAt",
           "updatedAt"
         ]
+      },
+      "BonusProgramRules": {
+        "type": "object",
+        "properties": {
+          "who": {
+            "type": "object",
+            "properties": {
+              "classifications": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string",
+                  "enum": ["company", "owner_operator", "lease_purchase"]
+                },
+                "description": "null: any"
+              },
+              "driverIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fleetIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "payPlanIds": {
+                "type": ["array", "null"],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "minDaysEmployed": {
+                "type": ["integer", "null"]
+              }
+            },
+            "required": ["classifications", "driverIds", "fleetIds", "payPlanIds", "minDaysEmployed"]
+          },
+          "musts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "measure": {
+                  "$ref": "#/components/schemas/BonusMeasure"
+                },
+                "goal": {
+                  "type": "number"
+                }
+              },
+              "required": ["measure", "goal"]
+            }
+          },
+          "base": {
+            "type": ["object", "null"],
+            "properties": {
+              "basis": {
+                "type": "string",
+                "enum": ["per_mile", "amount", "percent"]
+              },
+              "rate": {
+                "type": "number"
+              }
+            },
+            "required": ["basis", "rate"]
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "measure": {
+                  "$ref": "#/components/schemas/BonusMeasure"
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": ["per_mile", "amount", "percent"]
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "goal": {
+                        "type": "number"
+                      },
+                      "rate": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["goal", "rate"]
+                  }
+                }
+              },
+              "required": ["measure", "basis", "steps"]
+            }
+          },
+          "maxAmount": {
+            "type": ["number", "null"]
+          },
+          "graceMinutes": {
+            "type": "integer"
+          },
+          "paperworkHours": {
+            "type": "integer"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["clean_inspection"]
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "levels": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "level": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["level", "amount"]
+                    },
+                    "description": "Another amount for an inspection of that level"
+                  }
+                },
+                "required": ["on", "amount", "levels"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["anniversary"]
+                  },
+                  "amount": {
+                    "type": "number"
+                  },
+                  "perYear": {
+                    "type": "boolean",
+                    "description": "The amount for each year worked, instead of the same every year"
+                  }
+                },
+                "required": ["on", "amount", "perYear"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["hired"]
+                  },
+                  "installments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "days": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["days", "amount"]
+                    }
+                  }
+                },
+                "required": ["on", "installments"]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "string",
+                    "enum": ["referral"]
+                  },
+                  "installments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "days": {
+                          "type": "integer"
+                        },
+                        "amount": {
+                          "type": "number"
+                        }
+                      },
+                      "required": ["days", "amount"]
+                    }
+                  }
+                },
+                "required": ["on", "installments"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "who",
+          "musts",
+          "base",
+          "extras",
+          "maxAmount",
+          "graceMinutes",
+          "paperworkHours",
+          "event"
+        ],
+        "description": "As in BonusRules, with every field given"
+      },
+      "BonusMeasure": {
+        "type": "string",
+        "enum": [
+          "miles",
+          "trips",
+          "loads",
+          "on_time_percent",
+          "paperwork_percent",
+          "inspections_percent",
+          "clean_inspections",
+          "preventable_accidents",
+          "violations",
+          "failed_inspections",
+          "complaints",
+          "fuel_mpg",
+          "idle_percent",
+          "speeding_events",
+          "hard_braking_events",
+          "safety_score"
+        ],
+        "description": "Worked out from trips: miles, trips, loads, on_time_percent, paperwork_percent, inspections_percent. From the safety record: clean_inspections, preventable_accidents, violations, failed_inspections, complaints. From the monthly driver measures: fuel_mpg, idle_percent, speeding_events, hard_braking_events, safety_score. Fewer is better for preventable_accidents, violations, failed_inspections, complaints, idle_percent, speeding_events and hard_braking_events: their goal is a most, every other goal is a least"
       },
       "BonusProgramCreate": {
         "type": "object",
@@ -15015,28 +15266,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "BonusMeasure": {
-        "type": "string",
-        "enum": [
-          "miles",
-          "trips",
-          "loads",
-          "on_time_percent",
-          "paperwork_percent",
-          "inspections_percent",
-          "clean_inspections",
-          "preventable_accidents",
-          "violations",
-          "failed_inspections",
-          "complaints",
-          "fuel_mpg",
-          "idle_percent",
-          "speeding_events",
-          "hard_braking_events",
-          "safety_score"
-        ],
-        "description": "Worked out from trips: miles, trips, loads, on_time_percent, paperwork_percent, inspections_percent. From the safety record: clean_inspections, preventable_accidents, violations, failed_inspections, complaints. From the monthly driver measures: fuel_mpg, idle_percent, speeding_events, hard_braking_events, safety_score. Fewer is better for preventable_accidents, violations, failed_inspections, complaints, idle_percent, speeding_events and hard_braking_events: their goal is a most, every other goal is a least"
       },
       "BonusPreviewResult": {
         "type": "object",
@@ -15902,14 +16131,21 @@
                   "type": "string"
                 },
                 "rules": {
-                  "type": "object",
-                  "description": "As in BonusRules, every field given"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BonusProgramRules"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Without the drivers, fleets and pay plans they name: those are the office's to see"
                 },
                 "result": {
                   "$ref": "#/components/schemas/BonusResult"
                 }
               },
-              "required": ["program", "key", "from", "to", "result"]
+              "required": ["program", "key", "from", "to", "rules", "result"]
             },
             "description": "The periods the driver is in, as they stand; and bonuses with a day to come"
           },

@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { scanBonuses } from "../../src/bonuses/scan.js";
+import { ProgramOut } from "../../src/bonuses/schemas.js";
 import {
+  bonusProgramVersion,
   document,
   driver as driverTable,
   job,
@@ -703,6 +705,38 @@ describe("records that change around a decision", () => {
       send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules: prog.rules, endsOn: lastOf(0) }),
     );
     expect(same).toMatchObject({ next: null, endsOn: lastOf(0) });
+  });
+
+  it("describes the rules it answers, each field given", async () => {
+    const event = (e: object) =>
+      program({ event: e }, { period: "event", startsOn: inMonth(0, 1), category: "other" });
+    const amount = 50;
+    for (const prog of [
+      await program({
+        musts: [{ measure: "miles", goal: 1000 }],
+        extras: [{ measure: "fuel_mpg", basis: "amount", steps: [{ goal: 7, rate: 25 }] }],
+        maxAmount: 500,
+      }),
+      await event({ on: "clean_inspection", amount }),
+      await event({ on: "anniversary", amount }),
+      await event({ on: "hired", installments: [{ days: 30, amount }] }),
+      await event({ on: "referral", installments: [{ days: 30, amount }] }),
+    ])
+      expect(ProgramOut.parse(prog)).toEqual(prog);
+  });
+
+  it("gives the lists that rules saved by an older version lack", async () => {
+    const prog = await program({ base: { basis: "amount", rate: 100 } });
+    const { payPlanIds, ...who } = prog.rules.who;
+    expect(payPlanIds).toBeNull();
+    await t.db
+      .update(bonusProgramVersion)
+      .set({ rules: { ...prog.rules, who } })
+      .where(eq(bonusProgramVersion.programId, prog.id));
+    const read = await ok(send(owner, "GET", `/v1/bonus-programs/${prog.id}`));
+    expect(read.rules).toEqual(prog.rules);
+    const same = send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules: read.rules });
+    expect(await ok(same)).toMatchObject({ next: null });
   });
 
   it("refuses numbers and days that make no sense", async () => {

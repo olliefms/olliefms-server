@@ -20,6 +20,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { complianceState, Problem } from "../http/problems.js";
 import { type HolderKind, REQUIRED_IN, typeDef } from "./catalog.js";
 
@@ -233,8 +234,7 @@ export async function findComplianceRecord(
   return (await decorate(db, rows))[0];
 }
 
-export type ComplianceQuery = {
-  limit: number;
+export type ComplianceQuery = Paging & {
   after?: string | undefined;
   kind?: ComplianceKind | undefined;
   type?: string | undefined;
@@ -256,37 +256,36 @@ export async function listComplianceRecords(
   db: Pick<Tx, "select">,
   q: ComplianceQuery,
   clock: Clock,
-): Promise<ComplianceRecordView[]> {
+): Promise<Listed<ComplianceRecordView>> {
   const archived = q.status === "archived" ? "true" : (q.archived ?? "false");
+  const filters = and(
+    q.kind ? eq(complianceRecord.kind, q.kind) : undefined,
+    q.type ? eq(complianceRecord.type, q.type) : undefined,
+    q.status ? sql`${statusSql(clock)} = ${q.status}` : undefined,
+    q.company
+      ? and(
+          isNull(complianceRecord.truckId),
+          isNull(complianceRecord.trailerId),
+          isNull(complianceRecord.driverId),
+        )
+      : undefined,
+    q.truckId ? eq(complianceRecord.truckId, q.truckId) : undefined,
+    q.trailerId ? eq(complianceRecord.trailerId, q.trailerId) : undefined,
+    q.driverId ? eq(complianceRecord.driverId, q.driverId) : undefined,
+    q.tripId ? eq(complianceRecord.tripId, q.tripId) : undefined,
+    q.expiresBy ? lte(complianceRecord.expiresOn, q.expiresBy) : undefined,
+    archived === "false"
+      ? isNull(complianceRecord.archivedAt)
+      : archived === "true"
+        ? isNotNull(complianceRecord.archivedAt)
+        : undefined,
+  );
   const rows = await selectWith(db, clock)
-    .where(
-      and(
-        q.kind ? eq(complianceRecord.kind, q.kind) : undefined,
-        q.type ? eq(complianceRecord.type, q.type) : undefined,
-        q.status ? sql`${statusSql(clock)} = ${q.status}` : undefined,
-        q.company
-          ? and(
-              isNull(complianceRecord.truckId),
-              isNull(complianceRecord.trailerId),
-              isNull(complianceRecord.driverId),
-            )
-          : undefined,
-        q.truckId ? eq(complianceRecord.truckId, q.truckId) : undefined,
-        q.trailerId ? eq(complianceRecord.trailerId, q.trailerId) : undefined,
-        q.driverId ? eq(complianceRecord.driverId, q.driverId) : undefined,
-        q.tripId ? eq(complianceRecord.tripId, q.tripId) : undefined,
-        q.expiresBy ? lte(complianceRecord.expiresOn, q.expiresBy) : undefined,
-        archived === "false"
-          ? isNull(complianceRecord.archivedAt)
-          : archived === "true"
-            ? isNotNull(complianceRecord.archivedAt)
-            : undefined,
-        q.after ? gt(complianceRecord.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(complianceRecord.id, q.after) : undefined))
     .orderBy(asc(complianceRecord.id))
-    .limit(q.limit + 1);
-  return decorate(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await decorate(db, rows), total: await countOf(db, q, complianceRecord, filters) };
 }
 
 // The papers a crew carries in the cab (PI13): live carryInCab records in

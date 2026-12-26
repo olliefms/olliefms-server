@@ -10,6 +10,7 @@ import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
 import { enrol, switchTabletsOn, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -1048,4 +1049,10 @@ describe("documents required before an invoice", () => {
       await refused(res, 409, "document-in-use");
     });
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/documents");
+  await expectPages(t.app, driverUser, "/v1/documents");
 });

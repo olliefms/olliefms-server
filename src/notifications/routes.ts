@@ -14,7 +14,7 @@ import { notification, notificationSetting } from "../db/schema/index.js";
 import { type StreamSource, serveStream } from "../events/sse.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeOrderedNumberCursor, orderedCursor, orderParam } from "../http/listFilters.js";
-import { listParamsSchema, page } from "../http/pagination.js";
+import { countOf, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -103,7 +103,7 @@ const listRoute = classifyRoute(
         description: "The caller's notifications",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(Notification), nextCursor: z.string().nullable() }),
+            schema: pageSchema(Notification),
           },
         },
       },
@@ -310,19 +310,24 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     await refreshAudience(deps.db, p);
-    const { limit, cursor, unread, order } = c.req.valid("query");
+    const { limit, cursor, offset, total, unread, order } = c.req.valid("query");
     const conds: SQL[] = [notificationReach(p)];
     const newest = order === "newest";
-    if (cursor) conds.push((newest ? lt : gt)(notification.id, decodeOrderedNumberCursor(cursor, order)));
     if (unread === "true") conds.push(isNull(notification.readAt));
+    const filters = and(...conds);
+    const after = cursor
+      ? (newest ? lt : gt)(notification.id, decodeOrderedNumberCursor(cursor, order))
+      : undefined;
     const rows = await deps.db
       .select()
       .from(notification)
-      .where(and(...conds))
+      .where(and(filters, after))
       .orderBy(newest ? desc(notification.id) : notification.id)
-      .limit(limit + 1);
-    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
-    return c.json({ items: items.map(view), nextCursor }, 200);
+      .limit(limit + 1)
+      .offset(offset ?? 0);
+    const listed = { rows, total: await countOf(deps.db, { limit, total }, notification, filters) };
+    const { items, ...more } = page(listed, limit, (row) => orderedCursor(row.id, order));
+    return c.json({ items: items.map(view), ...more }, 200);
   });
 
   app.openapi(markReadRoute, async (c) => {

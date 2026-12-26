@@ -7,6 +7,7 @@ import { SCOPE } from "../../src/core/auth/scopes.js";
 import { events, job, principal } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Expenses (decisions E1-E13): drivers record their own, the office reviews,
@@ -546,4 +547,10 @@ describe("reading", () => {
     ]);
     expect("expenses" in (await ok(send(driverUser, "GET", `/v1/trips/${trip.id}`)))).toBe(false);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/expenses");
+  await expectPages(t.app, driverUser, "/v1/expenses");
 });

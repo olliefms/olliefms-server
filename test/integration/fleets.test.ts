@@ -6,6 +6,7 @@ import { fleetZone } from "../../src/fleet/common.js";
 import { payZoneOf } from "../../src/settlements/compute.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -221,4 +222,9 @@ describe("the company's time zone", () => {
     const cleared = await call(owner, "PUT", "/v1/settings/time-zone", { timeZone: null });
     expect(cleared.body).toMatchObject({ timeZone: null, source: "terminal" });
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/fleets");
 });

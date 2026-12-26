@@ -15,6 +15,7 @@ import {
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { createAdjustment, voidAdjustment } from "../settlements/store.js";
@@ -235,30 +236,31 @@ export async function keep(tx: Tx, actor: SignedIn, id: string, seen: number | n
 export type NamedAward = AwardRow & { programName: string; driverName: string };
 export async function listAwards(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     programId?: string | undefined;
     driverId?: string | undefined;
     id?: string | undefined;
   },
-): Promise<NamedAward[]> {
+): Promise<Listed<NamedAward>> {
+  const filters = and(
+    q.id ? eq(bonusAward.id, q.id) : undefined,
+    q.programId ? eq(bonusAward.programId, q.programId) : undefined,
+    q.driverId ? eq(bonusAward.driverId, q.driverId) : undefined,
+  );
   const rows = await db
     .select({ award: bonusAward, programName: bonusProgram.name, driverName: driver.name })
     .from(bonusAward)
     .innerJoin(bonusProgram, eq(bonusProgram.id, bonusAward.programId))
     .innerJoin(driver, eq(driver.id, bonusAward.driverId))
-    .where(
-      and(
-        q.id ? eq(bonusAward.id, q.id) : undefined,
-        q.programId ? eq(bonusAward.programId, q.programId) : undefined,
-        q.driverId ? eq(bonusAward.driverId, q.driverId) : undefined,
-        q.after ? lt(bonusAward.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? lt(bonusAward.id, q.after) : undefined))
     .orderBy(desc(bonusAward.id))
-    .limit(q.limit + 1);
-  return rows.map((r) => ({ ...r.award, programName: r.programName, driverName: r.driverName }));
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return {
+    rows: rows.map((r) => ({ ...r.award, programName: r.programName, driverName: r.driverName })),
+    total: await countOf(db, q, bonusAward, filters),
+  };
 }
 
 // ---- excuses ----

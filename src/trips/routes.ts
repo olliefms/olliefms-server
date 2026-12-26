@@ -47,7 +47,7 @@ import {
   windowOf,
   windowParams,
 } from "../http/listFilters.js";
-import { listParamsSchema, page } from "../http/pagination.js";
+import { listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
@@ -839,7 +839,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Trips",
-        content: json(z.object({ items: z.array(Trip), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Trip)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
@@ -1251,11 +1251,11 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   };
   // Trips with how their drivers stand, all as of one moment: a version read
   // later than the trip could be confirmed by a driver never shown it.
-  const readWithPlans = (read: (tx: Tx) => Promise<TripRecord[]>) =>
+  const readWithPlans = <L extends { rows: TripRecord[] }>(read: (tx: Tx) => Promise<L>) =>
     deps.db.transaction(
       async (tx) => {
-        const rows = await read(tx);
-        return { rows, standings: await driverStandings(tx, rows, { now: new Date() }) };
+        const listed = await read(tx);
+        return { ...listed, standings: await driverStandings(tx, listed.rows, { now: new Date() }) };
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     );
@@ -1265,7 +1265,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, driverId, truckId, loadId, fleetId, from, to, q, order } =
+    const { limit, offset, total, cursor, status, driverId, truckId, loadId, fleetId, from, to, q, order } =
       c.req.valid("query");
     const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(tripReach(p), {
       all: () => undefined,
@@ -1276,9 +1276,11 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const stops = showsListedStops(p);
     const window = windowOf({ from, to });
     if (window && !stops) throw insufficientScope(SCOPE.stopsRead, prefix(c));
-    const { rows, standings } = await readWithPlans((tx) =>
+    const { standings, ...listed } = await readWithPlans((tx) =>
       listTrips(tx, {
         limit,
+        offset,
+        total,
         order,
         statuses: status,
         window,
@@ -1291,7 +1293,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
       }),
     );
-    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
+    const { items, ...more } = page(listed, limit, (row) => orderedCursor(row.id, order));
     const [suggested, origins] = await Promise.all([suggestions(p, items), originsOf(deps.db, items)]);
     return c.json(
       {
@@ -1303,7 +1305,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
               standings: standings.get(row.id),
             }) as TripBody,
         ),
-        nextCursor,
+        ...more,
       },
       200,
     );
@@ -1314,7 +1316,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const id = idOf(c.req.valid("param").id);
     const { rows, standings } = await readWithPlans(async (tx) => {
       const found = id ? await findTrip(tx, id) : undefined;
-      return found ? [found] : [];
+      return { rows: found ? [found] : [] };
     });
     const [row] = rows;
     if (!row || !canReadTrip(p, row)) throw noSuchTrip();

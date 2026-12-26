@@ -4,6 +4,7 @@ import { job, principal } from "../../src/db/schema/index.js";
 import { scanSettlements } from "../../src/settlements/scan.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Driver settlements (decisions ST5 to ST16): statements, adjustments,
@@ -719,4 +720,10 @@ describe("statement edge cases", () => {
       "escrow-closed",
     );
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/settlements");
+  await expectPages(t.app, owner, "/v1/pay-adjustments");
 });

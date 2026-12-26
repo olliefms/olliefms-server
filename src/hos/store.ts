@@ -8,6 +8,7 @@ import { currentTruckOf } from "../drivers/store.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { driverUnavailable, Problem } from "../http/problems.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { CARRY_LOOKS_BACK, carried } from "./carry.js";
@@ -239,21 +240,21 @@ export async function recordHours(
 // Newest first, by id (the order they were entered).
 export async function listHours(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; driverId?: string | undefined; only: string[] | "all" },
-): Promise<HoursRow[]> {
-  if (q.only !== "all" && !q.only.length) return [];
-  return db
+  q: Paging & { after?: string | undefined; driverId?: string | undefined; only: string[] | "all" },
+): Promise<Listed<HoursRow>> {
+  if (q.only !== "all" && !q.only.length) return nothingListed(q);
+  const filters = and(
+    q.only === "all" ? undefined : inArray(driverHours.driverId, q.only),
+    q.driverId ? eq(driverHours.driverId, q.driverId) : undefined,
+  );
+  const rows = await db
     .select()
     .from(driverHours)
-    .where(
-      and(
-        q.only === "all" ? undefined : inArray(driverHours.driverId, q.only),
-        q.driverId ? eq(driverHours.driverId, q.driverId) : undefined,
-        q.after ? lt(driverHours.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? lt(driverHours.id, q.after) : undefined))
     .orderBy(desc(driverHours.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, driverHours, filters) };
 }
 
 // The hours that count for each driver: the latest asOf, then the last entered.
@@ -465,15 +466,16 @@ export async function hoursNow(
 // Active drivers a page at a time, by id.
 export async function activeDriverIds(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; only: string[] | "all" },
-): Promise<string[]> {
-  if (q.only !== "all" && !q.only.length) return [];
-  const only: SQL | undefined = q.only === "all" ? undefined : inArray(driver.id, q.only);
+  q: Paging & { after?: string | undefined; only: string[] | "all" },
+): Promise<Listed<string>> {
+  if (q.only !== "all" && !q.only.length) return nothingListed(q);
+  const filters = and(isNull(driver.archivedAt), q.only === "all" ? undefined : inArray(driver.id, q.only));
   const rows = await db
     .select({ id: driver.id })
     .from(driver)
-    .where(and(isNull(driver.archivedAt), only, q.after ? sql`${driver.id} > ${q.after}` : undefined))
+    .where(and(filters, q.after ? sql`${driver.id} > ${q.after}` : undefined))
     .orderBy(asc(driver.id))
-    .limit(q.limit + 1);
-  return rows.map((r) => r.id);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: rows.map((r) => r.id), total: await countOf(db, q, driver, filters) };
 }

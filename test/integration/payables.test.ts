@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Payables (decisions AP1 to AP4, docs/STATE_MACHINES.md section 49). The tests
@@ -682,4 +683,12 @@ describe("vendors and their bills", () => {
     await agree(startsOn);
     await agree(today);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/accounting/vendors");
+  await expectPages(t.app, owner, "/v1/accounting/bills");
+  await expectPages(t.app, owner, "/v1/accounting/payables/expenses", 1);
+  await expectPages(t.app, owner, "/v1/accounting/bill-payments");
 });

@@ -5,6 +5,7 @@ import { events } from "../../src/db/schema/index.js";
 import { addDays } from "../../src/invoices/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -308,4 +309,9 @@ describe("addDays", () => {
     expect(addDays("2026-12-06", 30)).toBe("2027-01-05");
     expect(addDays("2026-03-07", 0)).toBe("2026-03-07");
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/invoices");
 });

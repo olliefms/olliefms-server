@@ -15,6 +15,7 @@ import type { AddressQuery, GeocodeMatch } from "../geocoding/geocoder.js";
 import { stateTimeZone } from "../geocoding/stateZones.js";
 import { timeZoneAt } from "../geocoding/timezone.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import { facilityInUse, Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
@@ -466,10 +467,9 @@ export const findFacility = async (db: Pick<Tx, "select">, id: string) =>
 // A LIKE pattern that matches the text given anywhere, literally.
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
-export function listFacilities(
+export async function listFacilities(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     archived: "false" | "true" | "any";
     q?: string | undefined;
@@ -477,25 +477,25 @@ export function listFacilities(
     tag?: string | undefined;
   },
 ) {
-  return db
+  const filters = and(
+    q.archived === "false" ? isNull(facility.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(facility.archivedAt) : undefined,
+    q.q
+      ? or(
+          ilike(facility.name, containing(q.q)),
+          ilike(facility.addressLine1, containing(q.q)),
+          ilike(facility.city, containing(q.q)),
+        )
+      : undefined,
+    q.state ? eq(facility.state, q.state) : undefined,
+    q.tag ? arrayContains(facility.tags, [q.tag]) : undefined,
+  );
+  const rows = await db
     .select()
     .from(facility)
-    .where(
-      and(
-        q.archived === "false" ? isNull(facility.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(facility.archivedAt) : undefined,
-        q.q
-          ? or(
-              ilike(facility.name, containing(q.q)),
-              ilike(facility.addressLine1, containing(q.q)),
-              ilike(facility.city, containing(q.q)),
-            )
-          : undefined,
-        q.state ? eq(facility.state, q.state) : undefined,
-        q.tag ? arrayContains(facility.tags, [q.tag]) : undefined,
-        q.after ? gt(facility.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(facility.id, q.after) : undefined))
     .orderBy(asc(facility.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, facility, filters) };
 }

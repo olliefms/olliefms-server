@@ -7,6 +7,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { assertFeature } from "../features/gate.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import {
   defaultTerminal,
   facilityUnavailable,
@@ -270,20 +271,20 @@ function scheduleColumns(s: PaySchedule | null) {
 export const findTerminal = async (tx: Pick<Tx, "select">, id: string) =>
   (await tx.select().from(terminal).where(eq(terminal.id, id)))[0];
 
-export function listTerminals(
+export async function listTerminals(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; archived: "false" | "true" | "any" },
+  q: Paging & { after?: string | undefined; archived: "false" | "true" | "any" },
 ) {
-  return db
+  const filters = and(
+    q.archived === "false" ? isNull(terminal.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(terminal.archivedAt) : undefined,
+  );
+  const rows = await db
     .select()
     .from(terminal)
-    .where(
-      and(
-        q.archived === "false" ? isNull(terminal.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(terminal.archivedAt) : undefined,
-        q.after ? gt(terminal.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(terminal.id, q.after) : undefined))
     .orderBy(asc(terminal.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, terminal, filters) };
 }

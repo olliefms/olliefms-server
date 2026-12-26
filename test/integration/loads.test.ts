@@ -4,6 +4,7 @@ import { SCOPE } from "../../src/core/auth/scopes.js";
 import { events } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -699,4 +700,11 @@ describe("loads", () => {
       .where(and(eq(events.entityId, l.id), eq(events.type, "load.deleted")));
     expect(gone?.payload).toEqual({ loadNumber: "FIND-ME-1" });
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/loads");
+  await expectPages(t.app, owner, "/v1/loads?order=newest&status=open");
+  await expectPages(t.app, owner, "/v1/customers");
 });

@@ -398,11 +398,11 @@ describe("the time window", () => {
             ? { to: new Date(to) }
             : { from: new Date(from), to: new Date(to) };
       const [f, u] = [window.from?.getTime(), window.to?.getTime()];
-      const got = (await listTrips(t.db, { limit: 500, window })).map((r) => r.id);
+      const got = (await listTrips(t.db, { limit: 500, window })).rows.map((r) => r.id);
       expect(got, `trips ${JSON.stringify(window)}`).toEqual(expected(tripSpans, f, u));
       matched += got.length;
       for (const etas of [true, false]) {
-        const found = await listLoads(t.db, { limit: 500, window: { ...window, etas } });
+        const { rows: found } = await listLoads(t.db, { limit: 500, window: { ...window, etas } });
         expect(
           found.map((r) => r.id),
           `loads ${etas} ${JSON.stringify(window)}`,

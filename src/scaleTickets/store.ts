@@ -30,6 +30,7 @@ import { createExpense, type ExpenseWriter, seatedNear, truckAt } from "../expen
 import { assertFeature } from "../features/gate.js";
 import { fleetZone } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem, scaleTicketExists, scaleTicketState } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -861,8 +862,7 @@ export async function findScaleTicket(
   return (await decorate(db, await db.select().from(scaleTicket).where(eq(scaleTicket.id, id))))[0];
 }
 
-export type ScaleTicketQuery = {
-  limit: number;
+export type ScaleTicketQuery = Paging & {
   after?: string | undefined;
   // Only the caller's own (reach.ts ownTickets), or none.
   own?: SQL | "none" | undefined;
@@ -881,46 +881,45 @@ export type ScaleTicketQuery = {
 export async function listScaleTickets(
   db: Pick<Tx, "select">,
   q: ScaleTicketQuery,
-): Promise<ScaleTicketRecord[]> {
-  if (q.own === "none") return [];
+): Promise<Listed<ScaleTicketRecord>> {
+  if (q.own === "none") return nothingListed(q);
+  const filters = and(
+    q.own,
+    q.voided ? isNotNull(scaleTicket.voidedAt) : isNull(scaleTicket.voidedAt),
+    q.truckId ? eq(scaleTicket.truckId, q.truckId) : undefined,
+    q.driverId ? eq(scaleTicket.driverId, q.driverId) : undefined,
+    q.tripId ? eq(scaleTicket.tripId, q.tripId) : undefined,
+    q.trailerId
+      ? inArray(
+          scaleTicket.id,
+          db
+            .select({ id: scaleTicketTrailer.scaleTicketId })
+            .from(scaleTicketTrailer)
+            .where(eq(scaleTicketTrailer.trailerId, q.trailerId)),
+        )
+      : undefined,
+    q.loadId
+      ? inArray(
+          scaleTicket.tripId,
+          db
+            .select({ id: tripStop.tripId })
+            .from(tripStop)
+            .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+            .where(and(eq(loadStop.loadId, q.loadId), isNull(tripStop.skippedAt))),
+        )
+      : undefined,
+    q.loaded === undefined ? undefined : eq(scaleTicket.loaded, q.loaded),
+    q.from ? gte(scaleTicket.weighedAt, q.from) : undefined,
+    q.to ? lte(scaleTicket.weighedAt, q.to) : undefined,
+  );
   const rows = await db
     .select()
     .from(scaleTicket)
-    .where(
-      and(
-        q.own,
-        q.voided ? isNotNull(scaleTicket.voidedAt) : isNull(scaleTicket.voidedAt),
-        q.truckId ? eq(scaleTicket.truckId, q.truckId) : undefined,
-        q.driverId ? eq(scaleTicket.driverId, q.driverId) : undefined,
-        q.tripId ? eq(scaleTicket.tripId, q.tripId) : undefined,
-        q.trailerId
-          ? inArray(
-              scaleTicket.id,
-              db
-                .select({ id: scaleTicketTrailer.scaleTicketId })
-                .from(scaleTicketTrailer)
-                .where(eq(scaleTicketTrailer.trailerId, q.trailerId)),
-            )
-          : undefined,
-        q.loadId
-          ? inArray(
-              scaleTicket.tripId,
-              db
-                .select({ id: tripStop.tripId })
-                .from(tripStop)
-                .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
-                .where(and(eq(loadStop.loadId, q.loadId), isNull(tripStop.skippedAt))),
-            )
-          : undefined,
-        q.loaded === undefined ? undefined : eq(scaleTicket.loaded, q.loaded),
-        q.from ? gte(scaleTicket.weighedAt, q.from) : undefined,
-        q.to ? lte(scaleTicket.weighedAt, q.to) : undefined,
-        q.after ? gt(scaleTicket.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(scaleTicket.id, q.after) : undefined))
     .orderBy(asc(scaleTicket.id))
-    .limit(q.limit + 1);
-  return decorate(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await decorate(db, rows), total: await countOf(db, q, scaleTicket, filters) };
 }
 
 // The empty ticket is there for whoever may read it.

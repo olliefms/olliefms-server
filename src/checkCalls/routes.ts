@@ -17,7 +17,7 @@ import { Hours, hoursFields, toInput } from "../hos/fields.js";
 import { ownDriverIds } from "../hos/store.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import {
@@ -189,7 +189,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Check calls",
-        content: json(z.object({ items: z.array(CheckCall), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(CheckCall)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -260,7 +260,7 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, tripId, since } = c.req.valid("query");
+    const { limit, offset, total, cursor, tripId, since } = c.req.valid("query");
     const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
       checkCallReadReach(p),
       {
@@ -272,15 +272,17 @@ export function mountCheckCallRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDe
     );
     const rows = await listCheckCalls(deps.db, {
       limit,
+      offset,
+      total,
       tripId,
       since: since ? new Date(since) : undefined,
       owner,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     const own = await ownDriverIds(deps.db, p);
     return c.json(
-      { items: items.map((row) => presentCheckCall(p, row, own) as CheckCallBody), nextCursor },
+      { items: items.map((row) => presentCheckCall(p, row, own) as CheckCallBody), ...more },
       200,
     );
   });

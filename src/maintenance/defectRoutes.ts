@@ -9,7 +9,7 @@ import { findDocument } from "../documents/store.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { assertTabletFeature } from "../policy/devices.js";
@@ -207,7 +207,7 @@ const listRoute = route(
     responses: {
       200: {
         description: "Defects",
-        content: json(z.object({ items: z.array(Defect), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Defect)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -318,6 +318,8 @@ export function mountDefectRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     const q = c.req.valid("query");
     const rows = await listDefects(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       status: q.status,
       unresolved: q.unresolved,
       unsafe: q.unsafe,
@@ -326,8 +328,8 @@ export function mountDefectRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       maintenanceId: q.maintenanceId,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentDefect(p, row) as DefectBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentDefect(p, row) as DefectBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

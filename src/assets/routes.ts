@@ -16,7 +16,7 @@ import {
 } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { canReadAsset, presentTrailer, presentTruck } from "../policy/assets.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -329,8 +329,7 @@ const read = { kind: "scoped", scopes: [SCOPE.assetsRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.assetsWrite] } as const;
 const remove = { kind: "scoped", scopes: [SCOPE.assetsDelete] } as const;
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
-const listOf = <T extends z.ZodTypeAny>(item: T) =>
-  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+const listOf = <T extends z.ZodTypeAny>(item: T) => pageSchema(item);
 
 const writeConflicts =
   "Another active one has the unit number (name-taken), the terminal or fleet is missing or archived " +
@@ -534,14 +533,16 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(truckRoutes.list, async (c) => {
     const p = caller(c);
-    const { limit, cursor, ...q } = c.req.valid("query");
+    const { limit, offset, total, cursor, ...q } = c.req.valid("query");
     const rows = await listTrucks(deps.db, {
       limit,
+      offset,
+      total,
       ...q,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentTruck(p, row) as TruckBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTruck(p, row) as TruckBody), ...more }, 200);
   });
 
   app.openapi(truckRoutes.get, async (c) => {
@@ -633,14 +634,16 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(trailerRoutes.list, async (c) => {
     const p = caller(c);
-    const { limit, cursor, ...q } = c.req.valid("query");
+    const { limit, offset, total, cursor, ...q } = c.req.valid("query");
     const rows = await listTrailers(deps.db, {
       limit,
+      offset,
+      total,
       ...q,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentTrailer(p, row) as TrailerBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTrailer(p, row) as TrailerBody), ...more }, 200);
   });
 
   app.openapi(trailerRoutes.get, async (c) => {

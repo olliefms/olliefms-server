@@ -8,6 +8,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import { assetUnavailable, driverUnavailable, fleetInUse, nameTaken } from "../http/problems.js";
 
 // Every write to the fleet table: the groups drivers, trucks and trailers run
@@ -176,19 +177,18 @@ export const findFleet = async (db: Pick<Tx, "select">, id: string) =>
 
 export async function listFleets(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; archived: "false" | "true" | "any" },
+  q: Paging & { after?: string | undefined; archived: "false" | "true" | "any" },
 ) {
+  const filters = and(
+    q.archived === "false" ? isNull(fleet.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(fleet.archivedAt) : undefined,
+  );
   const rows = await db
     .select()
     .from(fleet)
-    .where(
-      and(
-        q.archived === "false" ? isNull(fleet.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(fleet.archivedAt) : undefined,
-        q.after ? gt(fleet.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(fleet.id, q.after) : undefined))
     .orderBy(asc(fleet.id))
-    .limit(q.limit + 1);
-  return withSize(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withSize(db, rows), total: await countOf(db, q, fleet, filters) };
 }

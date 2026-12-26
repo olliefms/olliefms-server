@@ -19,7 +19,7 @@ import {
 } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import { OAUTH_CLIENT_KINDS } from "../../db/schema/idp.js";
-import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { notFound, Problem } from "../../http/problems.js";
 import { isClientId } from "../clientMetadata.js";
@@ -188,7 +188,7 @@ const listRoute = classifyRoute(
     middleware: [requireScope(SCOPE.systemAdmin)],
     request: { query: ListQuery },
     responses: {
-      200: ok("Clients", z.object({ items: z.array(Client), nextCursor: z.string().nullable() })),
+      200: ok("Clients", pageSchema(Client)),
       400: problemResponse("A bad query or cursor (validation, invalid-cursor)"),
       403: common[403],
     },
@@ -435,14 +435,16 @@ export function mountIdpClients(
 
   app.openapi(listRoute, async (c) => {
     await judgedRead(deps, adminCaller(c, what), SCOPE.systemAdmin);
-    const { limit, cursor, kind } = c.req.valid("query");
+    const { limit, offset, total, cursor, kind } = c.req.valid("query");
     const rows = await pageClients(deps.db, {
       limit,
+      offset,
+      total,
       ...(kind ? { kind } : {}),
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return respond(c, { status: 200, body: { items: await presentAll(deps.db, items), nextCursor } });
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return respond(c, { status: 200, body: { items: await presentAll(deps.db, items), ...more } });
   });
 
   app.openapi(getRoute, async (c) => {

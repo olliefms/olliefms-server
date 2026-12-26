@@ -13,6 +13,7 @@ import {
 } from "../db/schema/index.js";
 import { type Brand, getBrand } from "../email/brand.js";
 import { featureOn } from "../features/store.js";
+import { countOf, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
@@ -185,23 +186,21 @@ export async function rotateTrackingSecret(tx: Tx, row: TrackingWebhookRow): Pro
   return out;
 }
 
-export const listTrackingDeliveries = (
+export async function listTrackingDeliveries(
   db: Pick<Db, "select">,
   webhookId: string,
-  limit: number,
-  before?: string,
-) =>
-  db
+  q: Paging & { before?: string | undefined },
+) {
+  const filters = eq(trackingWebhookDelivery.webhookId, webhookId);
+  const rows = await db
     .select()
     .from(trackingWebhookDelivery)
-    .where(
-      and(
-        eq(trackingWebhookDelivery.webhookId, webhookId),
-        before ? lt(trackingWebhookDelivery.id, before) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(trackingWebhookDelivery.id, q.before) : undefined))
     .orderBy(desc(trackingWebhookDelivery.id))
-    .limit(limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, trackingWebhookDelivery, filters) };
+}
 
 // ---- queued by the tick ----
 

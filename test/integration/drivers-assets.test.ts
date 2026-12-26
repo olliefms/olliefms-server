@@ -6,6 +6,7 @@ import { events, principal, truckSeat } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -521,4 +522,11 @@ describe("events", () => {
     const trucks = (await ok(send(reader, "GET", "/v1/events?entityKind=truck"))).items as Rec[];
     expect(trucks).toEqual([]);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/drivers");
+  await expectPages(t.app, owner, "/v1/trucks");
+  await expectPages(t.app, owner, "/v1/trailers");
 });

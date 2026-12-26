@@ -19,7 +19,7 @@ import { authorityFor, caller, IDEMPOTENT, idField, idOf, optionalLine } from ".
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 
 // A 400 validation problem, shaped as the default hook's.
@@ -230,7 +230,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Documents",
-        content: json(z.object({ items: z.array(Document), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Document)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -684,6 +684,8 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const q = c.req.valid("query");
     const rows = await listDocuments(deps.db, {
       limit: q.limit,
+      offset: q.offset,
+      total: q.total,
       type: q.type,
       link: linkFilter(q),
       tag: q.tag,
@@ -693,8 +695,8 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       own: documentListFilter(deps.db, p, q.archived ?? false),
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentDocument(p, row) as DocumentBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentDocument(p, row) as DocumentBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

@@ -21,7 +21,7 @@ import {
 import { address } from "../http/address.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadInvoice, canReadInvoicePdf, canReadInvoices, presentInvoice } from "../policy/invoices.js";
@@ -294,7 +294,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Invoices",
-        content: json(z.object({ items: z.array(Invoice), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Invoice)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -560,12 +560,14 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, kind, supplementsId, overdue, customerId, loadId, q } =
+    const { limit, offset, total, cursor, status, kind, supplementsId, overdue, customerId, loadId, q } =
       c.req.valid("query");
     const today = await fleetToday(deps.db, new Date());
     const rows = canReadInvoices(p)
       ? await listInvoices(deps.db, {
           limit,
+          offset,
+          total,
           status,
           kind,
           supplementsId,
@@ -575,12 +577,9 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
           ...(overdue ? { overdueOn: today } : {}),
           ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
         })
-      : [];
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json(
-      { items: items.map((row) => presentInvoice(p, row, today) as InvoiceBody), nextCursor },
-      200,
-    );
+      : nothingListed({ limit, total });
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentInvoice(p, row, today) as InvoiceBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

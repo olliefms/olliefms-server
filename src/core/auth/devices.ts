@@ -12,6 +12,7 @@ import {
   truckTablet,
 } from "../../db/schema/index.js";
 import { FEATURES_KEY, featuresOffFrom } from "../../features/catalog.js";
+import { countOf, type Listed, type Paging } from "../../http/pagination.js";
 import { assetUnavailable } from "../../http/problems.js";
 import { UUID_RE, uuidv7 } from "../../ids.js";
 import {
@@ -161,23 +162,35 @@ export async function reportHealth(db: Db, deviceId: string, said: Omit<DeviceHe
 }
 
 // Ordered by id. after is the last id of the previous page.
+const ofTruck = (truckId: string | undefined) => (truckId ? eq(device.truckId, truckId) : undefined);
+
 export async function listDevices(
   store: Db | Tx,
-  filter: { truckId?: string | undefined; after?: string | undefined; limit?: number | undefined },
+  filter: { truckId?: string | undefined },
 ): Promise<DeviceWithStatus[]> {
-  const query = store
+  const rows = await store
     .select(WITH_STATUS)
     .from(device)
     .innerJoin(principal, principalOfDevice)
-    .where(
-      and(
-        filter.truckId ? eq(device.truckId, filter.truckId) : undefined,
-        filter.after ? gt(device.id, filter.after) : undefined,
-      ),
-    )
+    .where(ofTruck(filter.truckId))
     .orderBy(asc(device.id));
-  const rows = filter.limit === undefined ? await query : await query.limit(filter.limit);
   return rows.map(flatten);
+}
+
+export async function pageDevices(
+  store: Db | Tx,
+  q: Paging & { truckId?: string | undefined; after?: string | undefined },
+): Promise<Listed<DeviceWithStatus>> {
+  const filters = ofTruck(q.truckId);
+  const rows = await store
+    .select(WITH_STATUS)
+    .from(device)
+    .innerJoin(principal, principalOfDevice)
+    .where(and(filters, q.after ? gt(device.id, q.after) : undefined))
+    .orderBy(asc(device.id))
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: rows.map(flatten), total: await countOf(store, q, device, filters) };
 }
 
 // A device just written, as findDevice shows it, in the same transaction.

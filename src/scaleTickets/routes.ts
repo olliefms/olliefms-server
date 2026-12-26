@@ -10,7 +10,7 @@ import { findDocument } from "../documents/store.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine, regionCode } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { forbidden, insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDocument } from "../policy/documents.js";
@@ -364,7 +364,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Tickets",
-        content: json(z.object({ items: z.array(ScaleTicket), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(ScaleTicket)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -540,8 +540,8 @@ export function mountScaleTicketRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
       ...(to ? { to: new Date(to) } : {}),
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentTicket(p, row) as TicketBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTicket(p, row) as TicketBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

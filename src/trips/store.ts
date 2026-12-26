@@ -64,6 +64,7 @@ import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import type { ListOrder, TimeWindow } from "../http/listFilters.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import {
   assetUnavailable,
   complianceExpired,
@@ -639,8 +640,7 @@ export async function findTrip(db: Pick<Tx, "select">, id: string): Promise<Trip
   return (await withChildren(db, rows))[0];
 }
 
-export type TripListQuery = {
-  limit: number;
+export type TripListQuery = Paging & {
   after?: string | undefined;
   order?: ListOrder | undefined;
   statuses?: TripStatus[] | undefined;
@@ -673,33 +673,32 @@ const inFleet = (db: Pick<Tx, "select">, fleetId: string) => {
   return or(inArray(trip.driverId, crew), inArray(trip.coDriverId, crew), inArray(trip.truckId, units));
 };
 
-export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<TripRecord[]> {
-  if (q.owner === "none") return [];
+export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<Listed<TripRecord>> {
+  if (q.owner === "none") return nothingListed(q);
   const newest = q.order === "newest";
   const owner = q.owner
     ? "driverId" in q.owner
       ? ofDriver(q.owner.driverId)
       : eq(trip.truckId, q.owner.truckId)
     : undefined;
+  const filters = and(
+    owner,
+    q.statuses ? inArray(trip.status, q.statuses) : undefined,
+    q.driverId ? ofDriver(q.driverId) : undefined,
+    q.truckId ? eq(trip.truckId, q.truckId) : undefined,
+    q.loadId ? carriesLoad(db, q.loadId) : undefined,
+    q.fleetId ? inFleet(db, q.fleetId) : undefined,
+    q.window ? inWindow(q.window, new Date()) : undefined,
+    q.search ? tripMatches(q.search.text, q.search.stops) : undefined,
+  );
   const rows = await db
     .select()
     .from(trip)
-    .where(
-      and(
-        owner,
-        q.statuses ? inArray(trip.status, q.statuses) : undefined,
-        q.driverId ? ofDriver(q.driverId) : undefined,
-        q.truckId ? eq(trip.truckId, q.truckId) : undefined,
-        q.loadId ? carriesLoad(db, q.loadId) : undefined,
-        q.fleetId ? inFleet(db, q.fleetId) : undefined,
-        q.window ? inWindow(q.window, new Date()) : undefined,
-        q.search ? tripMatches(q.search.text, q.search.stops) : undefined,
-        q.after ? (newest ? lt : gt)(trip.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? (newest ? lt : gt)(trip.id, q.after) : undefined))
     .orderBy(newest ? desc(trip.id) : asc(trip.id))
-    .limit(q.limit + 1);
-  return withChildren(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withChildren(db, rows), total: await countOf(db, q, trip, filters) };
 }
 
 // ---- checks ----

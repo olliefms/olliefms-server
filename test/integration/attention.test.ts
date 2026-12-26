@@ -14,6 +14,7 @@ import { stopsOf } from "../../src/trips/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // What needs attention (docs/STATE_MACHINES.md section 51): each kind appears
@@ -757,4 +758,10 @@ describe("the list and its counts", () => {
     const { sections } = await ok<{ sections: Rec[] }>(send(as.driver, "GET", "/v1/attention/counts"));
     expect(sections.map((s) => s.section)).toEqual(["trips"]);
   });
+});
+
+// After everything above, on what it left.
+it("opens the list at any page and counts it", async () => {
+  await expectPages(t.app, as.owner, "/v1/attention");
+  await expectPages(t.app, as.owner, "/v1/attention?section=trips");
 });

@@ -1,4 +1,4 @@
-import { and, asc, between, eq, gt, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
+import { and, asc, between, eq, gt, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
@@ -17,6 +17,7 @@ import {
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { iftaState, notFound, Problem } from "../http/problems.js";
 import { type DayMiles, type Fix, milesByDay } from "./distance.js";
 import { isIftaMember, knownJurisdiction, US_STATES } from "./jurisdictions.js";
@@ -413,8 +414,7 @@ export async function findSheet(tx: Pick<Tx, "select">, id: string): Promise<She
   return viewOfSheet(row.sheet, row.unitNumber, (await linesOf(tx, [id])).get(id) ?? []);
 }
 
-export type SheetQuery = {
-  limit: number;
+export type SheetQuery = Paging & {
   after?: string | undefined;
   truckId?: string | undefined;
   from?: string | undefined;
@@ -422,9 +422,8 @@ export type SheetQuery = {
   archived?: boolean | undefined;
 };
 
-export async function listSheets(tx: Pick<Tx, "select">, q: SheetQuery): Promise<SheetView[]> {
-  const where: Array<SQL | undefined> = [
-    q.after ? sql`${iftaTripSheet.id} > ${q.after}` : undefined,
+export async function listSheets(tx: Pick<Tx, "select">, q: SheetQuery): Promise<Listed<SheetView>> {
+  const filters = and(
     q.truckId ? eq(iftaTripSheet.truckId, q.truckId) : undefined,
     q.from ? gte(iftaTripSheet.endOn, q.from) : undefined,
     q.to ? lte(iftaTripSheet.startOn, q.to) : undefined,
@@ -433,19 +432,23 @@ export async function listSheets(tx: Pick<Tx, "select">, q: SheetQuery): Promise
       : q.archived === false
         ? isNull(iftaTripSheet.archivedAt)
         : undefined,
-  ];
+  );
   const rows = await tx
     .select({ sheet: iftaTripSheet, unitNumber: truck.unitNumber })
     .from(iftaTripSheet)
     .innerJoin(truck, eq(truck.id, iftaTripSheet.truckId))
-    .where(and(...where))
+    .where(and(filters, q.after ? sql`${iftaTripSheet.id} > ${q.after}` : undefined))
     .orderBy(asc(iftaTripSheet.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
   const lines = await linesOf(
     tx,
     rows.map((r) => r.sheet.id),
   );
-  return rows.map((r) => viewOfSheet(r.sheet, r.unitNumber, lines.get(r.sheet.id) ?? []));
+  return {
+    rows: rows.map((r) => viewOfSheet(r.sheet, r.unitNumber, lines.get(r.sheet.id) ?? [])),
+    total: await countOf(tx, q, iftaTripSheet, filters),
+  };
 }
 
 function checkLines(lines: SheetLine[]) {

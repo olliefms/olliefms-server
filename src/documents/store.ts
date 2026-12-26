@@ -50,6 +50,7 @@ import {
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { ownTickets } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
@@ -664,8 +665,7 @@ export function ownDocuments(
   ) as SQL;
 }
 
-export type DocumentQuery = {
-  limit: number;
+export type DocumentQuery = Paging & {
   after?: string | undefined;
   type?: DocumentType | undefined;
   link?: LinkRef | undefined;
@@ -679,34 +679,36 @@ export type DocumentQuery = {
 };
 
 // Oldest first, by id.
-export async function listDocuments(db: Pick<Tx, "select">, q: DocumentQuery): Promise<DocumentRecord[]> {
-  if (q.own === "none") return [];
+export async function listDocuments(
+  db: Pick<Tx, "select">,
+  q: DocumentQuery,
+): Promise<Listed<DocumentRecord>> {
+  if (q.own === "none") return nothingListed(q);
+  const filters = and(
+    q.own,
+    q.archived ? isNotNull(document.archivedAt) : isNull(document.archivedAt),
+    q.type ? eq(document.type, q.type) : undefined,
+    q.hiddenTypes?.length ? notInArray(document.type, [...q.hiddenTypes]) : undefined,
+    q.link
+      ? inArray(
+          document.id,
+          db
+            .select({ id: documentLink.documentId })
+            .from(documentLink)
+            .where(eq(documentLink[COLUMN[q.link.kind] as "loadId"], q.link.id)),
+        )
+      : undefined,
+    q.tag ? sql`${document.tags} @> array[${q.tag}]::text[]` : undefined,
+    q.q ? ilike(document.title, `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`) : undefined,
+  );
   const rows = await db
     .select()
     .from(document)
-    .where(
-      and(
-        q.own,
-        q.archived ? isNotNull(document.archivedAt) : isNull(document.archivedAt),
-        q.type ? eq(document.type, q.type) : undefined,
-        q.hiddenTypes?.length ? notInArray(document.type, [...q.hiddenTypes]) : undefined,
-        q.link
-          ? inArray(
-              document.id,
-              db
-                .select({ id: documentLink.documentId })
-                .from(documentLink)
-                .where(eq(documentLink[COLUMN[q.link.kind] as "loadId"], q.link.id)),
-            )
-          : undefined,
-        q.tag ? sql`${document.tags} @> array[${q.tag}]::text[]` : undefined,
-        q.q ? ilike(document.title, `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`) : undefined,
-        q.after ? gt(document.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(document.id, q.after) : undefined))
     .orderBy(asc(document.id))
-    .limit(q.limit + 1);
-  return withChildren(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await withChildren(db, rows), total: await countOf(db, q, document, filters) };
 }
 
 // Whether one document is among the caller's own (ownDocuments).

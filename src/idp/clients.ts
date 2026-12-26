@@ -10,6 +10,7 @@ import {
   oauthConsent,
   oauthRefreshToken,
 } from "../db/schema/idp.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { AuthorizationCodeValue, OIDC_SCOPES } from "./grant.js";
 import { hashSecret, newClientId, newClientSecret } from "./secrets.js";
 
@@ -290,20 +291,20 @@ export async function listClients(
 // the row whose id is given. limit + 1 rows, for the caller's page().
 export async function pageClients(
   db: Db | Tx,
-  options: { kind?: OauthClientKind; after?: string; limit: number },
-): Promise<Array<ClientRecord & { id: string }>> {
+  options: Paging & { kind?: OauthClientKind; after?: string },
+): Promise<Listed<ClientRecord & { id: string }>> {
+  const filters = and(options.kind ? eq(oauthClient.kind, options.kind) : undefined);
   const rows = await db
     .select({ ...RECORD, id: oauthClient.id })
     .from(oauthClient)
-    .where(
-      and(
-        options.kind ? eq(oauthClient.kind, options.kind) : undefined,
-        options.after ? gt(oauthClient.id, options.after) : undefined,
-      ),
-    )
+    .where(and(filters, options.after ? gt(oauthClient.id, options.after) : undefined))
     .orderBy(asc(oauthClient.id))
-    .limit(options.limit + 1);
-  return rows.map((row) => ({ ...present(row), id: row.id }));
+    .limit(options.limit + 1)
+    .offset(options.offset ?? 0);
+  return {
+    rows: rows.map((row) => ({ ...present(row), id: row.id })),
+    total: await countOf(db, options, oauthClient, filters),
+  };
 }
 
 // One client, unlocked, or undefined.

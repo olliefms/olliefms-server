@@ -21,6 +21,7 @@ import {
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { accountingState, booksNotOpen, notFound } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { prorate } from "./movements.js";
@@ -160,33 +161,38 @@ export async function updateVendor(
 
 const like = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 
-export const listVendors = (
+export async function listVendors(
   db: Read,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: { name: string; id: string } | undefined;
     archived: "false" | "true" | "any";
     q?: string | undefined;
   },
-) =>
-  db
+) {
+  const filters = and(
+    q.archived === "any"
+      ? undefined
+      : q.archived === "true"
+        ? sql`${vendor.archivedAt} is not null`
+        : isNull(vendor.archivedAt),
+    q.q ? ilike(vendor.name, like(q.q)) : undefined,
+  );
+  const rows = await db
     .select()
     .from(vendor)
     .where(
       and(
-        q.archived === "any"
-          ? undefined
-          : q.archived === "true"
-            ? sql`${vendor.archivedAt} is not null`
-            : isNull(vendor.archivedAt),
-        q.q ? ilike(vendor.name, like(q.q)) : undefined,
+        filters,
         q.after
           ? sql`(lower(${vendor.name}), ${vendor.id}) > (lower(${q.after.name}), ${q.after.id}::uuid)`
           : undefined,
       ),
     )
     .orderBy(sql`lower(${vendor.name})`, asc(vendor.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, vendor, filters) };
+}
 
 // ---- bills ----
 
@@ -266,8 +272,7 @@ export async function findBill(db: Read, id: string): Promise<BillRecord | undef
   return (await whole(db, await db.select().from(bill).where(eq(bill.id, id))))[0];
 }
 
-export type BillQuery = {
-  limit: number;
+export type BillQuery = Paging & {
   before?: string | undefined;
   vendorId?: string | undefined;
   status?: BillStatus | undefined;
@@ -277,32 +282,31 @@ export type BillQuery = {
   q?: string | undefined;
 };
 
-export async function listBills(db: Read, q: BillQuery): Promise<BillRecord[]> {
+export async function listBills(db: Read, q: BillQuery): Promise<Listed<BillRecord>> {
   const status: Record<BillStatus, SQL> = {
     void: sql`${bill.voidedAt} is not null`,
     open: sql`${bill.voidedAt} is null and ${paidSql} = 0`,
     partial: sql`${bill.voidedAt} is null and ${paidSql} > 0 and ${paidSql} < ${bill.total}`,
     paid: sql`${bill.voidedAt} is null and ${paidSql} >= ${bill.total}`,
   };
+  const filters = and(
+    q.vendorId ? eq(bill.vendorId, q.vendorId) : undefined,
+    q.status ? status[q.status] : undefined,
+    q.dueBy
+      ? sql`${bill.dueOn} <= ${q.dueBy}::date and ${bill.voidedAt} is null and ${paidSql} < ${bill.total}`
+      : undefined,
+    q.from ? gte(bill.billedOn, q.from) : undefined,
+    q.to ? lte(bill.billedOn, q.to) : undefined,
+    q.q ? or(ilike(bill.billNumber, like(q.q)), ilike(bill.memo, like(q.q))) : undefined,
+  );
   const rows = await db
     .select()
     .from(bill)
-    .where(
-      and(
-        q.before ? lt(bill.id, q.before) : undefined,
-        q.vendorId ? eq(bill.vendorId, q.vendorId) : undefined,
-        q.status ? status[q.status] : undefined,
-        q.dueBy
-          ? sql`${bill.dueOn} <= ${q.dueBy}::date and ${bill.voidedAt} is null and ${paidSql} < ${bill.total}`
-          : undefined,
-        q.from ? gte(bill.billedOn, q.from) : undefined,
-        q.to ? lte(bill.billedOn, q.to) : undefined,
-        q.q ? or(ilike(bill.billNumber, like(q.q)), ilike(bill.memo, like(q.q))) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(bill.id, q.before) : undefined))
     .orderBy(desc(bill.id))
-    .limit(q.limit + 1);
-  return whole(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await whole(db, rows), total: await countOf(db, q, bill, filters) };
 }
 
 export type BillLineInput = {
@@ -544,11 +548,18 @@ export async function voidBill(
 
 // ---- what the company bought and no bill counts yet ----
 
-export const unbilledExpenses = (
+export async function unbilledExpenses(
   db: Read,
-  q: { limit: number; before?: string | undefined; vendor?: string | undefined; to?: string | undefined },
-) =>
-  db
+  q: Paging & { before?: string | undefined; vendor?: string | undefined; to?: string | undefined },
+) {
+  const filters = and(
+    eq(expense.paidBy, "company"),
+    inArray(expense.status, ["approved", "rejected"]),
+    q.vendor ? ilike(expense.vendor, like(q.vendor)) : undefined,
+    q.to ? lte(expense.incurredOn, q.to) : undefined,
+    sql`not exists (select 1 from bill_line l where l.expense_id = ${expense}.id and l.live)`,
+  );
+  const rows = await db
     .select({
       id: expense.id,
       category: expense.category,
@@ -559,18 +570,12 @@ export const unbilledExpenses = (
       truckId: expense.truckId,
     })
     .from(expense)
-    .where(
-      and(
-        eq(expense.paidBy, "company"),
-        inArray(expense.status, ["approved", "rejected"]),
-        q.before ? lt(expense.id, q.before) : undefined,
-        q.vendor ? ilike(expense.vendor, like(q.vendor)) : undefined,
-        q.to ? lte(expense.incurredOn, q.to) : undefined,
-        sql`not exists (select 1 from bill_line l where l.expense_id = ${expense}.id and l.live)`,
-      ),
-    )
+    .where(and(filters, q.before ? lt(expense.id, q.before) : undefined))
     .orderBy(desc(expense.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, expense, filters) };
+}
 
 // ---- payments ----
 
@@ -614,28 +619,26 @@ export async function findBillPayment(db: Read, id: string): Promise<BillPayment
 
 export async function listBillPayments(
   db: Read,
-  q: {
-    limit: number;
+  q: Paging & {
     before?: string | undefined;
     vendorId?: string | undefined;
     from?: string | undefined;
     to?: string | undefined;
   },
-): Promise<BillPaymentRecord[]> {
+): Promise<Listed<BillPaymentRecord>> {
+  const filters = and(
+    q.vendorId ? eq(billPayment.vendorId, q.vendorId) : undefined,
+    q.from ? gte(billPayment.paidOn, q.from) : undefined,
+    q.to ? lte(billPayment.paidOn, q.to) : undefined,
+  );
   const rows = await db
     .select()
     .from(billPayment)
-    .where(
-      and(
-        q.before ? lt(billPayment.id, q.before) : undefined,
-        q.vendorId ? eq(billPayment.vendorId, q.vendorId) : undefined,
-        q.from ? gte(billPayment.paidOn, q.from) : undefined,
-        q.to ? lte(billPayment.paidOn, q.to) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(billPayment.id, q.before) : undefined))
     .orderBy(desc(billPayment.id))
-    .limit(q.limit + 1);
-  return wholePayments(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await wholePayments(db, rows), total: await countOf(db, q, billPayment, filters) };
 }
 
 export type BillPaymentInput = {

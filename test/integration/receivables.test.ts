@@ -4,6 +4,7 @@ import { job } from "../../src/db/schema/index.js";
 import { scanReceivables } from "../../src/receivables/scan.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Payments received, adjustments, refunds, collections, aging and statements
@@ -423,4 +424,9 @@ describe("aging, matching, statements", () => {
       total: { count: 1, amount: 85 },
     });
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/payments");
 });

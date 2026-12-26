@@ -16,7 +16,7 @@ import {
 } from "../fleet/http.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -314,7 +314,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Drivers",
-        content: json(z.object({ items: z.array(Driver), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Driver)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -518,9 +518,12 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q, terminalId, fleetId, classification } = c.req.valid("query");
+    const { limit, offset, total, cursor, archived, q, terminalId, fleetId, classification } =
+      c.req.valid("query");
     const rows = await listDrivers(deps.db, {
       limit,
+      offset,
+      total,
       archived,
       q,
       terminalId,
@@ -528,8 +531,8 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       classification,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentDriver(p, row) as DriverBody), nextCursor }, 200);
+    const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentDriver(p, row) as DriverBody), ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

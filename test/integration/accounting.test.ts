@@ -4,6 +4,7 @@ import { accountingTickHandler } from "../../src/accounting/job.js";
 import { drain } from "../../src/accounting/post.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // The books (decisions AC1 to AC16, docs/STATE_MACHINES.md section 48). The
@@ -938,4 +939,10 @@ describe("a fleet's books", () => {
     await agree(secondEnd);
     await agree(today);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, "/v1/accounting/entries");
+  await expectPages(t.app, owner, "/v1/accounting/exports", 1);
 });

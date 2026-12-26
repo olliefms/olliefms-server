@@ -15,6 +15,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { maintenanceUnit, nameTaken, Problem } from "../http/problems.js";
 
 // Maintenance programs (decision MA5): a named list of services, each due
@@ -451,25 +452,23 @@ export async function findProgram(db: Pick<Tx, "select">, id: string): Promise<P
 
 export async function listPrograms(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     archived: "false" | "true" | "any";
     appliesTo?: MaintenanceUnitKind | undefined;
   },
-): Promise<ProgramRecord[]> {
+): Promise<Listed<ProgramRecord>> {
+  const filters = and(
+    q.archived === "false" ? isNull(maintenanceProgram.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(maintenanceProgram.archivedAt) : undefined,
+    q.appliesTo ? eq(maintenanceProgram.appliesTo, q.appliesTo) : undefined,
+  );
   const rows = await db
     .select()
     .from(maintenanceProgram)
-    .where(
-      and(
-        q.archived === "false" ? isNull(maintenanceProgram.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(maintenanceProgram.archivedAt) : undefined,
-        q.appliesTo ? eq(maintenanceProgram.appliesTo, q.appliesTo) : undefined,
-        q.after ? gt(maintenanceProgram.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(maintenanceProgram.id, q.after) : undefined))
     .orderBy(asc(maintenanceProgram.id))
-    .limit(q.limit + 1);
-  return decorate(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await decorate(db, rows), total: await countOf(db, q, maintenanceProgram, filters) };
 }

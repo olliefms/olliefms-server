@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // Bank reconciliation (decisions BK1 to BK4, docs/STATE_MACHINES.md section
@@ -565,4 +566,11 @@ describe("bank accounts and their statements", () => {
     );
     expect((await ok<{ items: Rec[] }>(send("GET", B))).items).toHaveLength(1);
   });
+});
+
+// After everything above, on the records it left.
+it("opens its lists at any page and counts them", async () => {
+  await expectPages(t.app, owner, `${B}/${bank.id}/imports`);
+  await expectPages(t.app, owner, `${B}/${bank.id}/lines`);
+  await expectPages(t.app, owner, `${B}/${bank.id}/matches`);
 });

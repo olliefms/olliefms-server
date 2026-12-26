@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import type { Db } from "../../db/client.js";
 import { adminAudit, type PrincipalStatus, principal as principalTable } from "../../db/schema/index.js";
 import { replayOrRun } from "../../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { countOf, decodeIdCursor, listParamsSchema, page, pageSchema } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { conflict, deviceRevoked, forbidden, lastOwner, notFound, Problem } from "../../http/problems.js";
 import { UUID_RE } from "../../ids.js";
@@ -112,7 +112,7 @@ const listRoute = classifyRoute(
         description: "Principals",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(Principal), nextCursor: z.string().nullable() }),
+            schema: pageSchema(Principal),
           },
         },
       },
@@ -319,27 +319,27 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
 export function mountPrincipalAdmin(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, kind, orphaned, issuer } = c.req.valid("query");
+    const { limit, cursor, offset, total, status, kind, orphaned, issuer } = c.req.valid("query");
     const instance = instanceOf(deps);
     const matchable = matchableIssuers(instance.externalIssuer);
+    const filters = and(
+      status ? eq(principalTable.status, status) : undefined,
+      kind ? eq(principalTable.kind, kind) : undefined,
+      orphaned === "true" ? notInArray(principalTable.issuer, matchable) : undefined,
+      orphaned === "false" ? inArray(principalTable.issuer, matchable) : undefined,
+      issuer === undefined ? undefined : issuerIs(issuer, instance),
+    );
     const rows = await deps.db
       .select()
       .from(principalTable)
-      .where(
-        and(
-          status ? eq(principalTable.status, status) : undefined,
-          kind ? eq(principalTable.kind, kind) : undefined,
-          orphaned === "true" ? notInArray(principalTable.issuer, matchable) : undefined,
-          orphaned === "false" ? inArray(principalTable.issuer, matchable) : undefined,
-          issuer === undefined ? undefined : issuerIs(issuer, instance),
-          cursor ? gt(principalTable.id, decodeIdCursor(cursor).id) : undefined,
-        ),
-      )
+      .where(and(filters, cursor ? gt(principalTable.id, decodeIdCursor(cursor).id) : undefined))
       .orderBy(asc(principalTable.id))
-      .limit(limit + 1);
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+      .limit(limit + 1)
+      .offset(offset ?? 0);
+    const listed = { rows, total: await countOf(deps.db, { limit, total }, principalTable, filters) };
+    const { items, ...more } = page(listed, limit, (row) => ({ id: row.id }));
     const presented = items.map((row) => presentPrincipal(p, row, instance));
-    return c.json({ items: presented as z.infer<typeof Principal>[], nextCursor }, 200);
+    return c.json({ items: presented as z.infer<typeof Principal>[], ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {

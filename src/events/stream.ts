@@ -5,7 +5,7 @@ import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
 import { decodeOrderedNumberCursor, orderedCursor, orderParam } from "../http/listFilters.js";
-import { listParamsSchema, page } from "../http/pagination.js";
+import { cursorPageSchema, cursorParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -125,7 +125,7 @@ const Event = z
   })
   .openapi("Event");
 
-const ListQuery = listParamsSchema.merge(Filter).extend({
+const ListQuery = cursorParamsSchema.merge(Filter).extend({
   order: orderParam,
   related: z
     .enum(["true", "false"])
@@ -151,7 +151,7 @@ const listEventsRoute = classifyRoute(
         description: "Events",
         content: {
           "application/json": {
-            schema: z.object({ items: z.array(Event), nextCursor: z.string().nullable() }),
+            schema: cursorPageSchema(Event),
           },
         },
       },
@@ -192,7 +192,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     // nextCursor must reflect the raw (limit+1) page boundary, not what
     // survives visibility filtering. Otherwise a page whose invisible rows
     // land inside the window would falsely report end-of-list.
-    const { nextCursor } = page(rows, limit, (e) => orderedCursor(e.id, order));
+    const { nextCursor } = page({ rows }, limit, (e) => orderedCursor(e.id, order));
     const principal = c.get("principal");
     // Old and new values are cut down to the fields this caller sees on the
     // record itself (src/events/changes.ts).

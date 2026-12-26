@@ -11,6 +11,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Address } from "../http/address.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { customerUnavailable, nameTaken } from "../http/problems.js";
 
 // Every write to the customer table. Each runs in its caller's transaction
@@ -265,24 +266,23 @@ const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch
 
 export async function listCustomers(
   db: Pick<Tx, "select">,
-  q: {
-    limit: number;
+  q: Paging & {
     after?: string | undefined;
     archived: "false" | "true" | "any";
     q?: string | undefined;
   },
-): Promise<CustomerRow[]> {
-  return db
+): Promise<Listed<CustomerRow>> {
+  const filters = and(
+    q.archived === "false" ? isNull(customer.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(customer.archivedAt) : undefined,
+    q.q ? ilike(customer.name, containing(q.q)) : undefined,
+  );
+  const rows = await db
     .select()
     .from(customer)
-    .where(
-      and(
-        q.archived === "false" ? isNull(customer.archivedAt) : undefined,
-        q.archived === "true" ? isNotNull(customer.archivedAt) : undefined,
-        q.q ? ilike(customer.name, containing(q.q)) : undefined,
-        q.after ? gt(customer.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(customer.id, q.after) : undefined))
     .orderBy(asc(customer.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, customer, filters) };
 }

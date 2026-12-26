@@ -26,6 +26,7 @@ import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { daysToClose, FROM_PAY } from "../perDiem/statement.js";
@@ -232,8 +233,7 @@ export async function findSettlement(
   return row ? recordOf(db, row) : undefined;
 }
 
-export type SettlementQuery = {
-  limit: number;
+export type SettlementQuery = Paging & {
   after?: string | undefined;
   driverId?: string | undefined;
   status?: "draft" | "approved" | "paid" | undefined;
@@ -244,22 +244,24 @@ export type SettlementQuery = {
 export async function listSettlements(
   db: Pick<Tx, "select">,
   q: SettlementQuery,
-): Promise<SettlementRecord[]> {
-  if (q.own === "none") return [];
+): Promise<Listed<SettlementRecord>> {
+  if (q.own === "none") return nothingListed(q);
+  const filters = and(
+    q.own ? and(eq(settlement.driverId, q.own), isNotNull(settlement.approvedAt)) : undefined,
+    q.driverId ? eq(settlement.driverId, q.driverId) : undefined,
+    q.status ? eq(settlement.status, q.status) : undefined,
+  );
   const rows = await db
     .select()
     .from(settlement)
-    .where(
-      and(
-        q.own ? and(eq(settlement.driverId, q.own), isNotNull(settlement.approvedAt)) : undefined,
-        q.driverId ? eq(settlement.driverId, q.driverId) : undefined,
-        q.status ? eq(settlement.status, q.status) : undefined,
-        q.after ? lt(settlement.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? lt(settlement.id, q.after) : undefined))
     .orderBy(desc(settlement.id))
-    .limit(q.limit + 1);
-  return Promise.all(rows.map((r) => recordOf(db, r)));
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return {
+    rows: await Promise.all(rows.map((r) => recordOf(db, r))),
+    total: await countOf(db, q, settlement, filters),
+  };
 }
 
 async function lockSettlement(tx: Tx, id: string): Promise<SettlementRow | undefined> {
@@ -1192,26 +1194,26 @@ export async function statementsOfAdjustments(db: Pick<Tx, "select">, ids: strin
 
 export async function listAdjustments(
   db: Pick<Tx, "select">,
-  q: { limit: number; after?: string | undefined; driverId?: string | undefined; open?: boolean | undefined },
+  q: Paging & { after?: string | undefined; driverId?: string | undefined; open?: boolean | undefined },
 ) {
-  return db
+  const filters = and(
+    q.driverId ? eq(payAdjustment.driverId, q.driverId) : undefined,
+    q.open
+      ? and(
+          isNull(payAdjustment.voidedAt),
+          sql`not exists (select 1 from ${settlementLine} l join ${settlement} st on st.id = l.settlement_id
+                where l.adjustment_id = ${payAdjustment}.id and st.approved_at is not null)`,
+        )
+      : undefined,
+  );
+  const rows = await db
     .select()
     .from(payAdjustment)
-    .where(
-      and(
-        q.driverId ? eq(payAdjustment.driverId, q.driverId) : undefined,
-        q.open
-          ? and(
-              isNull(payAdjustment.voidedAt),
-              sql`not exists (select 1 from ${settlementLine} l join ${settlement} st on st.id = l.settlement_id
-                where l.adjustment_id = ${payAdjustment}.id and st.approved_at is not null)`,
-            )
-          : undefined,
-        q.after ? lt(payAdjustment.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? lt(payAdjustment.id, q.after) : undefined))
     .orderBy(desc(payAdjustment.id))
-    .limit(q.limit + 1);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows, total: await countOf(db, q, payAdjustment, filters) };
 }
 
 // ---------------------------------------------------------------------------

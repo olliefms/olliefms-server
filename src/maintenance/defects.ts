@@ -19,6 +19,7 @@ import {
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { defectState, Problem } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -146,8 +147,7 @@ export async function findDefects(db: Pick<Tx, "select">, ids: string[]): Promis
   return decorate(db, await db.select().from(maintenanceDefect).where(inArray(maintenanceDefect.id, ids)));
 }
 
-export type DefectQuery = {
-  limit: number;
+export type DefectQuery = Paging & {
   after?: string | undefined;
   status?: DefectStatus | undefined;
   // open or scheduled.
@@ -159,24 +159,23 @@ export type DefectQuery = {
 };
 
 // Oldest first, by id.
-export async function listDefects(db: Pick<Tx, "select">, q: DefectQuery): Promise<DefectRecord[]> {
+export async function listDefects(db: Pick<Tx, "select">, q: DefectQuery): Promise<Listed<DefectRecord>> {
+  const filters = and(
+    q.status ? eq(maintenanceDefect.status, q.status) : undefined,
+    q.unresolved ? ne(maintenanceDefect.status, "resolved") : undefined,
+    q.unsafe === undefined ? undefined : eq(maintenanceDefect.unsafe, q.unsafe),
+    q.truckId ? eq(maintenanceDefect.truckId, q.truckId) : undefined,
+    q.trailerId ? eq(maintenanceDefect.trailerId, q.trailerId) : undefined,
+    q.maintenanceId ? eq(maintenanceDefect.maintenanceId, q.maintenanceId) : undefined,
+  );
   const rows = await db
     .select()
     .from(maintenanceDefect)
-    .where(
-      and(
-        q.status ? eq(maintenanceDefect.status, q.status) : undefined,
-        q.unresolved ? ne(maintenanceDefect.status, "resolved") : undefined,
-        q.unsafe === undefined ? undefined : eq(maintenanceDefect.unsafe, q.unsafe),
-        q.truckId ? eq(maintenanceDefect.truckId, q.truckId) : undefined,
-        q.trailerId ? eq(maintenanceDefect.trailerId, q.trailerId) : undefined,
-        q.maintenanceId ? eq(maintenanceDefect.maintenanceId, q.maintenanceId) : undefined,
-        q.after ? gt(maintenanceDefect.id, q.after) : undefined,
-      ),
-    )
+    .where(and(filters, q.after ? gt(maintenanceDefect.id, q.after) : undefined))
     .orderBy(asc(maintenanceDefect.id))
-    .limit(q.limit + 1);
-  return decorate(db, rows);
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return { rows: await decorate(db, rows), total: await countOf(db, q, maintenanceDefect, filters) };
 }
 
 // The defects not yet resolved on these units, newest first: what a driver

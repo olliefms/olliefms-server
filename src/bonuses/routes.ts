@@ -10,7 +10,7 @@ import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from ".
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, problemResponse, UNIQUE_VIOLATION } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound, Problem } from "../http/problems.js";
 import { awardViewOf, namedAwardViewOf, programViewOf } from "../policy/bonuses.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -233,10 +233,7 @@ const awardsRoute = classifyRoute(
       query: listParamsSchema.extend({ programId: idField.optional(), driverId: idField.optional() }),
     },
     responses: {
-      200: ok(
-        "Newest first, those taken back included",
-        z.object({ items: z.array(AwardOut), nextCursor: z.string().nullable() }),
-      ),
+      200: ok("Newest first, those taken back included", pageSchema(AwardOut)),
       400: problemResponse("A bad query (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -440,7 +437,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     return rows.map((r) => namedAwardViewOf(r, (r.adjustmentId && on.get(r.adjustmentId)) || null));
   };
   const showOne = async (db: Pick<Tx, "select">, id: string) =>
-    (await show(db, await listAwards(db, { id, limit: 1 })))[0];
+    (await show(db, (await listAwards(db, { id, limit: 1 })).rows))[0];
 
   // ---- programs ----
   app.openapi(listRoute, async (c) => {
@@ -597,8 +594,8 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       ...q,
       after: q.cursor ? decodeIdCursor(q.cursor).id : undefined,
     });
-    const out = page(rows, q.limit, (r) => ({ id: r.id }));
-    return c.json({ items: await show(deps.db, out.items), nextCursor: out.nextCursor }, 200);
+    const { items, ...more } = page(rows, q.limit, (r) => ({ id: r.id }));
+    return c.json({ items: await show(deps.db, items), ...more }, 200);
   });
   app.openapi(awardRoute, async (c) => {
     const found = await showOne(deps.db, need(c.req.valid("param").id, "Decision"));
@@ -651,7 +648,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const open = (await review(deps.db, now, { driver: who })).filter(
       (r) => r.status !== "changed" && r.result,
     );
-    const decided = (await listAwards(deps.db, { driverId: who.id, limit: 200 }))
+    const decided = (await listAwards(deps.db, { driverId: who.id, limit: 200 })).rows
       .filter((a) => a.undoneAt === null)
       .slice(0, DECIDED_SHOWN);
     return c.json(

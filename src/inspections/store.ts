@@ -24,6 +24,7 @@ import {
 import { writeEvent } from "../events/journal.js";
 import { fleetZone, lockFleet } from "../fleet/common.js";
 import { dayEnd, dayStart } from "../fleet/days.js";
+import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import {
@@ -771,8 +772,7 @@ export async function findReports(db: Pick<Tx, "select">, ids: string[]): Promis
 export const findReport = async (db: Pick<Tx, "select">, id: string): Promise<ReportRecord | undefined> =>
   (await findReports(db, [id]))[0];
 
-export type ReportQuery = {
-  limit: number;
+export type ReportQuery = Paging & {
   before?: string | undefined;
   kind?: InspectionKind | undefined;
   truckId?: string | undefined;
@@ -789,7 +789,7 @@ const covers = (cond: SQL | undefined) =>
 
 // Newest received first. truckId: the truck driven, whether or not the report
 // covers it. from and to are days where the fleet is.
-export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promise<ReportRecord[]> {
+export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promise<Listed<ReportRecord>> {
   const zone = q.from || q.to ? await fleetZone(db) : "UTC";
   const lists = sql`exists (select 1 from ${inspectionUnit} join ${inspectionDefect}
     on ${inspectionDefect}.unit_id = ${inspectionUnit}.id
@@ -799,28 +799,30 @@ export async function listReports(db: Pick<Tx, "select">, q: ReportQuery): Promi
     q.awaitsReview === undefined
       ? undefined
       : awaiting(q.trailerId ? sql`u.trailer_id = ${q.trailerId}` : sql`true`);
+  const filters = and(
+    q.kind ? eq(inspectionReport.kind, q.kind) : undefined,
+    q.truckId ? eq(inspectionReport.truckId, q.truckId) : undefined,
+    q.trailerId ? covers(sql`${inspectionUnit}.trailer_id = ${q.trailerId}`) : undefined,
+    q.driverId ? eq(inspectionReport.driverId, q.driverId) : undefined,
+    waiting && sql`${inspectionReport.id} ${q.awaitsReview ? sql`in` : sql`not in`} ${waiting}`,
+    q.withDefects === undefined ? undefined : q.withDefects ? lists : sql`not ${lists}`,
+    q.from ? sql`${inspectionReport.inspectedAt} >= ${dayStart(q.from, zone)}` : undefined,
+    q.to ? sql`${inspectionReport.inspectedAt} < ${dayEnd(q.to, zone)}` : undefined,
+  );
   const rows = await db
     .select({ id: inspectionReport.id })
     .from(inspectionReport)
-    .where(
-      and(
-        q.kind ? eq(inspectionReport.kind, q.kind) : undefined,
-        q.truckId ? eq(inspectionReport.truckId, q.truckId) : undefined,
-        q.trailerId ? covers(sql`${inspectionUnit}.trailer_id = ${q.trailerId}`) : undefined,
-        q.driverId ? eq(inspectionReport.driverId, q.driverId) : undefined,
-        waiting && sql`${inspectionReport.id} ${q.awaitsReview ? sql`in` : sql`not in`} ${waiting}`,
-        q.withDefects === undefined ? undefined : q.withDefects ? lists : sql`not ${lists}`,
-        q.from ? sql`${inspectionReport.inspectedAt} >= ${dayStart(q.from, zone)}` : undefined,
-        q.to ? sql`${inspectionReport.inspectedAt} < ${dayEnd(q.to, zone)}` : undefined,
-        q.before ? lt(inspectionReport.id, q.before) : undefined,
-      ),
-    )
+    .where(and(filters, q.before ? lt(inspectionReport.id, q.before) : undefined))
     .orderBy(desc(inspectionReport.id))
-    .limit(q.limit + 1);
-  return findReports(
-    db,
-    rows.map((r) => r.id),
-  );
+    .limit(q.limit + 1)
+    .offset(q.offset ?? 0);
+  return {
+    rows: await findReports(
+      db,
+      rows.map((r) => r.id),
+    ),
+    total: await countOf(db, q, inspectionReport, filters),
+  };
 }
 
 // The last report that lists defects on each of these units, where a driver

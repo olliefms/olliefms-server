@@ -40,7 +40,7 @@ import {
   windowOf,
   windowParams,
 } from "../http/listFilters.js";
-import { listParamsSchema, page } from "../http/pagination.js";
+import { listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
@@ -590,7 +590,7 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Loads",
-        content: json(z.object({ items: z.array(Load), nextCursor: z.string().nullable() })),
+        content: json(pageSchema(Load)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
@@ -866,8 +866,22 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, customerId, facilityId, tag, q, pickupFrom, pickupTo, from, to, order } =
-      c.req.valid("query");
+    const {
+      limit,
+      offset,
+      total,
+      cursor,
+      status,
+      customerId,
+      facilityId,
+      tag,
+      q,
+      pickupFrom,
+      pickupTo,
+      from,
+      to,
+      order,
+    } = c.req.valid("query");
     const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
       loadReach(p),
       {
@@ -888,6 +902,8 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const window = windowOf({ from, to });
     const rows = await listLoads(deps.db, {
       limit,
+      offset,
+      total,
       order,
       statuses: status,
       window: window && { ...window, etas: tripReach(p).kind === "all" && showsListedStops(p) },
@@ -900,10 +916,10 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       carrier,
       ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
+    const { items, ...more } = page(rows, limit, (row) => orderedCursor(row.id, order));
     const suggested = await suggestions(p, items);
     return c.json(
-      { items: items.map((row) => presentLoad(p, row, suggested.get(row.id)) as LoadBody), nextCursor },
+      { items: items.map((row) => presentLoad(p, row, suggested.get(row.id)) as LoadBody), ...more },
       200,
     );
   });

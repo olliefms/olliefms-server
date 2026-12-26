@@ -595,8 +595,9 @@ const listRoute = classifyRoute(
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
-        "A filter other than paging and order with loads:read:self only (insufficient_scope naming loads:read): which " +
-          "loads match would show fields the caller does not see",
+        "A filter other than paging and order, or a sort other than loadNumber, with loads:read:self only " +
+          "(insufficient_scope naming loads:read): which loads match, or their order, would show fields the caller " +
+          "does not see. Also sort=rateTotal without rates:read",
       ),
     },
   }),

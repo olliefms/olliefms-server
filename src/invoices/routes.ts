@@ -292,6 +292,7 @@ const listRoute = classifyRoute(
     tags: ["invoices"],
     operationId: "invoices.list",
     summary: "List invoices, oldest first",
+    description: "sort by balance needs rates:read (403 insufficient_scope).",
     middleware: [requireScope(SCOPE.loadsRead)],
     request: { query: ListQuery },
     responses: {

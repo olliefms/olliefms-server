@@ -347,6 +347,9 @@ a null total.
   role that reads trips has; a service account without it gets 403
   `insufficient_scope`.
 - The latest trips first: `GET /v1/trips?order=newest` (by when they were made).
+- Sorted by a column: `sort=tripNumber`, `start` or `end`, with `-` in front the
+  other way round. It replaces `order`; `start` and `end` need the stops, as
+  `from` does.
 - A trip by what you know of it: `GET /v1/trips?q=<text>`, over the trip, truck,
   trailer and load numbers, driver names, and stop names and places
   (`q=Dallas, TX`).

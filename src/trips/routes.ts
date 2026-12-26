@@ -848,8 +848,8 @@ const listRoute = classifyRoute(
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
-        "from or to without being shown the stops of the trips listed (insufficient_scope naming stops:read): " +
-          "which trips match would tell the stops' times",
+        "from, to or a sort by start or end without being shown the stops of the trips listed (insufficient_scope " +
+          "naming stops:read): which trips match, or their order, would tell the stops' times",
       ),
     },
   }),

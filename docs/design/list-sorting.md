@@ -11,7 +11,8 @@ app can't sort by itself what it reads a page at a time.
   way round. One field at a time, as with a click on a heading.
 - **LS2. Text sorts as people read it.** Capitals make no difference, and every
   run of digits counts as a number: 9, 10, A2, a10. It holds for unit and load
-  numbers and for names alike.
+  numbers and for names alike. A run of more than 20 digits counts by its last
+  20.
 - **LS3. A record without a value comes last, both ways.** Someone who sorts by
   due date wants dates, not a page of blanks. A draft statement has no stored
   net pay, so drafts come last there.

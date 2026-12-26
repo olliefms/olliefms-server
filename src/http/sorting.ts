@@ -17,7 +17,8 @@ type SortKey = { kind: "text" | "number"; by: SQL };
 export type SortFields<F extends string> = Record<F, SortKey[]>;
 
 // Text as a person sorts it: no difference between capitals and small letters,
-// and 9 before 10. Every run of digits is padded to 20.
+// and 9 before 10. Every run of digits is padded to 20, and a longer one
+// cut to its last 20.
 export const naturally = (text: SQLWrapper): SortKey => ({
   kind: "text",
   by: sql`regexp_replace(regexp_replace(lower(${text}), '(\\d+)', '00000000000000000000\\1', 'g'), '\\d*(\\d{20})', '\\1', 'g')`,

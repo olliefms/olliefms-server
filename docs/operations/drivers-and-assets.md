@@ -231,7 +231,8 @@ statement ([settlements](settlements.md#hired-drivers-settling-through-an-owner-
   One in use is 409 `asset-in-use`.
 - **A trailer left somewhere**: when dropping it (leaving it out of
   `PUT /v1/trucks/{id}/trailers`), give `dropFacilityId`, an active facility.
-  The trailer then shows `droppedAt` and `droppedFacilityId` until it is hooked
+  The trailer then shows `droppedAt`, `droppedFacilityId` and, to a caller with
+  `facilities:read`, `droppedFacility` (name, city and state) until it is hooked
   again, and `GET /v1/trailers?droppedFacilityId=<id>` lists every trailer
   sitting there. A trailer moved straight to another truck is not a drop and
   records no facility.

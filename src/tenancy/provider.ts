@@ -88,7 +88,8 @@ function nobody(c: Context): Response {
 const suspended = new WeakSet<Request>();
 
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
-// body, and runs everything after it as the tenant.
+// body, and runs everything after it as the tenant. A Host that makes no URL
+// (999.1.1.1), which @hono/node-server passes on, is answered 400 the same way.
 // prepare, when given, runs once per tenant and process on its first request
 // (not for the default tenant, which boot prepares), inside the tenant: the
 // built-in identity provider readies the tenant's signing key there.
@@ -107,6 +108,7 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promi
     return p;
   };
   return async (c, next) => {
+    if (!URL.canParse(c.req.url)) return c.body(null, 400);
     const url = new URL(c.req.url);
     const resolution = await tenancy.resolve({
       host: url.hostname.toLowerCase(),

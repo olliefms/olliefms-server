@@ -1378,7 +1378,7 @@ describe("the error page", () => {
     expect(text).not.toContain("boom");
     expect(text).toMatch(/Reference: [0-9a-f]{16}/);
     const known = await (await t.app.request("/idp/error?error=client_disabled")).text();
-    expect(known).toContain("has been disabled");
+    expect(known).toContain("is turned off");
   });
 });
 

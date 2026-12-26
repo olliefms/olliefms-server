@@ -85,7 +85,7 @@ create and change them.
    the default, and drivers, trucks and trailers created without a
    `terminalId` are based there. Without any terminal they are based nowhere
    until one is set.
-2. Set each terminal's default pay rates (`payRates` on the terminal; needs
+2. Set pay rates in the company's pay plan ([pay-plans.md](pay-plans.md); needs
    `pay:write`, which owners and fleet managers have).
 3. Create drivers, trucks and trailers. Unit numbers are unique among active
    trucks (and, separately, among active trailers), ignoring case, so a number
@@ -161,12 +161,13 @@ driver: an owner-operator on 75% of linehaul and 100% of fuel surcharge, a
 local driver by the hour. What each method pays is in
 `docs/operations/trips.md` ("Pay methods").
 
-A terminal's rates are the defaults for drivers based there. A driver's own rate
-replaces the terminal's for that one field only; a rate left null on the driver
-falls back to the terminal. A trip can override both (R22,
+A pay plan's rates ([pay-plans.md](pay-plans.md)) are the defaults for the drivers
+on it, or, in a company with no plans yet, a terminal's for drivers based there. A driver's own rate
+replaces the plan's for that one field only; a rate left null on the driver
+falls back to the plan. A trip can override both (R22,
 `docs/operations/trips.md`). A rate that is
-null on the trip, the driver and the terminal is unset, and pay for it cannot be
-worked out, so set every rate on every terminal that has drivers.
+null on the trip, the driver and the plan is unset, and pay for it cannot be
+worked out, so set every rate on every plan that pays drivers.
 
 Who sees them: callers holding `pay:read` (owners and fleet managers). For
 anyone else, a driver or terminal answer leaves `payRates` out entirely.

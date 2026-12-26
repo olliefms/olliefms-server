@@ -48,6 +48,7 @@ export type DriverView = {
   mailingAddress: MailingAddress | null;
   declaredAt: string | null;
   payRates: PayRates;
+  payPlanId: string | null;
   settlesThroughDriverId: string | null;
   archived: boolean;
   archivedAt: string | null;
@@ -85,7 +86,7 @@ const BASE = fields<DriverView>()(
   "createdAt",
   "updatedAt",
 );
-const PAY = fields<DriverView>()("payRates", "settlesThroughDriverId");
+const PAY = fields<DriverView>()("payRates", "payPlanId", "settlesThroughDriverId");
 const IDENTITY = fields<DriverView>()("licenseNumber", "dateOfBirth");
 const NOTHING = fields<DriverView>()();
 
@@ -130,6 +131,7 @@ function viewOf(row: DriverWithSeat): DriverView {
     mailingAddress: mailingAddressOf(row),
     declaredAt: row.declaredAt?.toISOString() ?? null,
     payRates: payRatesOf(row),
+    payPlanId: row.payPlanId,
     settlesThroughDriverId: row.settlesThroughDriverId,
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,

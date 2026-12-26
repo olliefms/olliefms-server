@@ -39,6 +39,7 @@ const OPEN_AREAS = new Set([
   "notifications",
   "pay-adjustments",
   "pay-deductions",
+  "pay-plans",
   "payments",
   "positions",
   "scale-tickets",

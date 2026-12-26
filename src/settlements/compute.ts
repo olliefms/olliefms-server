@@ -22,10 +22,11 @@ import {
 import { payEffectOf } from "../expenses/store.js";
 import { fleetZone } from "../fleet/common.js";
 import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay/statement.js";
+import { payBases } from "../payPlans/resolve.js";
 import { FROM_PAY, type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips, percentPaid } from "../trips/store.js";
-import { isPayFrequency, type PaySchedule, periodOf } from "./schedule.js";
+import { type PaySchedule, periodOf } from "./schedule.js";
 
 // What a statement counts (ST6, ST10): everything payable for its driver (and
 // the hired drivers who settle through them, ST7) dated on or before its
@@ -96,20 +97,9 @@ export async function tenantPaySchedule(db: Pick<Tx, "select">): Promise<PaySche
   return getTenantSetting<PaySchedule>(db, PAY_SCHEDULE_SETTING);
 }
 
-// The schedule a driver is paid on: their terminal's, else the tenant's.
+// The schedule a driver is paid on: their pay plan's, else the company's.
 export async function scheduleOf(db: Pick<Tx, "select">, driverId: string): Promise<PaySchedule | null> {
-  const [row] = await db
-    .select({
-      frequency: terminal.payFrequency,
-      anchor: terminal.payPeriodAnchor,
-      offset: terminal.payDayOffsetDays,
-    })
-    .from(driver)
-    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
-    .where(eq(driver.id, driverId));
-  if (row?.frequency && isPayFrequency(row.frequency))
-    return { frequency: row.frequency, anchor: row.anchor, payDayOffsetDays: row.offset ?? 0 };
-  return tenantPaySchedule(db);
+  return (await payBases(db, [driverId])).get(driverId)?.schedule ?? tenantPaySchedule(db);
 }
 
 // The statement's driver and the hired drivers who settle through them.

@@ -6,8 +6,8 @@ A record of what was chosen on 2026-12-26, and why. How to use it:
 The owner doubted that setting driver pay on a terminal, an idea taken from LoadOps, is
 intuitive. One record did three jobs: where a driver is based, who they are grouped with, and
 what they are paid. The owner chose to split it: **terminal** (a place), **fleet** (an optional
-group) and **pay plan** (how someone is paid). This is the first half. Pay plans follow once the
-per diem, minimum pay and bonus work, which edits the same code, is in.
+group) and **pay plan** (how someone is paid). This is the first half. The second is
+[pay plans](pay-plans.md).
 
 ## What others do
 

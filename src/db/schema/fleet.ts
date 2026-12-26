@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
+import { payPlan } from "./payPlan.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
 
@@ -18,6 +19,9 @@ export const fleet = pgTable(
       .$defaultFn(() => uuidv7()),
     name: text("name").notNull(),
     notes: text("notes"),
+    // How its drivers are paid, unless a driver has a plan of their own; null:
+    // the company plan.
+    payPlanId: uuid("pay_plan_id").references(() => payPlan.id),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
@@ -28,5 +32,8 @@ export const fleet = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (table) => [uniqueIndex("fleet_name_unique").on(TENANT_COLUMN, sql`lower(${table.name})`)],
+  (table) => [
+    uniqueIndex("fleet_name_unique").on(TENANT_COLUMN, sql`lower(${table.name})`),
+    index("fleet_pay_plan_idx").on(table.payPlanId),
+  ],
 );

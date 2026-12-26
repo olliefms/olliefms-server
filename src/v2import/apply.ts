@@ -4,7 +4,15 @@ import { refused } from "../cli/errors.js";
 import { UNLINKED_ISSUER } from "../core/auth/directory.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
-import { accountingBook, blob, principal, tenant, trip, v2ImportRecord } from "../db/schema/index.js";
+import {
+  accountingBook,
+  blob,
+  payPlan,
+  principal,
+  tenant,
+  trip,
+  v2ImportRecord,
+} from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { holdDeletions, withoutRow } from "../documents/sweep.js";
 import { queueGeocode } from "../facilities/store.js";
@@ -209,6 +217,14 @@ export async function checkReady(tx: Tx, options: { replace: boolean }) {
     throw refused(
       "books_open",
       "this company's books are open in v3, so its past can no longer be brought in",
+    );
+  }
+  // An import brings pay set on terminals, which counts for nothing once there
+  // are plans: everyone would be paid by the company's.
+  if ((await tx.select({ n: count() }).from(payPlan))[0]?.n) {
+    throw refused(
+      "pay_plans",
+      "this company has pay plans, and v2's pay is set on terminals; import first, then move to pay plans",
     );
   }
   if (await hasImport(tx)) {

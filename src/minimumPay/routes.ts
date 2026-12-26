@@ -27,7 +27,7 @@ const about = {
   amount: "With pay: US dollars",
   miles: "With miles: how many",
   ratePerMile:
-    "With miles: what a missing mile pays. Null: the driver's (or their terminal's) loadedRatePerMile",
+    "With miles: what a missing mile pays. Null: the driver's (or their pay plan's) loadedRatePerMile",
   per: "What the amount or miles are for: a week of 7 days, whatever the pay period's length, or the whole pay period. Default week",
   daysPerWeek: "Days in a week the driver is to be available, which days missed are taken from. Default 5",
   whenMissed:
@@ -42,7 +42,7 @@ const about = {
 };
 const flag = (description: string) => z.boolean().optional().openapi({ description });
 
-const TermsPut = z
+export const TermsPut = z
   .object({
     basis: z.enum(MINIMUM_PAY_BASES).openapi({ description: about.basis }),
     amount: z
@@ -97,24 +97,30 @@ const fields = {
   creditsLaterTrips: z.boolean(),
   startsOn: z.string(),
 };
+export const MinimumPayEffective = z.object({ ...fields, from: z.enum(["own", "plan", "company"]) });
 const Terms = z
   .object({
-    own: z.object(fields).nullable().openapi({ description: "Set here; null: as the company has it" }),
-    effective: z
-      .object({ ...fields, from: z.enum(["own", "company"]) })
-      .nullable()
-      .openapi({
-        description:
-          "What applies here, and the level it is from; null: nothing is set, or the driver settles through another",
-      }),
+    own: z.object(fields).nullable().openapi({ description: "Set here; null: as the level above has it" }),
+    effective: MinimumPayEffective.nullable().openapi({
+      description:
+        "What applies here, and the level it is from; null: nothing is set, or the driver settles through another",
+    }),
   })
   .openapi("MinimumPayTerms");
 
 const RULE =
-  "A driver's own terms count whole in place of the company's. The company's are for company drivers; " +
+  "A driver's own terms count whole in place of their pay plan's, and a plan's in place of the company's. The " +
+  "company's and a plan's are for company drivers; " +
   "an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. ";
 
-const termsRoutes = <P extends string>(path: P, id: string, whose: string, notThere: string | null) => {
+const termsRoutes = <P extends string>(
+  path: P,
+  id: string,
+  whose: string,
+  notThere: string | null,
+  // Whom the terms taken away covered, and what they have then.
+  then: string,
+) => {
   const params = notThere ? { params: z.object({ id: z.string() }) } : {};
   const gone = notThere
     ? { 404: problemResponse(`No such ${notThere}, or not one the caller may see (not-found)`) }
@@ -159,7 +165,7 @@ const termsRoutes = <P extends string>(path: P, id: string, whose: string, notTh
         method: "delete",
         operationId: `${id}.delete`,
         summary: `Take ${whose} minimum pay terms away`,
-        description: `A driver then has the company's. ${RULE}${IDEMPOTENT}`,
+        description: `${then} ${RULE}${IDEMPOTENT}`,
         request: params,
         responses: { 200: ok, ...keyResponses, ...gone },
       }),
@@ -168,12 +174,26 @@ const termsRoutes = <P extends string>(path: P, id: string, whose: string, notTh
   };
 };
 
-const company = termsRoutes("/v1/settings/minimum-pay", "settings.minimumPay", "the company's", null);
+const company = termsRoutes(
+  "/v1/settings/minimum-pay",
+  "settings.minimumPay",
+  "the company's",
+  null,
+  "Only drivers with terms of their own, or on a pay plan with terms, then have a minimum.",
+);
+const ofPlan = termsRoutes(
+  "/v1/pay-plans/{id}/minimum-pay",
+  "payPlans.minimumPay",
+  "a pay plan's own",
+  "pay plan",
+  "Its drivers then have the company's.",
+);
 const ofDriver = termsRoutes(
   "/v1/drivers/{id}/minimum-pay",
   "drivers.minimumPay",
   "a driver's own",
   DRIVER_KIND,
+  "The driver then has their pay plan's, else the company's.",
 );
 
 const noSuch = (what: string) => notFound(`${what} not found`);
@@ -209,11 +229,20 @@ export function mountMinimumPayRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     return { kind: "crew", id };
   };
 
+  const plan = (c: Context<PrincipalEnv>): Level => {
+    const id = idOf(c.req.param("id") as string);
+    if (!id) throw noSuch("Pay plan");
+    return { kind: "plan", id };
+  };
+
   app.openapi(company.get, async (c) => c.json(await read({ kind: "company" }, "Terms"), 200));
   app.openapi(company.put, async (c) =>
     c.json(await write(c, { kind: "company" }, "Terms", c.req.valid("json")), 200),
   );
   app.openapi(company.delete, async (c) => c.json(await write(c, { kind: "company" }, "Terms", null), 200));
+  app.openapi(ofPlan.get, async (c) => c.json(await read(plan(c), "Pay plan"), 200));
+  app.openapi(ofPlan.put, async (c) => c.json(await write(c, plan(c), "Pay plan", c.req.valid("json")), 200));
+  app.openapi(ofPlan.delete, async (c) => c.json(await write(c, plan(c), "Pay plan", null), 200));
   app.openapi(ofDriver.get, async (c) => c.json(await read(crew(c), "Driver"), 200));
   app.openapi(ofDriver.put, async (c) => c.json(await write(c, crew(c), "Driver", c.req.valid("json")), 200));
   app.openapi(ofDriver.delete, async (c) => c.json(await write(c, crew(c), "Driver", null), 200));

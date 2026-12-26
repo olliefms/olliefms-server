@@ -6,9 +6,10 @@ import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import type { FleetWithSize } from "../fleets/store.js";
 import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
 
 // Who may see and change fleets: whoever may see and change terminals. Both
-// say how the company is organized, and hold nothing private.
+// say how the company is organized. Which pay plan a fleet has needs pay:read.
 
 type FleetRow = typeof fleet.$inferSelect;
 
@@ -16,6 +17,7 @@ export type FleetView = {
   id: string;
   name: string;
   notes: string | null;
+  payPlanId: string | null;
   drivers: number;
   trucks: number;
   trailers: number;
@@ -26,7 +28,7 @@ export type FleetView = {
   updatedAt: string;
 };
 
-const ALL = fields<FleetView>()(
+const BASE = fields<FleetView>()(
   "id",
   "name",
   "notes",
@@ -39,10 +41,13 @@ const ALL = fields<FleetView>()(
   "createdAt",
   "updatedAt",
 );
+const PAY = fields<FleetView>()("payPlanId");
 const NOTHING = fields<FleetView>()();
 
 const fleetFieldMask = (p: SignedIn) =>
-  covers(p.scopes, SCOPE.terminalsRead) || covers(p.scopes, SCOPE.terminalsWrite) ? ALL : NOTHING;
+  covers(p.scopes, SCOPE.terminalsRead) || covers(p.scopes, SCOPE.terminalsWrite)
+    ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }])
+    : NOTHING;
 
 // Fleets have no :self form: a caller reaches all of them or none.
 export const canReadFleet = (p: SignedIn) =>
@@ -52,6 +57,7 @@ const viewOf = (row: FleetRow & Partial<FleetWithSize>): FleetView => ({
   id: row.id,
   name: row.name,
   notes: row.notes,
+  payPlanId: row.payPlanId,
   drivers: row.drivers ?? 0,
   trucks: row.trucks ?? 0,
   trailers: row.trailers ?? 0,

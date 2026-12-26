@@ -1036,6 +1036,9 @@ Drivers, trucks and trailers can be grouped in fleets, and the company can set i
 own time zone (`PUT /v1/settings/time-zone`, `terminals:write`):
 [docs/operations/fleets.md](docs/operations/fleets.md).
 
+How drivers are paid is kept in pay plans, for the company, a fleet or one driver:
+[docs/operations/pay-plans.md](docs/operations/pay-plans.md).
+
 Company drivers can be paid per diem, by the day or by the mile, for the days
 they are away overnight. The server counts the days from truck locations and
 trips and splits what is over the IRS limit off as taxable pay. Off until a

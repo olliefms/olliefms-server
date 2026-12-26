@@ -8,6 +8,7 @@ import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
+import { fleetChangesPlan } from "../payPlans/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadFleet, presentFleet } from "../policy/fleets.js";
 import { addToFleet, createFleet, findFleet, listFleets, updateFleet } from "./store.js";
@@ -24,6 +25,10 @@ const Fleet = z
     drivers: z.number().int().openapi({ description: "Active drivers in it now" }),
     trucks: z.number().int().openapi({ description: "Active trucks in it now" }),
     trailers: z.number().int().openapi({ description: "Active trailers in it now" }),
+    payPlanId: z.string().nullable().optional().openapi({
+      description:
+        "The pay plan of its drivers who have none of their own; null: the company's. With pay:read only.",
+    }),
     archived: z.boolean(),
     archivedAt: z.string().datetime().nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),
@@ -35,11 +40,21 @@ const Fleet = z
 const name = singleLine(200).openapi({ description: "Unique among fleets, ignoring case" });
 const notes = multiLine(10_000).nullable();
 
-const CreateBody = z.object({ name, notes: notes.optional() }).strict().openapi("FleetCreate");
+const payPlanId = idField.nullable().openapi({
+  description:
+    "The pay plan of its drivers who have none of their own; null: the company's. Setting it needs pay:write as " +
+    "well. One archived or missing is 409 pay-plan-unavailable",
+});
+
+const CreateBody = z
+  .object({ name, notes: notes.optional(), payPlanId: payPlanId.optional() })
+  .strict()
+  .openapi("FleetCreate");
 const PatchBody = z
   .object({
     name: name.optional(),
     notes: notes.optional(),
+    payPlanId: payPlanId.optional(),
     archived: z
       .boolean()
       .optional()
@@ -180,7 +195,8 @@ const membersRoute = classifyRoute(
       200: { description: "How many of each moved", content: json(Moved) },
       400: problemResponse("An invalid field (validation)"),
       403: problemResponse(
-        "Drivers without drivers:write, or assets without assets:write (insufficient_scope)",
+        "Drivers without drivers:write, assets without assets:write, or drivers whose pay plan changes with the " +
+          "fleet without pay:write (insufficient_scope)",
       ),
       404: missing,
       409: problemResponse(
@@ -227,10 +243,10 @@ export function mountFleetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       p,
       "POST",
       "/v1/fleets",
-      async (tx, current) => ({
-        status: 201,
-        body: presentFleet(current, await createFleet(tx, current, input)),
-      }),
+      async (tx, current) => {
+        if (input.payPlanId !== undefined) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
+        return { status: 201, body: presentFleet(current, await createFleet(tx, current, input)) };
+      },
       authority.config,
       authority.current,
     );
@@ -249,6 +265,7 @@ export function mountFleetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       "PATCH",
       id === null ? c.req.path : `/v1/fleets/${id}`,
       async (tx, current) => {
+        if (patch.payPlanId !== undefined) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const row = id === null ? undefined : await updateFleet(tx, current, id, patch);
         if (!row) throw noSuchFleet();
         return { status: 200, body: presentFleet(current, row) };
@@ -270,6 +287,8 @@ export function mountFleetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       "POST",
       id === null ? c.req.path : `/v1/fleets/${id}/members`,
       async (tx, current) => {
+        if (id !== null && (await fleetChangesPlan(tx, driverIds, id)))
+          assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const moved =
           id === null ? undefined : await addToFleet(tx, current, id, { driverIds, truckIds, trailerIds });
         if (!moved) throw noSuchFleet();

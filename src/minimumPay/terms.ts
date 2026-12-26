@@ -1,4 +1,4 @@
-import { eq, isNull } from "drizzle-orm";
+import { eq, inArray, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -7,15 +7,17 @@ import {
   type MinimumPayPer,
   type MinimumPayWhenMissed,
   minimumPayTerms,
+  payPlan,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
+import { payBases } from "../payPlans/resolve.js";
 
-// What pay is guaranteed: the company's terms, or a driver's own, which
-// count whole in their place
+// What pay is guaranteed: the company's terms, a pay plan's or a driver's own.
+// The nearest set counts whole
 // (docs/design/minimum-pay.md).
 
 export const MINIMUM_PAY_TERMS_KIND = "minimum_pay_terms";
@@ -23,7 +25,7 @@ export const MINIMUM_PAY_TERMS_KIND = "minimum_pay_terms";
 export const MAX_DAYS_BACK = 35;
 
 type Read = Pick<Tx, "select">;
-export type Level = { kind: "company" } | { kind: "crew"; id: string };
+export type Level = { kind: "company" } | { kind: "plan"; id: string } | { kind: "crew"; id: string };
 
 export type Terms = {
   basis: MinimumPayBasis;
@@ -70,7 +72,7 @@ export const TERMS_FIELDS: ReadonlySet<string> = new Set(FIELDS);
 export type TermsInput = { basis: MinimumPayBasis } & {
   [K in Exclude<keyof Terms, "basis">]?: Terms[K] | null | undefined;
 };
-type From = "own" | "company";
+type From = "own" | "plan" | "company";
 export type TermsView = { own: Terms | null; effective: (Terms & { from: From }) | null };
 
 const termsOf = (r: typeof minimumPayTerms.$inferSelect): Terms => ({
@@ -89,30 +91,64 @@ const termsOf = (r: typeof minimumPayTerms.$inferSelect): Terms => ({
   startsOn: r.startsOn,
 });
 
-const whereOf = (l: Level) =>
+const whereOf = (l: Exclude<Level, { kind: "plan" }>) =>
   l.kind === "company" ? isNull(minimumPayTerms.driverId) : eq(minimumPayTerms.driverId, l.id);
 
 async function ownTerms(db: Read, l: Level): Promise<Terms | null> {
+  if (l.kind === "plan") {
+    const [plan] = await db.select({ terms: payPlan.minimumPay }).from(payPlan).where(eq(payPlan.id, l.id));
+    return (plan?.terms ?? null) as Terms | null;
+  }
   const [row] = await db.select().from(minimumPayTerms).where(whereOf(l));
   return row ? termsOf(row) : null;
 }
 
 // The terms of a level and what applies there; undefined: no such driver. The
-// company's are for company drivers, and nothing applies to one who settles
+// company's and a plan's are for company drivers, and nothing applies to one who settles
 // through another, whose statement their pay is on: whoever hires out their own truck has a
 // guarantee only by terms of their own.
 export async function readTerms(db: Read, l: Level): Promise<TermsView | undefined> {
   const own = await ownTerms(db, l);
   if (l.kind === "company") return { own, effective: own && { ...own, from: "company" } };
-  const [d] = await db
-    .select({ classification: driver.classification, through: driver.settlesThroughDriverId })
+  if (l.kind === "plan") {
+    if (!(await db.select({ id: payPlan.id }).from(payPlan).where(eq(payPlan.id, l.id))).length)
+      return undefined;
+    if (own) return { own, effective: { ...own, from: "own" } };
+    const company = await ownTerms(db, { kind: "company" });
+    return { own, effective: company && { ...company, from: "company" } };
+  }
+  return (await termsFor(db, [l.id])).get(l.id);
+}
+
+// The same for many drivers at once; one there is no driver for is left out.
+export async function termsFor(db: Read, driverIds: string[]): Promise<Map<string, TermsView>> {
+  const out = new Map<string, TermsView>();
+  if (!driverIds.length) return out;
+  const crew = await db
+    .select({
+      id: driver.id,
+      classification: driver.classification,
+      through: driver.settlesThroughDriverId,
+    })
     .from(driver)
-    .where(eq(driver.id, l.id));
-  if (!d) return undefined;
-  if (d.through) return { own, effective: null };
-  if (own) return { own, effective: { ...own, from: "own" } };
-  const theirs = d.classification === "company" ? await ownTerms(db, { kind: "company" }) : null;
-  return { own, effective: theirs && { ...theirs, from: "company" } };
+    .where(inArray(driver.id, driverIds));
+  const rows = await db.select().from(minimumPayTerms);
+  const bases = await payBases(db, driverIds);
+  const company = rows.find((r) => r.driverId === null);
+  const resolve = (d: (typeof crew)[number], own: Terms | null): TermsView["effective"] => {
+    if (d.through) return null;
+    if (own) return { ...own, from: "own" };
+    if (d.classification !== "company") return null;
+    const plan = bases.get(d.id)?.plan?.minimumPay as Terms | null | undefined;
+    if (plan) return { ...plan, from: "plan" };
+    return company ? { ...termsOf(company), from: "company" } : null;
+  };
+  for (const d of crew) {
+    const row = rows.find((r) => r.driverId === d.id);
+    const own = row ? termsOf(row) : null;
+    out.set(d.id, { own, effective: resolve(d, own) });
+  }
+  return out;
 }
 
 const badInput = (detail: string, path: string) =>
@@ -169,8 +205,9 @@ export async function putTerms(
   }
   const changed = FIELDS.filter((k) => (next?.[k] ?? null) !== (was.own?.[k] ?? null));
   if (!changed.length) return was;
-  await tx.delete(minimumPayTerms).where(whereOf(l));
-  if (next)
+  if (l.kind === "plan") await tx.update(payPlan).set({ minimumPay: next }).where(eq(payPlan.id, l.id));
+  else await tx.delete(minimumPayTerms).where(whereOf(l));
+  if (next && l.kind !== "plan")
     await tx.insert(minimumPayTerms).values({
       ...next,
       amount: next.amount === null ? null : next.amount.toFixed(2),

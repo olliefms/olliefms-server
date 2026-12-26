@@ -204,6 +204,11 @@ export const facilityUnavailable = (detail: string) =>
 export const terminalInUse = (detail: string) => new Problem(409, "terminal-in-use", "Conflict", detail);
 export const fleetInUse = (detail: string) => new Problem(409, "fleet-in-use", "Conflict", detail);
 export const fleetUnavailable = (detail: string) => new Problem(409, "fleet-unavailable", "Conflict", detail);
+export const payPlanInUse = (detail: string) => new Problem(409, "pay-plan-in-use", "Conflict", detail);
+export const payPlanUnavailable = (detail: string) =>
+  new Problem(409, "pay-plan-unavailable", "Conflict", detail);
+// A program from before pay plans sets pay on a terminal whose plan others are on.
+export const payPlansInUse = (detail: string) => new Problem(409, "pay-plans-in-use", "Conflict", detail);
 export const terminalUnavailable = (detail: string) =>
   new Problem(409, "terminal-unavailable", "Conflict", detail);
 // A driver, truck or trailer that has history (a seat, a hitch, later a trip)

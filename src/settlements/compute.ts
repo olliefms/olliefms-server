@@ -1,6 +1,8 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
+  bonusAward,
+  bonusProgram,
   driver,
   EARNING_ADJUSTMENTS,
   escrowAccount,
@@ -341,14 +343,41 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
           where l.adjustment_id = ${payAdjustment}.id and st.approved_at is not null)`,
       ),
     );
+  // The bonus each one pays, and how it was worked out.
+  const bonuses = adjustments.some((a) => a.kind === "bonus")
+    ? await db
+        .select({
+          adjustmentId: bonusAward.adjustmentId,
+          awardId: bonusAward.id,
+          programId: bonusAward.programId,
+          name: bonusProgram.name,
+          category: bonusProgram.category,
+          from: bonusAward.fromDay,
+          to: bonusAward.toDay,
+          reason: bonusAward.reason,
+          result: bonusAward.result,
+        })
+        .from(bonusAward)
+        .innerJoin(bonusProgram, eq(bonusProgram.id, bonusAward.programId))
+        .where(
+          inArray(
+            bonusAward.adjustmentId,
+            adjustments.map((a) => a.id),
+          ),
+        )
+    : [];
   for (const a of adjustments) {
+    const { adjustmentId: _, ...bonus } = bonuses.find((b) => b.adjustmentId === a.id) ?? {
+      adjustmentId: null,
+    };
     const earning = EARNING_ADJUSTMENTS.includes(a.kind);
     all.push({
       ...blank,
       kind: "adjustment",
       driverId: a.driverId,
       occurredOn: a.occurredOn,
-      description: `${ADJUSTMENT_LABEL[a.kind]}: ${a.note}${a.reference ? ` (${a.reference})` : ""}`,
+      // "Safety bonus, March 2027" says it is a bonus already.
+      description: `${a.kind === "bonus" && /bonus/i.test(a.note) ? "" : `${ADJUSTMENT_LABEL[a.kind]}: `}${a.note}${a.reference ? ` (${a.reference})` : ""}`,
       amount: earning ? Number(a.amount) : -Number(a.amount),
       itemKey: `adjustment:${a.id}`,
       adjustmentId: a.id,
@@ -356,6 +385,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         adjustmentKind: a.kind,
         correctsSettlementId: a.correctsSettlementId,
         escrowAccountId: a.escrowAccountId,
+        ...("awardId" in bonus ? { bonus } : {}),
       },
     });
   }

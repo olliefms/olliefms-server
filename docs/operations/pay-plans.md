@@ -77,5 +77,5 @@ What a change reaches:
 
 ## Upgrading
 
-Migration 0112 adds the `pay_plan` table and an empty `pay_plan_id` on drivers, fleets and terminals. No
+Migration 0113 adds the `pay_plan` table and an empty `pay_plan_id` on drivers, fleets and terminals. No
 environment variable is added and nobody's pay changes until a company moves.

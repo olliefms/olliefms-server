@@ -1,5 +1,5 @@
 {
-  "id": "e501a4e4-001f-4b33-acc7-66be21a1bc7c",
+  "id": "3229bdd2-64f6-4f15-b963-e19603033f07",
   "prevId": "49151507-94dc-4906-84d4-c5e9e4615cb1",
   "version": "7",
   "dialect": "postgresql",
@@ -4311,6 +4311,1195 @@
       },
       "isRLSEnabled": false
     },
+    "public.bonus_award": {
+      "name": "bonus_award",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "program_id": {
+          "name": "program_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_day": {
+          "name": "from_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_day": {
+          "name": "to_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "computed": {
+          "name": "computed",
+          "type": "numeric(10, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(10, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "adjustment_id": {
+          "name": "adjustment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "undone_at": {
+          "name": "undone_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "undone_by": {
+          "name": "undone_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "undo_reason": {
+          "name": "undo_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "bonus_award_once": {
+          "name": "bonus_award_once",
+          "columns": [
+            {
+              "expression": "program_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"bonus_award\".\"undone_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "bonus_award_driver_idx": {
+          "name": "bonus_award_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "to_day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "bonus_award_adjustment": {
+          "name": "bonus_award_adjustment",
+          "columns": [
+            {
+              "expression": "adjustment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "bonus_award_tenant_id_tenant_id_fk": {
+          "name": "bonus_award_tenant_id_tenant_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_award_program_id_bonus_program_id_fk": {
+          "name": "bonus_award_program_id_bonus_program_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "bonus_program",
+          "columnsFrom": [
+            "program_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_award_driver_id_driver_id_fk": {
+          "name": "bonus_award_driver_id_driver_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_award_adjustment_id_pay_adjustment_id_fk": {
+          "name": "bonus_award_adjustment_id_pay_adjustment_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "pay_adjustment",
+          "columnsFrom": [
+            "adjustment_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_award_decided_by_principal_id_fk": {
+          "name": "bonus_award_decided_by_principal_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "decided_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_award_undone_by_principal_id_fk": {
+          "name": "bonus_award_undone_by_principal_id_fk",
+          "tableFrom": "bonus_award",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "undone_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "bonus_award_decision_known": {
+          "name": "bonus_award_decision_known",
+          "value": "\"bonus_award\".\"decision\" in ('approved', 'declined')"
+        },
+        "bonus_award_span": {
+          "name": "bonus_award_span",
+          "value": "\"bonus_award\".\"to_day\" >= \"bonus_award\".\"from_day\""
+        },
+        "bonus_award_paid": {
+          "name": "bonus_award_paid",
+          "value": "(\"bonus_award\".\"decision\" = 'approved') = (\"bonus_award\".\"adjustment_id\" is not null)\n        and (\"bonus_award\".\"decision\" = 'approved') = (\"bonus_award\".\"amount\" > 0) and \"bonus_award\".\"amount\" >= 0"
+        },
+        "bonus_award_declined_why": {
+          "name": "bonus_award_declined_why",
+          "value": "\"bonus_award\".\"decision\" = 'approved' or \"bonus_award\".\"reason\" is not null"
+        },
+        "bonus_award_undone_whole": {
+          "name": "bonus_award_undone_whole",
+          "value": "(\"bonus_award\".\"undone_at\" is null) = (\"bonus_award\".\"undone_by\" is null) and (\"bonus_award\".\"undone_at\" is null) = (\"bonus_award\".\"undo_reason\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.bonus_excuse": {
+      "name": "bonus_excuse",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "trip_stop_id": {
+          "name": "trip_stop_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "what": {
+          "name": "what",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "excused_by": {
+          "name": "excused_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "excused_at": {
+          "name": "excused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bonus_excuse_tenant_id_tenant_id_fk": {
+          "name": "bonus_excuse_tenant_id_tenant_id_fk",
+          "tableFrom": "bonus_excuse",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_excuse_trip_stop_id_trip_stop_id_fk": {
+          "name": "bonus_excuse_trip_stop_id_trip_stop_id_fk",
+          "tableFrom": "bonus_excuse",
+          "tableTo": "trip_stop",
+          "columnsFrom": [
+            "trip_stop_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bonus_excuse_excused_by_principal_id_fk": {
+          "name": "bonus_excuse_excused_by_principal_id_fk",
+          "tableFrom": "bonus_excuse",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "excused_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bonus_excuse_trip_stop_id_what_pk": {
+          "name": "bonus_excuse_trip_stop_id_what_pk",
+          "columns": [
+            "trip_stop_id",
+            "what"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "bonus_excuse_what_known": {
+          "name": "bonus_excuse_what_known",
+          "value": "\"bonus_excuse\".\"what\" in ('on_time', 'paperwork')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.bonus_program": {
+      "name": "bonus_program",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "period": {
+          "name": "period",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "starts_on": {
+          "name": "starts_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_on": {
+          "name": "ends_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "bonus_program_name": {
+          "name": "bonus_program_name",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "bonus_program_tenant_id_tenant_id_fk": {
+          "name": "bonus_program_tenant_id_tenant_id_fk",
+          "tableFrom": "bonus_program",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_program_created_by_principal_id_fk": {
+          "name": "bonus_program_created_by_principal_id_fk",
+          "tableFrom": "bonus_program",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "bonus_program_category_known": {
+          "name": "bonus_program_category_known",
+          "value": "\"bonus_program\".\"category\" in ('safety', 'performance', 'fuel', 'inspection', 'referral', 'anniversary', 'sign_on', 'other')"
+        },
+        "bonus_program_period_known": {
+          "name": "bonus_program_period_known",
+          "value": "\"bonus_program\".\"period\" in ('month', 'quarter', 'year', 'event')"
+        },
+        "bonus_program_span": {
+          "name": "bonus_program_span",
+          "value": "\"bonus_program\".\"ends_on\" >= \"bonus_program\".\"starts_on\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.bonus_program_version": {
+      "name": "bonus_program_version",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "program_id": {
+          "name": "program_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "effective_from": {
+          "name": "effective_from",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rules": {
+          "name": "rules",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bonus_program_version_tenant_id_tenant_id_fk": {
+          "name": "bonus_program_version_tenant_id_tenant_id_fk",
+          "tableFrom": "bonus_program_version",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "bonus_program_version_program_id_bonus_program_id_fk": {
+          "name": "bonus_program_version_program_id_bonus_program_id_fk",
+          "tableFrom": "bonus_program_version",
+          "tableTo": "bonus_program",
+          "columnsFrom": [
+            "program_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "bonus_program_version_updated_by_principal_id_fk": {
+          "name": "bonus_program_version_updated_by_principal_id_fk",
+          "tableFrom": "bonus_program_version",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "bonus_program_version_program_id_effective_from_pk": {
+          "name": "bonus_program_version_program_id_effective_from_pk",
+          "columns": [
+            "program_id",
+            "effective_from"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.driver_measure": {
+      "name": "driver_measure",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "month": {
+          "name": "month",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure": {
+          "name": "measure",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "numeric(10, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "driver_measure_month_idx": {
+          "name": "driver_measure_month_idx",
+          "columns": [
+            {
+              "expression": "month",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "driver_measure_tenant_id_tenant_id_fk": {
+          "name": "driver_measure_tenant_id_tenant_id_fk",
+          "tableFrom": "driver_measure",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_measure_driver_id_driver_id_fk": {
+          "name": "driver_measure_driver_id_driver_id_fk",
+          "tableFrom": "driver_measure",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "driver_measure_updated_by_principal_id_fk": {
+          "name": "driver_measure_updated_by_principal_id_fk",
+          "tableFrom": "driver_measure",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "driver_measure_driver_id_month_measure_pk": {
+          "name": "driver_measure_driver_id_month_measure_pk",
+          "columns": [
+            "driver_id",
+            "month",
+            "measure"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "driver_measure_known": {
+          "name": "driver_measure_known",
+          "value": "\"driver_measure\".\"measure\" in ('fuel_mpg', 'idle_percent', 'speeding_events', 'hard_braking_events', 'safety_score')"
+        },
+        "driver_measure_month_start": {
+          "name": "driver_measure_month_start",
+          "value": "extract(day from \"driver_measure\".\"month\") = 1"
+        },
+        "driver_measure_range": {
+          "name": "driver_measure_range",
+          "value": "\"driver_measure\".\"value\" >= 0 and (\"driver_measure\".\"measure\" <> 'fuel_mpg' or \"driver_measure\".\"value\" > 0)\n        and (\"driver_measure\".\"measure\" not in ('idle_percent', 'safety_score') or \"driver_measure\".\"value\" <= 100)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.driver_referral": {
+      "name": "driver_referral",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "referred_by": {
+          "name": "referred_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "driver_referral_by_idx": {
+          "name": "driver_referral_by_idx",
+          "columns": [
+            {
+              "expression": "referred_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "driver_referral_tenant_id_tenant_id_fk": {
+          "name": "driver_referral_tenant_id_tenant_id_fk",
+          "tableFrom": "driver_referral",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_referral_driver_id_driver_id_fk": {
+          "name": "driver_referral_driver_id_driver_id_fk",
+          "tableFrom": "driver_referral",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "driver_referral_referred_by_driver_id_fk": {
+          "name": "driver_referral_referred_by_driver_id_fk",
+          "tableFrom": "driver_referral",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "referred_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "driver_referral_updated_by_principal_id_fk": {
+          "name": "driver_referral_updated_by_principal_id_fk",
+          "tableFrom": "driver_referral",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "driver_referral_other": {
+          "name": "driver_referral_other",
+          "value": "\"driver_referral\".\"referred_by\" <> \"driver_referral\".\"driver_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.driver_safety_record": {
+      "name": "driver_safety_record",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_on": {
+          "name": "occurred_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "finding": {
+          "name": "finding",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "level": {
+          "name": "level",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trip_id": {
+          "name": "trip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "driver_safety_record_driver_idx": {
+          "name": "driver_safety_record_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_on",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "driver_safety_record_trip_idx": {
+          "name": "driver_safety_record_trip_idx",
+          "columns": [
+            {
+              "expression": "trip_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "driver_safety_record_truck_idx": {
+          "name": "driver_safety_record_truck_idx",
+          "columns": [
+            {
+              "expression": "truck_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "driver_safety_record_document_idx": {
+          "name": "driver_safety_record_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "driver_safety_record_tenant_id_tenant_id_fk": {
+          "name": "driver_safety_record_tenant_id_tenant_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_driver_id_driver_id_fk": {
+          "name": "driver_safety_record_driver_id_driver_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_trip_id_trip_id_fk": {
+          "name": "driver_safety_record_trip_id_trip_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "trip",
+          "columnsFrom": [
+            "trip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_truck_id_truck_id_fk": {
+          "name": "driver_safety_record_truck_id_truck_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_document_id_document_id_fk": {
+          "name": "driver_safety_record_document_id_document_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "document",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_voided_by_principal_id_fk": {
+          "name": "driver_safety_record_voided_by_principal_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "voided_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_safety_record_created_by_principal_id_fk": {
+          "name": "driver_safety_record_created_by_principal_id_fk",
+          "tableFrom": "driver_safety_record",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "driver_safety_record_kind_known": {
+          "name": "driver_safety_record_kind_known",
+          "value": "\"driver_safety_record\".\"kind\" in ('accident', 'roadside_inspection', 'violation', 'complaint')"
+        },
+        "driver_safety_record_finding_fits": {
+          "name": "driver_safety_record_finding_fits",
+          "value": "\"driver_safety_record\".\"finding\" is null or ((kind = 'accident' and finding in ('preventable', 'not_preventable')) or (kind = 'roadside_inspection' and finding in ('violations', 'clean')) or (kind = 'violation' and finding in ('upheld', 'dismissed')) or (kind = 'complaint' and finding in ('upheld', 'dismissed')))"
+        },
+        "driver_safety_record_level": {
+          "name": "driver_safety_record_level",
+          "value": "\"driver_safety_record\".\"level\" is null or (\"driver_safety_record\".\"kind\" = 'roadside_inspection' and \"driver_safety_record\".\"level\" between 1 and 8)"
+        },
+        "driver_safety_record_void_whole": {
+          "name": "driver_safety_record_void_whole",
+          "value": "(\"driver_safety_record\".\"voided_at\" is null) = (\"driver_safety_record\".\"voided_by\" is null) and (\"driver_safety_record\".\"voided_at\" is null) = (\"driver_safety_record\".\"void_reason\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.check_call": {
       "name": "check_call",
       "schema": "",
@@ -8182,12 +9371,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pay_plan_id": {
-          "name": "pay_plan_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "phone": {
           "name": "phone",
           "type": "text",
@@ -8502,21 +9685,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "driver_pay_plan_idx": {
-          "name": "driver_pay_plan_idx",
-          "columns": [
-            {
-              "expression": "pay_plan_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -8552,19 +9720,6 @@
           "tableTo": "fleet",
           "columnsFrom": [
             "fleet_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "driver_pay_plan_id_pay_plan_id_fk": {
-          "name": "driver_pay_plan_id_pay_plan_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "pay_plan",
-          "columnsFrom": [
-            "pay_plan_id"
           ],
           "columnsTo": [
             "id"
@@ -11936,12 +13091,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pay_plan_id": {
-          "name": "pay_plan_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "archived_at": {
           "name": "archived_at",
           "type": "timestamp with time zone",
@@ -11990,37 +13139,9 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "fleet_pay_plan_idx": {
-          "name": "fleet_pay_plan_idx",
-          "columns": [
-            {
-              "expression": "pay_plan_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
-        "fleet_pay_plan_id_pay_plan_id_fk": {
-          "name": "fleet_pay_plan_id_pay_plan_id_fk",
-          "tableFrom": "fleet",
-          "tableTo": "pay_plan",
-          "columnsFrom": [
-            "pay_plan_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "fleet_created_by_principal_id_fk": {
           "name": "fleet_created_by_principal_id_fk",
           "tableFrom": "fleet",
@@ -21144,281 +22265,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.pay_plan": {
-      "name": "pay_plan",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "is_default": {
-          "name": "is_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "pay_method": {
-          "name": "pay_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "loaded_rate_per_mile": {
-          "name": "loaded_rate_per_mile",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deadhead_rate_per_mile": {
-          "name": "deadhead_rate_per_mile",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "extra_stop_fee": {
-          "name": "extra_stop_fee",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "detention_rate_per_hour": {
-          "name": "detention_rate_per_hour",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "free_dwell_minutes": {
-          "name": "free_dwell_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "late_grace_minutes": {
-          "name": "late_grace_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tonu_pay": {
-          "name": "tonu_pay",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revenue_percent": {
-          "name": "revenue_percent",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fuel_surcharge_percent": {
-          "name": "fuel_surcharge_percent",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "accessorial_percent": {
-          "name": "accessorial_percent",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "hourly_rate": {
-          "name": "hourly_rate",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "flat_per_trip": {
-          "name": "flat_per_trip",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pay_frequency": {
-          "name": "pay_frequency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pay_period_anchor": {
-          "name": "pay_period_anchor",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pay_day_offset_days": {
-          "name": "pay_day_offset_days",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "per_diem": {
-          "name": "per_diem",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "minimum_pay": {
-          "name": "minimum_pay",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "pay_plan_name_unique": {
-          "name": "pay_plan_name_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "pay_plan_one_default": {
-          "name": "pay_plan_one_default",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "is_default",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"pay_plan\".\"is_default\"",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "pay_plan_tenant_id_tenant_id_fk": {
-          "name": "pay_plan_tenant_id_tenant_id_fk",
-          "tableFrom": "pay_plan",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "pay_plan_created_by_principal_id_fk": {
-          "name": "pay_plan_created_by_principal_id_fk",
-          "tableFrom": "pay_plan",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "pay_plan_pay_method_known": {
-          "name": "pay_plan_pay_method_known",
-          "value": "\"pay_plan\".\"pay_method\" in ('per_mile', 'percent', 'hourly', 'flat')"
-        },
-        "pay_plan_pay_percent_range": {
-          "name": "pay_plan_pay_percent_range",
-          "value": "\"pay_plan\".\"revenue_percent\" <= 100 and \"pay_plan\".\"fuel_surcharge_percent\" <= 100 and \"pay_plan\".\"accessorial_percent\" <= 100"
-        },
-        "pay_plan_default_not_archived": {
-          "name": "pay_plan_default_not_archived",
-          "value": "not (\"pay_plan\".\"is_default\" and \"pay_plan\".\"archived_at\" is not null)"
-        },
-        "pay_plan_free_dwell_range": {
-          "name": "pay_plan_free_dwell_range",
-          "value": "\"pay_plan\".\"free_dwell_minutes\" between 0 and 10080"
-        },
-        "pay_plan_late_grace_range": {
-          "name": "pay_plan_late_grace_range",
-          "value": "\"pay_plan\".\"late_grace_minutes\" between 0 and 1440"
-        },
-        "pay_plan_schedule": {
-          "name": "pay_plan_schedule",
-          "value": "(\"pay_plan\".\"pay_frequency\" is null and \"pay_plan\".\"pay_period_anchor\" is null and \"pay_plan\".\"pay_day_offset_days\" is null)\n        or (\"pay_plan\".\"pay_frequency\" in ('weekly', 'biweekly', 'semimonthly', 'monthly')\n          and \"pay_plan\".\"pay_day_offset_days\" between 0 and 31\n          and (\"pay_plan\".\"pay_frequency\" in ('semimonthly', 'monthly') or \"pay_plan\".\"pay_period_anchor\" is not null))"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.driver_away_day": {
       "name": "driver_away_day",
       "schema": "",
@@ -26478,12 +27324,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pay_plan_id": {
-          "name": "pay_plan_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "is_default": {
           "name": "is_default",
           "type": "boolean",
@@ -26519,21 +27359,6 @@
         }
       },
       "indexes": {
-        "terminal_pay_plan_idx": {
-          "name": "terminal_pay_plan_idx",
-          "columns": [
-            {
-              "expression": "pay_plan_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "terminal_facility_idx": {
           "name": "terminal_facility_idx",
           "columns": [
@@ -26600,19 +27425,6 @@
           "tableTo": "facility",
           "columnsFrom": [
             "facility_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "terminal_pay_plan_id_pay_plan_id_fk": {
-          "name": "terminal_pay_plan_id_pay_plan_id_fk",
-          "tableFrom": "terminal",
-          "tableTo": "pay_plan",
-          "columnsFrom": [
-            "pay_plan_id"
           ],
           "columnsTo": [
             "id"

@@ -53,3 +53,4 @@ terms on each driver or tractor; Trimble's TMW.Suite matches rate schedules to d
 - **PP11. A preview is the change itself, undone.** Computing it apart could disagree with what then happens.
 - **PP12. Archive, never delete,** and not while active drivers or fleets name it. The company always has one plan that
   pays whoever has no other.
+- **PP13. A bonus program can be for the drivers of a plan,** beside those of a fleet. It asks who the plan pays now.

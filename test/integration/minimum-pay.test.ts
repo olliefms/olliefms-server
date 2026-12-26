@@ -295,6 +295,10 @@ describe("a statement", () => {
       ["trip_pay", 1050],
       ["minimum_pay", 200],
     ]);
+    expect((s.lines as Line[]).map((l) => l.description.replace(/TR-[\d-]+/, "TR-1"))).toEqual([
+      "Trip TR-1, Mileage (100 Empty, 2,000 Loaded)",
+      "Minimum pay top-up",
+    ]);
     await terms(d.id, { basis: "miles", miles: 2500, ratePerMile: 0.6, countsEmptyMiles: false });
     expect(await again(s.id)).toMatchObject({
       minimumPay: { counted: 2000, short: 500, ratePerMile: 0.6, topUp: 300 },

@@ -41,7 +41,7 @@
     "better-auth": "1.7.29",
     "better-call": "1.4.6",
     "drizzle-orm": "^0.45",
-    "hono": "^4.13.11",
+    "hono": "^4.13.28",
     "jose": "^6.2.17",
     "nodemailer": "^10.6.7",
     "pdf-lib": "1.17.1",

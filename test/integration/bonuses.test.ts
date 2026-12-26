@@ -251,6 +251,7 @@ describe("a bonus from the trips to the pay statement", () => {
     // Sent again with its key, it is answered as the first time.
     const keyed = { ...owner, "idempotency-key": "count-again" };
     await ok(send(keyed, "DELETE", path), 204);
+    expect((await review(prog.id)).items.find((i) => i.key === LAST)?.result.amount).toBe(90);
     await ok(send(owner, "PUT", path, { reason: "Dock was closed" }));
     await ok(send(keyed, "DELETE", path), 204);
     expect((await review(prog.id)).items.find((i) => i.key === LAST)?.result.amount).toBe(140);

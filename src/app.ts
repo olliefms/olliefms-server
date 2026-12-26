@@ -135,6 +135,8 @@ import {
 } from "./tracking/routes.js";
 import { mountTripChangeRoutes } from "./trips/changeRoutes.js";
 import { mountTripRoutes } from "./trips/routes.js";
+import { meterRequests } from "./usage/meter.js";
+import { mountUsageRoutes } from "./usage/routes.js";
 import { mountV2ImportRoutes, V2_IMPORT_PATHS, V2_MANIFEST_MAX, V2_PART_BODY } from "./v2import/routes.js";
 import { PART_MAX } from "./v2import/uploads.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
@@ -467,6 +469,7 @@ export function buildApp(given: AppDeps) {
   // answered 404 with nothing read; everything after runs as the tenant, so
   // every query it makes sees that tenant's rows only.
   app.use("*", tenantMiddleware(deps.db, deps.tenancy ?? singleTenant, builtin?.prepareTenant));
+  app.use("*", meterRequests);
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
@@ -603,6 +606,7 @@ export function buildApp(given: AppDeps) {
   mountEmailRoutes(app, bound);
   mountThemeRoutes(app, bound);
   mountTenancyRoutes(app, bound);
+  mountUsageRoutes(app, bound);
   mountFeatureRoutes(app, bound);
   mountChromeRoutes(app, bound);
   mountBrandAssets(app, bound);

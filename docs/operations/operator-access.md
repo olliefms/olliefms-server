@@ -98,6 +98,7 @@ the default tenant's address, and call:
 | --- | --- | --- |
 | `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status (`active`, `closed`, `suspended`, `deleting`, `deleted`), closing, base URL, and whether it is a [demo](demo-company.md), which nobody should be charged for |
 | `GET /v1/instance/tenants/{slug}/truck-activity?from=&to=` | `instance:read` | How many of the company's trucks ran in a period of up to 400 days, for charging by the truck ([below](#counting-trucks)) |
+| `GET /v1/instance/usage?from=&to=` | `instance:read` | What each company used of what costs you money, between two days ([below](#who-is-expensive-to-serve)) |
 | `POST /v1/instance/tenants/{slug}/support-look` `{by, reason}` | `instance:support` | How the company is set up and what isn't working, and a record of the look that the company sees ([below](#helping-a-company)) |
 | `POST /v1/instance/tenants` `{slug, name, baseUrl?, features?}` | `instance:provision` or `instance:write` | As `olliefms tenant create`. `features` such as `{"ifta": false}` switches [features](feature-switches.md) off from the start. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Then invite its first owner, next |
 | `POST /v1/instance/tenants/{slug}/owner-invitation` `{username, displayName?, email?, ttlSeconds?}` | `instance:provision` or `instance:write` | Makes the company's first owner and answers a one-time link for you to send them ([how](tenancy.md#setting-a-company-up-from-outside)). 409 `owner-exists` once an owner has set the account up, `demo-tenant` for a demo |
@@ -168,6 +169,34 @@ or departed from a stop of a trip at a time from `from` up to, not including,
   for that period, so keep the number you charged for.
 - It says how many, never which: the operator still sees no company's records.
 - It works for a suspended company too, and changes nothing.
+
+### Who is expensive to serve
+
+`usage?from=2026-12-01&to=2026-12-31` answers sums for every company over those days (UTC, both
+included, at most 400), and what it had stored when last measured. There is nothing to set up.
+
+| Number | What it is |
+| --- | --- |
+| `requests`, `serverMs` | Requests, and the time until their answers began. The time holds waiting too, so use it as a share of the whole, not as processor time |
+| `sentBytes` | Bytes handed to the connection in answer, headers, live updates and downloads included. The apps' own files count only if this server serves them |
+| `mapRequests` | Requests to the routing service. None with the built-in map |
+| `addressLookups` | Requests to the geocoding services |
+| `emails` | Sent through your mail server. A company's own mail server doesn't count |
+| `fileBytes` | Its documents |
+| `databaseBytes` | Its part of the database, indexes included. The rest up to the whole `databaseBytes` is the server's own |
+
+- **Not for charging.** Counts are written every minute and as the server stops. One that is killed loses
+  its last minute.
+- **Files and the database** are measured once a day by the job `usage.measure`, which reads every
+  table once. `measuredOn` says which day's numbers these are: the last by the end of the period.
+- **`routingAllowance`** is what openrouteservice last said is left of a key's allowance. It counts
+  everyone who uses that key, so it can be less than what your companies asked for. `null` until it
+  says something after the allowance began anew.
+- **`deletedTenants`** adds up what companies used that are deleted since, and demos that ended. For a
+  share of the whole, count it in.
+- **Kept 400 days.** When a company is deleted its numbers go, and only the sums without its name stay. It holds a number for a company, a day and a kind: nothing about a person. It is not in a
+  company's export.
+- Counting begins with the version that brings it: days before `countedFrom` are zero.
 
 External identity provider: register the three scopes there and grant them to the
 control plane's machine client only. The server can't tell who holds a scope at

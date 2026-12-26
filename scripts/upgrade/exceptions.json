@@ -14,6 +14,11 @@
       "file": "test/integration/cli.runner.test.ts",
       "test": "the entry point creates an owner from piped input and exits",
       "why": "The old command line refuses a newer database, on purpose (docs/operations/upgrading.md). The server doesn't."
+    },
+    {
+      "file": "test/integration/tenancy.test.ts",
+      "test": "every table is tenant-scoped has tenant_id, forced row-level security and a policy, but the instance's own tables",
+      "why": "The old version doesn't know a new table of the instance's own (INSTANCE_TABLES, src/db/migrate.ts). Its server never asks."
     }
   ]
 }

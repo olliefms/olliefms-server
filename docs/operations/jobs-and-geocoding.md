@@ -15,7 +15,7 @@ so a slow job in one lane never holds up another:
 | `geocode` | `facility.geocode` | 1, which keeps the public Nominatim's one request a second |
 | `routing` | `miles.route`, `miles.standin` and `miles.fill` ([computed-miles.md](computed-miles.md), [routing.md](routing.md)) | 1 |
 | `delivery` | outbound delivery (push, webhooks, email). At most two at once per webhook and three per owner (or per customer, for tracking webhooks; all tracking page sign-ups count as one customer, and those of one load as one webhook), on all instances together, so one slow receiver never takes every place | `JOBS_DELIVERY_CONCURRENCY`, default 8 |
-| `import` | `v2.import`: a trial run or import from OllieFMS v2 asked for through the API ([v2-migration.md](v2-migration.md)). On a thread of its own, with a memory limit | 1 |
+| `import` | `v2.import`: a trial run or import from OllieFMS v2 asked for through the API ([v2-migration.md](v2-migration.md)). On a thread of its own, with a memory limit. And `usage.measure`, daily: how much of the files and the database is each company's ([operator-access.md](operator-access.md#who-is-expensive-to-serve)) | 1 |
 | `default` | everything else: `trip.geofence`, `trip.plan`, `positions.prune`, `documents.access-prune`, `auth.company-apps-prune`, `miles.tick`, `v2.prune` | 1 |
 
 `facility.geocode` looks up the coordinates of a facility that has
@@ -132,7 +132,7 @@ its facility `pending` until it is geocoded again.
 Some jobs repeat for as long as the server runs: `compliance.scan` (hourly),
 `tracking.tick`, `accounting.tick` and, with a routing service, `miles.tick`
 (every minute), and `positions.prune`, `documents.access-prune`, `auth.company-apps-prune`,
-`notifications.prune` and `email.prune` (daily). Each queues its own next run and
+`notifications.prune`, `email.prune` and `usage.measure` (daily). Each queues its own next run and
 is never given up on: after an error it is tried again with growing waits (up to
 five minutes for the every-minute ones, an hour for the rest). One with `attempts`
 that keeps climbing is failing every time; `last_error` says what failed, and

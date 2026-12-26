@@ -1,3 +1,4 @@
+import { noteUsage } from "../usage/meter.js";
 import type { Point } from "./legs.js";
 import type { Pace } from "./pace.js";
 
@@ -80,6 +81,7 @@ export async function askService(
   init: { method: "GET" } | { method: "POST"; body: unknown; headers?: Record<string, string> },
 ): Promise<{ res: Response; body: unknown }> {
   const fetch = opts.fetch ?? globalThis.fetch;
+  noteUsage("map_requests");
   let res: Response;
   try {
     res = await fetch(`${opts.baseUrl.replace(/\/+$/, "")}${path}`, {

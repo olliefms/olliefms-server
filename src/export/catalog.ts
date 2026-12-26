@@ -265,6 +265,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   notification_audience: WORKING,
   route_leg: WORKING,
   settlement_number_counter: WORKING,
+  tenant_usage: WORKING,
   tracking_snapshot: WORKING,
   trip_number_counter: WORKING,
   v2_upload: WORKING,

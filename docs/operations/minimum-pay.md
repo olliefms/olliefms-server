@@ -118,6 +118,7 @@ keep both.
   earlier statement is paid in full, whatever the minimum. If the driver would
   have reached the minimum with it, add only the difference.
 
-This is not legal advice. A guarantee doesn't show that pay meets minimum wage
+This is not legal or tax advice: check your terms with your accountant, above all
+if you also pay per diem. A guarantee doesn't show that pay meets minimum wage
 or overtime rules, and taking back what was made up may need the driver's written
 agreement in some states.

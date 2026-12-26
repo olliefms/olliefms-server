@@ -24,7 +24,7 @@ export const FEATURES = {
   },
   expenses: { summary: "Fuel, tolls, repairs and other costs, and their approval" },
   driver_pay: {
-    summary: "Driver pay statements, pay adjustments, recurring deductions, escrow and per diem",
+    summary: "Driver pay statements, pay adjustments, recurring deductions, escrow, per diem and bonuses",
   },
   accounting: {
     summary: "The books: ledger, bills, bank accounts and financial reports. Its income is the invoices",
@@ -90,6 +90,11 @@ const ROUTES: ReadonlyArray<readonly [path: string, feature: Feature]> = [
   ["/v1/terminals/*/per-diem", "driver_pay"],
   ["/v1/drivers/*/per-diem", "driver_pay"],
   ["/v1/drivers/*/days-away", "driver_pay"],
+  ["/v1/bonus-programs", "driver_pay"],
+  ["/v1/bonus-awards", "driver_pay"],
+  ["/v1/drivers/*/bonuses", "driver_pay"],
+  ["/v1/drivers/*/referral", "driver_pay"],
+  ["/v1/trips/*/stops/*/bonus-excuses", "driver_pay"],
   ["/v1/accounting", "accounting"],
   ["/v1/ifta", "ifta"],
   ["/v1/maintenance/inspections", "inspections"],
@@ -150,6 +155,7 @@ const TAKES_BACK = [
   "POST /v1/pay-adjustments/*/void",
   "DELETE /v1/settings/minimum-pay",
   "DELETE /v1/drivers/*/minimum-pay",
+  "POST /v1/bonus-awards/*/undo",
   "POST /v1/maintenance/*/cancel",
   "POST /v1/scale-tickets/*/void",
   "DELETE /v1/loads/*/tracking/links/*",

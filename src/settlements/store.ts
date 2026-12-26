@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } 
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
+  bonusAward,
   document,
   driver,
   driverAwayDay,
@@ -1086,6 +1087,23 @@ export type AdjustmentPatch = {
     | undefined;
 };
 
+// A bonus the office approved is changed where it was decided, so that the
+// driver's bonus and their pay never say different things.
+async function assertNoBonus(tx: Tx, id: string) {
+  const [award] = await tx
+    .select({ id: bonusAward.id })
+    .from(bonusAward)
+    .where(and(eq(bonusAward.adjustmentId, id), isNull(bonusAward.undoneAt)));
+  if (award)
+    throw new Problem(
+      409,
+      "bonus-decided",
+      "Conflict",
+      "This pays a bonus that was approved. Undo that approval instead, then decide the bonus again",
+      { bonusAwardId: award.id },
+    );
+}
+
 export async function updateAdjustment(tx: Tx, actor: SignedIn, id: string, patch: AdjustmentPatch) {
   // Statements before the adjustment, the order approval takes them in, so
   // an edit and an approval wait on each other instead of deadlocking.
@@ -1126,6 +1144,7 @@ export async function updateAdjustment(tx: Tx, actor: SignedIn, id: string, patc
     changed.push("documentsWaivedReason");
   }
   if (!changed.length) return before;
+  if (["amount", "note", "occurredOn"].some((f) => changed.includes(f))) await assertNoBonus(tx, id);
   await checkAdjustmentLinks(tx, { ...before, ...next } as PayAdjustmentRow);
   const [row] = (await tx.update(payAdjustment).set(next).where(eq(payAdjustment.id, id)).returning()) as [
     PayAdjustmentRow,
@@ -1134,12 +1153,14 @@ export async function updateAdjustment(tx: Tx, actor: SignedIn, id: string, patc
   return row;
 }
 
-export async function voidAdjustment(tx: Tx, actor: SignedIn, id: string, reason: string) {
+// undoing: the bonus approval it pays is being taken back too.
+export async function voidAdjustment(tx: Tx, actor: SignedIn, id: string, reason: string, undoing = false) {
   const before = await lockAdjustment(tx, id);
   if (!before) return undefined;
   if (before.voidedAt)
     throw new Problem(409, "adjustment-void", "Conflict", "This adjustment is voided already");
   await assertNotSettled(tx, { adjustmentId: id }, "This adjustment can't be voided");
+  if (!undoing) await assertNoBonus(tx, id);
   const [row] = (await tx
     .update(payAdjustment)
     .set({ voidedAt: new Date(), voidedBy: actor.principalId, voidReason: reason })

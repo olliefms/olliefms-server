@@ -1,5 +1,5 @@
 {
-  "id": "5f981d74-b263-452f-913f-128fc4ddf949",
+  "id": "e8013d00-31fc-4baf-831f-d5f875f58950",
   "prevId": "f2c011a8-e8bc-462f-af73-e5635648088d",
   "version": "7",
   "dialect": "postgresql",
@@ -18699,231 +18699,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.minimum_pay_terms": {
-      "name": "minimum_pay_terms",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "driver_id": {
-          "name": "driver_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "basis": {
-          "name": "basis",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(10, 2)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "miles": {
-          "name": "miles",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rate_per_mile": {
-          "name": "rate_per_mile",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "per": {
-          "name": "per",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "days_per_week": {
-          "name": "days_per_week",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "when_missed": {
-          "name": "when_missed",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts_empty_miles": {
-          "name": "counts_empty_miles",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts_stop_pay": {
-          "name": "counts_stop_pay",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts_other_pay": {
-          "name": "counts_other_pay",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "counts_bonuses": {
-          "name": "counts_bonuses",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "credits_later_trips": {
-          "name": "credits_later_trips",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "starts_on": {
-          "name": "starts_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "minimum_pay_terms_once": {
-          "name": "minimum_pay_terms_once",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"driver_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "minimum_pay_terms_driver_idx": {
-          "name": "minimum_pay_terms_driver_idx",
-          "columns": [
-            {
-              "expression": "driver_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "minimum_pay_terms_tenant_id_tenant_id_fk": {
-          "name": "minimum_pay_terms_tenant_id_tenant_id_fk",
-          "tableFrom": "minimum_pay_terms",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "minimum_pay_terms_driver_id_driver_id_fk": {
-          "name": "minimum_pay_terms_driver_id_driver_id_fk",
-          "tableFrom": "minimum_pay_terms",
-          "tableTo": "driver",
-          "columnsFrom": [
-            "driver_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "minimum_pay_terms_updated_by_principal_id_fk": {
-          "name": "minimum_pay_terms_updated_by_principal_id_fk",
-          "tableFrom": "minimum_pay_terms",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "minimum_pay_terms_basis_known": {
-          "name": "minimum_pay_terms_basis_known",
-          "value": "\"minimum_pay_terms\".\"basis\" in ('none', 'pay', 'miles')"
-        },
-        "minimum_pay_terms_per_known": {
-          "name": "minimum_pay_terms_per_known",
-          "value": "\"minimum_pay_terms\".\"per\" in ('week', 'period')"
-        },
-        "minimum_pay_terms_when_missed_known": {
-          "name": "minimum_pay_terms_when_missed_known",
-          "value": "\"minimum_pay_terms\".\"when_missed\" in ('reduce', 'lose')"
-        },
-        "minimum_pay_terms_whole": {
-          "name": "minimum_pay_terms_whole",
-          "value": "(\"minimum_pay_terms\".\"basis\" = 'pay') = (\"minimum_pay_terms\".\"amount\" is not null) and (\"minimum_pay_terms\".\"basis\" = 'miles') = (\"minimum_pay_terms\".\"miles\" is not null)\n        and (\"minimum_pay_terms\".\"rate_per_mile\" is null or \"minimum_pay_terms\".\"basis\" = 'miles')"
-        },
-        "minimum_pay_terms_amounts": {
-          "name": "minimum_pay_terms_amounts",
-          "value": "\"minimum_pay_terms\".\"amount\" > 0 and \"minimum_pay_terms\".\"miles\" > 0 and \"minimum_pay_terms\".\"rate_per_mile\" > 0"
-        },
-        "minimum_pay_terms_days": {
-          "name": "minimum_pay_terms_days",
-          "value": "\"minimum_pay_terms\".\"days_per_week\" between 1 and 7"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.module_connect_state": {
       "name": "module_connect_state",
       "schema": "",
@@ -21284,6 +21059,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "funding": {
+          "name": "funding",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wage_percent": {
+          "name": "wage_percent",
+          "type": "numeric(7, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "drivers_choose": {
+          "name": "drivers_choose",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "joined": {
+          "name": "joined",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
         "starts_on": {
           "name": "starts_on",
           "type": "date",
@@ -21470,6 +21269,14 @@
         "per_diem_terms_shares": {
           "name": "per_diem_terms_shares",
           "value": "\"per_diem_terms\".\"leaving_share\" in (0, 50, 75, 100) and \"per_diem_terms\".\"returning_share\" in (0, 50, 75, 100)"
+        },
+        "per_diem_terms_funding_known": {
+          "name": "per_diem_terms_funding_known",
+          "value": "\"per_diem_terms\".\"funding\" in ('on_top', 'lower_rate', 'from_total')"
+        },
+        "per_diem_terms_wage_percent": {
+          "name": "per_diem_terms_wage_percent",
+          "value": "\"per_diem_terms\".\"wage_percent\" > 0 and \"per_diem_terms\".\"wage_percent\" < 100"
         },
         "per_diem_terms_home_miles": {
           "name": "per_diem_terms_home_miles",
@@ -24762,12 +24569,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "minimum_pay_days_missed": {
-          "name": "minimum_pay_days_missed",
-          "type": "numeric(4, 1)",
-          "primaryKey": false,
-          "notNull": false
-        },
         "approved_at": {
           "name": "approved_at",
           "type": "timestamp with time zone",
@@ -25018,10 +24819,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "settlement_minimum_pay_days": {
-          "name": "settlement_minimum_pay_days",
-          "value": "\"settlement\".\"minimum_pay_days_missed\" >= 0"
-        },
         "settlement_period": {
           "name": "settlement_period",
           "value": "\"settlement\".\"period_end\" >= \"settlement\".\"period_start\""
@@ -25205,22 +25002,6 @@
         }
       },
       "indexes": {
-        "settlement_line_minimum_pay": {
-          "name": "settlement_line_minimum_pay",
-          "columns": [
-            {
-              "expression": "driver_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"settlement_line\".\"kind\" in ('minimum_pay', 'minimum_pay_credit')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "settlement_line_position": {
           "name": "settlement_line_position",
           "columns": [
@@ -25441,7 +25222,7 @@
       "checkConstraints": {
         "settlement_line_kind_known": {
           "name": "settlement_line_kind_known",
-          "value": "\"settlement_line\".\"kind\" in ('trip_pay', 'reimbursement', 'expense_deduction', 'adjustment', 'deduction', 'carried_balance', 'per_diem', 'per_diem_excess', 'minimum_pay', 'minimum_pay_credit')"
+          "value": "\"settlement_line\".\"kind\" in ('trip_pay', 'reimbursement', 'expense_deduction', 'adjustment', 'deduction', 'carried_balance', 'per_diem', 'per_diem_excess')"
         }
       },
       "isRLSEnabled": false
@@ -28456,6 +28237,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "per_diem_funding": {
+          "name": "per_diem_funding",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wage_percent": {
+          "name": "wage_percent",
+          "type": "numeric(7, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "taken_at": {
           "name": "taken_at",
           "type": "timestamp with time zone",
@@ -28528,6 +28321,10 @@
         "trip_pay_snapshot_pay_percent_range": {
           "name": "trip_pay_snapshot_pay_percent_range",
           "value": "\"trip_pay_snapshot\".\"revenue_percent\" <= 100 and \"trip_pay_snapshot\".\"fuel_surcharge_percent\" <= 100 and \"trip_pay_snapshot\".\"accessorial_percent\" <= 100"
+        },
+        "trip_pay_snapshot_per_diem": {
+          "name": "trip_pay_snapshot_per_diem",
+          "value": "\"trip_pay_snapshot\".\"per_diem_funding\" in ('none', 'on_top', 'lower_rate', 'from_total')\n        and (\"trip_pay_snapshot\".\"wage_percent\" is not null) = (\"trip_pay_snapshot\".\"per_diem_funding\" is not null and \"trip_pay_snapshot\".\"per_diem_funding\" = 'lower_rate')"
         }
       },
       "isRLSEnabled": false

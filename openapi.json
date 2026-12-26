@@ -12038,12 +12038,23 @@
                 "type": "number",
                 "description": "Over the limit: taxed like other pay"
               },
+              "fromPay": {
+                "type": "number",
+                "description": "Of taxFree, what came out of the trips' pay (per diem out of a fixed total): the adjustment line with perDiemFromPay in its detail takes it off"
+              },
               "daysToReview": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
                 "description": "Days away nobody can be sure of; approval waits for them"
+              },
+              "daysWaiting": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Days away left for a later statement: their trip's pay isn't on one yet or, out of a fixed total, there is no pay here to take it from. Approval doesn't wait for them"
               },
               "homeMissing": {
                 "type": "boolean",
@@ -12064,7 +12075,9 @@
             "required": [
               "taxFree",
               "overLimit",
+              "fromPay",
               "daysToReview",
+              "daysWaiting",
               "homeMissing",
               "termsIncomplete",
               "tripsNotOver"
@@ -12475,6 +12488,11 @@
             "type": "number",
             "minimum": 0,
             "description": "The draft's carriedOut as reviewed"
+          },
+          "perDiemTaxFree": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The draft's perDiem.taxFree as reviewed (0 without one): out of a fixed total it changes no other"
           }
         },
         "additionalProperties": false,
@@ -13142,6 +13160,19 @@
                 "type": ["integer", "null"],
                 "enum": [0, 50, 75, 100, null]
               },
+              "funding": {
+                "type": ["string", "null"],
+                "enum": ["on_top", "lower_rate", "from_total", null]
+              },
+              "wagePercent": {
+                "type": ["number", "null"]
+              },
+              "driversChoose": {
+                "type": ["boolean", "null"]
+              },
+              "joined": {
+                "type": ["boolean", "null"]
+              },
               "startsOn": {
                 "type": ["string", "null"]
               },
@@ -13158,6 +13189,10 @@
               "amountPerMile",
               "leavingShare",
               "returningShare",
+              "funding",
+              "wagePercent",
+              "driversChoose",
+              "joined",
               "startsOn",
               "homeMiles",
               "homeFacilityId"
@@ -13185,6 +13220,16 @@
                 "type": "integer",
                 "enum": [0, 50, 75, 100]
               },
+              "funding": {
+                "type": "string",
+                "enum": ["on_top", "lower_rate", "from_total"]
+              },
+              "wagePercent": {
+                "type": ["number", "null"]
+              },
+              "driversChoose": {
+                "type": "boolean"
+              },
               "startsOn": {
                 "type": ["string", "null"]
               },
@@ -13198,10 +13243,13 @@
               "amountPerMile",
               "leavingShare",
               "returningShare",
+              "funding",
+              "wagePercent",
+              "driversChoose",
               "startsOn",
               "homeMiles"
             ],
-            "description": "What applies here, each field from the nearest level that sets it"
+            "description": "What applies here (method none for a driver who hasn't joined), each field from the nearest level that sets it"
           }
         },
         "required": ["own", "effective"]
@@ -13246,6 +13294,26 @@
             "type": ["integer", "null"],
             "enum": [0, 50, 75, 100, null],
             "description": "Percent of a day paid for the day a driver gets back home: 0, 50, 75 or 100. Paid per day only. Default 75"
+          },
+          "funding": {
+            "type": ["string", "null"],
+            "enum": ["on_top", "lower_rate", "from_total", null],
+            "description": "Where per diem comes from. on_top (the default): extra to the pay. lower_rate: trips dispatched from then on pay wagePercent of their rates, whether or not they have a night away, and per diem goes beside it. from_total: the pay for trips stays the same and part of it is paid as per diem, which the IRS can treat as wages (Rev. Rul. 2012-25)"
+          },
+          "wagePercent": {
+            "type": ["number", "null"],
+            "minimum": 1,
+            "maximum": 99.9999,
+            "description": "lower_rate: what trips pay, in percent of the regular rates",
+            "example": 80
+          },
+          "driversChoose": {
+            "type": ["boolean", "null"],
+            "description": "true: only drivers who joined (joined in their own terms) are paid per diem"
+          },
+          "acceptTaxRisk": {
+            "type": "boolean",
+            "description": "Must be true to change funding to from_total: the company takes the tax risk. Not kept"
           }
         },
         "additionalProperties": false
@@ -13280,6 +13348,10 @@
             "minimum": 1,
             "maximum": 200,
             "description": "Within this many miles of a home place is home. Default 25"
+          },
+          "joined": {
+            "type": ["boolean", "null"],
+            "description": "The driver chose per diem, where the company lets drivers choose. From today unless startsOn says"
           },
           "homeFacilityId": {
             "type": ["string", "null"],
@@ -22883,6 +22955,10 @@
             "enum": ["per_mile", "percent", "hourly", "flat"],
             "description": "The pay method in force: payMethod, else per_mile"
           },
+          "wagePercent": {
+            "type": ["number", "null"],
+            "description": "Per diem beside a lower rate: the percent of these rates that miles, revenue, hours or the flat amount pay on this trip, set when it was dispatched. Null: all of them"
+          },
           "rates": {
             "type": "object",
             "properties": {
@@ -23353,6 +23429,7 @@
         "required": [
           "driverId",
           "method",
+          "wagePercent",
           "rates",
           "loaded",
           "deadhead",
@@ -77566,7 +77643,7 @@
         "tags": ["settlements"],
         "operationId": "settings.perDiem.put",
         "summary": "Set the company's per diem terms",
-        "description": "Replaces them whole: a field left out is as the level above has it. A change applies to every day and trip not yet on an approved statement. Accepts Idempotency-Key.",
+        "description": "Replaces them whole: a field left out is as the level above has it, but funding, wagePercent, driversChoose and joined stay as they are; null clears one. A change applies to every day and trip not yet on an approved statement, but a trip keeps the funding and wagePercent it was dispatched with. A driver no longer paid per diem gets the full rates on trips not settled yet. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -77908,7 +77985,7 @@
         "tags": ["settlements"],
         "operationId": "terminals.perDiem.put",
         "summary": "Set a terminal's own per diem terms",
-        "description": "Replaces them whole: a field left out is as the level above has it. A change applies to every day and trip not yet on an approved statement. Accepts Idempotency-Key.",
+        "description": "Replaces them whole: a field left out is as the level above has it, but funding, wagePercent, driversChoose and joined stay as they are; null clears one. A change applies to every day and trip not yet on an approved statement, but a trip keeps the funding and wagePercent it was dispatched with. A driver no longer paid per diem gets the full rates on trips not settled yet. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -78283,7 +78360,7 @@
         "tags": ["settlements"],
         "operationId": "drivers.perDiem.put",
         "summary": "Set a driver's own per diem terms",
-        "description": "Replaces them whole: a field left out is as the level above has it. A change applies to every day and trip not yet on an approved statement. Accepts Idempotency-Key.",
+        "description": "Replaces them whole: a field left out is as the level above has it, but funding, wagePercent, driversChoose and joined stay as they are; null clears one. A change applies to every day and trip not yet on an approved statement, but a trip keeps the funding and wagePercent it was dispatched with. A driver no longer paid per diem gets the full rates on trips not settled yet. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

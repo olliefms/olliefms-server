@@ -768,8 +768,15 @@
     {
       "idx": 109,
       "version": "7",
-      "when": 1798305269340,
-      "tag": "0109_minimum_pay",
+      "when": 1798303532843,
+      "tag": "0109_per_diem_funding",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798306083411,
+      "tag": "0110_minimum_pay",
       "breakpoints": true
     }
   ]

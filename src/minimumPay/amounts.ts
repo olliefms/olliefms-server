@@ -64,7 +64,7 @@ export type EarlierTopUp = Days & {
 };
 export type PaidTrip = Days & {
   tripId: string;
-  // What it pays, in cents.
+  // What it pays at the full rates, in cents.
   pay: number;
   // What it would have counted for on an earlier statement, in cents.
   worth: (settlementId: string) => number;

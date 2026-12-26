@@ -1,6 +1,7 @@
 import type { Db } from "../db/client.js";
 import { getBrand, logoBytes } from "../email/brand.js";
 import { money, PdfWriter } from "../pdf/document.js";
+import { FROM_PAY } from "../perDiem/statement.js";
 import { settlementViewOf } from "../policy/settlements.js";
 import type { SettlementRecord } from "./store.js";
 
@@ -65,7 +66,7 @@ export async function renderSettlementPdf(
     const due = l.due !== null && l.amount !== null && Math.abs(l.due) !== Math.abs(l.amount);
     rows.push([
       usDate(l.occurredOn),
-      LABEL[l.kind] ?? l.kind,
+      l.detail?.[FROM_PAY] ? "Less trip pay" : (LABEL[l.kind] ?? l.kind),
       `${l.description}${due ? ` (due ${money(Math.abs(l.due ?? 0))})` : ""}`,
       l.amount === null ? "" : money(l.amount),
     ]);
@@ -96,7 +97,21 @@ export async function renderSettlementPdf(
     ],
     rows,
   );
+  const sumOf = (pick: (l: (typeof v.lines)[number]) => boolean) =>
+    v.lines.reduce((n, l) => (pick(l) ? n + Math.round((l.amount ?? 0) * 100) : n), 0) / 100;
   w.totals([
+    ...(v.perDiem && v.perDiem.fromPay > 0
+      ? ([
+          [
+            "Trip pay left, taxable",
+            money(
+              sumOf(
+                (l) => (l.kind === "trip_pay" && l.driverId === v.driverId) || l.detail?.[FROM_PAY] === true,
+              ),
+            ),
+          ],
+        ] as Array<[string, string]>)
+      : []),
     ["Earnings", money(v.earnings)],
     ["Deductions", money(-v.deductions)],
     ...(v.carriedOut > 0
@@ -107,8 +122,15 @@ export async function renderSettlementPdf(
       ? ([["Of the earnings, tax-free per diem", money(v.perDiem.taxFree)]] as Array<[string, string]>)
       : []),
   ]);
-  const away = (v.lines.find((l) => l.kind === "per_diem" || l.kind === "per_diem_excess")?.detail?.days ??
-    []) as Array<Record<string, unknown>>;
+  // Of every per diem line: trips sent different ways have lines of their own.
+  const away = [
+    ...new Map(
+      v.lines
+        .filter((l) => l.kind === "per_diem" || l.kind === "per_diem_excess")
+        .flatMap((l) => (l.detail?.days ?? []) as Array<Record<string, unknown>>)
+        .map((d) => [String(d.day), d] as const),
+    ).values(),
+  ].sort((a, b) => String(a.day).localeCompare(String(b.day)));
   if (away.length) {
     w.heading("Days away");
     w.table(

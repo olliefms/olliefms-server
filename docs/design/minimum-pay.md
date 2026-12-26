@@ -53,6 +53,9 @@ days had no trip, so whoever approves it can see what they are paying for.
   would shrink as per diem grew, and the total would be the same whether or not
   the driver was away: the arrangement Rev. Rul. 2012-25 treats as wages. For the
   same reason the top-up is wages, never per diem.
+  Where per diem comes out of the pay (PD18 on), trips count at the full rates
+  and what is missing is made up in full, so a driver in the package and one
+  outside it get the same top-up for the same work.
 - **MP10. A trip paid later gives back what was made up for its days,** split by
   the days it was driven, never more than was made up or than that part pays. It
   covers trips under way at the cutoff, late paperwork and trips the office held

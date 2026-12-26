@@ -91,7 +91,9 @@ export type SettlementView = {
   perDiem: {
     taxFree: number;
     overLimit: number;
+    fromPay: number;
     daysToReview: string[];
+    daysWaiting: string[];
     homeMissing: boolean;
     termsIncomplete: boolean;
     tripsNotOver: string[];
@@ -192,7 +194,9 @@ export function settlementViewOf(row: SettlementRecord): SettlementView {
         ? {
             taxFree: w.perDiem.taxFree,
             overLimit: w.perDiem.overLimit,
+            fromPay: w.perDiem.fromPay,
             daysToReview: w.perDiem.toReview,
+            daysWaiting: w.perDiem.waiting,
             homeMissing: w.perDiem.homeMissing,
             termsIncomplete: w.perDiem.termsIncomplete,
             tripsNotOver: w.perDiem.notOver,

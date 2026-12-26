@@ -106,7 +106,7 @@ forward.
   number (`ST-YYYY-NNNN`, unique for good), its lines and totals are stored,
   escrow deposits and withdrawals are posted, and the driver is notified
   (`settlement.approved`). Send the `earnings`, `deductions`, `netPay` and
-  `carriedOut` that were reviewed: if any is different by then, nothing is approved
+  `carriedOut` (and `perDiemTaxFree`) that were reviewed: if any is different by then, nothing is approved
   (409 `settlement-changed`, with the figures it comes to now). Without them
   it approves whatever the draft comes to. Approval waits until every trip's pay can be
   worked out (409 `pay-incomplete` names the trips: set the missing rate

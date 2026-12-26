@@ -8,7 +8,7 @@ statement as its own line. The decisions behind it are MP1 to MP13 in
 
 It is off until a company turns it on, and is part of the `driver_pay`
 [feature](feature-switches.md). There is no environment variable. Upgrading runs
-migration 0109 (`0109_minimum_pay`), which adds the `minimum_pay_terms` table and
+migration 0110 (`0110_minimum_pay`), which adds the `minimum_pay_terms` table and
 `minimum_pay_days_missed` on `settlement`; nothing needs backfilling. Turn it on
 once every copy of the server runs the new version: the old one can't post its
 lines to the books.
@@ -43,6 +43,9 @@ The rest is optional:
 | `startsOn` | today | It counts on statements whose period begins that day or later; at most 35 days back |
 
 Reimbursements, per diem and what corrects another statement never count.
+Where per diem comes out of the pay (a lower rate, or a fixed total), a trip
+counts at the driver's full rates, so the minimum doesn't fill in what per diem
+took off. What is missing is made up in full, as wages.
 
 A driver (`/v1/drivers/{id}/minimum-pay`) can have terms of their own. They count
 whole: nothing is taken from the company's, so send every field that matters.

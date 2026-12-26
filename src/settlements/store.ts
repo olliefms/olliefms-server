@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -29,6 +29,7 @@ import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
+import { daysToClose, FROM_PAY } from "../perDiem/statement.js";
 import { dayIn, payeesOf, payZoneOf, type Worked, workOut } from "./compute.js";
 import { assertNotSettled } from "./lock.js";
 import { isPayFrequency, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
@@ -163,6 +164,8 @@ function storedPerDiem(lines: SettlementLineRow[]): Worked["perDiem"] {
     termsIncomplete: false,
     notOver: [],
     withoutMiles: [],
+    waiting: [],
+    fromPay: lines.reduce((n, l) => (l.detail?.[FROM_PAY] ? n - c(l.amount) : n), 0) / 100,
   };
 }
 
@@ -547,7 +550,7 @@ export async function setHold(
 
 // What the approver saw the draft come to; one left out is not checked.
 const TOTALS = ["earnings", "deductions", "netPay", "carriedOut"] as const;
-export type SeenTotals = { [K in (typeof TOTALS)[number]]?: number | undefined };
+export type SeenTotals = { [K in (typeof TOTALS)[number] | "perDiemTaxFree"]?: number | undefined };
 
 // Approves a draft (ST8): number, frozen lines, escrow moves, the lock.
 export async function approveSettlement(
@@ -631,13 +634,17 @@ export async function approveSettlement(
     );
   }
   // The approver's figures, against the ones about to be stored.
-  if (TOTALS.some((k) => saw[k] !== undefined && c(saw[k]) !== c(worked[k]))) {
+  const taxFree = worked.perDiem?.taxFree ?? 0;
+  if (
+    TOTALS.some((k) => saw[k] !== undefined && c(saw[k]) !== c(worked[k])) ||
+    (saw.perDiemTaxFree !== undefined && c(saw.perDiemTaxFree) !== c(taxFree))
+  ) {
     throw new Problem(
       409,
       "settlement-changed",
       "Conflict",
       "This statement comes to something else than when it was reviewed; review it and approve again",
-      Object.fromEntries(TOTALS.map((k) => [k, worked[k]])),
+      { ...Object.fromEntries(TOTALS.map((k) => [k, worked[k]])), perDiemTaxFree: taxFree },
     );
   }
   if (worked.incomplete.length) {
@@ -781,17 +788,14 @@ export async function approveSettlement(
   // Those who settle through this driver are paid none, and their days are
   // closed too: settling for themselves later doesn't bring them back.
   const through = payeeIds.filter((p) => p !== before.driverId);
-  if (through.length)
-    await tx
-      .update(driverAwayDay)
-      .set({ settlementId: id, settledMethod: "none" })
-      .where(
-        and(
-          inArray(driverAwayDay.driverId, through),
-          lte(driverAwayDay.day, before.periodEnd),
-          isNull(driverAwayDay.settlementId),
-        ),
-      );
+  for (const driverId of through) {
+    const days = await daysToClose(tx, driverId, { id, periodEnd: before.periodEnd });
+    if (days.length)
+      await tx
+        .update(driverAwayDay)
+        .set({ settlementId: id, settledMethod: "none" })
+        .where(and(eq(driverAwayDay.driverId, driverId), inArray(driverAwayDay.day, days)));
+  }
   if (perDiem?.claims.length)
     await tx
       .update(driverAwayDay)

@@ -203,10 +203,20 @@ export const tripPaySnapshot = pgTable(
     ...payRateColumns(),
     // Where each rate came from, field by field: the driver kind, terminal, or null.
     sources: jsonb("sources").$type<Record<string, string | null>>().notNull(),
+    // Where the driver's per diem came from then (PER_DIEM_FUNDINGS), or none;
+    // null: from before this was kept. With lower_rate, the percent of these
+    // rates the trip pays.
+    perDiemFunding: text("per_diem_funding"),
+    wagePercent: numeric("wage_percent", { precision: 7, scale: 4 }),
     takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     ...payRateChecks("trip_pay_snapshot", table),
+    check(
+      "trip_pay_snapshot_per_diem",
+      sql`${table.perDiemFunding} in ('none', 'on_top', 'lower_rate', 'from_total')
+        and (${table.wagePercent} is not null) = (${table.perDiemFunding} is not null and ${table.perDiemFunding} = 'lower_rate')`,
+    ),
     primaryKey({ columns: [table.tripId, table.driverId] }),
     index("trip_pay_snapshot_driver_idx").on(table.driverId),
   ],

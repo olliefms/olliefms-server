@@ -49,6 +49,7 @@ export type OwnTrip = {
   tripNumber: string;
   on: string;
   cancelled: boolean;
+  // At the driver's full rates, before per diem took from them.
   pay: DriverPayView;
 };
 type Line = {

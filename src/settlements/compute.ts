@@ -20,9 +20,9 @@ import {
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
 import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay/statement.js";
-import { type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
+import { FROM_PAY, type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
-import { findTrips } from "../trips/store.js";
+import { findTrips, percentPaid } from "../trips/store.js";
 
 // What a statement counts (ST6, ST10): everything payable for its driver (and
 // the hired drivers who settle through them, ST7) dated on or before its
@@ -219,11 +219,15 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         or(isNotNull(trip.completedAt), and(isNotNull(trip.cancelledAt), isNotNull(trip.dispatchedAt))),
       ),
     );
-  const settled = new Set(
+  const settled = new Map(
     tripRows.length
       ? (
           await db
-            .select({ tripId: settlementLine.tripId, driverId: settlementLine.driverId })
+            .select({
+              tripId: settlementLine.tripId,
+              driverId: settlementLine.driverId,
+              detail: settlementLine.detail,
+            })
             .from(settlementLine)
             .innerJoin(settlement, eq(settlement.id, settlementLine.settlementId))
             .where(
@@ -235,7 +239,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
                 isNotNull(settlement.approvedAt),
               ),
             )
-        ).map((r) => `${r.tripId}:${r.driverId}`)
+        ).map((r) => [`${r.tripId}:${r.driverId}`, percentPaid(r.detail)] as const)
       : [],
   );
   const due: Array<{ tripId: string; driverId: string; on: string }> = [];
@@ -261,7 +265,8 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         tripNumber: record.tripNumber,
         on: d.on,
         cancelled: record.cancelledAt !== null,
-        pay,
+        // At the full rates: what per diem lowered them by is not work missing.
+        pay: pay.wagePercent === null ? pay : payOf(record, { ...crew, wagePercent: null }),
       });
     const what = record.cancelledAt ? `Trip ${record.tripNumber} (cancelled)` : `Trip ${record.tripNumber}`;
     all.push({
@@ -269,7 +274,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       kind: "trip_pay",
       driverId: d.driverId,
       occurredOn: d.on,
-      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${team ? `, ${nameOf(d.driverId)}` : ""}`,
+      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${pay.wagePercent === null ? "" : ` at ${pay.wagePercent}% of the full rate`}${team ? `, ${nameOf(d.driverId)}` : ""}`,
       amount: pay.total,
       itemKey: `trip:${d.tripId}:${d.driverId}`,
       tripId: d.tripId,
@@ -441,8 +446,20 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         (d) => d.tripId === t.id && d.driverId === s.driverId && !holds.has(`trip:${d.tripId}:${d.driverId}`),
       ),
     ),
-    settledTrips: new Set(tripRows.filter((t) => settled.has(`${t.id}:${s.driverId}`)).map((t) => t.id)),
+    settledTrips: new Map(
+      tripRows.flatMap((t) => {
+        const paid = settled.get(`${t.id}:${s.driverId}`);
+        return paid === undefined ? [] : [[t.id, paid] as const];
+      }),
+    ),
     held: holds.has(`per_diem:${s.driverId}`),
+    tripPay: new Map(
+      all.flatMap((l) =>
+        l.kind === "trip_pay" && l.tripId && l.driverId === s.driverId && !holds.has(l.itemKey)
+          ? [[l.tripId, c(l.amount ?? 0)] as const]
+          : [],
+      ),
+    ),
   });
   all.push(...perDiem.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
 
@@ -468,17 +485,20 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   const held = all.filter((l) => holds.has(l.itemKey));
   const kept = all.filter((l) => !holds.has(l.itemKey));
   const rank = (l: DraftLine) =>
+    // Pay, less what per diem takes from it, then what is added to it.
     l.kind === "trip_pay"
       ? 0
-      : l.kind === "reimbursement"
-        ? 1
-        : (l.amount ?? 0) > 0
-          ? 2
-          : l.kind === "deduction" && l.detail?.optional
-            ? 5
-            : l.kind === "deduction"
-              ? 4
-              : 3;
+      : l.detail?.[FROM_PAY]
+        ? 0.5
+        : l.kind === "reimbursement"
+          ? 1
+          : (l.amount ?? 0) > 0
+            ? 2
+            : l.kind === "deduction" && l.detail?.optional
+              ? 5
+              : l.kind === "deduction"
+                ? 4
+                : 3;
   kept.sort((a, b) => rank(a) - rank(b) || a.occurredOn.localeCompare(b.occurredOn));
 
   // Required items are always taken; optional deductions only as far as the
@@ -492,7 +512,8 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       continue;
     }
     if (l.kind === "deduction" && l.detail?.optional) continue;
-    if (l.amount > 0) earnings += c(l.amount);
+    // Pay moved to the per diem line is no deduction: earnings stay the same.
+    if (l.amount > 0 || l.detail?.[FROM_PAY]) earnings += c(l.amount);
     else required += -c(l.amount);
   }
   let left = earnings - required;

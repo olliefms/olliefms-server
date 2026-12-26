@@ -112,11 +112,12 @@ export function periodName(period: BonusPeriod, s: Span): string {
   const y = s.from.slice(0, 4);
   if (period === "year") return y;
   if (period === "quarter") return `Q${Math.ceil(Number(s.from.slice(5, 7)) / 3)} ${y}`;
-  if (period === "month")
-    return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-      Date.parse(s.from),
-    );
-  return s.from;
+  // "March 2027", or for an event its day, "Mar 5, 2027".
+  const parts: Intl.DateTimeFormatOptions =
+    period === "month"
+      ? { month: "long", year: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" };
+  return new Intl.DateTimeFormat("en-US", { ...parts, timeZone: "UTC" }).format(Date.parse(s.from));
 }
 
 // The rules that count from a day: the latest version begun by then.

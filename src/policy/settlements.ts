@@ -384,6 +384,10 @@ for (const kind of [
   "pay_schedule",
 ])
   registerEventVisibility(kind, readsAll);
+registerChangeView<{ paySchedule: unknown }>("pay_schedule", {
+  view: (row) => row,
+  mask: () => new Set(["paySchedule"]),
+});
 const EVENT_FIELDS: ReadonlySet<string> = new Set([
   "number",
   "status",

@@ -408,7 +408,7 @@ function columnsOf(input: ExpenseFields): Partial<typeof expense.$inferInsert> {
   return out as Partial<typeof expense.$inferInsert>;
 }
 
-// The fleet's day at a moment (the default terminal's zone).
+// The fleet's day at a moment (the company's zone).
 const dayOf = (tx: Pick<Tx, "select">, at: Date) => fleetToday(tx, at);
 
 // Record an expense. A driver writing their own is its driver; the trip and

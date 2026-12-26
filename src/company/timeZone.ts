@@ -4,9 +4,10 @@ import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { getTenantSetting, setTenantSetting } from "../db/schema/index.js";
+import { registerChangeView } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { registerEventVisibility } from "../events/policy.js";
-import { COMPANY_TIME_ZONE_SETTING, companyZone } from "../fleet/common.js";
+import { COMPANY_TIME_ZONE_SETTING, companyZone, lockFleet } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, keyResponses } from "../fleet/http.js";
 import { problemResponse, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -39,6 +40,8 @@ async function view(db: Pick<Tx, "select">): Promise<z.infer<typeof View>> {
 }
 
 async function setCompanyTimeZone(tx: Tx, actor: SignedIn, zone: string | null) {
+  // Two at once would both record the same value as the one before.
+  await lockFleet(tx);
   const before = await getTenantSetting<string>(tx, COMPANY_TIME_ZONE_SETTING);
   if (before === zone) return;
   await setTenantSetting(tx, COMPANY_TIME_ZONE_SETTING, zone);
@@ -52,6 +55,10 @@ async function setCompanyTimeZone(tx: Tx, actor: SignedIn, zone: string | null) 
 }
 
 registerEventVisibility(KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.terminalsRead));
+registerChangeView<{ timeZone: string | null }>(KIND, {
+  view: (row) => row,
+  mask: () => new Set(["timeZone"]),
+});
 
 const getRoute = classifyRoute(
   createRoute({

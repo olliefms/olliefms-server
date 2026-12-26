@@ -45,8 +45,15 @@ the daily reminders (06:00), the day a driver's employment ends. They are counte
 
 A driver's own days still follow their terminal, and a stop its facility. Set the company's zone when the main
 terminal isn't where the office is, or when there is no terminal. **Changing it, or the default
-terminal while it isn't set, changes which day work near midnight falls on from then on**, fuel tax miles
-counted again included. Do it between quarters, not just before a close.
+terminal while it isn't set, moves work done near midnight to another day**, so do it between quarters and not just
+before a close:
+
+- New dates and the daily reminders follow the new zone at once.
+- Reports worked out when you open them (miles by month, aging as of a day) regroup past work too.
+- Fuel tax miles already counted keep their old days. Count the open quarter again with
+  `POST /v1/ifta/distance/recompute` ([ifta.md](ifta.md)), or a little may be counted twice or missed where the old
+  and new days meet.
+- Invoices, approved statements and closed months keep their dates.
 
 ## Upgrading
 

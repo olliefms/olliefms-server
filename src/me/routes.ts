@@ -64,7 +64,7 @@ export const Preferences = z
     effectiveTimeZone: z.string().openapi({
       description:
         "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day " +
-        "boundaries: their own, else their home terminal's, else the company's (the default terminal's), else UTC",
+        "boundaries: their own, else their home terminal's, else the company's (its own, or its default terminal's), else UTC",
     }),
     effectiveTimeZoneSource: z.enum(TIME_ZONE_SOURCES),
   })

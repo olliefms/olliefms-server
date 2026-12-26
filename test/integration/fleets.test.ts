@@ -1,7 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import { events } from "../../src/db/schema/index.js";
 import { fleetZone } from "../../src/fleet/common.js";
+import { payZoneOf } from "../../src/settlements/compute.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -14,7 +16,8 @@ type Any = any;
 let t: TestApp;
 let owner: H;
 let dispatcher: H;
-let safety: H;
+let onlyDrivers: H;
+let onlyAssets: H;
 let driver: H;
 
 beforeAll(async () => {
@@ -25,7 +28,10 @@ beforeAll(async () => {
   };
   owner = await signIn("owner");
   dispatcher = await signIn("dispatcher");
-  safety = await signIn("safety");
+  await createUser(t, { username: "fl-safety", password: PASSWORD, roles: ["safety"] });
+  // Either one opens the door; each kind of member asks for its own.
+  onlyDrivers = (await accessTokenFor(t, "fl-safety", [SCOPE.driversWrite])).headers;
+  onlyAssets = (await accessTokenFor(t, "fl-safety", [SCOPE.assetsWrite])).headers;
   driver = await signIn("driver");
 });
 afterAll(async () => {
@@ -115,8 +121,14 @@ describe("fleets", () => {
       404,
     );
     expect((await call(driver, "POST", path, { driverIds: [cal.id] })).status).toBe(403);
-    // Safety may change drivers; whether it may change trucks is its role's to say.
-    expect((await call(safety, "POST", path, { driverIds: [cal.id] })).status).toBe(200);
+    for (const [who, may, not] of [
+      [onlyDrivers, { driverIds: [cal.id] }, { truckIds: [unit.id] }],
+      [onlyAssets, { truckIds: [unit.id] }, { driverIds: [cal.id] }],
+    ] as const) {
+      expect((await call(who, "POST", path, not)).status).toBe(403);
+      expect((await call(who, "POST", path, { ...may, ...not })).status).toBe(403);
+      expect((await call(who, "POST", path, may)).status).toBe(200);
+    }
     const mixed = await call(owner, "POST", path, { truckIds: [unit.id] }, { "idempotency-key": "fl-1" });
     const replay = await call(owner, "POST", path, { truckIds: [unit.id] }, { "idempotency-key": "fl-1" });
     expect(replay.body).toEqual(mixed.body);
@@ -140,6 +152,16 @@ describe("fleets", () => {
     expect(back).toMatchObject({ status: 200, body: { archived: false, fleetId: null } });
     expect(await idsOf("/v1/fleets")).not.toContain(f.id);
     expect(await idsOf("/v1/fleets?archived=true")).toContain(f.id);
+  });
+
+  it("never keep someone put in while being archived", async () => {
+    const f = await made("/v1/fleets", { name: "Race" });
+    const jo = await made("/v1/drivers", { name: "Jo" });
+    const [put, shut] = await Promise.all([
+      call(owner, "POST", `/v1/fleets/${f.id}/members`, { driverIds: [jo.id] }),
+      call(owner, "PATCH", `/v1/fleets/${f.id}`, { archived: true }),
+    ]);
+    expect([put.status, shut.status].sort()).toEqual([200, 409]);
   });
 
   it("narrow the trips to those whose truck or a driver is in one", async () => {
@@ -179,11 +201,23 @@ describe("the company's time zone", () => {
       source: "company",
     });
     expect(await fleetZone(t.db)).toBe("America/Denver");
-    expect((await call(owner, "GET", "/v1/me")).body.preferences?.effectiveTimeZone ?? "America/Denver").toBe(
-      "America/Denver",
-    );
+    expect((await call(owner, "GET", "/v1/me")).body.preferences.effectiveTimeZone).toBe("America/Denver");
     expect((await call(dispatcher, "PUT", "/v1/settings/time-zone", { timeZone: null })).status).toBe(403);
     expect((await call(owner, "PUT", "/v1/settings/time-zone", { timeZone: "Mars/Base" })).status).toBe(400);
+    const history = (await call(owner, "GET", "/v1/events?limit=200")).body.items;
+    expect(history.find((e: Any) => e.type === "company_time_zone.updated")?.payload).toEqual({
+      changed: ["timeZone"],
+      before: { timeZone: null },
+      after: { timeZone: "America/Denver" },
+    });
+    // A driver with no terminal is paid by the company's days, one with a terminal by its own.
+    const [roamer, based] = [
+      await made("/v1/drivers", { name: "Hal" }),
+      await made("/v1/drivers", { name: "Ida" }),
+    ];
+    await call(owner, "PATCH", `/v1/drivers/${roamer.id}`, { terminalId: null });
+    expect(await payZoneOf(t.db, roamer.id)).toBe("America/Denver");
+    expect(await payZoneOf(t.db, based.id)).toBe("America/Chicago");
     const cleared = await call(owner, "PUT", "/v1/settings/time-zone", { timeZone: null });
     expect(cleared.body).toMatchObject({ timeZone: null, source: "terminal" });
   });

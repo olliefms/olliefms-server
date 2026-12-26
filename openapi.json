@@ -1075,7 +1075,7 @@
           },
           "effectiveTimeZone": {
             "type": "string",
-            "description": "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day boundaries: their own, else their home terminal's, else the company's (the default terminal's), else UTC"
+            "description": "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day boundaries: their own, else their home terminal's, else the company's (its own, or its default terminal's), else UTC"
           },
           "effectiveTimeZoneSource": {
             "type": "string",
@@ -9202,7 +9202,7 @@
           "invoicedOn": {
             "type": "string",
             "format": "date",
-            "description": "The invoice date. Left out: today in the default terminal's time zone, YYYY-MM-DD"
+            "description": "The invoice date. Left out: today in the company's time zone, YYYY-MM-DD"
           },
           "dueOn": {
             "type": "string",

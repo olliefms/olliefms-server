@@ -25,6 +25,7 @@ const HOST_ONLY = { url: "substring(t.url from '^[a-z]+://[^/?#]*')" };
 const RECEIVERS_WORDS = ["response_snippet"];
 
 export const SETTINGS_KEPT = [
+  "company.time_zone",
   "settlements.pay_schedule",
   "documents.required_default",
   "inspection_checklist",
@@ -199,7 +200,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   email_suppression: { about: "Addresses that refuse the company's email" },
   tenant_setting: {
     about:
-      "The company's settings: pay schedule, required documents, tablets, inspections, features switched off, its own menu and bars, fleet settings",
+      "The company's settings: time zone, pay schedule, required documents, tablets, inspections, features switched off, its own menu and bars, fleet settings",
     // By name: others are the SMTP server's password and the server's own marks.
     where: `t.key in (${SETTINGS_KEPT.map((k) => `'${k}'`).join(", ")}) or t.key like 'tunable:%'`,
   },

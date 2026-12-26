@@ -414,7 +414,7 @@ export async function overdueWarnings(
 const SCAN_KEY = "maintenance_scan";
 
 // Raises maintenance.due once for each service that has become due soon or
-// overdue since it was last done, once a local day (the default terminal's
+// overdue since it was last done, once a local day (the company's
 // zone), from the compliance scan's hour on. The dedupe key names the
 // record or start it counts from and the state, so each is raised once.
 export async function scanMaintenanceDue(db: Db, now = new Date(), fromHour = 6): Promise<number> {

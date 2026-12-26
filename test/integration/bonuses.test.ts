@@ -248,8 +248,13 @@ describe("a bonus from the trips to the pay statement", () => {
     await ok(send(owner, "PUT", path, { reason: "Dock was closed" }));
     const mine = (await review(prog.id)).items.find((i) => i.key === LAST) as Rec;
     expect(mine.result.amount).toBe(140);
-    await ok(send(owner, "DELETE", path), 204);
+    // Sent again with its key, it is answered as the first time.
+    const keyed = { ...owner, "idempotency-key": "count-again" };
+    await ok(send(keyed, "DELETE", path), 204);
+    expect((await review(prog.id)).items.find((i) => i.key === LAST)?.result.amount).toBe(90);
     await ok(send(owner, "PUT", path, { reason: "Dock was closed" }));
+    await ok(send(keyed, "DELETE", path), 204);
+    expect((await review(prog.id)).items.find((i) => i.key === LAST)?.result.amount).toBe(140);
   });
 
   it("is shown to the driver, and to no other", async () => {
@@ -464,7 +469,9 @@ describe("a program", () => {
       409,
       "bonus-program-name",
     );
-    await ok(send(owner, "DELETE", `/v1/bonus-programs/${made.id}`), 204);
+    const keyed = { ...owner, "idempotency-key": "delete-program" };
+    await ok(send(keyed, "DELETE", `/v1/bonus-programs/${made.id}`), 204);
+    await ok(send(keyed, "DELETE", `/v1/bonus-programs/${made.id}`), 204);
     await refused(send(owner, "GET", `/v1/bonus-programs/${made.id}`), 404, "not-found");
   });
 

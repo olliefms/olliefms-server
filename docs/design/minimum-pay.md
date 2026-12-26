@@ -30,10 +30,11 @@ days had no trip, so whoever approves it can see what they are paying for.
 - **MP1. Dollars or miles.** A missing mile is paid at a rate of the terms, else
   the driver's loaded rate. Miles suit drivers paid by the mile; dollars suit
   any way of paying.
-- **MP2. Set for the company, a terminal or a driver, and the nearest counts
-  whole.** Unlike rates, the fields only make sense together: a driver's 2,500
-  miles with the company's $1,000 would be nobody's intention.
-- **MP3. The company's and a terminal's are for company drivers.** A guarantee to
+- **MP2. Set for the company or a driver, and a driver's own counts whole.**
+  Unlike rates, the fields only make sense together: a driver's 2,500 miles with
+  the company's $1,000 would be nobody's intention. There is no terminal level:
+  groups of drivers get pay plans of their own, which this will move to.
+- **MP3. The company's is for company drivers.** A guarantee to
   an owner-operator is a contract term, so it is set on that driver.
 - **MP4. For a week or for the pay period.** A week's counts by days, so it fits
   half-month periods. The minimum is measured over the whole period: a good week
@@ -44,7 +45,8 @@ days had no trip, so whoever approves it can see what they are paying for.
   and no trip can mean "no freight" (owed) or "at home" (not owed). So approval
   asks, but only when pay is being made up and trips don't account for a full
   week. Guessing would pay for vacations or short drivers who waited.
-- **MP7. Hired or left partway: the days employed count.**
+- **MP7. Only days employed, and on no earlier statement, are guaranteed.** Two
+  statements may cover the same day, when a schedule changes for one.
 - **MP8. Stop and detention pay and other pay count towards it, bonuses don't,**
   each a switch. A bonus that a short week swallows is no incentive.
 - **MP9. Per diem never counts.** It repays expenses. If it counted, the top-up
@@ -54,11 +56,13 @@ days had no trip, so whoever approves it can see what they are paying for.
 - **MP10. A trip paid later gives back what was made up for its days,** split by
   the days it was driven, never more than was made up or than that part pays. It
   covers trips under way at the cutoff, late paperwork and trips the office held
-  over. On by default; a company that means its top-ups to be kept switches it
+  over. For the same reason only the days a trip was driven in this period count
+  now, so last week's work never uses up this week's minimum. On by default; a company that means its top-ups to be kept switches it
   off.
 - **MP11. Terms apply to what isn't approved yet**, from the first period that
   begins on `startsOn`: today unless given, so switching it on doesn't reach into
-  the week under way, and at most 35 days back.
+  the week under way, and at most 35 days back. While a minimum applies the day
+  can't move later: with one set of terms, the weeks before it would lose theirs.
 - **MP12. The top-up is driver pay in the books** and in the 1099 totals.
 - **MP13. In the open core.** It is how a driver is paid, not an outside service.
 

@@ -97,7 +97,7 @@ export type SettlementView = {
     tripsNotOver: string[];
   } | null;
   minimumPayDaysMissed: number | null;
-  minimumPay: Omit<MinimumPayWorked, "withoutMiles"> | null;
+  minimumPay: MinimumPayWorked | null;
   escrow: Array<{ id: string; name: string; balance: number }>;
   approved: { at: string; by: string } | null;
   payment: {
@@ -165,12 +165,6 @@ const lineView = (l: DraftLine, draft: boolean): SettlementLineView => ({
   detail: l.detail,
 });
 
-function minimumPayView(w: MinimumPayWorked | null): SettlementView["minimumPay"] {
-  if (!w) return null;
-  const { withoutMiles: _, ...shown } = w;
-  return shown;
-}
-
 export function settlementViewOf(row: SettlementRecord): SettlementView {
   const draft = row.approvedAt === null;
   const w = row.worked;
@@ -205,7 +199,7 @@ export function settlementViewOf(row: SettlementRecord): SettlementView {
           }
         : null,
     minimumPayDaysMissed: row.minimumPayDaysMissed === null ? null : Number(row.minimumPayDaysMissed),
-    minimumPay: minimumPayView(w.minimumPay),
+    minimumPay: w.minimumPay,
     escrow: row.escrow,
     approved:
       row.approvedAt && row.approvedBy ? { at: row.approvedAt.toISOString(), by: row.approvedBy } : null,

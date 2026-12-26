@@ -379,6 +379,10 @@ export const settlementLine = pgTable(
     detail: jsonb("detail").$type<Record<string, unknown>>(),
   },
   (t) => [
+    // What was made up to a minimum, and given back (src/minimumPay/statement.ts).
+    index("settlement_line_minimum_pay")
+      .on(t.driverId)
+      .where(sql`${t.kind} in ('minimum_pay', 'minimum_pay_credit')`),
     uniqueIndex("settlement_line_position").on(t.settlementId, t.position),
     uniqueIndex("settlement_line_trip").on(t.tripId, t.driverId).where(sql`${t.tripId} is not null`),
     uniqueIndex("settlement_line_expense").on(t.expenseId).where(sql`${t.expenseId} is not null`),

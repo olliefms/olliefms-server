@@ -44,20 +44,24 @@ The rest is optional:
 
 Reimbursements, per diem and what corrects another statement never count.
 
-A terminal (`/v1/terminals/{id}/minimum-pay`) and a driver
-(`/v1/drivers/{id}/minimum-pay`) can have terms of their own. They count whole:
-nothing is taken from the level above, so send every field that matters.
-`{"basis": "none"}` leaves one out, and `DELETE` goes back to the level above.
-`GET` (`pay:read`) shows what is set there and what applies. The company's and a
-terminal's terms are for company drivers; an owner-operator or lease-purchase
-driver has a minimum only by terms of their own.
+A driver (`/v1/drivers/{id}/minimum-pay`) can have terms of their own. They count
+whole: nothing is taken from the company's, so send every field that matters.
+`{"basis": "none"}` leaves a driver out, and `DELETE` gives them the company's
+again. `GET` (`pay:read`) shows what is set there and what applies. The company's
+terms are for company drivers; an owner-operator or lease-purchase driver has a
+minimum only by terms of their own. A driver who settles through another has
+none: their pay goes to that driver.
+
+A change counts on every statement not yet approved. For a raise from next week,
+approve the current statements first, then change the amount. `startsOn` can't be
+moved later while a minimum applies (400).
 
 ## On the statement
 
 A `minimum_pay` line adds what is missing. A driver guaranteed $1,000 whose trips
 paid $750 gets $250. A draft's `minimumPay` shows the minimum for that period,
 what counts towards it, what is short, the days without a trip, and trips still
-under way. It is wages: it goes to driver pay in the books and into an
+to come: driven in the period and under way, not completed, or held over. It is wages: it goes to driver pay in the books and into an
 owner-operator's 1099 total.
 
 `POST /v1/settlements/run` drafts a statement for a guaranteed driver with no trip
@@ -73,7 +77,8 @@ someone says how many days the driver was to work and wasn't available:
 available throughout, so the whole minimum is owed. With five days a week and
 `reduce`, two days missed make $1,000 into $600. Changing the period's dates
 clears it. Someone hired or terminated partway is guaranteed the days they were
-employed, with nothing to enter.
+employed, with nothing to enter for the rest. Days an earlier statement was for
+are never guaranteed again.
 
 ### A trip paid later
 
@@ -90,7 +95,9 @@ trip pays. For example, at $1,000 a week:
 | Already paid | | −$1,000 |
 | Paid | $1,000 | $1,400 |
 
-It also covers a trip whose paperwork came late and one held over. Tell drivers
+In the second week only the four days driven in it, $1,200, count towards that
+week's minimum. The same goes for a trip whose paperwork came late and one held
+over. Tell drivers
 of this before you turn it on. With `creditsLaterTrips: false` they
 keep both.
 
@@ -107,6 +114,9 @@ keep both.
   counted, and for a credit the statement and trips.
 - **A wrong top-up on a paid statement.** Add an adjustment naming it to the next
   statement, as for any other pay.
+- **Pay added later for a week that was made up.** An adjustment that corrects an
+  earlier statement is paid in full, whatever the minimum. If the driver would
+  have reached the minimum with it, add only the difference.
 
 This is not legal advice. A guarantee doesn't show that pay meets minimum wage
 or overtime rules, and taking back what was made up may need the driver's written

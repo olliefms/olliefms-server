@@ -13,8 +13,8 @@ import { classifyRoute } from "../policy/credentials.js";
 import "../policy/minimumPay.js";
 import { type Level, MAX_DAYS_BACK, putTerms, readTerms, type TermsInput, type TermsView } from "./terms.js";
 
-// Minimum pay over HTTP: what is guaranteed, by the company, a terminal or a
-// driver's own terms.
+// Minimum pay over HTTP: what is guaranteed, by the company's terms or a
+// driver's own.
 
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
 const scoped = (...scopes: Scope[]) => ({ kind: "scoped", scopes }) as const;
@@ -23,7 +23,7 @@ const places = (n: number, digits: number) =>
 
 const about = {
   basis:
-    "pay: at least an amount of money. miles: at least so many miles, each missing one paid at a rate. none: no minimum, whatever the level above has",
+    "pay: at least an amount of money. miles: at least so many miles, each missing one paid at a rate. none: no minimum, whatever the company has",
   amount: "With pay: US dollars",
   miles: "With miles: how many",
   ratePerMile:
@@ -99,16 +99,16 @@ const fields = {
 };
 const Terms = z
   .object({
-    own: z.object(fields).nullable().openapi({ description: "Set here; null: as the level above has it" }),
+    own: z.object(fields).nullable().openapi({ description: "Set here; null: as the company has it" }),
     effective: z
-      .object({ ...fields, from: z.enum(["driver", "terminal", "company"]) })
+      .object({ ...fields, from: z.enum(["own", "company"]) })
       .nullable()
       .openapi({ description: "What applies here, and the level it is from; null: nothing is set" }),
   })
   .openapi("MinimumPayTerms");
 
 const RULE =
-  "Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; " +
+  "A driver's own terms count whole in place of the company's. The company's are for company drivers; " +
   "an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. ";
 
 const termsRoutes = <P extends string>(path: P, id: string, whose: string, notThere: string | null) => {
@@ -156,7 +156,7 @@ const termsRoutes = <P extends string>(path: P, id: string, whose: string, notTh
         method: "delete",
         operationId: `${id}.delete`,
         summary: `Take ${whose} minimum pay terms away`,
-        description: `What the level above has then applies. ${RULE}${IDEMPOTENT}`,
+        description: `A driver then has the company's. ${RULE}${IDEMPOTENT}`,
         request: params,
         responses: { 200: ok, ...keyResponses, ...gone },
       }),
@@ -166,12 +166,6 @@ const termsRoutes = <P extends string>(path: P, id: string, whose: string, notTh
 };
 
 const company = termsRoutes("/v1/settings/minimum-pay", "settings.minimumPay", "the company's", null);
-const atTerminal = termsRoutes(
-  "/v1/terminals/{id}/minimum-pay",
-  "terminals.minimumPay",
-  "a terminal's own",
-  "terminal",
-);
 const ofDriver = termsRoutes(
   "/v1/drivers/{id}/minimum-pay",
   "drivers.minimumPay",
@@ -206,10 +200,10 @@ export function mountMinimumPayRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     );
     return body as TermsView;
   };
-  const level = (c: Context<PrincipalEnv>, kind: "terminal" | "crew", what: string): Level => {
+  const crew = (c: Context<PrincipalEnv>): Level => {
     const id = idOf(c.req.param("id") as string);
-    if (!id) throw noSuch(what);
-    return { kind, id };
+    if (!id) throw noSuch("Driver");
+    return { kind: "crew", id };
   };
 
   app.openapi(company.get, async (c) => c.json(await read({ kind: "company" }, "Terms"), 200));
@@ -217,14 +211,7 @@ export function mountMinimumPayRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     c.json(await write(c, { kind: "company" }, "Terms", c.req.valid("json")), 200),
   );
   app.openapi(company.delete, async (c) => c.json(await write(c, { kind: "company" }, "Terms", null), 200));
-  for (const [routes, kind, what] of [
-    [atTerminal, "terminal", "Terminal"],
-    [ofDriver, "crew", "Driver"],
-  ] as const) {
-    app.openapi(routes.get, async (c) => c.json(await read(level(c, kind, what), what), 200));
-    app.openapi(routes.put, async (c) =>
-      c.json(await write(c, level(c, kind, what), what, c.req.valid("json")), 200),
-    );
-    app.openapi(routes.delete, async (c) => c.json(await write(c, level(c, kind, what), what, null), 200));
-  }
+  app.openapi(ofDriver.get, async (c) => c.json(await read(crew(c), "Driver"), 200));
+  app.openapi(ofDriver.put, async (c) => c.json(await write(c, crew(c), "Driver", c.req.valid("json")), 200));
+  app.openapi(ofDriver.delete, async (c) => c.json(await write(c, crew(c), "Driver", null), 200));
 }

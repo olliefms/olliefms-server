@@ -100,7 +100,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
     about: "Drivers' days away from home, where they rested, and what the office corrected",
   },
   minimum_pay_terms: {
-    about: "What pay is guaranteed: the company's terms, a terminal's and a driver's own",
+    about: "What pay is guaranteed: the company's terms and a driver's own",
   },
   settlement_hold: { about: "Items held back from a statement" },
   pay_adjustment: { about: "Pay adjustments" },

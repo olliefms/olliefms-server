@@ -191,9 +191,9 @@ const Settlement = z
         daysToWork: z.number().openapi({ description: "The days the driver was to be available" }),
         daysMissed: z.number().nullable().openapi({ description: "As minimumPayDaysMissed" }),
         daysWithoutTrip: z.array(z.string()),
-        tripsUnderWay: z.array(z.string()).openapi({
+        tripsToCome: z.array(z.string()).openapi({
           description:
-            "Trips driven in the period and not over by its end: they are paid on a later statement",
+            "Trips driven in the period and on no statement yet (under way, not completed, or held over): they are paid later",
         }),
         needsReview: z.boolean().openapi({
           description:
@@ -529,7 +529,7 @@ const writeProblems = {
   ...keyResponses,
 };
 const settlementProblems = problemResponse(
-  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
 );
 
 const listSettlementsRoute = classifyRoute(
@@ -640,7 +640,7 @@ const patchSettlementRoute = classifyRoute(
     method: "patch",
     path: "/v1/settlements/{id}",
     operationId: "settlements.update",
-    summary: "Change a statement's dates or notes",
+    summary: "Change a statement's dates, days missed or notes",
     description: `Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
     request: { params: Id, ...body(SettlementPatch) },
     responses: {
@@ -682,7 +682,7 @@ const approveRoute = classifyRoute(
     operationId: "settlements.approve",
     summary: "Approve a draft statement",
     description:
-      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
+      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). When pay is made up to a minimum and trips cover fewer days than a full week, waits for minimumPayDaysMissed, and for a rate when miles are short and none is set (409 minimum-pay-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
       IDEMPOTENT,
     request: { params: Id, body: { content: json(ApproveBody), required: false } },
     responses: {

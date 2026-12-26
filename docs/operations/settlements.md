@@ -111,7 +111,8 @@ forward.
   it approves whatever the draft comes to. Approval waits until every trip's pay can be
   worked out (409 `pay-incomplete` names the trips: set the missing rate
   ([on a closed trip too](trips.md#correcting-pay-on-a-closed-trip)), or
-  hold the trip over), refuses a withdrawal larger than the escrow
+  hold the trip over) and, when pay is made up to a [minimum](minimum-pay.md),
+  until someone says how many days the driver missed (409 `minimum-pay-review`), refuses a withdrawal larger than the escrow
   balance (409 `escrow-balance`) or below its minimum (409 `escrow-minimum`),
   or a move into or out of a closed account
   (409 `escrow-closed`), and answers 409 `settlement-changed` if an item

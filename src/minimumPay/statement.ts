@@ -1,10 +1,19 @@
-import { and, asc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { driver, type MinimumPayBasis, settlement, settlementLine, terminal } from "../db/schema/index.js";
 import { localDay } from "../ifta/distance.js";
 import { crewTrips } from "../perDiem/trips.js";
 import type { DriverPayView } from "../policy/trips.js";
-import { creditsFor, daysIn, type EarlierTopUp, eachDay, minimumFor, type PaidTrip } from "./amounts.js";
+import {
+  coveredDays,
+  creditsFor,
+  daysIn,
+  type EarlierTopUp,
+  eachDay,
+  minimumFor,
+  overlap,
+  type PaidTrip,
+} from "./amounts.js";
 import { readTerms, type Terms } from "./terms.js";
 
 // What minimum pay adds to a statement (docs/design/minimum-pay.md): a line
@@ -27,14 +36,12 @@ export type MinimumPayWorked = {
   daysToWork: number;
   daysMissed: number | null;
   daysWithoutTrip: string[];
-  // Theirs and driven in the period, but not over by its end: on a later statement.
-  tripsUnderWay: string[];
+  // Theirs and driven in the period, and on no statement yet: paid later.
+  tripsToCome: string[];
   // Fewer days on a trip than a full week's, and nobody said how many were missed.
   needsReview: boolean;
   // Miles are short and there is no rate to pay them at.
   rateMissing: boolean;
-  // Trips on the statement with no miles, so what they count for isn't known.
-  withoutMiles: string[];
 };
 
 export type OwnTrip = {
@@ -80,8 +87,8 @@ async function mileRateOf(db: Read, driverId: string): Promise<number | null> {
     .from(driver)
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(eq(driver.id, driverId));
-  const rate = r?.own ?? r?.theirs ?? null;
-  return rate === null ? null : Number(rate);
+  // A driver not paid by the mile may have it at 0, which is no rate either.
+  return Number(r?.own ?? r?.theirs ?? 0) || null;
 }
 
 type Earlier = EarlierTopUp & { terms: Kept; rate: number | null };
@@ -157,7 +164,12 @@ export async function minimumPayOf(
     bonuses: number;
   },
   now = new Date(),
-): Promise<{ lines: Line[]; worked: MinimumPayWorked | null }> {
+): Promise<{
+  lines: Line[];
+  worked: MinimumPayWorked | null;
+  // Trips on the statement with no miles, so what they count for isn't known.
+  withoutMiles: string[];
+}> {
   const terms = (await readTerms(db, { kind: "crew", id: s.driverId }))?.effective ?? null;
   const on = terms && terms.basis !== "none" && s.periodStart >= terms.startsOn ? terms : null;
   // Nothing made up before, and nothing to make up now: the usual case.
@@ -167,7 +179,7 @@ export async function minimumPayOf(
       .from(settlementLine)
       .where(and(eq(settlementLine.kind, "minimum_pay"), eq(settlementLine.driverId, s.driverId)))
       .limit(1);
-    if (!any) return { lines: [], worked: null };
+    if (!any) return { lines: [], worked: null, withoutMiles: [] };
   }
 
   // When each trip was driven, from its first stop to its last.
@@ -207,7 +219,15 @@ export async function minimumPayOf(
         return from.terms.basis === "miles" ? n * (from.rate ?? 0) * 100 : n;
       },
     }));
-  const { credits, used } = creditsFor(topUps, paid);
+  const withoutMiles = days
+    .filter(({ trip, ...span }) =>
+      topUps.some(
+        (x) =>
+          x.left > 0 && x.terms.basis === "miles" && overlap(x, span) > 0 && countOf(trip, x.terms) === null,
+      ),
+    )
+    .map((t) => t.trip.tripId);
+  const credits = creditsFor(topUps, paid);
   const numberOf = (id: string) => given.trips.find((t) => t.tripId === id)?.tripNumber ?? "";
   const lines: Line[] = credits.map((k) => ({
     kind: "minimum_pay_credit",
@@ -228,33 +248,50 @@ export async function minimumPayOf(
     },
   }));
   const credited = credits.reduce((n, k) => n + k.cents, 0) / 100;
-  if (!on) return { lines, worked: null };
+  if (!on) return { lines, worked: null, withoutMiles };
 
   const [d] = await db
     .select({ hiredOn: driver.hiredOn, terminatedOn: driver.terminatedOn })
     .from(driver)
     .where(eq(driver.id, s.driverId));
+  const [last] = await db
+    .select({ end: sql<string | null>`max(${settlement.periodEnd})::text` })
+    .from(settlement)
+    .where(
+      and(eq(settlement.driverId, s.driverId), isNotNull(settlement.approvedAt), ne(settlement.id, s.id)),
+    );
+  const period = { first: s.periodStart, last: s.periodEnd };
+  const covered = coveredDays(
+    period,
+    { hiredOn: d?.hiredOn ?? null, terminatedOn: d?.terminatedOn ?? null },
+    last?.end ?? null,
+  );
   const daysMissed = s.minimumPayDaysMissed == null ? null : Number(s.minimumPayDaysMissed);
   const miles = on.basis === "miles";
   const { minimum: exact, daysToWork } = minimumFor(
     { value: miles ? (on.miles as number) : c(on.amount as number), ...on },
-    { first: s.periodStart, last: s.periodEnd },
-    { hiredOn: d?.hiredOn ?? null, terminatedOn: d?.terminatedOn ?? null },
+    period,
+    covered,
     daysMissed ?? 0,
   );
   const minimum = miles ? tenth(exact) : Math.round(exact);
 
-  const withoutMiles: string[] = [];
+  // Pay goes by the trip and a minimum by the days: the part of a trip driven
+  // before this statement's days belongs to theirs, and gave back above.
+  const share = (t: { first: string; last: string }) =>
+    on.creditsLaterTrips && covered
+      ? overlap(t, { ...t, first: covered.first }) / daysIn(t.first, t.last)
+      : 1;
   let known = true;
   let sum = 0;
-  for (const t of given.trips) {
-    const n = countOf(t, on);
+  for (const t of days) {
+    const n = countOf(t.trip, on);
     if (n === null) {
       known = false;
-      if (miles) withoutMiles.push(t.tripId);
+      if (miles) withoutMiles.push(t.trip.tripId);
       continue;
     }
-    sum += n * Math.max(0, 1 - (used.get(t.tripId) ?? 0));
+    sum += n * share(t);
   }
   if (!miles) {
     if (on.countsOtherPay) sum += c(given.otherPay);
@@ -270,11 +307,24 @@ export async function minimumPayOf(
     ...inPeriod.flatMap((t) => eachDay(t.first, t.last)),
     ...given.trips.map((t) => t.on),
   ]);
-  const daysWithoutTrip = eachDay(
-    d?.hiredOn && d.hiredOn > s.periodStart ? d.hiredOn : s.periodStart,
-    d?.terminatedOn && d.terminatedOn < s.periodEnd ? d.terminatedOn : s.periodEnd,
-  ).filter((day) => !withTrip.has(day));
-  const worked = daysIn(s.periodStart, s.periodEnd) - daysWithoutTrip.length;
+  const theirs = covered ? eachDay(covered.first, covered.last) : [];
+  const daysWithoutTrip = theirs.filter((day) => !withTrip.has(day));
+  const worked = theirs.length - daysWithoutTrip.length;
+  const elsewhere = inPeriod.filter((t) => t.present && !given.trips.some((x) => x.tripId === t.id));
+  const settled = elsewhere.length
+    ? await db
+        .select({ tripId: settlementLine.tripId })
+        .from(settlementLine)
+        .where(
+          and(
+            eq(settlementLine.driverId, s.driverId),
+            inArray(
+              settlementLine.tripId,
+              elsewhere.map((t) => t.id),
+            ),
+          ),
+        )
+    : [];
   const out = (n: number) => (miles ? n : n / 100);
   const result: MinimumPayWorked = {
     basis: on.basis,
@@ -287,13 +337,9 @@ export async function minimumPayOf(
     daysToWork: tenth(daysToWork),
     daysMissed,
     daysWithoutTrip,
-    tripsUnderWay: inPeriod
-      .filter((t) => t.present && !given.trips.some((x) => x.tripId === t.id))
-      .filter((t) => t.last > s.periodEnd || crew.some((x) => x.id === t.id && x.to === now.getTime()))
-      .map((t) => t.id),
-    needsReview: short > 0 && daysMissed === null && worked < Math.floor(daysToWork),
+    tripsToCome: elsewhere.filter((t) => !settled.some((x) => x.tripId === t.id)).map((t) => t.id),
+    needsReview: short > 0 && daysMissed === null && worked < Math.max(1, Math.floor(daysToWork)),
     rateMissing: miles && short > 0 && rate === null,
-    withoutMiles,
   };
   if (topUp > 0) {
     const missed = daysMissed ? `, ${num(daysMissed)} day${daysMissed === 1 ? "" : "s"} not available` : "";
@@ -309,5 +355,5 @@ export async function minimumPayOf(
       detail: { ...frozen, ...result, terms: on.from, value: on.miles ?? on.amount, ratePerMile: rate },
     });
   }
-  return { lines, worked: result };
+  return { lines, worked: result, withoutMiles };
 }

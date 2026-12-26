@@ -12120,12 +12120,12 @@
                   "type": "string"
                 }
               },
-              "tripsUnderWay": {
+              "tripsToCome": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
-                "description": "Trips driven in the period and not over by its end: they are paid on a later statement"
+                "description": "Trips driven in the period and on no statement yet (under way, not completed, or held over): they are paid later"
               },
               "needsReview": {
                 "type": "boolean",
@@ -12147,7 +12147,7 @@
               "daysToWork",
               "daysMissed",
               "daysWithoutTrip",
-              "tripsUnderWay",
+              "tripsToCome",
               "needsReview",
               "rateMissing"
             ],
@@ -13487,7 +13487,7 @@
               "creditsLaterTrips",
               "startsOn"
             ],
-            "description": "Set here; null: as the level above has it"
+            "description": "Set here; null: as the company has it"
           },
           "effective": {
             "type": ["object", "null"],
@@ -13536,7 +13536,7 @@
               },
               "from": {
                 "type": "string",
-                "enum": ["driver", "terminal", "company"]
+                "enum": ["own", "company"]
               }
             },
             "required": [
@@ -13566,7 +13566,7 @@
           "basis": {
             "type": "string",
             "enum": ["none", "pay", "miles"],
-            "description": "pay: at least an amount of money. miles: at least so many miles, each missing one paid at a rate. none: no minimum, whatever the level above has"
+            "description": "pay: at least an amount of money. miles: at least so many miles, each missing one paid at a rate. none: no minimum, whatever the company has"
           },
           "amount": {
             "type": ["number", "null"],
@@ -72387,7 +72387,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -72633,7 +72633,7 @@
       "patch": {
         "tags": ["settlements"],
         "operationId": "settlements.update",
-        "summary": "Change a statement's dates or notes",
+        "summary": "Change a statement's dates, days missed or notes",
         "description": "Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. Accepts Idempotency-Key.",
         "parameters": [
           {
@@ -72802,7 +72802,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -73011,7 +73011,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -73313,7 +73313,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -73588,7 +73588,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -73683,7 +73683,7 @@
         "tags": ["settlements"],
         "operationId": "settlements.approve",
         "summary": "Approve a draft statement",
-        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). Accepts Idempotency-Key.",
+        "description": "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). When pay is made up to a minimum and trips cover fewer days than a full week, waits for minimumPayDaysMissed, and for a rate when miles are short and none is set (409 minimum-pay-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -73851,7 +73851,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -74079,7 +74079,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -74343,7 +74343,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -74741,7 +74741,7 @@
             }
           },
           "409": {
-            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+            "description": "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -79238,13 +79238,14 @@
             "oidc": ["olliefms:pay:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:pay:read"]
+        "x-required-scopes": ["olliefms:pay:read"],
+        "x-feature": "driver_pay"
       },
       "put": {
         "tags": ["settlements"],
         "operationId": "settings.minimumPay.put",
         "summary": "Set the company's minimum pay terms",
-        "description": "Replaces them whole. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
+        "description": "Replaces them whole. A driver's own terms count whole in place of the company's. The company's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -79428,6 +79429,7 @@
           }
         ],
         "x-required-scopes": ["olliefms:pay:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true,
         "parameters": [
           {
@@ -79446,7 +79448,7 @@
         "tags": ["settlements"],
         "operationId": "settings.minimumPay.delete",
         "summary": "Take the company's minimum pay terms away",
-        "description": "What the level above has then applies. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
+        "description": "A driver then has the company's. A driver's own terms count whole in place of the company's. The company's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
         "responses": {
           "200": {
             "description": "The terms",
@@ -79595,6 +79597,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:pay:write"],
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true,
         "parameters": [
           {
@@ -79608,579 +79612,6 @@
             }
           }
         ]
-      }
-    },
-    "/v1/terminals/{id}/minimum-pay": {
-      "get": {
-        "tags": ["settlements"],
-        "operationId": "terminals.minimumPay.get",
-        "summary": "Read a terminal's own minimum pay terms",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The terms",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MinimumPayTerms"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such terminal, or not one the caller may see (not-found)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "oidc": ["olliefms:pay:read"]
-          }
-        ],
-        "x-required-scopes": ["olliefms:pay:read"]
-      },
-      "put": {
-        "tags": ["settlements"],
-        "operationId": "terminals.minimumPay.put",
-        "summary": "Set a terminal's own minimum pay terms",
-        "description": "Replaces them whole. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MinimumPayTermsPut"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The terms",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MinimumPayTerms"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "An invalid field (validation)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such terminal, or not one the caller may see (not-found)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Request body exceeds 1 MiB",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": ["https://olliefms.org/problems/payload-too-large"]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "number",
-                      "enum": [413]
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status", "detail"]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "oidc": ["olliefms:pay:write"]
-          }
-        ],
-        "x-required-scopes": ["olliefms:pay:write"],
-        "x-idempotent": true
-      },
-      "delete": {
-        "tags": ["settlements"],
-        "operationId": "terminals.minimumPay.delete",
-        "summary": "Take a terminal's own minimum pay terms away",
-        "description": "What the level above has then applies. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          },
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The terms",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MinimumPayTerms"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such terminal, or not one the caller may see (not-found)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Request body exceeds 1 MiB",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": ["https://olliefms.org/problems/payload-too-large"]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "number",
-                      "enum": [413]
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status", "detail"]
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status"]
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          },
-          {
-            "oidc": ["olliefms:pay:write"]
-          }
-        ],
-        "x-required-scopes": ["olliefms:pay:write"],
-        "x-idempotent": true
       }
     },
     "/v1/drivers/{id}/minimum-pay": {
@@ -80318,13 +79749,14 @@
             "oidc": ["olliefms:pay:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:pay:read"]
+        "x-required-scopes": ["olliefms:pay:read"],
+        "x-feature": "driver_pay"
       },
       "put": {
         "tags": ["settlements"],
         "operationId": "drivers.minimumPay.put",
         "summary": "Set a driver's own minimum pay terms",
-        "description": "Replaces them whole. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
+        "description": "Replaces them whole. A driver's own terms count whole in place of the company's. The company's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -80553,13 +79985,14 @@
           }
         ],
         "x-required-scopes": ["olliefms:pay:write"],
+        "x-feature": "driver_pay",
         "x-idempotent": true
       },
       "delete": {
         "tags": ["settlements"],
         "operationId": "drivers.minimumPay.delete",
         "summary": "Take a driver's own minimum pay terms away",
-        "description": "What the level above has then applies. Terms count whole, from the nearest level that has any. The company's and a terminal's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
+        "description": "A driver then has the company's. A driver's own terms count whole in place of the company's. The company's are for company drivers; an owner-operator has a minimum only by terms of their own. A change applies to statements not yet approved. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -80753,6 +80186,8 @@
           }
         ],
         "x-required-scopes": ["olliefms:pay:write"],
+        "x-feature": "driver_pay",
+        "x-taken-while-off": true,
         "x-idempotent": true
       }
     },

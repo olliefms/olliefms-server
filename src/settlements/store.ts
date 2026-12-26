@@ -438,6 +438,8 @@ export async function runPayPeriod(
     // run, and events can't be written from a savepoint.
     const last = await lastApproved(tx, d.id);
     if (last && period.end <= last.end) {
+      // A minimum alone is always payable, so it says nothing of a period done.
+      if (probe.lines.every((l) => l.kind === "deduction" || l.kind === "minimum_pay")) continue;
       skipped.push({ driverId: d.id, reason: "settlement-period" });
       continue;
     }

@@ -16,7 +16,6 @@ import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN, tenantId } from "./tenant.js";
-import { terminal } from "./terminal.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -31,8 +30,8 @@ export type MinimumPayPer = (typeof MINIMUM_PAY_PER)[number];
 export const MINIMUM_PAY_WHEN_MISSED = ["reduce", "lose"] as const;
 export type MinimumPayWhenMissed = (typeof MINIMUM_PAY_WHEN_MISSED)[number];
 
-// What a company guarantees, and what a terminal or a driver has of their own:
-// one row each, the company's naming neither. A row counts whole; the nearest wins.
+// What a company guarantees, and what a driver has of their own: one row each,
+// the company's naming none. A row counts whole; the driver's wins.
 export const minimumPayTerms = pgTable(
   "minimum_pay_terms",
   {
@@ -40,7 +39,6 @@ export const minimumPayTerms = pgTable(
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
-    terminalId: uuid("terminal_id").references(() => terminal.id, { onDelete: "cascade" }),
     driverId: uuid("driver_id").references(() => driver.id, { onDelete: "cascade" }),
     basis: text("basis", { enum: MINIMUM_PAY_BASES }).notNull(),
     amount: numeric("amount", { precision: 10, scale: 2 }),
@@ -71,11 +69,9 @@ export const minimumPayTerms = pgTable(
   (t) => [
     uniqueIndex("minimum_pay_terms_once").on(
       TENANT_COLUMN,
-      sql`coalesce(${t.terminalId}, ${t.driverId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(${t.driverId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
     ),
-    index("minimum_pay_terms_terminal_idx").on(t.terminalId),
     index("minimum_pay_terms_driver_idx").on(t.driverId),
-    check("minimum_pay_terms_one_level", sql`${t.terminalId} is null or ${t.driverId} is null`),
     check("minimum_pay_terms_basis_known", sql`${t.basis} in (${listOf(MINIMUM_PAY_BASES)})`),
     check("minimum_pay_terms_per_known", sql`${t.per} in (${listOf(MINIMUM_PAY_PER)})`),
     check(

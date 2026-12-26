@@ -485,7 +485,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   // pay left allows, and any shortfall is carried forward.
   let earnings = 0;
   let required = 0;
-  const incomplete: string[] = [...perDiem.worked.withoutMiles, ...(minimumPay.worked?.withoutMiles ?? [])];
+  const incomplete: string[] = [...perDiem.worked.withoutMiles, ...minimumPay.withoutMiles];
   for (const l of kept) {
     if (l.amount === null) {
       if (l.tripId) incomplete.push(l.tripId);

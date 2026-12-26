@@ -179,6 +179,10 @@ const again = (id: string) => ok(send(owner, "GET", `/v1/settlements/${id}`));
 const missed = (id: string, minimumPayDaysMissed: number | null) =>
   ok(send(owner, "PATCH", `/v1/settlements/${id}`, { minimumPayDaysMissed }));
 const approve = (id: string) => send(owner, "POST", `/v1/settlements/${id}/approve`);
+const hold = (id: string, tripId: string, driverId: string) =>
+  ok(
+    send(owner, "POST", `/v1/settlements/${id}/holds`, { itemKey: `trip:${tripId}:${driverId}`, held: true }),
+  );
 const amounts = (s: Rec) => (s.lines as Line[]).map((l) => [l.kind, l.amount]);
 
 describe("the terms", () => {
@@ -197,7 +201,7 @@ describe("the terms", () => {
       await refused(send(owner, "PUT", "/v1/settings/minimum-pay", bad), 400, "validation");
   });
 
-  it("count whole from the nearest level, and the company's only for company drivers", async () => {
+  it("count whole, a driver's own first, and the company's only for company drivers", async () => {
     const d = await newDriver();
     const contractor = await newDriver({ classification: "owner_operator" });
     expect(
@@ -206,17 +210,15 @@ describe("the terms", () => {
       own: { amount: 1000, per: "week", daysPerWeek: 5, countsBonuses: false, startsOn: day(0) },
       effective: { from: "company" },
     });
-    await ok(send(owner, "PUT", `/v1/terminals/${terminalId}/minimum-pay`, { basis: "miles", miles: 2500 }));
     const of = (id: string) => ok(send(owner, "GET", `/v1/drivers/${id}/minimum-pay`));
     expect(await of(d.id)).toMatchObject({
       own: null,
-      effective: { from: "terminal", miles: 2500, amount: null },
+      effective: { from: "company", amount: 1000 },
     });
     expect(await of(contractor.id)).toEqual({ own: null, effective: null });
     await ok(send(owner, "PUT", `/v1/drivers/${d.id}/minimum-pay`, { basis: "none" }));
-    expect(await of(d.id)).toMatchObject({ effective: { from: "driver", basis: "none" } });
+    expect(await of(d.id)).toMatchObject({ effective: { from: "own", basis: "none" } });
     await ok(send(owner, "DELETE", `/v1/drivers/${d.id}/minimum-pay`));
-    await ok(send(owner, "DELETE", `/v1/terminals/${terminalId}/minimum-pay`));
     expect(await of(d.id)).toMatchObject({ effective: { from: "company", amount: 1000 } });
     expect(await ok(send(owner, "DELETE", "/v1/settings/minimum-pay"))).toEqual({
       own: null,
@@ -369,16 +371,16 @@ describe("a trip paid on a later statement", () => {
     await trip(d.id, -11, -4, 4800);
     const first = await draftFor(d.id, -8);
     expect(amounts(first)).toEqual([["minimum_pay", 1000]]);
-    expect((first.minimumPay as { tripsUnderWay: string[] }).tripsUnderWay).toHaveLength(1);
+    expect((first.minimumPay as { tripsToCome: string[] }).tripsToCome).toHaveLength(1);
     await missed(first.id, 0);
     await ok(approve(first.id));
     const second = await draftFor(d.id, -1);
-    // Half of it, 1,200, was driven in the week made up by 1,000; 1,400 counts now.
+    // Half of it, 1,200, was driven in the week made up by 1,000; the other half counts now.
     expect(amounts(second)).toEqual([
       ["trip_pay", 2400],
       ["minimum_pay_credit", -1000],
     ]);
-    expect(second).toMatchObject({ netPay: 1400, minimumPay: { counted: 1400, credited: 1000, topUp: 0 } });
+    expect(second).toMatchObject({ netPay: 1400, minimumPay: { counted: 1200, credited: 1000, topUp: 0 } });
     const done = await ok(approve(second.id));
     expect(done.netPay).toBe(1400);
     // Given back once: nothing is left of the first statement's.
@@ -417,5 +419,70 @@ describe("a trip paid on a later statement", () => {
     await missed(first.id, 0);
     await ok(approve(first.id));
     expect(amounts(await draftFor(d.id, -1))).toEqual([["trip_pay", 2400]]);
+  });
+
+  it("doesn't use up the minimum of the week it is paid in", async () => {
+    const d = await newDriver();
+    await terms(d.id, { basis: "pay", amount: 1000 });
+    await trip(d.id, -14, -10, 3000);
+    const late = await trip(d.id, -9, -8, 1000);
+    const first = await draftFor(d.id, -8);
+    await hold(first.id, late.id, d.id);
+    expect(await ok(approve(first.id))).toMatchObject({ netPay: 1500 });
+    await trip(d.id, -6, -2, 1000);
+    // As if it had been paid on time: 500 of this week's own, made up to 1,000.
+    expect(await draftFor(d.id, -1)).toMatchObject({
+      netPay: 1500,
+      minimumPay: { counted: 500, topUp: 500 },
+    });
+  });
+
+  it("waits for the trip's miles when miles were made up, whatever the terms are now", async () => {
+    const d = await newDriver({ payRates: { payMethod: "flat", flatPerTrip: 800 } });
+    await terms(d.id, { basis: "miles", miles: 2000 });
+    const late = await trip(d.id, -13, -9, 1000);
+    await t.db.update(tripTable).set({ loadedMiles: null }).where(eq(tripTable.id, late.id));
+    const first = await draftFor(d.id, -8);
+    await hold(first.id, late.id, d.id);
+    await missed(first.id, 0);
+    await ok(approve(first.id));
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/minimum-pay`, { basis: "none" }));
+    const second = await draftFor(d.id, -1);
+    expect(second.incompleteTripIds).toEqual([late.id]);
+    await refused(approve(second.id), 409, "pay-incomplete");
+  });
+});
+
+describe("the days guaranteed", () => {
+  it("are asked about for someone hired or gone partway too", async () => {
+    for (const extra of [
+      { hiredOn: day(-4) },
+      { hiredOn: day(-1) },
+      { hiredOn: day(-90), terminatedOn: day(-4) },
+    ]) {
+      const d = await newDriver(extra);
+      await terms(d.id, { basis: "pay", amount: 1000 });
+      const s = await draftFor(d.id);
+      expect(s.minimumPay).toMatchObject({ needsReview: true });
+      await refused(approve(s.id), 409, "minimum-pay-review");
+    }
+  });
+
+  it("are never those of an earlier statement", async () => {
+    const d = await newDriver();
+    await terms(d.id, { basis: "pay", amount: 1000 });
+    const first = await draftFor(d.id, -8);
+    await missed(first.id, 0);
+    await ok(approve(first.id));
+    expect(await draftFor(d.id, -1, 14)).toMatchObject({ minimumPay: { minimum: 1000, topUp: 1000 } });
+  });
+
+  it("don't lose their minimum to a change dated later", async () => {
+    const d = await newDriver();
+    await terms(d.id, { basis: "pay", amount: 1000 });
+    const put = (body: Record<string, unknown>) =>
+      send(owner, "PUT", `/v1/drivers/${d.id}/minimum-pay`, { basis: "pay", amount: 1200, ...body });
+    await refused(put({ startsOn: day(3) }), 400, "validation");
+    expect(await ok(put({}))).toMatchObject({ own: { amount: 1200, startsOn: day(-30) } });
   });
 });

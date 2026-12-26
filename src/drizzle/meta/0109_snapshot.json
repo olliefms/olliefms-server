@@ -1,5 +1,5 @@
 {
-  "id": "beeccb6c-4349-4bea-a032-bd38b777d736",
+  "id": "5f981d74-b263-452f-913f-128fc4ddf949",
   "prevId": "f2c011a8-e8bc-462f-af73-e5635648088d",
   "version": "7",
   "dialect": "postgresql",
@@ -18716,12 +18716,6 @@
           "primaryKey": true,
           "notNull": true
         },
-        "terminal_id": {
-          "name": "terminal_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "driver_id": {
           "name": "driver_id",
           "type": "uuid",
@@ -18831,28 +18825,13 @@
               "nulls": "last"
             },
             {
-              "expression": "coalesce(\"terminal_id\", \"driver_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
+              "expression": "coalesce(\"driver_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "minimum_pay_terms_terminal_idx": {
-          "name": "minimum_pay_terms_terminal_idx",
-          "columns": [
-            {
-              "expression": "terminal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -18887,19 +18866,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "minimum_pay_terms_terminal_id_terminal_id_fk": {
-          "name": "minimum_pay_terms_terminal_id_terminal_id_fk",
-          "tableFrom": "minimum_pay_terms",
-          "tableTo": "terminal",
-          "columnsFrom": [
-            "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "minimum_pay_terms_driver_id_driver_id_fk": {
           "name": "minimum_pay_terms_driver_id_driver_id_fk",
           "tableFrom": "minimum_pay_terms",
@@ -18931,10 +18897,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "minimum_pay_terms_one_level": {
-          "name": "minimum_pay_terms_one_level",
-          "value": "\"minimum_pay_terms\".\"terminal_id\" is null or \"minimum_pay_terms\".\"driver_id\" is null"
-        },
         "minimum_pay_terms_basis_known": {
           "name": "minimum_pay_terms_basis_known",
           "value": "\"minimum_pay_terms\".\"basis\" in ('none', 'pay', 'miles')"
@@ -25243,6 +25205,22 @@
         }
       },
       "indexes": {
+        "settlement_line_minimum_pay": {
+          "name": "settlement_line_minimum_pay",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"settlement_line\".\"kind\" in ('minimum_pay', 'minimum_pay_credit')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "settlement_line_position": {
           "name": "settlement_line_position",
           "columns": [

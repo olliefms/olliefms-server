@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -7,7 +7,6 @@ import {
   type MinimumPayPer,
   type MinimumPayWhenMissed,
   minimumPayTerms,
-  terminal,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -15,8 +14,8 @@ import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
 
-// What pay is guaranteed: the company's terms, a terminal's or a driver's own.
-// Terms count whole, from the nearest level that has any
+// What pay is guaranteed: the company's terms, or a driver's own, which
+// count whole in their place
 // (docs/design/minimum-pay.md).
 
 export const MINIMUM_PAY_TERMS_KIND = "minimum_pay_terms";
@@ -24,7 +23,7 @@ export const MINIMUM_PAY_TERMS_KIND = "minimum_pay_terms";
 export const MAX_DAYS_BACK = 35;
 
 type Read = Pick<Tx, "select">;
-export type Level = { kind: "company" } | { kind: "terminal"; id: string } | { kind: "crew"; id: string };
+export type Level = { kind: "company" } | { kind: "crew"; id: string };
 
 export type Terms = {
   basis: MinimumPayBasis;
@@ -71,7 +70,7 @@ export const TERMS_FIELDS: ReadonlySet<string> = new Set(FIELDS);
 export type TermsInput = { basis: MinimumPayBasis } & {
   [K in Exclude<keyof Terms, "basis">]?: Terms[K] | null | undefined;
 };
-type From = "driver" | "terminal" | "company";
+type From = "own" | "company";
 export type TermsView = { own: Terms | null; effective: (Terms & { from: From }) | null };
 
 const termsOf = (r: typeof minimumPayTerms.$inferSelect): Terms => ({
@@ -91,57 +90,33 @@ const termsOf = (r: typeof minimumPayTerms.$inferSelect): Terms => ({
 });
 
 const whereOf = (l: Level) =>
-  l.kind === "company"
-    ? sql`${minimumPayTerms.terminalId} is null and ${minimumPayTerms.driverId} is null`
-    : l.kind === "terminal"
-      ? eq(minimumPayTerms.terminalId, l.id)
-      : eq(minimumPayTerms.driverId, l.id);
+  l.kind === "company" ? isNull(minimumPayTerms.driverId) : eq(minimumPayTerms.driverId, l.id);
 
 async function ownTerms(db: Read, l: Level): Promise<Terms | null> {
   const [row] = await db.select().from(minimumPayTerms).where(whereOf(l));
   return row ? termsOf(row) : null;
 }
 
-// The terms of a level and what applies there; undefined: no such record. The
-// company's and a terminal's are for company drivers: whoever hires out their
-// own truck has a guarantee only by terms of their own.
+// The terms of a level and what applies there; undefined: no such driver. The
+// company's are for company drivers: whoever hires out their own truck has a
+// guarantee only by terms of their own.
 export async function readTerms(db: Read, l: Level): Promise<TermsView | undefined> {
-  const levels: Array<{ from: From; at: Level }> = [];
-  if (l.kind === "crew") {
-    const [d] = await db
-      .select({ terminalId: driver.terminalId, classification: driver.classification })
-      .from(driver)
-      .where(eq(driver.id, l.id));
-    if (!d) return undefined;
-    levels.push({ from: "driver", at: l });
-    if (d.classification === "company") {
-      const [at] = await db
-        .select({ id: terminal.id })
-        .from(terminal)
-        .where(d.terminalId ? eq(terminal.id, d.terminalId) : eq(terminal.isDefault, true));
-      if (at) levels.push({ from: "terminal", at: { kind: "terminal", id: at.id } });
-      levels.push({ from: "company", at: { kind: "company" } });
-    }
-  } else {
-    if (l.kind === "terminal") {
-      const [at] = await db.select({ id: terminal.id }).from(terminal).where(eq(terminal.id, l.id));
-      if (!at) return undefined;
-      levels.push({ from: "terminal", at: l });
-    }
-    levels.push({ from: "company", at: { kind: "company" } });
-  }
   const own = await ownTerms(db, l);
-  for (const { from, at } of levels) {
-    const terms = at === l ? own : await ownTerms(db, at);
-    if (terms) return { own, effective: { ...terms, from } };
-  }
-  return { own, effective: null };
+  if (l.kind === "company") return { own, effective: own && { ...own, from: "company" } };
+  const [d] = await db
+    .select({ classification: driver.classification })
+    .from(driver)
+    .where(eq(driver.id, l.id));
+  if (!d) return undefined;
+  if (own) return { own, effective: { ...own, from: "own" } };
+  const theirs = d.classification === "company" ? await ownTerms(db, { kind: "company" }) : null;
+  return { own, effective: theirs && { ...theirs, from: "company" } };
 }
 
 const badInput = (detail: string, path: string) =>
   new Problem(400, "validation", "Bad Request", detail, { errors: [{ path, message: detail }] });
 
-// Replaces a level's terms; null takes them away, so the level above counts.
+// Replaces a level's terms; null takes them away, so a driver has the company's.
 export async function putTerms(
   tx: Tx,
   actor: SignedIn,
@@ -164,6 +139,13 @@ export async function putTerms(
       if (startsOn < first.toISOString().slice(0, 10))
         throw badInput(`startsOn may be at most ${MAX_DAYS_BACK} days back`, "startsOn");
     }
+    // There is one set of terms: with a later day, the statements before it
+    // that aren't approved yet would lose the minimum they have.
+    if (on && on.startsOn <= today && input.basis !== "none" && startsOn > on.startsOn)
+      throw badInput(
+        `A minimum already applies since ${on.startsOn}: a change counts on every statement not yet approved, so leave startsOn out, and approve the ones it shouldn't reach first`,
+        "startsOn",
+      );
     if (input.basis === "pay" && input.amount == null)
       throw badInput("Minimum pay needs an amount", "amount");
     if (input.basis === "miles" && input.miles == null) throw badInput("Minimum miles needs miles", "miles");
@@ -191,7 +173,6 @@ export async function putTerms(
       ...next,
       amount: next.amount === null ? null : next.amount.toFixed(2),
       ratePerMile: next.ratePerMile === null ? null : next.ratePerMile.toFixed(4),
-      terminalId: l.kind === "terminal" ? l.id : null,
       driverId: l.kind === "crew" ? l.id : null,
       updatedBy: actor.principalId,
     });

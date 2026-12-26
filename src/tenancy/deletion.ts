@@ -3,6 +3,7 @@ import { refused } from "../cli/errors.js";
 import type { Db, Tx } from "../db/client.js";
 import { blob, job, tenant } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
+import { keepUsageOfGone } from "../usage/meter.js";
 import { DEFAULT_TENANT_ID, requireTenantId, runInTenant } from "./context.js";
 import { stateOf } from "./state.js";
 import { isVisitorDemo, type TenantRow } from "./store.js";
@@ -190,6 +191,7 @@ export async function deleteRows(db: Db, id: string): Promise<{ rows: number; ta
     db.transaction(async (tx) => {
       const [row] = await tx.select().from(tenant).where(eq(tenant.id, id)).for("update");
       if (!row || stateOf(row) !== "deleted") throw new Error("the tenant is not being deleted");
+      await keepUsageOfGone(tx);
       const tables = await tenantTables(tx);
       let rows = 0;
       let touched = 0;

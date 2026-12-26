@@ -8,6 +8,15 @@ CREATE TABLE "tenant_usage" (
 	CONSTRAINT "tenant_usage_amount" CHECK ("tenant_usage"."amount" >= 0)
 );
 --> statement-breakpoint
+CREATE TABLE "usage_total" (
+	"day" date NOT NULL,
+	"kind" text NOT NULL,
+	"amount" bigint NOT NULL,
+	CONSTRAINT "usage_total_day_kind_pk" PRIMARY KEY("day","kind"),
+	CONSTRAINT "usage_total_kind_known" CHECK ("usage_total"."kind" in ('requests', 'server_ms', 'sent_bytes', 'map_requests', 'address_lookups', 'emails', 'database_bytes')),
+	CONSTRAINT "usage_total_amount" CHECK ("usage_total"."amount" >= 0)
+);
+--> statement-breakpoint
 ALTER TABLE "tenant_usage" ADD CONSTRAINT "tenant_usage_tenant_id_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenant"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "tenant_usage" ENABLE ROW LEVEL SECURITY--> statement-breakpoint
 ALTER TABLE "tenant_usage" FORCE ROW LEVEL SECURITY--> statement-breakpoint

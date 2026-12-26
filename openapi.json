@@ -3044,14 +3044,14 @@
             "type": "string",
             "format": "date"
           },
-          "measuredAt": {
+          "measuredOn": {
             "type": ["string", "null"],
-            "format": "date-time",
-            "description": "When files and the database were last measured; null: not yet"
+            "format": "date",
+            "description": "When files and the database were last measured by the last day; null: not by then"
           },
           "databaseBytes": {
             "type": ["integer", "null"],
-            "description": "The whole database at measuredAt, with the server's own part, which no tenant's databaseBytes has"
+            "description": "The whole database on measuredOn, with the server's own part, which no tenant's databaseBytes has"
           },
           "routingAllowance": {
             "type": ["object", "null"],
@@ -3073,7 +3073,7 @@
               }
             },
             "required": ["limit", "remaining", "resetsAt", "at"],
-            "description": "What the hosted routing service (openrouteservice) last said is left of its allowance, whoever used it. null: it has said nothing, or another service or the built-in map is used"
+            "description": "What the hosted routing service (openrouteservice) last said is left of its allowance, whoever used it. null: it has said nothing since the allowance last began anew, or is not used"
           },
           "mapRequestDays": {
             "type": "array",
@@ -3091,6 +3091,37 @@
               "required": ["day", "requests"]
             },
             "description": "Requests to the routing service, all tenants together, on days there were any"
+          },
+          "deletedTenants": {
+            "type": "object",
+            "properties": {
+              "requests": {
+                "type": "integer",
+                "description": "Requests to this server"
+              },
+              "serverMs": {
+                "type": "integer",
+                "description": "Milliseconds until the answers to them began, waiting included"
+              },
+              "sentBytes": {
+                "type": "integer",
+                "description": "Bytes handed to the connection in answer to them"
+              },
+              "mapRequests": {
+                "type": "integer",
+                "description": "Requests to the routing service"
+              },
+              "addressLookups": {
+                "type": "integer",
+                "description": "Requests to the geocoding services"
+              },
+              "emails": {
+                "type": "integer",
+                "description": "Emails sent through the server's own mail server, not the tenant's"
+              }
+            },
+            "required": ["requests", "serverMs", "sentBytes", "mapRequests", "addressLookups", "emails"],
+            "description": "What tenants used that are deleted since, demos that ended among them, added up"
           },
           "tenants": {
             "type": "array",
@@ -3113,7 +3144,7 @@
                 },
                 "sentBytes": {
                   "type": "integer",
-                  "description": "Bytes sent in answer to them"
+                  "description": "Bytes handed to the connection in answer to them"
                 },
                 "mapRequests": {
                   "type": "integer",
@@ -3155,10 +3186,11 @@
         "required": [
           "from",
           "to",
-          "measuredAt",
+          "measuredOn",
           "databaseBytes",
           "routingAllowance",
           "mapRequestDays",
+          "deletedTenants",
           "tenants"
         ]
       },

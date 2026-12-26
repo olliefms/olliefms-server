@@ -1,9 +1,8 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { getSetting } from "../db/schema/settings.js";
-import type { UsageKind } from "../db/schema/usage.js";
+import type { CountedUsage, UsageKind } from "../db/schema/usage.js";
 import { asSystem } from "../tenancy/context.js";
-import { MEASURED_KEY, type Measured } from "./measure.js";
 import { ALLOWANCE_KEY, type RoutingAllowance } from "./meter.js";
 
 type Row = { slug: string; demo: boolean } & Record<UsageKind, string | null>;
@@ -11,7 +10,7 @@ type Row = { slug: string; demo: boolean } & Record<UsageKind, string | null>;
 // What every company used from one day to another, both included (UTC), and
 // what it had stored when last measured by then. For the operator alone.
 export async function usageBetween(db: Db, from: string, to: string) {
-  const [companies, days] = await asSystem(async () => [
+  const [companies, days, gone, whole] = await asSystem(async () => [
     await db.execute<Row>(sql`
       select t.slug, t.demo,
         ${sql.join(
@@ -33,19 +32,38 @@ export async function usageBetween(db: Db, from: string, to: string) {
       where t.deleted_at is null
       group by t.id order by t.slug`),
     await db.execute<{ day: string; requests: string }>(sql`
-      select day::text as day, sum(amount)::text as requests from tenant_usage
+      select day::text as day, sum(amount)::text as requests
+      from (select day, kind, amount from tenant_usage union all select day, kind, amount from usage_total) u
       where kind = 'map_requests' and day between ${from}::date and ${to}::date
       group by 1 order by 1`),
+    await db.execute<{ kind: CountedUsage; amount: string }>(sql`
+      select kind, sum(amount)::text as amount from usage_total
+      where kind <> 'database_bytes' and day between ${from}::date and ${to}::date
+      group by 1`),
+    await db.execute<{ day: string; bytes: string }>(sql`
+      select day::text as day, amount::text as bytes from usage_total
+      where kind = 'database_bytes' and day <= ${to}::date
+      order by day desc limit 1`),
   ]);
-  const measured = await getSetting<Measured>(db, MEASURED_KEY);
+  const said = await getSetting<RoutingAllowance>(db, ALLOWANCE_KEY);
+  const left = (kind: CountedUsage) => Number(gone.rows.find((r) => r.kind === kind)?.amount ?? 0);
   const kept = (n: string | null) => (n === null ? null : Number(n));
   return {
     from,
     to,
-    measuredAt: measured?.at ?? null,
-    databaseBytes: measured?.databaseBytes ?? null,
-    routingAllowance: await getSetting<RoutingAllowance>(db, ALLOWANCE_KEY),
+    measuredOn: whole.rows[0]?.day ?? null,
+    databaseBytes: kept(whole.rows[0]?.bytes ?? null),
+    // Once it has begun anew, what was left says nothing.
+    routingAllowance: said && Date.parse(said.resetsAt) > Date.now() ? said : null,
     mapRequestDays: days.rows.map((d) => ({ day: d.day, requests: Number(d.requests) })),
+    deletedTenants: {
+      requests: left("requests"),
+      serverMs: left("server_ms"),
+      sentBytes: left("sent_bytes"),
+      mapRequests: left("map_requests"),
+      addressLookups: left("address_lookups"),
+      emails: left("emails"),
+    },
     tenants: companies.rows.map((r) => ({
       slug: r.slug,
       demo: r.demo,

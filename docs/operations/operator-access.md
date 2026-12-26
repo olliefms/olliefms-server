@@ -178,7 +178,7 @@ included, at most 400), and what it had stored when last measured. There is noth
 | Number | What it is |
 | --- | --- |
 | `requests`, `serverMs` | Requests, and the time until their answers began. The time holds waiting too, so use it as a share of the whole, not as processor time |
-| `sentBytes` | Bytes sent in answer, headers, live updates and downloads included. The apps' own files count only if this server serves them |
+| `sentBytes` | Bytes handed to the connection in answer, headers, live updates and downloads included. The apps' own files count only if this server serves them |
 | `mapRequests` | Requests to the routing service. None with the built-in map |
 | `addressLookups` | Requests to the geocoding services |
 | `emails` | Sent through your mail server. A company's own mail server doesn't count |
@@ -187,11 +187,14 @@ included, at most 400), and what it had stored when last measured. There is noth
 
 - **Not for charging.** Counts are written every minute and as the server stops. One that is killed loses
   its last minute.
-- **Files and the database** are measured when the server starts and every 24 hours after, by the job
-  `usage.measure`, which reads every table once. `measuredAt` says when.
+- **Files and the database** are measured once a day by the job `usage.measure`, which reads every
+  table once. `measuredOn` says which day's numbers these are: the last by the end of the period.
 - **`routingAllowance`** is what openrouteservice last said is left of a key's allowance. It counts
-  everyone who uses that key, so it can be less than what your companies asked for.
-- **Kept 400 days,** and deleted with the company. It holds a number for a company, a day and a kind: nothing about a person. It is not in a
+  everyone who uses that key, so it can be less than what your companies asked for. `null` until it
+  says something after the allowance began anew.
+- **`deletedTenants`** adds up what companies used that are deleted since, and demos that ended. For a
+  share of the whole, count it in.
+- **Kept 400 days.** When a company is deleted its numbers go, and only the sums without its name stay. It holds a number for a company, a day and a kind: nothing about a person. It is not in a
   company's export.
 - Counting begins with the version that brings it: days before it are zero.
 

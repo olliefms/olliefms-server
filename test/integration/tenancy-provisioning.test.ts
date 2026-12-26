@@ -310,7 +310,7 @@ describe("a company's first owner", () => {
     const reader = await serviceHeaders([SCOPE.instanceRead]);
     const res = await usage("2026-12-01", "2026-12-31", reader);
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ from: "2026-12-01", to: "2026-12-31", measuredAt: null });
+    expect(res.body).toMatchObject({ from: "2026-12-01", to: "2026-12-31", measuredOn: null });
     expect((res.body.tenants as Json[]).map((x) => x.slug)).toContain("default");
     expect(
       (await usage("2026-12-01", "2026-12-31", await serviceHeaders([SCOPE.instanceWrite]))).status,

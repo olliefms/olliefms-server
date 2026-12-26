@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { setSetting } from "../db/schema/settings.js";
+import { getSetting, setSetting } from "../db/schema/settings.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
@@ -17,13 +17,20 @@ import { utcDay } from "./meter.js";
 
 export const MEASURE_JOB = "usage.measure";
 export const MEASURED_KEY = "usage.measured";
-export type Measured = { at: string; databaseBytes: number };
+export type Measured = { at: string };
 const KEEP_DAYS = 400;
 const DAY_MS = 24 * 3600_000;
 
 export const queueMeasure = (db: Db, runAfter = new Date()) =>
   // Instance-level: one job measures every tenant's.
   asSystem(() => enqueue(db, { kind: MEASURE_JOB, dedupeKey: MEASURE_JOB, maxAttempts: 5, runAfter }));
+
+// At boot: a day after the last time, so that servers started one after another
+// don't read every table each.
+export async function queueMeasureAtBoot(db: Db): Promise<void> {
+  const last = await getSetting<Measured>(db, MEASURED_KEY);
+  await queueMeasure(db, new Date(Math.max(Date.now(), last ? Date.parse(last.at) + DAY_MS : 0)));
+}
 
 type Table = { schema: string; name: string; bytes: string; columns: string[] };
 
@@ -65,11 +72,14 @@ export async function measureUsage(db: Db, now = new Date()): Promise<void> {
       where tenant.deleted_at is null
       order by 1, 3
       on conflict (tenant_id, day, kind) do update set amount = excluded.amount`);
-    await db.execute(
-      sql`delete from tenant_usage where day < ${utcDay(new Date(now.getTime() - KEEP_DAYS * DAY_MS))}::date`,
-    );
-    const size = await db.execute<{ n: string }>(sql`select pg_database_size(current_database())::text as n`);
-    const measured: Measured = { at: now.toISOString(), databaseBytes: Number(size.rows[0]?.n ?? 0) };
+    await db.execute(sql`
+      insert into usage_total (day, kind, amount)
+      values (${utcDay(now)}::date, 'database_bytes', pg_database_size(current_database()))
+      on conflict (day, kind) do update set amount = excluded.amount`);
+    const oldest = utcDay(new Date(now.getTime() - KEEP_DAYS * DAY_MS));
+    await db.execute(sql`delete from tenant_usage where day < ${oldest}::date`);
+    await db.execute(sql`delete from usage_total where day < ${oldest}::date`);
+    const measured: Measured = { at: now.toISOString() };
     await setSetting(db, MEASURED_KEY, measured);
   });
 }
@@ -77,7 +87,7 @@ export async function measureUsage(db: Db, now = new Date()): Promise<void> {
 export function measureHandler(db: Db): JobHandler {
   return {
     kind: MEASURE_JOB,
-    // It reads every table once: in the lane where hardly anything waits.
+    // It reads every table once: in the lane where the least waits (an import).
     lane: "import",
     outside: "never",
     recurring: true,

@@ -37,3 +37,23 @@ export const tenantUsage = pgTable(
     check("tenant_usage_amount", sql`${t.amount} >= 0`),
   ],
 );
+
+// The same of no company in particular: what companies used that are deleted
+// since, added up as their rows go, and the whole database when last measured
+// that day. Without it a past month would shrink with each demo that ends.
+export const usageTotal = pgTable(
+  "usage_total",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind", { enum: [...COUNTED_USAGE, "database_bytes"] }).notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.kind] }),
+    check(
+      "usage_total_kind_known",
+      sql`${t.kind} in (${sql.raw([...COUNTED_USAGE, "database_bytes"].map((k) => `'${k}'`).join(", "))})`,
+    ),
+    check("usage_total_amount", sql`${t.amount} >= 0`),
+  ],
+);

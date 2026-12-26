@@ -60,7 +60,7 @@ import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { planHandler } from "./trips/planJob.js";
-import { measureHandler, queueMeasure } from "./usage/measure.js";
+import { measureHandler, queueMeasureAtBoot } from "./usage/measure.js";
 import { startMeter } from "./usage/meter.js";
 import {
   queueUploadPrune,
@@ -245,8 +245,8 @@ export async function boot(
   await queueEmailPrune(db);
   // Daily: v2 exports sent to be imported and left lying (src/v2import/).
   await queueUploadPrune(db);
-  // At once and daily: how much of the files and the database is each company's.
-  await queueMeasure(db);
+  // Daily: how much of the files and the database is each company's.
+  await queueMeasureAtBoot(db);
   // Hourly: warns the owners of a company that is to be deleted.
   await queueDeletionNotices(db);
   // Every minute: broker tracking updates (the journal, webhooks, email).
@@ -320,7 +320,8 @@ export async function boot(
       stopping.abort();
       clearInterval(forgetting);
       unwatch();
-      await jobs.stop();
+      // Beside the jobs: one that is slow to end may take all the time there is.
+      await Promise.all([jobs.stop(), meter.flush()]);
       await eventBus.stop();
       // Else the pool waits for them, however long they take.
       endDownloads();

@@ -23,17 +23,24 @@ const Days = z
 const count = (description: string) => z.number().int().openapi({ description });
 const stored = (description: string) => z.number().int().nullable().openapi({ description });
 
+const counts = {
+  requests: count("Requests to this server"),
+  serverMs: count("Milliseconds until the answers to them began, waiting included"),
+  sentBytes: count("Bytes handed to the connection in answer to them"),
+  mapRequests: count("Requests to the routing service"),
+  addressLookups: count("Requests to the geocoding services"),
+  emails: count("Emails sent through the server's own mail server, not the tenant's"),
+};
+
 const Usage = z
   .object({
     from: z.string().date(),
     to: z.string().date(),
-    measuredAt: z
-      .string()
-      .datetime()
-      .nullable()
-      .openapi({ description: "When files and the database were last measured; null: not yet" }),
+    measuredOn: z.string().date().nullable().openapi({
+      description: "When files and the database were last measured by the last day; null: not by then",
+    }),
     databaseBytes: stored(
-      "The whole database at measuredAt, with the server's own part, which no tenant's databaseBytes has",
+      "The whole database on measuredOn, with the server's own part, which no tenant's databaseBytes has",
     ),
     routingAllowance: z
       .object({
@@ -46,22 +53,20 @@ const Usage = z
       .openapi({
         description:
           "What the hosted routing service (openrouteservice) last said is left of its allowance, whoever used it. " +
-          "null: it has said nothing, or another service or the built-in map is used",
+          "null: it has said nothing since the allowance last began anew, or is not used",
       }),
     mapRequestDays: z.array(z.object({ day: z.string().date(), requests: z.number().int() })).openapi({
       description: "Requests to the routing service, all tenants together, on days there were any",
+    }),
+    deletedTenants: z.object(counts).openapi({
+      description: "What tenants used that are deleted since, demos that ended among them, added up",
     }),
     tenants: z
       .array(
         z.object({
           slug: z.string(),
           demo: z.boolean(),
-          requests: count("Requests to this server"),
-          serverMs: count("Milliseconds until the answers to them began, waiting included"),
-          sentBytes: count("Bytes sent in answer to them"),
-          mapRequests: count("Requests to the routing service"),
-          addressLookups: count("Requests to the geocoding services"),
-          emails: count("Emails sent through the server's own mail server, not the tenant's"),
+          ...counts,
           fileBytes: stored("Its files, when last measured by the last day; null: not measured by then"),
           databaseBytes: stored("Its part of the database with indexes, measured with fileBytes"),
         }),

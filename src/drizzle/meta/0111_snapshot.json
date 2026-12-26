@@ -1,5 +1,5 @@
 {
-  "id": "5e9a1e0d-d5c2-4c7d-b214-128fac6f88d8",
+  "id": "2f6f53a6-32b7-4cd1-b8e8-b14e5bfcb691",
   "prevId": "7b552d16-7816-41ec-9a5e-c7376bfa9c28",
   "version": "7",
   "dialect": "postgresql",
@@ -29372,6 +29372,54 @@
         "tenant_usage_amount": {
           "name": "tenant_usage_amount",
           "value": "\"tenant_usage\".\"amount\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.usage_total": {
+      "name": "usage_total",
+      "schema": "",
+      "columns": {
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "usage_total_day_kind_pk": {
+          "name": "usage_total_day_kind_pk",
+          "columns": [
+            "day",
+            "kind"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "usage_total_kind_known": {
+          "name": "usage_total_kind_known",
+          "value": "\"usage_total\".\"kind\" in ('requests', 'server_ms', 'sent_bytes', 'map_requests', 'address_lookups', 'emails', 'database_bytes')"
+        },
+        "usage_total_amount": {
+          "name": "usage_total_amount",
+          "value": "\"usage_total\".\"amount\" >= 0"
         }
       },
       "isRLSEnabled": false

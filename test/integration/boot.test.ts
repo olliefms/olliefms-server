@@ -1,9 +1,13 @@
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
 import { principal } from "../../src/db/schema/index.js";
 import { getSetting } from "../../src/db/schema/settings.js";
 import { defineModule } from "../../src/module-api/index.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
+import { queueMeasure } from "../../src/usage/measure.js";
+import { noteUsage } from "../../src/usage/meter.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 let t: TestDb;
@@ -42,6 +46,46 @@ describe("boot", () => {
     } finally {
       warn.mockRestore();
       log.mockRestore();
+    }
+  });
+
+  it("writes down what was used before it waits for a job that is slow to end", async () => {
+    const config = loadConfig({
+      DATABASE_URL: t.url,
+      AUTH_SECRET: "t".repeat(40),
+      PUBLIC_BASE_URL: "http://localhost:3000",
+      RP_ID: "localhost",
+    });
+    const b = await boot(config, "9.9.9");
+    const other = new pg.Client({ connectionString: t.url });
+    await other.connect();
+    try {
+      await other.query("begin; lock table blob in access exclusive mode");
+      await queueMeasure(b.db);
+      const waiting = async () => {
+        const { rows } = await other.query(
+          "select 1 from pg_locks where relation = 'blob'::regclass and not granted",
+        );
+        return rows.length;
+      };
+      await vi.waitFor(async () => expect(await waiting()).toBe(1), { timeout: 20_000 });
+      noteUsage("emails", 3, DEFAULT_TENANT_ID);
+      let stopped = false;
+      const stop = b.stop().then(() => {
+        stopped = true;
+      });
+      const written = async () =>
+        (
+          await other.query(
+            "select set_config('app.tenant_scope', 'all', true); select sum(amount)::int as n from tenant_usage where kind = 'emails'",
+          )
+        ).at(-1)?.rows[0]?.n;
+      await vi.waitFor(async () => expect(await written()).toBe(3), { timeout: 5000 });
+      expect(stopped).toBe(false);
+      await other.query("rollback");
+      await stop;
+    } finally {
+      await other.end();
     }
   });
 

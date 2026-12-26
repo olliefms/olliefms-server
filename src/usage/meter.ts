@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import { sql } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import type { Db } from "../db/client.js";
 import { setSetting } from "../db/schema/settings.js";
-import type { CountedUsage } from "../db/schema/usage.js";
+import { COUNTED_USAGE, type CountedUsage } from "../db/schema/usage.js";
 import { asSystem, currentTenantId } from "../tenancy/context.js";
 
 // Counts what each company uses of what costs money (docs/design/usage.md), in
@@ -70,36 +71,59 @@ export async function flushUsage(db: Db): Promise<void> {
   if (said) await setSetting(db, ALLOWANCE_KEY, said);
 }
 
-export function startMeter(db: Db, everyMs = FLUSH_MS): { stop: () => Promise<void> } {
-  const flush = () =>
+// A company's rows are about to go: what it used stays in the sums, without its
+// name. In its own tenant.
+export async function keepUsageOfGone(tx: Pick<Db, "execute">): Promise<void> {
+  await tx.execute(sql`
+    insert into usage_total (day, kind, amount)
+    select day, kind, amount from tenant_usage
+    where tenant_id = ollie_current_tenant() and kind = any(${sql.param([...COUNTED_USAGE])}::text[])
+    order by 1, 2
+    on conflict (day, kind) do update set amount = usage_total.amount + excluded.amount`);
+}
+
+export type Meter = { flush: () => Promise<void>; stop: () => Promise<void> };
+
+export function startMeter(db: Db, everyMs = FLUSH_MS): Meter {
+  const write = () =>
     flushUsage(db).catch((err) =>
       console.warn("usage could not be written, trying again:", err instanceof Error ? err.message : err),
     );
   let writing = Promise.resolve();
-  const timer = setInterval(() => {
-    writing = writing.then(flush);
-  }, everyMs);
+  const flush = () => {
+    writing = writing.then(write);
+    return writing;
+  };
+  const timer = setInterval(flush, everyMs);
   timer.unref();
   return {
+    flush,
     stop: () => {
       clearInterval(timer);
-      return writing.then(flush);
+      return flush();
     },
   };
 }
 
+// Bytes of a connection already counted.
+const counted = new WeakMap<Socket, number>();
+
 // Counts every request of a company: that it was made, how long until its
-// answer began (waiting for the database included), and every byte its answer
-// put on the wire, live streams and downloads to their end.
+// answer began (waiting for the database included), and every byte of its
+// answer handed to the connection, live streams and downloads to their end.
 export const meterRequests: MiddlewareHandler = async (c, next) => {
   const tenantId = currentTenantId();
   // Not there in tests, which call the app without a server.
   const env = c.env as { incoming?: IncomingMessage; outgoing?: ServerResponse } | undefined;
   const socket = env?.incoming?.socket;
   if (env?.outgoing && socket) {
-    // Requests on one connection come one after another.
-    const before = socket.bytesWritten;
-    env.outgoing.once("close", () => noteUsage("sent_bytes", socket.bytesWritten - before, tenantId));
+    // Answers on one connection end one after another, even where the requests
+    // came all at once: each has what was written since the one before ended.
+    env.outgoing.once("close", () => {
+      const written = socket.bytesWritten;
+      noteUsage("sent_bytes", written - (counted.get(socket) ?? 0), tenantId);
+      counted.set(socket, written);
+    });
   }
   const started = performance.now();
   try {

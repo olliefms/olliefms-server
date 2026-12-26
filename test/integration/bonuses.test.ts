@@ -213,21 +213,24 @@ describe("a bonus from the trips to the pay statement", () => {
     late = await haul(who.id, inMonth(-1, 9), 1500, { late: 45 });
     // The month before, and this month: another period's.
     await haul(who.id, inMonth(-2, 9), 7000, { late: 300 });
-    prog = await program({
-      who: { driverIds: [who.id] },
-      base: { basis: "per_mile", rate: 0.02 },
-      musts: [{ measure: "preventable_accidents", goal: 0 }],
-      extras: [
-        {
-          measure: "on_time_percent",
-          basis: "amount",
-          steps: [
-            { goal: 75, rate: 40 },
-            { goal: 100, rate: 90 },
-          ],
-        },
-      ],
-    });
+    prog = await program(
+      {
+        who: { driverIds: [who.id] },
+        base: { basis: "per_mile", rate: 0.02 },
+        musts: [{ measure: "preventable_accidents", goal: 0 }],
+        extras: [
+          {
+            measure: "on_time_percent",
+            basis: "amount",
+            steps: [
+              { goal: 75, rate: 40 },
+              { goal: 100, rate: 90 },
+            ],
+          },
+        ],
+      },
+      { name: `Program ${++n} bonus` },
+    );
     expect(prog).toMatchObject({ status: "running", next: null, rules: { graceMinutes: 15 } });
     const r = await review(prog.id);
     const mine = r.items.find((i) => i.key === LAST) as Rec;
@@ -342,6 +345,7 @@ describe("a bonus from the trips to the pay statement", () => {
     const line = (s.lines as Rec[]).find((l) => l.adjustmentId === award.adjustmentId) as Rec;
     expect(line).toMatchObject({
       kind: "adjustment",
+      description: expect.stringMatching(/^Program \d+ bonus, [A-Z][a-z]+ \d{4}$/),
       amount: 150,
       detail: { adjustmentKind: "bonus", bonus: { awardId: award.id, name: prog.name, from: month(-1) } },
     });

@@ -386,7 +386,8 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       kind: "adjustment",
       driverId: a.driverId,
       occurredOn: a.occurredOn,
-      description: `${ADJUSTMENT_LABEL[a.kind]}: ${a.note}${a.reference ? ` (${a.reference})` : ""}`,
+      // "Safety bonus, March 2027" says it is a bonus already.
+      description: `${a.kind === "bonus" && /bonus/i.test(a.note) ? "" : `${ADJUSTMENT_LABEL[a.kind]}: `}${a.note}${a.reference ? ` (${a.reference})` : ""}`,
       amount: earning ? Number(a.amount) : -Number(a.amount),
       itemKey: `adjustment:${a.id}`,
       adjustmentId: a.id,

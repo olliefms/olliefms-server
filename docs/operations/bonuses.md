@@ -174,7 +174,8 @@ approved (409 `bonus-changed`). Paying another amount, or declining, needs a rea
 the driver reads.
 
 An approved bonus becomes a pay adjustment dated the last day of the period, and goes on
-the driver's next statement as a line of its own, `Bonus: Safe and on time, Q1 2027`, with
+the driver's next statement as a line of its own, `Bonus: Safe and on time, Q1 2027`
+(or `Safety bonus, Q1 2027`, when the program's name says bonus), with
 how it was worked out in the line's `detail.bonus`. The adjustment's amount, note and day change
 only here (409 `bonus-decided`): `POST /v1/bonus-awards/{id}/undo` voids it, unless an
 approved statement pays it already (409 `settled`). Nothing is ever taken back by itself.

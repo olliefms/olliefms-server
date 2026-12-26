@@ -36,9 +36,9 @@ import {
 } from "../policy/settlements.js";
 import { tenantPaySchedule } from "./compute.js";
 import { renderSettlementPdf } from "./pdf.js";
+import { checkSchedule } from "./schedule.js";
 import {
   approveSettlement,
-  checkSchedule,
   createAdjustment,
   createDeduction,
   createEscrowAccount,

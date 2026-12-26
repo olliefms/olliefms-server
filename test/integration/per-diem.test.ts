@@ -910,6 +910,9 @@ describe("where per diem comes from", () => {
     expect(done).toMatchObject({ earnings: 500, netPay: 500, perDiem: { taxFree: 320, fromPay: 320 } });
     expect((await send(owner, "GET", `/v1/settlements/${s.id}/pdf`)).status).toBe(200);
     const pl = await ok(send(owner, "GET", `/v1/settlements/${s.id}`));
+    expect(
+      (pl.lines as unknown as Rec[]).map((l) => String(l.description).replace(/TR-[\d-]+/, "TR-1")),
+    ).toEqual(["Trip TR-1, Mileage (1,000 Loaded)", "Less per diem", "Per diem, 4 days at $80.00"]);
     expect((pl.lines as Line[])[1]?.detail).toEqual({ perDiemFromPay: true });
   });
 

@@ -66,10 +66,7 @@ type Frame = { id: string; driverId: string; periodStart: string; periodEnd: str
 
 const DAY_MS = 86_400_000;
 const c = (n: number) => Math.round(n * 100);
-const usd = (cents: number) =>
-  `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const tenth = (n: number) => Math.round(n * 10) / 10;
-const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
 // What a trip counts for: dollars in cents, or miles. Null: not known yet.
 function countOf(t: OwnTrip, k: Kept): number | null {
@@ -244,9 +241,7 @@ export async function minimumPayOf(
   const lines: Line[] = credits.map((k) => ({
     kind: "minimum_pay_credit",
     occurredOn: s.periodStart,
-    description: `Minimum pay already paid on ${k.number} for trip${k.trips.length === 1 ? "" : "s"} ${k.trips
-      .map((t) => numberOf(t.tripId))
-      .join(", ")}`,
+    description: `Less minimum pay paid on ${k.number}`,
     amount: -k.cents / 100,
     itemKey: "",
     detail: {
@@ -375,14 +370,11 @@ export async function minimumPayOf(
     rateMissing: miles && short > 0 && rate === null,
   };
   if (topUp > 0) {
-    const missed = daysMissed ? `, ${num(daysMissed)} day${daysMissed === 1 ? "" : "s"} not available` : "";
     const { from: _, ...frozen } = on;
     lines.push({
       kind: "minimum_pay",
       occurredOn: s.periodEnd,
-      description: miles
-        ? `Minimum of ${num(minimum)} miles${missed}: ${num(counted)} counted, ${num(short)} short at $${String(rate)} a mile`
-        : `Minimum pay of ${usd(minimum)}${missed}: ${usd(counted)} counted`,
+      description: "Minimum pay top-up",
       amount: topUp / 100,
       itemKey: "",
       detail: {

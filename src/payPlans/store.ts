@@ -10,8 +10,7 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { nameTaken, payPlanInUse, payPlansInUse, payPlanUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { keepingFirstDays } from "../perDiem/terms.js";
-import type { PaySchedule } from "../settlements/schedule.js";
-import { checkSchedule } from "../settlements/store.js";
+import { checkSchedule, type PaySchedule } from "../settlements/schedule.js";
 import { companyPlan, type PayPlanRow } from "./resolve.js";
 
 // Every write to the pay_plan table but its per diem and minimum pay terms

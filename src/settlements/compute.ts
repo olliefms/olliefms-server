@@ -131,12 +131,35 @@ const DEDUCTION_LABEL: Record<PayDeductionKind, string> = {
   escrow_deposit: "Escrow deposit",
   other: "Deduction",
 };
-const METHOD_LABEL: Record<string, string> = {
-  per_mile: "per mile",
-  percent: "percent",
-  hourly: "hourly",
-  flat: "flat",
-};
+
+// What a trip's pay is worked out from, in a few words: "Mileage (23 Empty,
+// 437 Loaded)". Every statement line is short; the rest is in its detail.
+export function basisOf(pay: DriverPayView): string {
+  const n = (x: number) => x.toLocaleString("en-US");
+  const rates = pay.wagePercent === null ? "" : `, ${pay.wagePercent}% rates`;
+  if (pay.method === "per_mile") {
+    const { loaded, deadhead } = pay;
+    const miles = [
+      ...(deadhead.miles ? [`${n(deadhead.miles)} Empty`] : []),
+      // A cancelled trip pays none of its loaded miles.
+      ...(loaded.miles && loaded.amount !== 0 ? [`${n(loaded.miles)} Loaded`] : []),
+    ];
+    return `Mileage${miles.length ? ` (${miles.join(", ")})` : ""}${rates}`;
+  }
+  if (pay.method === "percent") {
+    // The number only when fuel surcharge and accessorials pay the same.
+    const { revenuePercent, fuelSurchargePercent, accessorialPercent } = pay.rates;
+    const all = [revenuePercent, fuelSurchargePercent, accessorialPercent].map((r) => r.value);
+    const percent = all[0] ?? null;
+    const same = percent !== null && all.every((v) => v === null || v === percent);
+    return `${same ? `${n(percent)}%` : "Percent"} of Revenue${rates}`;
+  }
+  if (pay.method === "hourly") {
+    const { hours } = pay.hourly;
+    return `${hours === null ? "Hourly" : `${n(hours)} Hour${hours === 1 ? "" : "s"}`}${rates}`;
+  }
+  return `Flat Rate${rates}`;
+}
 
 const blank = {
   tripId: null,
@@ -286,7 +309,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       kind: "trip_pay",
       driverId: d.driverId,
       occurredOn: d.on,
-      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${pay.wagePercent === null ? "" : ` at ${pay.wagePercent}% of the full rate`}${team ? `, ${nameOf(d.driverId)}` : ""}`,
+      description: `${what}, ${basisOf(pay)}${team ? `, ${nameOf(d.driverId)}` : ""}`,
       amount: pay.total,
       itemKey: `trip:${d.tripId}:${d.driverId}`,
       tripId: d.tripId,

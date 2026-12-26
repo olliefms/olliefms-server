@@ -116,8 +116,8 @@ async function signIn(ask: Ask = {}) {
   });
   return { text, tokens };
 }
-const UNSUITABLE = "cannot work with the application";
-const refused = async (res: Response, why = "could not check the application") => {
+const UNSUITABLE = "work with this server";
+const refused = async (res: Response, why = "be checked. Try again") => {
   expect(res.status).toBe(400);
   expect(res.headers.get("location")).toBeNull();
   expect(await res.text()).toContain(why);
@@ -601,7 +601,7 @@ describe("limits and administration", () => {
     const was = idp.cimd;
     try {
       idp.cimd = { hosts: ["claude.ai"], scopes: null };
-      await refused(await authorize(), "does not accept the application");
+      await refused(await authorize(), "allow the app that sent you here");
       const refresh = await kit.refresh(tokens.body.refresh_token as string, AGENT);
       expect(refresh.res.status).toBe(400);
       expect(refresh.body.error).toBe("invalid_grant");

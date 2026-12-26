@@ -120,9 +120,9 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) => `${str(d.tripNumber, "A trip")} is running late`,
     body: (d) =>
-      `${str(d.stopName, "A stop")}: about ${Number(d.lateMinutes) || 0} minutes past the appointment` +
-      (d.opensAt ? `. Closed by then; opens ${str(d.opensAt).slice(0, 16).replace("T", " ")}` : "") +
-      (d.appointmentRequired ? ". Takes trucks by appointment only" : ""),
+      `${str(d.stopName, "A stop")}: about ${Number(d.lateMinutes) || 0} min late` +
+      (d.opensAt ? `. Closed at that time; opens ${str(d.opensAt).slice(0, 16).replace("T", " ")}` : "") +
+      (d.appointmentRequired ? ". Appointment only" : ""),
     path: tripPath,
   },
   "check_call.delayed": {
@@ -147,7 +147,7 @@ export const NOTIFICATION_TYPES = {
     webhook: true,
     urgency: "high",
     title: (d) => `New trip ${str(d.tripNumber)}`.trim(),
-    body: (d) => (d.firstStop ? `First stop: ${str(d.firstStop)}` : "A trip was dispatched to you"),
+    body: (d) => (d.firstStop ? `First stop: ${str(d.firstStop)}` : "Dispatched to you"),
     path: tripPath,
   },
   "trip.changed": {
@@ -158,15 +158,15 @@ export const NOTIFICATION_TYPES = {
     body: (d) => {
       switch (d.change) {
         case "cancelled":
-          return "The trip was cancelled";
+          return "Trip cancelled";
         case "tonu":
-          return "The trip was cancelled (truck ordered not used)";
+          return "Trip cancelled (truck ordered, not used)";
         case "undispatched":
-          return "The trip was taken back; wait for dispatch";
+          return "No longer dispatched. Wait for dispatch";
         case "reassigned":
-          return "The trip is no longer yours";
+          return "No longer your trip";
         default:
-          return changesSaid(d) || "Its stops changed; check the trip";
+          return changesSaid(d) || "Check the stops";
       }
     },
     path: tripPath,
@@ -188,12 +188,9 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) =>
       d.stage === "overdue"
-        ? `The ${str(d.quarter)} IFTA return is past due`
-        : `The ${str(d.quarter)} IFTA return is due ${str(d.dueOn)}`,
-    body: (d) =>
-      d.stage === "overdue"
-        ? `It was due on ${str(d.dueOn)} and no filing is recorded. File it, then record the filing.`
-        : "No filing is recorded yet. Clear the return's warnings, file it, then record the filing.",
+        ? `${str(d.quarter)} IFTA return past due`
+        : `${str(d.quarter)} IFTA return due ${str(d.dueOn)}`,
+    body: (d) => (d.stage === "overdue" ? `Due ${str(d.dueOn)}. No filing recorded.` : "No filing recorded."),
     path: (_e, d) => `/ifta/returns/${str(d.quarter)}`,
   },
   "expense.reviewed": {
@@ -238,7 +235,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) =>
       d.unsafe === true
-        ? `Unsafe: ${str(d.subject, "a unit")} reported out of order`
+        ? `Unsafe to drive: ${str(d.subject, "a unit")}`
         : `Defect reported on ${str(d.subject, "a unit")}`,
     body: (d) => `${str(d.category).replaceAll("_", " ")}: ${str(d.description)}`.replace(/^: /, ""),
     path: (_e, d) => `/maintenance/defects/${str(d.defectId)}`,
@@ -261,11 +258,11 @@ export const NOTIFICATION_TYPES = {
     scopes: [SCOPE.scaleTicketsRead],
     webhook: true,
     urgency: "high",
-    title: (d) => `Truck ${str(d.truckNumber, "?")} weighed over the limit`,
+    title: (d) => `Truck ${str(d.truckNumber, "?")} overweight`,
     body: (d) => {
       const pounds = (Number(d.overLbs) || 0).toLocaleString("en-US");
       const where = d.over === "gross" ? "gross" : `on the ${str(d.over, "axle")} axles`;
-      return `${pounds} lb over ${where}${d.tripNumber ? `, trip ${str(d.tripNumber)}` : ""}. The ticket says what to move.`;
+      return `${pounds} lb over ${where}${d.tripNumber ? `, trip ${str(d.tripNumber)}` : ""}`;
     },
     path: (e) => `/scale-tickets/${e.id}`,
   },
@@ -274,7 +271,7 @@ export const NOTIFICATION_TYPES = {
     webhook: true,
     urgency: "high",
     title: (d) => `Warning about ${str(d.facilityName, "a stop")}`,
-    body: (d) => str(d.text, "Someone marked a danger there; open the trip"),
+    body: (d) => str(d.text, "Hazard reported. Open the trip"),
     path: tripPath,
   },
   "facility_tip.review": {
@@ -283,10 +280,10 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) =>
       d.reason === "hazard"
-        ? `A driver warns of a danger at ${str(d.facilityName, "a facility")}`
+        ? `Hazard reported at ${str(d.facilityName, "a facility")}`
         : d.reason === "conflicting"
           ? `Drivers disagree about ${str(d.facilityName, "a facility")}`
-          : `A tip about ${str(d.facilityName, "a facility")} may be out of date`,
+          : `Tip may be out of date: ${str(d.facilityName, "a facility")}`,
     body: (d) => `${str(d.topic).replaceAll("_", " ")}${d.text ? `: ${str(d.text)}` : ""}`,
     path: (_e, d) => `/facilities/${str(d.facilityId)}`,
   },
@@ -296,7 +293,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) => `A driver added trailer ${str(d.unitNumber)}`,
     body: (d) =>
-      `${str(d.ownerName, "Owner not given")}, hooked to truck ${str(d.truckNumber)}. Check the details or merge it.`,
+      `${str(d.ownerName, "Owner not given")}, on truck ${str(d.truckNumber)}. Confirm its details.`,
     path: (_e, d) => `/trailers/${str(d.trailerId)}`,
   },
   "trailer.moved_by_driver": {
@@ -305,7 +302,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) => `Trailer ${str(d.unitNumber)} moved to truck ${str(d.truckNumber)}`,
     body: (d) =>
-      `${d.ownerName ? `${str(d.ownerName)}'s trailer. ` : ""}A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
+      `${d.ownerName ? `${str(d.ownerName)}'s trailer. ` : ""}Was on truck ${str(d.fromTruckNumber)}.`,
     path: (_e, d) => `/trailers/${str(d.trailerId)}`,
   },
   "invoice.delivery_failed": {
@@ -314,7 +311,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) => `Invoice ${str(d.invoiceNumber, "")} was not delivered`.replace("  ", " "),
     body: (d) =>
-      `Load ${str(d.loadNumber, "?")}: ${str(d.reason, "the email could not be sent")}. Check the address and send it again.`,
+      `Load ${str(d.loadNumber, "?")}: ${str(d.reason, "the email could not be sent")}. Check the address and resend.`,
     path: (e) => `/invoices/${e.id}`,
   },
   "settlement.approved": {
@@ -349,7 +346,7 @@ export const NOTIFICATION_TYPES = {
     title: (d) =>
       `Pay ${str(d.driverName, "a driver")}: ${str(d.number, "a statement")} is due ${str(d.dueOn)}`,
     body: (d) =>
-      `Net pay ${dollars(d.netPay)}. A leased driver is paid within 15 days of their paperwork (49 CFR 376.12(f)).`,
+      `Net pay ${dollars(d.netPay)}. Leased drivers must be paid within 15 days of their paperwork.`,
     path: (e) => `/settlements/${e.id}`,
   },
   "escrow.interest_due": {
@@ -358,7 +355,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) => `Post escrow interest for ${str(d.driverName, "a driver")}`,
     body: (d) =>
-      `${str(d.accountName, "Escrow")} holds ${dollars(d.balance)} with no interest posted since ${str(d.since, "it opened")} (49 CFR 376.12(k)).`,
+      `${str(d.accountName, "Escrow")}: ${dollars(d.balance)}, no interest since ${str(d.since, "it opened")}.`,
     path: (e) => `/escrow-accounts/${e.id}`,
   },
   "escrow.return_due": {
@@ -367,7 +364,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) => `Return ${str(d.driverName, "a driver")}'s escrow by ${str(d.dueOn)}`,
     body: (d) =>
-      `${str(d.accountName, "Escrow")} still holds ${dollars(d.balance)}. It is due back within 45 days of the lease ending (49 CFR 376.12(k)).`,
+      `${str(d.accountName, "Escrow")}: ${dollars(d.balance)}, due back within 45 days of the lease ending.`,
     path: (e) => `/escrow-accounts/${e.id}`,
   },
   "receivables.follow_up": {
@@ -376,11 +373,11 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) =>
       d.reason === "promise_broken"
-        ? `${str(d.customerName, "A customer")} missed its promise to pay ${str(d.invoiceNumber, "an invoice")}`
+        ? `${str(d.customerName, "A customer")} missed a promised payment on ${str(d.invoiceNumber, "an invoice")}`
         : `Follow up on ${str(d.invoiceNumber, "an invoice")} with ${str(d.customerName, "the customer")}`,
     body: (d) =>
       d.reason === "promise_broken"
-        ? `Promised by ${str(d.promisedOn)}; ${dollars(d.balance)} is still owed.`
+        ? `Promised by ${str(d.promisedOn)}. ${dollars(d.balance)} still owed.`
         : `${dollars(d.balance)} owed, due ${str(d.dueOn)}. Last note: ${str(d.note, "none")}`.slice(0, 200),
     path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
   },
@@ -392,11 +389,7 @@ export const NOTIFICATION_TYPES = {
       d.stage === "past"
         ? `${str(d.factorName, "The factor")} may now charge back ${str(d.invoiceNumber, "an invoice")}`
         : `${str(d.invoiceNumber, "An invoice")} reaches recourse with ${str(d.factorName, "the factor")} on ${str(d.recourseOn)}`,
-    body: (d) =>
-      `${str(d.customerName, "The customer")} still owes ${dollars(d.balance)}. Collect it or plan for the chargeback.`.slice(
-        0,
-        200,
-      ),
+    body: (d) => `${str(d.customerName, "The customer")} still owes ${dollars(d.balance)}.`.slice(0, 200),
     path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
   },
   "factoring.submit_failed": {
@@ -405,10 +398,7 @@ export const NOTIFICATION_TYPES = {
     urgency: "high",
     title: (d) => `Schedule ${str(d.number)} did not reach ${str(d.factorName, "the factor")}`,
     body: (d) =>
-      `${str(d.reason, "The factor's system refused it")}. It is a draft again: submit it again.`.slice(
-        0,
-        200,
-      ),
+      `${str(d.reason, "The factor's system refused it")}. Back to draft: submit it again.`.slice(0, 200),
     path: (e) => `/factoring/schedules/${e.id}`,
   },
   "tablet.silent": {
@@ -417,13 +407,13 @@ export const NOTIFICATION_TYPES = {
     urgency: "normal",
     title: (d) => `No word from truck ${str(d.truckNumber, "?")}'s tablet`,
     body: (d) => {
-      const last = d.seenAt ? `Last heard ${clock(str(d.seenAt))}` : "Not heard since it was paired";
+      const last = d.seenAt ? `Last heard ${clock(str(d.seenAt))}` : "Not heard since pairing";
       const battery = typeof d.batteryPercent === "number" ? `, battery ${d.batteryPercent}%` : "";
       const power = d.onPower === true ? ", on power" : d.onPower === false ? ", off power" : "";
       return [
         `${last}${power}${battery}`,
         `${d.tripSilent ? "Nothing else heard from" : "On"} trip ${str(d.tripNumber)}${d.tripSilent ? " either" : ""}`,
-        `Ask ${str(d.driverName, "the driver")} to check that it has power and Cab is open`,
+        `Ask ${str(d.driverName, "the driver")} to check its power and open Cab`,
       ].join(". ");
     },
     path: (_e, d) => `/trucks/${str(d.truckId)}`,
@@ -433,7 +423,7 @@ export const NOTIFICATION_TYPES = {
     webhook: false,
     urgency: "normal",
     title: () => "A webhook was turned off",
-    body: (d) => `${str(d.url)} kept failing. Fix it and turn it back on.`,
+    body: (d) => `${str(d.url)} kept failing. Fix it, then turn it on.`,
     path: (e) => `/settings/webhooks/${e.id}`,
   },
 } as const satisfies Record<string, NotificationType>;

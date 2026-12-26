@@ -59,14 +59,14 @@ describe("what the office is told", () => {
   it("says what was last known", () => {
     expect(title(data)).toBe("No word from truck 101's tablet");
     expect(body(data)).toBe(
-      "Last heard Wed, Dec 23, 8:10 AM, on power, battery 80%. On trip T-7. Ask Dana to check that it has power and Cab is open",
+      "Last heard Wed, Dec 23, 8:10 AM, on power, battery 80%. On trip T-7. Ask Dana to check its power and open Cab",
     );
     expect(body({ ...data, tripSilent: true })).toContain("Nothing else heard from trip T-7 either.");
     expect(path({ kind: "device", id: "d" }, data)).toBe("/trucks/t1");
   });
   it("manages with nothing known", () => {
     expect(body({ ...data, seenAt: null, onPower: null, batteryPercent: null, driverName: null })).toBe(
-      "Not heard since it was paired. On trip T-7. Ask the driver to check that it has power and Cab is open",
+      "Not heard since pairing. On trip T-7. Ask the driver to check its power and open Cab",
     );
   });
 });

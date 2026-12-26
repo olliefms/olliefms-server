@@ -29,7 +29,7 @@ import { firstPartyClient, passwordAttempt } from "../helpers/tokens.js";
 // case makes one or two requests; the clock moves only when a case moves it.
 
 const PASSWORD = "correct horse battery";
-const RATE_LIMITED_TEXT = "Too many requests came from your network. Wait a minute and try again.";
+const RATE_LIMITED_TEXT = "Too many requests from your network. Wait a minute and try again.";
 const EVIL = "https://evil.example.com";
 const LISTED = "https://app.example.com";
 // Hybrid apps' webviews: an Origin no CORS_ORIGINS can list, and no browser page can send.
@@ -330,7 +330,7 @@ describe("spending", () => {
       const res = await send(path, a, { headers });
       expect(res.status).toBe(403);
       expect(res.headers.get("location")).toBeNull();
-      expect(await res.text()).toContain("did not come from this server");
+      expect(await res.text()).toContain("come from this server");
     }
     expect(remaining("authorize", a)).toBe(LIMITS.authorize.burst);
   });

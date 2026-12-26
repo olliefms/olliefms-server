@@ -1,5 +1,5 @@
 {
-  "id": "7a7a4689-f7c0-44bd-9a37-8bf2fff752ed",
+  "id": "e8013d00-31fc-4baf-831f-d5f875f58950",
   "prevId": "f2c011a8-e8bc-462f-af73-e5635648088d",
   "version": "7",
   "dialect": "postgresql",
@@ -1454,12 +1454,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -1628,21 +1622,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "trailer_fleet_idx": {
-          "name": "trailer_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -1652,19 +1631,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_fleet_id_fleet_id_fk": {
-          "name": "trailer_fleet_id_fleet_id_fk",
-          "tableFrom": "trailer",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -1974,12 +1940,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -2148,21 +2108,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "truck_fleet_idx": {
-          "name": "truck_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -2172,19 +2117,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_fleet_id_fleet_id_fk": {
-          "name": "truck_fleet_id_fleet_id_fk",
-          "tableFrom": "truck",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -8176,12 +8108,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fleet_id": {
-          "name": "fleet_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "phone": {
           "name": "phone",
           "type": "text",
@@ -8481,21 +8407,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "driver_fleet_idx": {
-          "name": "driver_fleet_idx",
-          "columns": [
-            {
-              "expression": "fleet_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -8518,19 +8429,6 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "driver_fleet_id_fleet_id_fk": {
-          "name": "driver_fleet_id_fleet_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "fleet",
-          "columnsFrom": [
-            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -10187,99 +10085,6 @@
           "value": "jsonb_typeof(\"facility\".\"contacts\") = 'array'"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.fleet": {
-      "name": "fleet",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "fleet_name_unique": {
-          "name": "fleet_name_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "fleet_created_by_principal_id_fk": {
-          "name": "fleet_created_by_principal_id_fk",
-          "tableFrom": "fleet",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.facility_tip": {
@@ -21254,6 +21059,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "funding": {
+          "name": "funding",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wage_percent": {
+          "name": "wage_percent",
+          "type": "numeric(7, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "drivers_choose": {
+          "name": "drivers_choose",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "joined": {
+          "name": "joined",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
         "starts_on": {
           "name": "starts_on",
           "type": "date",
@@ -21440,6 +21269,14 @@
         "per_diem_terms_shares": {
           "name": "per_diem_terms_shares",
           "value": "\"per_diem_terms\".\"leaving_share\" in (0, 50, 75, 100) and \"per_diem_terms\".\"returning_share\" in (0, 50, 75, 100)"
+        },
+        "per_diem_terms_funding_known": {
+          "name": "per_diem_terms_funding_known",
+          "value": "\"per_diem_terms\".\"funding\" in ('on_top', 'lower_rate', 'from_total')"
+        },
+        "per_diem_terms_wage_percent": {
+          "name": "per_diem_terms_wage_percent",
+          "value": "\"per_diem_terms\".\"wage_percent\" > 0 and \"per_diem_terms\".\"wage_percent\" < 100"
         },
         "per_diem_terms_home_miles": {
           "name": "per_diem_terms_home_miles",
@@ -28400,6 +28237,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "per_diem_funding": {
+          "name": "per_diem_funding",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wage_percent": {
+          "name": "wage_percent",
+          "type": "numeric(7, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "taken_at": {
           "name": "taken_at",
           "type": "timestamp with time zone",
@@ -28472,6 +28321,10 @@
         "trip_pay_snapshot_pay_percent_range": {
           "name": "trip_pay_snapshot_pay_percent_range",
           "value": "\"trip_pay_snapshot\".\"revenue_percent\" <= 100 and \"trip_pay_snapshot\".\"fuel_surcharge_percent\" <= 100 and \"trip_pay_snapshot\".\"accessorial_percent\" <= 100"
+        },
+        "trip_pay_snapshot_per_diem": {
+          "name": "trip_pay_snapshot_per_diem",
+          "value": "\"trip_pay_snapshot\".\"per_diem_funding\" in ('none', 'on_top', 'lower_rate', 'from_total')\n        and (\"trip_pay_snapshot\".\"wage_percent\" is not null) = (\"trip_pay_snapshot\".\"per_diem_funding\" is not null and \"trip_pay_snapshot\".\"per_diem_funding\" = 'lower_rate')"
         }
       },
       "isRLSEnabled": false

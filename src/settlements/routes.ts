@@ -155,9 +155,19 @@ const Settlement = z
       .object({
         taxFree: z.number().openapi({ description: "Up to the IRS limit: not wages" }),
         overLimit: z.number().openapi({ description: "Over the limit: taxed like other pay" }),
+        fromPay: z.number().openapi({
+          description:
+            "Of taxFree, what came out of the trips' pay (per diem out of a fixed total): the adjustment line " +
+            "with perDiemFromPay in its detail takes it off",
+        }),
         daysToReview: z
           .array(z.string())
           .openapi({ description: "Days away nobody can be sure of; approval waits for them" }),
+        daysWaiting: z.array(z.string()).openapi({
+          description:
+            "Days away left for a later statement: their trip's pay isn't on one yet or, out of a fixed total, there " +
+            "is no pay here to take it from. Approval doesn't wait for them",
+        }),
         homeMissing: z.boolean().openapi({
           description: "No home place with coordinates, so days can't be counted; approval waits for one",
         }),
@@ -237,6 +247,10 @@ const ApproveBody = z
     deductions: seenAmount.optional().openapi({ description: "The draft's deductions as reviewed" }),
     netPay: seenAmount.optional().openapi({ description: "The draft's netPay as reviewed" }),
     carriedOut: seenAmount.optional().openapi({ description: "The draft's carriedOut as reviewed" }),
+    perDiemTaxFree: seenAmount.optional().openapi({
+      description:
+        "The draft's perDiem.taxFree as reviewed (0 without one): out of a fixed total it changes no other",
+    }),
   })
   .strict()
   .openapi("SettlementApproval", {

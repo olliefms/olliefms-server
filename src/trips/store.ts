@@ -38,6 +38,7 @@ import {
   type ServiceType,
   type StopType,
   scaleTicket,
+  settlement,
   settlementLine,
   type TripStatus,
   type TripStopKind,
@@ -83,6 +84,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
+import { sentNow, termsFor } from "../perDiem/terms.js";
 import { addressOf, type FacilityAddress } from "../policy/facilities.js";
 import { type Fills, refill } from "../routing/legs.js";
 import { routesOf, stillAsked, tripFieldsOf } from "../routing/store.js";
@@ -159,6 +161,9 @@ export type TripDriver = {
   tripRates: PayRateColumns | null;
   // The rates as they resolved at dispatch; null before dispatch.
   snapshot: { rates: PayRateColumns; sources: Record<string, string | null> } | null;
+  // Per diem beside a lower rate: the percent of their rates the trip pays.
+  // Null: all of them.
+  wagePercent: number | null;
   // Hours entered for hourly pay (ST4); null: from the trip's own times.
   paidHours: number | null;
 };
@@ -550,9 +555,15 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
       driverId: tripPaySnapshot.driverId,
       rates: rateColumns(tripPaySnapshot),
       sources: tripPaySnapshot.sources,
+      wagePercent: tripPaySnapshot.wagePercent,
     })
     .from(tripPaySnapshot)
     .where(inArray(tripPaySnapshot.tripId, ids));
+  const lowered = await loweredPay(db, snapshots);
+  const unsent = rows.filter((r) => r.dispatchedAt === null && r.cancelledAt === null);
+  const unsentPay = await sentNow(db, [
+    ...new Set(unsent.flatMap((r) => [r.driverId, r.coDriverId]).filter((v): v is string => v !== null)),
+  ]);
   const ownRates = await db
     .select({
       tripId: tripDriverRates.tripId,
@@ -584,6 +595,11 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
             terminalRates: d.terminalId ? d.terminalRates : null,
             tripRates: ownRates.find((x) => x.tripId === tripId && x.driverId === id)?.rates ?? null,
             snapshot: snap ? { rates: snap.rates, sources: snap.sources } : null,
+            wagePercent: snap
+              ? (lowered.get(`${tripId}:${id}`) ?? null)
+              : unsent.some((r) => r.id === tripId)
+                ? (unsentPay.get(d.id)?.wagePercent ?? null)
+                : null,
             paidHours: entered ? Number(entered.hours) : null,
           },
         ]
@@ -2213,6 +2229,49 @@ export async function applyGeofenceTimes(
   return true;
 }
 
+// What an approved trip line paid of the rates; null: all of them.
+export const percentPaid = (detail: Record<string, unknown> | null): number | null =>
+  typeof detail?.wagePercent === "number" ? detail.wagePercent : null;
+
+// The percent paid of a trip sent at a lower rate beside per diem. A driver no
+// longer paid per diem gets the full rates for what is on no approved
+// statement: the rate was lowered for the per diem.
+async function loweredPay(
+  db: Pick<Tx, "select">,
+  snapshots: Array<{ tripId: string; driverId: string; wagePercent: string | null }>,
+) {
+  const out = new Map<string, number>();
+  const sent = snapshots.filter((s) => s.wagePercent !== null);
+  if (!sent.length) return out;
+  const crew = await termsFor(db, [...new Set(sent.map((s) => s.driverId))]);
+  const lines = await db
+    .select({
+      tripId: settlementLine.tripId,
+      driverId: settlementLine.driverId,
+      detail: settlementLine.detail,
+    })
+    .from(settlementLine)
+    .innerJoin(settlement, eq(settlement.id, settlementLine.settlementId))
+    .where(
+      and(
+        inArray(
+          settlementLine.tripId,
+          sent.map((s) => s.tripId),
+        ),
+        isNotNull(settlement.approvedAt),
+      ),
+    );
+  const paid = new Map(lines.map((l) => [`${l.tripId}:${l.driverId}`, percentPaid(l.detail)]));
+  for (const s of sent) {
+    const key = `${s.tripId}:${s.driverId}`;
+    const settled = paid.get(key);
+    const percent =
+      settled !== undefined ? settled : crew.get(s.driverId)?.paid ? Number(s.wagePercent) : null;
+    if (percent !== null) out.set(key, percent);
+  }
+  return out;
+}
+
 // Copy each driver's resolved rates (driver, else terminal) onto a dispatched
 // trip, for drivers who have none yet, and drop those of drivers no longer on
 // it. A driver keeps the rates of the moment they were first sent.
@@ -2237,6 +2296,7 @@ async function snapshotPay(tx: Tx, row: TripRow) {
     .from(driver)
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(inArray(driver.id, ids));
+  const perDiem = await sentNow(tx, ids);
   for (const d of found) {
     const values: Record<string, unknown> = {};
     const sources: Record<string, string | null> = {};
@@ -2250,7 +2310,14 @@ async function snapshotPay(tx: Tx, row: TripRow) {
     }
     await tx
       .insert(tripPaySnapshot)
-      .values({ tripId: row.id, driverId: d.id, ...(values as Partial<PayRateColumns>), sources })
+      .values({
+        tripId: row.id,
+        driverId: d.id,
+        ...(values as Partial<PayRateColumns>),
+        sources,
+        perDiemFunding: perDiem.get(d.id)?.funding ?? "none",
+        wagePercent: perDiem.get(d.id)?.wagePercent?.toFixed(4) ?? null,
+      })
       .onConflictDoNothing();
   }
 }

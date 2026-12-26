@@ -106,6 +106,9 @@ export type LoadRevenueView = PercentLoadView & {
 export type DriverPayView = {
   driverId: string;
   method: PayMethod;
+  // Per diem beside a lower rate: the percent of the rates below that the miles,
+  // revenue, hours or flat amount pay. Null: all of them.
+  wagePercent: number | null;
   rates: { [K in PayRateField]: Rate<PayRates[K]> };
   loaded: { miles: number | null; amount: number | null };
   deadhead: { miles: number | null; amount: number | null };
@@ -361,30 +364,36 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
     extras && (unknown || (free === null && dwells.length))
       ? null
       : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
+  const { wagePercent } = d;
+  const part = <T extends { amount: number | null }>(x: T): T =>
+    wagePercent === null || x.amount === null
+      ? x
+      : { ...x, amount: Math.round(x.amount * wagePercent) / 100 };
   const loadedMiles = row.loadedMiles === null ? null : Number(row.loadedMiles);
   const deadheadMiles = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
   const detentionRate = r.detentionRatePerHour.value;
   // Loaded miles are paid only on a trip that ran: a cancelled one moved no freight.
-  const loaded = {
+  const loaded = part({
     miles: loadedMiles,
     amount: cancelled || !byMile ? 0 : money(loadedMiles, r.loadedRatePerMile.value),
-  };
-  const deadhead = {
+  });
+  const deadhead = part({
     miles: deadheadMiles,
     amount: byMile ? money(deadheadMiles, r.deadheadRatePerMile.value) : 0,
-  };
+  });
   const extraStops = { count: extra, amount: extras ? money(extra, r.extraStopFee.value) : 0 };
   const detention = {
     minutes: detentionMinutes,
     amount: extras ? money(detentionMinutes === null ? null : detentionMinutes / 60, detentionRate) : 0,
   };
   const tonu = { amount: isTonu && method !== "percent" ? r.tonuPay.value : 0 };
-  const percent =
+  const percent = part(
     method === "percent"
       ? percentPay(row, r)
-      : { loads: [] as PercentLoadView[], amount: 0 as number | null };
-  const hourly = hourlyPay(row, d, r, method === "hourly", cancelled);
-  const flat = { amount: method === "flat" && !cancelled ? r.flatPerTrip.value : 0 };
+      : { loads: [] as PercentLoadView[], amount: 0 as number | null },
+  );
+  const hourly = part(hourlyPay(row, d, r, method === "hourly", cancelled));
+  const flat = part({ amount: method === "flat" && !cancelled ? r.flatPerTrip.value : 0 });
   const parts = [
     loaded.amount,
     deadhead.amount,
@@ -401,6 +410,7 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   return {
     driverId: d.id,
     method,
+    wagePercent,
     rates: r,
     loaded,
     deadhead,

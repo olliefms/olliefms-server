@@ -4,7 +4,13 @@ import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/pri
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { AWAY_CORRECTIONS, AWAY_KINDS, PER_DIEM_METHODS, PER_DIEM_SHARES } from "../db/schema/index.js";
+import {
+  AWAY_CORRECTIONS,
+  AWAY_KINDS,
+  PER_DIEM_FUNDINGS,
+  PER_DIEM_METHODS,
+  PER_DIEM_SHARES,
+} from "../db/schema/index.js";
 import { contentDisposition } from "../documents/routes.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -84,16 +90,47 @@ const companyFields = {
   }),
 };
 const shares = { leavingShare: share("leaves home"), returningShare: share("gets back home") };
+const how = {
+  funding: z
+    .enum(PER_DIEM_FUNDINGS)
+    .nullable()
+    .optional()
+    .openapi({
+      description:
+        "Where per diem comes from. on_top (the default): extra to the pay. lower_rate: trips dispatched from then " +
+        "on pay wagePercent of their rates, whether or not they have a night away, and per diem goes beside it. " +
+        "from_total: the pay for trips stays the same and part of it is paid as per diem, which the IRS can treat " +
+        "as wages (Rev. Rul. 2012-25)",
+    }),
+  wagePercent: z
+    .number()
+    .min(1)
+    .max(99.9999)
+    .refine((n) => places(n, 4), "at most four decimal places")
+    .nullable()
+    .optional()
+    .openapi({ description: "lower_rate: what trips pay, in percent of the regular rates", example: 80 }),
+  driversChoose: z.boolean().nullable().optional().openapi({
+    description: "true: only drivers who joined (joined in their own terms) are paid per diem",
+  }),
+  acceptTaxRisk: z.boolean().optional().openapi({
+    description: "Must be true to change funding to from_total: the company takes the tax risk. Not kept",
+  }),
+};
+const joined = z.boolean().nullable().optional().openapi({
+  description:
+    "The driver chose per diem, where the company lets drivers choose. From today unless startsOn says",
+});
 const homeFacilityId = idField.nullable().optional().openapi({
   description: "Where this driver lives or keeps the truck: home to them beside their terminal",
 });
 
 const TermsPut = z
-  .object({ ...companyFields, ...shares })
+  .object({ ...companyFields, ...shares, ...how })
   .strict()
   .openapi("PerDiemTermsPut");
 const DriverTermsPut = z
-  .object({ ...companyFields, homeFacilityId })
+  .object({ ...companyFields, joined, homeFacilityId })
   .strict()
   .openapi("DriverPerDiemTermsPut");
 
@@ -114,6 +151,10 @@ const Terms = z
           .int()
           .nullable()
           .openapi({ enum: [...PER_DIEM_SHARES, null] }),
+        funding: z.enum(PER_DIEM_FUNDINGS).nullable(),
+        wagePercent: z.number().nullable(),
+        driversChoose: z.boolean().nullable(),
+        joined: z.boolean().nullable(),
         startsOn: z.string().nullable(),
         homeMiles: z.number().int().nullable(),
         homeFacilityId: z.string().nullable(),
@@ -132,10 +173,16 @@ const Terms = z
           .number()
           .int()
           .openapi({ enum: [...PER_DIEM_SHARES] }),
+        funding: z.enum(PER_DIEM_FUNDINGS),
+        wagePercent: z.number().nullable(),
+        driversChoose: z.boolean(),
         startsOn: z.string().nullable(),
         homeMiles: z.number().int(),
       })
-      .openapi({ description: "What applies here, each field from the nearest level that sets it" }),
+      .openapi({
+        description:
+          "What applies here (method none for a driver who hasn't joined), each field from the nearest level that sets it",
+      }),
   })
   .openapi("PerDiemTerms");
 
@@ -204,8 +251,10 @@ const Correct = z
   .openapi("AwayDaysCorrection");
 
 const APPLIES =
-  "Replaces them whole: a field left out is as the level above has it. A change applies to every day and trip not " +
-  "yet on an approved statement. ";
+  "Replaces them whole: a field left out is as the level above has it, but funding, wagePercent, driversChoose and " +
+  "joined stay as they are; null clears one. A change applies to every day and trip not yet on an approved " +
+  "statement, but a trip keeps the funding and wagePercent it was dispatched with. A driver no longer paid per diem " +
+  "gets the full rates on trips not settled yet. ";
 const termsRoutes = <P extends string, B extends z.ZodTypeAny>(
   path: P,
   id: string,

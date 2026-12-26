@@ -993,7 +993,7 @@ through this one), `occurredOn`, `description`, signed `amount` (null: the trip'
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
 driverNotes?, internalNotes?}` starts a draft for the schedule's period holding periodEnd (or the latest ended; both
 dates: as given); POST /v1/settlements/run `{periodEnd?, terminalId?}` drafts every driver with something to settle;
-PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{earnings?, deductions?, netPay?, carriedOut?}`
+PATCH /v1/settlements/{id} (once approved, `internalNotes` only); POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve `{earnings?, deductions?, netPay?, carriedOut?, perDiemTaxFree?}`
 (send all four as reviewed: 409 `settlement-changed` when the draft comes to something else now; number, stored lines,
 escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`, `escrow-minimum`); POST …/reopen (same number;
 409 once paid or when a later statement is approved); POST …/payment `{paidOn, method ach|check|cash|card|other,
@@ -1021,14 +1021,20 @@ terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`
 Per diem (meal money for days away overnight; company drivers only). Terms: GET/PUT /v1/settings/per-diem,
 /v1/terminals/{id}/per-diem, /v1/drivers/{id}/per-diem (`pay:read`, `pay:write`) `{method none|per_day|per_mile,
 dailyAmount, amountPerMile, leavingShare, returningShare (0|50|75|100, not on a driver), startsOn, homeMiles,
-homeFacilityId (driver only)}`; PUT replaces, a field left out comes from the level above; answers `{own, effective}`.
+homeFacilityId (driver only), joined (driver only), funding on_top|lower_rate|from_total, wagePercent, driversChoose
+(those three not on a driver)}`; PUT replaces, a field left out comes from the level above, but funding, wagePercent,
+driversChoose and joined stay when left out; answers `{own, effective}`. `lower_rate`: a trip pays `wagePercent` of its
+rates from its dispatch on (`pay[].wagePercent` on the trip). `from_total`: part of the trips' pay is paid as per diem;
+changing to it needs `acceptTaxRisk: true`, for the IRS can treat it as wages: only with the company's own say-so.
+`driversChoose`: nobody until `joined`.
 Days are counted hourly from truck locations and trips: GET /v1/drivers/{id}/days-away?from&to
 (`driver-settlements:read`, or `:self` for one's own) gives `{day, counts leaving|full|returning|null, found,
 needsReview, place, jurisdiction, tripId, correction, settlementId}` in `items`, and `counted` [{from, to}], outside
 which no item says nothing; POST …/days-away/corrections `{from, to, counts
 leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`; 409 `settled` once paid); GET
 …/days-away/pdf?year. On a statement: line `per_diem` (tax-free, up to the IRS limit) and `per_diem_excess` (over it:
-wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
+wages), and `perDiem {taxFree, overLimit, fromPay (taken from trip pay by an `adjustment` line with `perDiemFromPay` in its detail),
+daysToReview, daysWaiting (their trip's pay is still to come), homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
 `per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
 

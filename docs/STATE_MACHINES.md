@@ -2266,7 +2266,7 @@ Invariants:
 
 ## 59. Per diem: a driver's day away
 
-Since migration 0107 (decisions PD1 to PD17, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
+Since migration 0107 (decisions PD1 to PD24, docs/design/per-diem.md; operations: docs/operations/per-diem.md). One `driver_away_day` per driver and local day. Implicit: *found* (`found` set, no `correction`), *unclear* (found with `unclear`), *corrected* (`correction` set), *settled* (`settlement_id` set, with `settled_method`). Written by the `per_diem.count` job (`src/perDiem/count.ts`), by corrections (`src/perDiem/store.ts`) and by approving or reopening a statement (`src/settlements/store.ts`).
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2288,10 +2288,12 @@ Since migration 0107 (decisions PD1 to PD17, docs/design/per-diem.md; operations
 - **PD-I3.** Only a driver classified `company`, on their own statement, has either line.
 - **PD-I4.** Switching per diem on pays no day before `startsOn`, which is that day unless given, and at most 35 days back.
 - **PD-I5.** Since migration 0108, `per_diem_counted` has the days counted for each driver, in stretches that never touch, written with the count itself. A day outside them says nothing. `classification` on a day is the driver's when it was first counted, and stays.
+- **PD-I6.** Since migration 0109, `trip_pay_snapshot.per_diem_funding` is how a trip was sent to that driver (`none`: not on per diem; null: sent before 0109 or by an older server) with its `wage_percent` for `lower_rate`. Both are written at dispatch and deleted with the snapshot when the dispatch is undone or the driver changes; nothing else changes them. A trip pays its percent while the driver is paid per diem and else its full rates; once on an approved statement, what that line paid (`detail.wagePercent`) (`loweredPay`, src/trips/store.ts), and its per diem follows how it was sent (`wayOf`, src/perDiem/statement.ts).
+- **PD-I7.** Out of a fixed total (`from_total`), the `per_diem` line and the `adjustment` line with `perDiemFromPay` add up to nothing, and come to no more than the pay on the statement of the driver's own trips sent that way.
 
 ## 60. Fleet
 
-Since migration 0109 (decisions FL1 to FL9, docs/design/fleets.md; operations: docs/operations/fleets.md). One `fleet` row per group of drivers, trucks and trailers; which one each is in is `fleet_id` on its own row. Rows are never deleted. Writes go through `src/fleets/store.ts`, which takes `FLEET_WRITE_LOCK` first, as driver and asset writes do.
+Since migration 0110 (decisions FL1 to FL9, docs/design/fleets.md; operations: docs/operations/fleets.md). One `fleet` row per group of drivers, trucks and trailers; which one each is in is `fleet_id` on its own row. Rows are never deleted. Writes go through `src/fleets/store.ts`, which takes `FLEET_WRITE_LOCK` first, as driver and asset writes do.
 
 | From | Event | To |
 | --- | --- | --- |

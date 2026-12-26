@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -5,6 +6,7 @@ import {
   position,
   principal,
   settlement,
+  tripPaySnapshot,
   tripPlan,
   tripStop,
   trip as tripTable,
@@ -224,6 +226,24 @@ const approve = (id: string) => send(owner, "POST", `/v1/settlements/${id}/appro
 const amounts = (s: Rec) => (s.lines as Line[]).map((l) => [l.kind, l.amount]);
 const correct = (driverId: string, body: Record<string, unknown>, h = owner) =>
   send(h, "POST", `/v1/drivers/${driverId}/days-away/corrections`, body);
+
+// The page text of a PDF: each content stream inflated, its hex strings decoded.
+const textOf = (bytes: Uint8Array) => {
+  const raw = Buffer.from(bytes);
+  const latin = raw.toString("latin1");
+  let out = "";
+  for (const m of latin.matchAll(/stream\r?\n/g)) {
+    const start = (m.index ?? 0) + m[0].length;
+    try {
+      out += inflateSync(raw.subarray(start, latin.indexOf("endstream", start)))
+        .toString("latin1")
+        .replace(/<([0-9A-Fa-f]+)>/g, (_, hex: string) => Buffer.from(hex, "hex").toString("latin1"));
+    } catch {
+      // Not a deflated stream.
+    }
+  }
+  return out;
+};
 
 describe("the terms", () => {
   it("start off, and are read and set by those who keep pay rates", async () => {
@@ -788,5 +808,462 @@ describe("the books", () => {
     )) as unknown as { accounts: Array<{ number: string; debit: number; credit: number }> };
     const of = (number: string) => tb.accounts.find((a) => a.number === number);
     expect(of("5320")?.debit).toBeGreaterThanOrEqual(160);
+  });
+});
+
+describe("where per diem comes from", () => {
+  const company = (body: Record<string, unknown>) => send(owner, "PUT", "/v1/settings/per-diem", body);
+  const base = {
+    method: "per_day",
+    dailyAmount: 80,
+    leavingShare: 50,
+    returningShare: 50,
+    startsOn: day(-30),
+  };
+  afterAll(async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null, driversChoose: null }));
+  });
+
+  it("a lower rate: asks for the percent, and applies to trips dispatched from then on", async () => {
+    const early = await newDriver();
+    await ok(company({ ...base, funding: null, wagePercent: null, driversChoose: null }));
+    await tour(early.id, -6, -2, 1000);
+    await refused(company({ ...base, funding: "lower_rate" }), 400, "validation");
+    expect(await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }))).toMatchObject({
+      effective: { funding: "lower_rate", wagePercent: 80 },
+    });
+    // Left out, they stay.
+    expect(await ok(company(base))).toMatchObject({ own: { funding: "lower_rate", wagePercent: 80 } });
+    const late = await newDriver();
+    const trip = await tour(late.id, -6, -2, 1000);
+    expect((await ok(send(owner, "GET", `/v1/trips/${trip.id}`))).pay).toMatchObject([
+      { wagePercent: 80, loaded: { amount: 400 }, total: 400 },
+    ]);
+    await runCount(t.db, { full: true }, 0);
+    // Sent at the full rates while on per diem: both stay.
+    expect(amounts(await draftFor(early.id))).toEqual([
+      ["trip_pay", 500],
+      ["per_diem", 320],
+    ]);
+    const s = await draftFor(late.id);
+    expect(amounts(s)).toEqual([
+      ["trip_pay", 400],
+      ["per_diem", 320],
+    ]);
+    expect(s).toMatchObject({ earnings: 720, perDiem: { taxFree: 320, fromPay: 0 } });
+  });
+
+  it("a lower rate pays home days less, and a trip sent before per diem no per diem", async () => {
+    const d = await newDriver();
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { method: "none" }));
+    await tour(d.id, -6, -4, 1000);
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { startsOn: day(-30) }));
+    await tour(d.id, -2, -2, 100);
+    const s = await draftFor(d.id);
+    expect(await daysOf(d.id)).toHaveLength(3);
+    expect(amounts(s)).toEqual([
+      ["trip_pay", 500],
+      ["trip_pay", 40],
+    ]);
+    // Its days are closed with it.
+    await ok(approve(s.id));
+    expect((await daysOf(d.id)).every((x) => x.settlementId === s.id)).toBe(true);
+  });
+
+  it("gives the full rates back when a driver is no longer paid it", async () => {
+    const [off, moved, kept] = [await newDriver(), await newDriver(), await newDriver()];
+    const trips = [];
+    for (const d of [off, moved, kept]) trips.push(await tour(d.id, -6, -2, 1000));
+    await runCount(t.db, { full: true }, 0);
+    const settled = await draftFor(kept.id);
+    await ok(approve(settled.id));
+    await ok(send(owner, "PUT", `/v1/drivers/${off.id}/per-diem`, { method: "none" }));
+    expect(amounts(await draftFor(off.id))).toEqual([["trip_pay", 500]]);
+    await ok(send(owner, "PATCH", `/v1/drivers/${moved.id}`, { classification: "owner_operator" }));
+    expect(amounts(await draftFor(moved.id))).toEqual([["trip_pay", 500]]);
+    // One on an approved statement stays as it was paid.
+    await ok(send(owner, "PUT", `/v1/drivers/${kept.id}/per-diem`, { method: "none" }));
+    expect((await ok(send(owner, "GET", `/v1/trips/${trips[2]?.id}`))).pay).toMatchObject([{ total: 400 }]);
+  });
+
+  it("out of a fixed total: only with the risk accepted, and the total stays", async () => {
+    await refused(company({ ...base, funding: "from_total" }), 400, "validation");
+    await ok(company({ ...base, funding: "from_total", acceptTaxRisk: true }));
+    // Not asked again.
+    await ok(company({ ...base, funding: "from_total" }));
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    const s = await draftFor(d.id);
+    expect(amounts(s)).toEqual([
+      ["trip_pay", 500],
+      ["adjustment", -320],
+      ["per_diem", 320],
+    ]);
+    expect(s).toMatchObject({
+      earnings: 500,
+      deductions: 0,
+      netPay: 500,
+      perDiem: { taxFree: 320, overLimit: 0, fromPay: 320 },
+    });
+    const done = await ok(approve(s.id));
+    expect(done).toMatchObject({ earnings: 500, netPay: 500, perDiem: { taxFree: 320, fromPay: 320 } });
+    expect((await send(owner, "GET", `/v1/settlements/${s.id}/pdf`)).status).toBe(200);
+    const pl = await ok(send(owner, "GET", `/v1/settlements/${s.id}`));
+    expect((pl.lines as Line[])[1]?.detail).toEqual({ perDiemFromPay: true });
+  });
+
+  it("out of a fixed total: never more than the pay, nothing over the limit, and days wait for their trip", async () => {
+    await ok(company({ ...base, dailyAmount: 100, funding: "from_total" }));
+    const rich = await newDriver();
+    await tour(rich.id, -6, -2, 1000);
+    const poor = await newDriver();
+    const trip = await tour(poor.id, -6, -2, 400);
+    await runCount(t.db, { full: true }, 0);
+    expect(amounts(await draftFor(rich.id))).toEqual([
+      ["trip_pay", 500],
+      ["adjustment", -320],
+      ["per_diem", 320],
+    ]);
+    const s = await draftFor(poor.id);
+    expect(amounts(s)).toEqual([
+      ["trip_pay", 200],
+      ["adjustment", -200],
+      ["per_diem", 200],
+    ]);
+    const held = await ok(
+      send(owner, "POST", `/v1/settlements/${s.id}/holds`, {
+        itemKey: `trip:${trip.id}:${poor.id}`,
+        held: true,
+      }),
+    );
+    expect(amounts(held)).toEqual([]);
+    await ok(approve(s.id));
+    expect((await daysOf(poor.id)).every((x) => x.settlementId === null)).toBe(true);
+  });
+
+  const trip500 = (mark: string) => [["trip_pay", 500], ...(mark === "alone" ? [] : [["per_diem", 320]])];
+  const lower = [
+    ["trip_pay", 400],
+    ["per_diem", 320],
+  ];
+  const read = async (id: string) => amounts(await ok(send(owner, "GET", `/v1/settlements/${id}`)));
+  const off = (id: string) => ok(send(owner, "PUT", `/v1/drivers/${id}/per-diem`, { method: "none" }));
+
+  it("a trip keeps the way it was sent, through any change and back", async () => {
+    const top = { ...base, funding: null, wagePercent: null };
+    const low = { ...base, funding: "lower_rate", wagePercent: 80 };
+    const total = { ...base, funding: "from_total", wagePercent: null, acceptTaxRisk: true };
+    const drafts: Array<[string, unknown[]]> = [];
+    const fixed = [
+      ["trip_pay", 500],
+      ["adjustment", -320],
+      ["per_diem", 320],
+    ];
+    for (const [terms, want] of [
+      [top, trip500("on top")],
+      [low, lower],
+      [total, fixed],
+    ] as const) {
+      await ok(company(terms));
+      const d = await newDriver();
+      await tour(d.id, -6, -2, 1000);
+      drafts.push([(await draftFor(d.id)).id, want]);
+    }
+    for (const terms of [low, { ...low, wagePercent: 70 }, top, total, low]) {
+      await ok(company(terms));
+      for (const [id, want] of drafts) expect(await read(id)).toEqual(want);
+    }
+  });
+
+  it("switched off by mistake and on again leaves a lower-rate trip as it was", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    const s = await draftFor(d.id);
+    await off(d.id);
+    expect(await read(s.id)).toEqual(trip500("alone"));
+    // From today: the trip's days are before that, and still go with its rate.
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, {}));
+    expect(await read(s.id)).toEqual(lower);
+  });
+
+  it("a statement reopened after per diem ended pays the full rates", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    const s = await draftFor(d.id);
+    await ok(approve(s.id));
+    await ok(company({ method: "none", funding: null, wagePercent: null }));
+    expect(await read(s.id)).toEqual(lower);
+    await ok(send(owner, "POST", `/v1/settlements/${s.id}/reopen`));
+    expect(await read(s.id)).toEqual(trip500("alone"));
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
+  });
+
+  it("a driver who now settles through another gets the full rates there", async () => {
+    const [d, boss] = [await newDriver(), await newDriver({ classification: "owner_operator" })];
+    await tour(d.id, -6, -2, 1000);
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { settlesThroughDriverId: boss.id }));
+    expect(amounts(await draftFor(boss.id))).toEqual(trip500("alone"));
+  });
+
+  it("a trip sent before the choice existed keeps its per diem on top", async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null }));
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    await t.db
+      .update(tripPaySnapshot)
+      .set({ perDiemFunding: null })
+      .where(eq(tripPaySnapshot.tripId, trip.id));
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
+    expect(amounts(await draftFor(d.id))).toEqual(trip500("on top"));
+  });
+
+  it("by the mile, closes the days of a trip sent at full rates, and pays the rest its way", async () => {
+    const miles = { method: "per_mile", amountPerMile: 0.1, startsOn: day(-30) };
+    await ok(company({ ...miles, funding: "lower_rate", wagePercent: 80 }));
+    const d = await newDriver();
+    await off(d.id);
+    await tour(d.id, -6, -2, 1000);
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { startsOn: day(-30) }));
+    const s = await draftFor(d.id);
+    expect(amounts(s)).toEqual(trip500("alone"));
+    await ok(approve(s.id));
+    expect((await daysOf(d.id)).every((x) => x.settlementId === s.id)).toBe(true);
+    const low = await newDriver();
+    await tour(low.id, -6, -2, 1000);
+    await ok(company({ ...miles, funding: "from_total", wagePercent: null, acceptTaxRisk: true }));
+    const total = await newDriver();
+    await tour(total.id, -6, -2, 1000);
+    expect(amounts(await draftFor(low.id))).toEqual([
+      ["trip_pay", 400],
+      ["per_diem", 100],
+    ]);
+    expect(await draftFor(total.id)).toMatchObject({
+      earnings: 500,
+      perDiem: { taxFree: 100, fromPay: 100 },
+    });
+    await ok(company({ ...base, amountPerMile: null, funding: "lower_rate", wagePercent: 80 }));
+  });
+
+  it("a lower-rate trip that ends after the period: its days wait for its pay, and then go with it", async () => {
+    const [stays, leaves] = [await newDriver(), await newDriver()];
+    for (const d of [stays, leaves]) {
+      await tour(d.id, -6, -2, 1000);
+      const first = await draftFor(d.id, -4);
+      expect(amounts(first)).toEqual([]);
+      expect((first.perDiem as Rec).daysWaiting).toEqual([day(-6), day(-5), day(-4)]);
+      await ok(approve(first.id));
+      expect((await daysOf(d.id)).every((x) => x.settlementId === null)).toBe(true);
+    }
+    await off(leaves.id);
+    const next = (id: string) =>
+      ok(
+        send(owner, "POST", "/v1/settlements", { driverId: id, periodStart: day(-3), periodEnd: day(-1) }),
+        201,
+      );
+    expect(amounts(await next(stays.id))).toEqual(lower);
+    expect(amounts(await next(leaves.id))).toEqual(trip500("alone"));
+  });
+
+  it("a statement approved while a driver is off leaves the days of a trip still to be paid", async () => {
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    await off(d.id);
+    await ok(approve((await draftFor(d.id, -4)).id));
+    expect((await daysOf(d.id)).every((x) => x.settlementId === null)).toBe(true);
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, {}));
+    const s = await ok(
+      send(owner, "POST", "/v1/settlements", { driverId: d.id, periodStart: day(-3), periodEnd: day(-1) }),
+      201,
+    );
+    expect(amounts(s)).toEqual(lower);
+  });
+
+  it("a day that names no trip goes the way of the trip before it", async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null }));
+    const d = await newDriver();
+    await tour(d.id, -6, -2, 1000);
+    const s = await draftFor(d.id);
+    await t.db
+      .update(driverAwayDay)
+      .set({ tripId: null })
+      .where(and(eq(driverAwayDay.driverId, d.id), eq(driverAwayDay.day, day(-2))));
+    await ok(company({ ...base, funding: "from_total", wagePercent: null, acceptTaxRisk: true }));
+    expect(await read(s.id)).toEqual(trip500("on top"));
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
+    expect(await read(s.id)).toEqual(trip500("on top"));
+  });
+
+  it("a trip settled at the full rates stays so, with no per diem after", async () => {
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    await off(d.id);
+    const s = await draftFor(d.id);
+    await ok(approve(s.id));
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { startsOn: day(-30) }));
+    expect((await ok(send(owner, "GET", `/v1/trips/${trip.id}`))).pay).toMatchObject([
+      { total: 500, wagePercent: null },
+    ]);
+    await t.db
+      .update(driverAwayDay)
+      .set({ settlementId: null, settledMethod: null })
+      .where(eq(driverAwayDay.driverId, d.id));
+    const later = await ok(
+      send(owner, "POST", "/v1/settlements", { driverId: d.id, periodStart: day(0), periodEnd: day(0) }),
+      201,
+    );
+    expect(amounts(later)).toEqual([]);
+  });
+
+  it("lists every day on the PDF of a statement with trips sent two ways, and approves only what was seen", async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null }));
+    const d = await newDriver();
+    await tour(d.id, -6, -5, 1000);
+    await ok(company({ ...base, funding: "from_total", wagePercent: null, acceptTaxRisk: true }));
+    await tour(d.id, -3, -2, 1000);
+    const s = await draftFor(d.id);
+    expect(amounts(s)).toEqual([
+      ["trip_pay", 500],
+      ["trip_pay", 500],
+      ["adjustment", -80],
+      ["per_diem", 80],
+      ["per_diem", 80],
+    ]);
+    const saw = (perDiemTaxFree: number) =>
+      send(owner, "POST", `/v1/settlements/${s.id}/approve`, { netPay: 1080, perDiemTaxFree });
+    await refused(saw(80), 409, "settlement-changed");
+    await ok(saw(160));
+    const res = await send(owner, "GET", `/v1/settlements/${s.id}/pdf`);
+    const text = textOf(new Uint8Array(await res.arrayBuffer()));
+    const us = (d: string) => `${d.slice(5, 7)}/${d.slice(8)}/${d.slice(0, 4)}`;
+    const table = text.slice(text.indexOf("Days away"));
+    const found = [-6, -5, -3, -2].map((o) => table.indexOf(us(day(o))));
+    expect(
+      found.every((x, i) => x > (found[i - 1] ?? -1)),
+      table,
+    ).toBe(true);
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
+  });
+
+  it("a day the office adds goes with the trip the driver was on", async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null }));
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    const s = await draftFor(d.id);
+    await t.db.delete(driverAwayDay).where(eq(driverAwayDay.driverId, d.id));
+    await ok(correct(d.id, { from: day(-5), to: day(-3), counts: "full", reason: "Logbook" }));
+    const [row] = await t.db.select().from(driverAwayDay).where(eq(driverAwayDay.driverId, d.id));
+    expect(row?.tripId).toBe(trip.id);
+    await ok(company({ ...base, funding: "from_total", wagePercent: null, acceptTaxRisk: true }));
+    expect(await read(s.id)).toEqual([
+      ["trip_pay", 500],
+      ["per_diem", 240],
+    ]);
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
+  });
+
+  it("a trip sent before the choice existed, to a driver not on per diem, earns none beside a lower rate", async () => {
+    const d = await newDriver();
+    await off(d.id);
+    const trip = await tour(d.id, -6, -2, 1000);
+    await t.db
+      .update(tripPaySnapshot)
+      .set({ perDiemFunding: null })
+      .where(eq(tripPaySnapshot.tripId, trip.id));
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/per-diem`, { startsOn: day(-5) }));
+    expect(amounts(await draftFor(d.id))).toEqual(trip500("alone"));
+  });
+
+  it("a trip cancelled on the way pays the lower rate, whichever statement its last day is on", async () => {
+    const d = await newDriver();
+    const trip = await tour(d.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    await t.db
+      .update(tripTable)
+      .set({
+        startedAt: null,
+        deliveredAt: null,
+        completedAt: null,
+        cancelledAt: new Date(at(-3, 12)),
+        cancelledBy: reporter,
+        cancelReason: "other",
+        cancelNote: "Released",
+        completedBy: null,
+      })
+      .where(eq(tripTable.id, trip.id));
+    const [pay] = (await ok(send(owner, "GET", `/v1/trips/${trip.id}`))).pay as Rec[];
+    expect(pay?.wagePercent).toBe(80);
+    const first = await draftFor(d.id, -3);
+    expect((first.lines as Line[]).filter((l) => l.kind === "per_diem").map((l) => l.amount)).toEqual([280]);
+    await ok(approve(first.id));
+    const next = await ok(
+      send(owner, "POST", "/v1/settlements", { driverId: d.id, periodStart: day(-2), periodEnd: day(-1) }),
+      201,
+    );
+    // Where they went after it is for the office to say.
+    expect((next.perDiem as Rec).daysToReview).toEqual([day(-2)]);
+    await ok(correct(d.id, { from: day(-2), to: day(-2), counts: "returning", reason: "Came home" }));
+    expect(await read(next.id)).toEqual([["per_diem", 40]]);
+  });
+
+  it("ending the choice keeps the first day of those paid already, at a terminal without it too", async () => {
+    await ok(company({ ...base, funding: null, wagePercent: null, driversChoose: null }));
+    const exempt = await ok(
+      send(owner, "POST", "/v1/terminals", { name: "Exempt", timezone: ZONE, facilityId: home }),
+      201,
+    );
+    await ok(send(owner, "PUT", `/v1/terminals/${exempt.id}/per-diem`, { driversChoose: false }));
+    const early = await newDriver();
+    await ok(send(owner, "PUT", `/v1/drivers/${early.id}/per-diem`, { joined: true }));
+    await ok(company({ ...base, funding: null, wagePercent: null, driversChoose: true }));
+    const there = await newDriver({ terminalId: exempt.id });
+    const never = await newDriver();
+    const startOf = async (d: Rec) =>
+      ((await ok(send(owner, "GET", `/v1/drivers/${d.id}/per-diem`))).effective as Rec).startsOn;
+    for (const startsOn of [day(-30), day(-1)]) {
+      await ok(company({ ...base, startsOn, driversChoose: false }));
+      expect([await startOf(there), await startOf(early)]).toEqual([day(-30), day(-30)]);
+      expect(await startOf(never)).toBe(startsOn === day(-1) ? day(-1) : day(0));
+      await ok(company({ ...base, driversChoose: true }));
+    }
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80, driversChoose: null }));
+  });
+
+  it("drivers choose: nobody until they join, and from the day they do", async () => {
+    await ok(company({ ...base, funding: "lower_rate", wagePercent: 80, driversChoose: true }));
+    const [out, joined] = [await newDriver(), await newDriver()];
+    expect(await ok(send(owner, "GET", `/v1/drivers/${out.id}/per-diem`))).toMatchObject({
+      effective: { method: "none", driversChoose: true },
+    });
+    expect(await ok(send(owner, "PUT", `/v1/drivers/${joined.id}/per-diem`, { joined: true }))).toMatchObject(
+      {
+        own: { joined: true, startsOn: day(0) },
+        effective: { method: "per_day" },
+      },
+    );
+    await ok(send(owner, "PUT", `/v1/drivers/${joined.id}/per-diem`, { joined: true, startsOn: day(-30) }));
+    for (const d of [out, joined]) await tour(d.id, -6, -2, 1000);
+    await runCount(t.db, { full: true }, 0);
+    expect(amounts(await draftFor(out.id))).toEqual([["trip_pay", 500]]);
+    expect(amounts(await draftFor(joined.id))).toEqual([
+      ["trip_pay", 400],
+      ["per_diem", 320],
+    ]);
+    // Company and terminal only.
+    await refused(
+      send(owner, "PUT", `/v1/drivers/${out.id}/per-diem`, { funding: "on_top" }),
+      400,
+      "validation",
+    );
+    await refused(company({ ...base, joined: true }), 400, "validation");
+    // For everyone from now on, and not for days before.
+    expect(
+      await ok(company({ ...base, funding: "lower_rate", wagePercent: 80, driversChoose: false })),
+    ).toMatchObject({ own: { startsOn: day(0) } });
+    expect(await ok(send(owner, "GET", `/v1/drivers/${joined.id}/per-diem`))).toMatchObject({
+      effective: { startsOn: day(-30) },
+    });
   });
 });

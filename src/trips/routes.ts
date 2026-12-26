@@ -272,6 +272,14 @@ const DriverPay = z
   .object({
     driverId: z.string(),
     method: z.enum(PAY_METHODS).openapi({ description: "The pay method in force: payMethod, else per_mile" }),
+    wagePercent: z
+      .number()
+      .nullable()
+      .openapi({
+        description:
+          "Per diem beside a lower rate: the percent of these rates that miles, revenue, hours or the flat amount " +
+          "pay on this trip, set when it was dispatched. Null: all of them",
+      }),
     rates: z.object(Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, Rate]))),
     loaded: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }).openapi({
       description: "Amount 0 on a cancelled trip (it moved no freight) and unless paid per mile",

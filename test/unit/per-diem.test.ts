@@ -334,6 +334,10 @@ describe("the terms that apply", () => {
     returningShare: null,
     startsOn: null,
     homeMiles: null,
+    funding: null,
+    wagePercent: null,
+    driversChoose: null,
+    joined: null,
     homeFacilityId: null,
   };
   it("takes each field from the nearest level that sets it", () => {

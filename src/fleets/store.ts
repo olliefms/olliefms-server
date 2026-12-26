@@ -9,6 +9,8 @@ import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { assetUnavailable, driverUnavailable, fleetInUse, nameTaken } from "../http/problems.js";
+import { assertPlanOpen } from "../payPlans/store.js";
+import { keepingFirstDays } from "../perDiem/terms.js";
 
 // Every write to the fleet table: the groups drivers, trucks and trailers run
 // in. Which one each is in is a column of its own record, written by
@@ -19,7 +21,12 @@ export type FleetRow = typeof fleet.$inferSelect;
 // How many active drivers, trucks and trailers are in it now.
 export type FleetWithSize = FleetRow & { drivers: number; trucks: number; trailers: number };
 
-export type FleetInput = { name: string; notes?: string | null | undefined };
+export type FleetInput = {
+  name: string;
+  notes?: string | null | undefined;
+  // How its drivers are paid who have no plan of their own. Null: the company's.
+  payPlanId?: string | null | undefined;
+};
 export type FleetPatch = { [K in keyof FleetInput]?: FleetInput[K] | undefined } & {
   archived?: boolean | undefined;
 };
@@ -75,10 +82,16 @@ const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Recor
 export async function createFleet(tx: Tx, actor: SignedIn, input: FleetInput): Promise<FleetWithSize> {
   await lockFleet(tx);
   await assertNameFree(tx, input.name);
+  if (input.payPlanId) await assertPlanOpen(tx, input.payPlanId);
   const [row] = await guardName(
     tx
       .insert(fleet)
-      .values({ name: input.name, notes: input.notes ?? null, createdBy: actor.principalId })
+      .values({
+        name: input.name,
+        notes: input.notes ?? null,
+        payPlanId: input.payPlanId ?? null,
+        createdBy: actor.principalId,
+      })
       .returning(),
   );
   if (!row) throw new Error("createFleet: insert returned no row");
@@ -107,11 +120,32 @@ export async function updateFleet(
     }
     next.archivedAt = patch.archived ? now : null;
   }
+  const payPlanId = patch.payPlanId === undefined ? before.payPlanId : patch.payPlanId;
+  const restoring = patch.archived === false && before.archivedAt !== null;
+  if (payPlanId !== null && (payPlanId !== before.payPlanId || restoring))
+    await assertPlanOpen(tx, payPlanId);
+  if (payPlanId !== before.payPlanId) next.payPlanId = payPlanId;
   const changed = Object.keys(next).map((key) => (key === "archivedAt" ? "archived" : key));
   if (!changed.length) return before;
   // A change of case alone is the same name to the index, and allowed.
   if (next.name !== undefined) await assertNameFree(tx, next.name, id);
-  const [row] = await guardName(tx.update(fleet).set(next).where(eq(fleet.id, id)).returning());
+  const write = () => guardName(tx.update(fleet).set(next).where(eq(fleet.id, id)).returning());
+  const crew =
+    next.payPlanId === undefined
+      ? []
+      : await tx
+          .select({ id: driver.id })
+          .from(driver)
+          .where(and(eq(driver.fleetId, id), isNull(driver.payPlanId)));
+  const [row] = crew.length
+    ? await keepingFirstDays(
+        tx,
+        actor,
+        crew.map((d) => d.id),
+        write,
+        now,
+      )
+    : await write();
   if (!row) throw new Error("updateFleet: update returned no row");
   event(tx, actor, "fleet.updated", row.id, changePayload("fleet", before, row, changed));
   return { ...before, ...row };

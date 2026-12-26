@@ -74,7 +74,7 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
    trailers to them (`docs/operations/drivers-and-assets.md`). Naming a truck
    on a trip with no driver or trailers brings along whoever is seated in it
    and whatever is hooked to it ([A trip's trailers](#a-trips-trailers)).
-2. Set pay rates on terminals and drivers if you want pay worked out. A trip
+2. Set pay rates in pay plans ([pay-plans.md](pay-plans.md)) and on drivers if you want pay worked out. A trip
    can override any of them (`payRates`, `pay:write`).
 3. Create loads with their planned stops (`docs/operations/loads-and-customers.md`).
 
@@ -209,7 +209,7 @@ decisions are in [design/trip-changes.md](../design/trip-changes.md).
 ## Pay
 
 Pay is shown with `pay:read` only, per driver. Rates are fixed at dispatch:
-each driver's own (else terminal) rates are copied onto the trip when it is
+each driver's own (else their pay plan's) rates are copied onto the trip when it is
 dispatched, so a raise entered later never reprices a trip already sent. Set
 a trip's own rate (`payRates` on the trip) to change one after dispatch. Each rate
 (`loadedRatePerMile`, `deadheadRatePerMile`, `extraStopFee`,

@@ -25,6 +25,7 @@ const ANN: Employee = {
   name: "Ann",
   classification: "company",
   fleetId: null,
+  payPlanId: null,
   hiredOn: "2024-02-29",
   terminatedOn: null,
   archivedOn: null,

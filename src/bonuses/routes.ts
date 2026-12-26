@@ -721,4 +721,4 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 }
 
 const withoutNames = (r: BonusRules | undefined): BonusRules | null =>
-  r ? { ...r, who: { ...r.who, driverIds: null, fleetIds: null } } : null;
+  r ? { ...r, who: { ...r.who, driverIds: null, fleetIds: null, payPlanIds: null } } : null;

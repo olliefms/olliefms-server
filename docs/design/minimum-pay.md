@@ -32,7 +32,7 @@ days had no trip, so whoever approves it can see what they are paying for.
   any way of paying.
 - **MP2. Set for the company or a driver, and a driver's own counts whole.**
   Unlike rates, the fields only make sense together: a driver's 2,500 miles with
-  the company's $1,000 would be nobody's intention. There is no terminal level:
+  the company's $1,000 would be nobody's intention. (Since pay plans, a plan can have terms too: [pay-plans.md](pay-plans.md).) There is no terminal level:
   groups of drivers get pay plans of their own, which this will move to.
 - **MP3. The company's is for company drivers.** A guarantee to
   an owner-operator is a contract term, so it is set on that driver.

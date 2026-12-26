@@ -10,6 +10,7 @@ import {
   bonusProgramVersion,
   driver,
   fleet,
+  payPlan,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -82,6 +83,12 @@ async function check(tx: Tx, period: BonusPeriod, rules: BonusRules) {
     const known = await tx.select({ id: fleet.id }).from(fleet).where(inArray(fleet.id, fleetIds));
     if (known.length !== new Set(fleetIds).size)
       faults.push({ path: "rules.who.fleetIds", message: "no such fleet" });
+  }
+  const { payPlanIds } = rules.who;
+  if (payPlanIds?.length) {
+    const known = await tx.select({ id: payPlan.id }).from(payPlan).where(inArray(payPlan.id, payPlanIds));
+    if (known.length !== new Set(payPlanIds).size)
+      faults.push({ path: "rules.who.payPlanIds", message: "no such pay plan" });
   }
   if (faults.length) throw refuse(faults);
 }

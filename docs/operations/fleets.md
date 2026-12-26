@@ -11,8 +11,9 @@ For a company's administrators and for the server's operator. Why it works this 
 | Fleet | Who do they run with? | Over the road, Regional, one customer's dedicated trucks |
 
 A small company needs one terminal and no fleet. Don't add a second terminal only to tell two
-groups at one yard apart: that is what fleets are for. Driver pay is still set on the
-terminal and the driver ([settlements.md](settlements.md)); a fleet doesn't change anyone's pay.
+groups at one yard apart: that is what fleets are for. How drivers are paid is a third
+thing, a pay plan ([pay-plans.md](pay-plans.md)): a fleet may name one for its drivers (`payPlanId`), and otherwise changes
+nobody's pay.
 
 ## Using fleets
 
@@ -29,6 +30,7 @@ safety have too.
 - Each driver, truck and trailer is in one fleet at most. Moving it to another takes it out of the first.
 - A driver's fleet and their truck's fleet are set apart, and nothing makes them agree.
 - Trips are listed by who is in the fleet **now**. A driver who moves takes their old trips along.
+- Putting a driver in a fleet that pays by another plan changes their pay, so it needs `pay:write` as well.
 - To close a fleet, move its members out first (else 409 `fleet-in-use`), then archive it.
   Archived drivers and units may stay in it; restoring one then needs another `fleetId`, or null.
 

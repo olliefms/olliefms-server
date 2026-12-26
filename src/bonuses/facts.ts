@@ -20,6 +20,7 @@ import { documentsOfLoads } from "../documents/evidence.js";
 import { fleetZone } from "../fleet/common.js";
 import { midnight } from "../fleet/days.js";
 import { wallClockMs } from "../loads/time.js";
+import { payBases } from "../payPlans/resolve.js";
 import { payOf } from "../policy/trips.js";
 import { findTrips } from "../trips/store.js";
 import {
@@ -71,8 +72,13 @@ export async function crewOf(db: Db, ids?: string[]): Promise<CrewMember[]> {
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(ids ? inArray(driver.id, ids) : undefined)
     .orderBy(driver.name, driver.id);
+  const bases = await payBases(
+    db,
+    rows.map((d) => d.id),
+  );
   return rows.map(({ archivedAt, tz, ...d }) => ({
     ...d,
+    payPlanId: bases.get(d.id)?.plan?.id ?? null,
     zone: tz ?? home,
     archivedOn: archivedAt && localDay(archivedAt, tz ?? home),
   }));

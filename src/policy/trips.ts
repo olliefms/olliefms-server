@@ -14,7 +14,7 @@ import {
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import type { FacilityIssue } from "../facilities/hours.js";
-import { DRIVER_KIND } from "../fleet/kinds.js";
+import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { ReviewedSuggestion } from "../routing/legs.js";
@@ -22,7 +22,7 @@ import type { TripOrigin } from "../trips/origin.js";
 import type { PlanChange, ToConfirm } from "../trips/planChanges.js";
 import type { DriverStanding } from "../trips/plans.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
-import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
+import type { TripDriver, TripRecord, TripStopRecord } from "../trips/store.js";
 import { canReadFacility, type FacilityAddress } from "./facilities.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
@@ -86,7 +86,7 @@ export type TripStopView = {
   dwellMinutes: number | null;
 };
 
-type RateSource = "trip_driver" | "trip" | typeof DRIVER_KIND | "terminal" | null;
+type RateSource = "trip_driver" | "trip" | typeof DRIVER_KIND | "plan" | "terminal" | null;
 type Rate<V> = { value: V | null; source: RateSource };
 export type PercentLoadView = {
   loadId: string;
@@ -105,6 +105,8 @@ export type LoadRevenueView = PercentLoadView & {
 };
 export type DriverPayView = {
   driverId: string;
+  // Paid under now, or when the trip was sent. Null: by their terminal.
+  payPlan: { id: string; name: string } | null;
   method: PayMethod;
   // Per diem beside a lower rate: the percent of the rates below that the miles,
   // revenue, hours or flat amount pay. Null: all of them.
@@ -295,15 +297,16 @@ const money = (quantity: number | null, rate: number | null) =>
         : Math.round(quantity * rate * 100) / 100;
 
 // Each driver is paid at their own rates, each rate resolved as the one set
-// for them on this trip, else the trip's, else the driver's, else the driver's terminal's. Extra stops are service
+// for them on this trip, else the trip's, else the driver's, else their pay plan's
+// (their terminal's, while the company has no plans). Extra stops are service
 // stops (pickups, deliveries, relays, empty moves) beyond the first two;
 // detention is the time at each stop beyond the free dwell time.
 export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   const ownRates = payRatesOf(d.tripRates ?? NO_PAY_RATES);
   const tripRates = payRatesOf(row);
   const driverRates = payRatesOf(d.rates);
-  const terminalRates = d.terminalRates ? payRatesOf(d.terminalRates) : null;
-  // Once dispatched, the driver's and terminal's rates are the ones copied
+  const baseRates = d.baseRates ? payRatesOf(d.baseRates) : null;
+  // Once dispatched, the driver's and their plan's rates are the ones copied
   // onto the trip then; only rates set on the trip itself override them.
   const snapshot = d.snapshot ? payRatesOf(d.snapshot.rates) : null;
   const rates = {} as Record<PayRateField, Rate<number | PayMethod>>;
@@ -320,8 +323,8 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
               }
             : driverRates[field] !== null
               ? { value: driverRates[field], source: DRIVER_KIND }
-              : terminalRates && terminalRates[field] !== null
-                ? { value: terminalRates[field], source: "terminal" }
+              : baseRates && baseRates[field] !== null
+                ? { value: baseRates[field], source: d.payPlan ? "plan" : "terminal" }
                 : { value: null, source: null };
   }
   const r = rates as DriverPayView["rates"];
@@ -409,6 +412,7 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
     : Math.round(parts.reduce((sum: number, a) => sum + (a as number), 0) * 100) / 100;
   return {
     driverId: d.id,
+    payPlan: d.payPlan,
     method,
     wagePercent,
     rates: r,

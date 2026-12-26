@@ -42,7 +42,7 @@ import {
   settlementLine,
   type TripStatus,
   type TripStopKind,
-  terminal,
+  type terminal,
   trailer,
   trip,
   tripDriverRates,
@@ -61,7 +61,7 @@ import type { Site } from "../facilities/hours.js";
 import { centreOf } from "../facilities/polygon.js";
 import { featureOn, featuresOff } from "../features/store.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
-import { DRIVER_KIND } from "../fleet/kinds.js";
+import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import type { ListOrder, TimeWindow } from "../http/listFilters.js";
 import {
@@ -84,6 +84,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
+import { type PayBase, payBases } from "../payPlans/resolve.js";
 import { sentNow, termsFor } from "../perDiem/terms.js";
 import { addressOf, type FacilityAddress } from "../policy/facilities.js";
 import { type Fills, refill } from "../routing/legs.js";
@@ -106,8 +107,6 @@ import { inWindow, tripMatches } from "./search.js";
 // its id through every edit, and editing stops never touches the trip's chain.
 // Status is never written: it follows from the trip's columns, and the
 // progress columns (started, delivered) follow from the stops' actual times.
-
-export const TRIP_KIND = "trip" as const;
 
 // How far ahead of the server's clock an actual time may be (device clocks drift).
 const FUTURE_SLACK_MS = 15 * 60_000;
@@ -156,7 +155,10 @@ export type TripDriver = {
   id: string;
   name: string;
   rates: PayRateColumns;
-  terminalRates: PayRateColumns | null;
+  // Under the driver's own: their pay plan's, or their terminal's while the
+  // company has no plans.
+  baseRates: PayRateColumns | null;
+  payPlan: { id: string; name: string } | null;
   // Rates set for this driver on this trip, over the trip's own; null: none.
   tripRates: PayRateColumns | null;
   // The rates as they resolved at dispatch; null before dispatch.
@@ -449,12 +451,6 @@ const rateColumns = (
   flatPerTrip: t.flatPerTrip,
 });
 
-// The rates of a left-joined terminal. Drizzle turns a joined object into
-// null when its FIRST column is null, whatever the others hold, so the
-// terminal's id leads: a terminal with no per-mile rate but other rates set
-// still has them.
-const joinedTerminalRates = () => ({ terminalId: terminal.id, ...rateColumns(terminal) });
-
 // What percent pay needs of each load: its revenue by line type and the live
 // trips that carry it.
 async function loadRevenue(db: Pick<Tx, "select">, loadIds: string[]): Promise<TripLoadRevenue[]> {
@@ -516,6 +512,11 @@ async function loadRevenue(db: Pick<Tx, "select">, loadIds: string[]): Promise<T
   });
 }
 
+const planOf = (base: PayBase | undefined) =>
+  base?.plan ? { id: base.plan.id, name: base.plan.name } : null;
+const planSent = (sources: Record<string, string | null>) =>
+  sources.planId ? { id: sources.planId, name: sources.planName ?? "" } : null;
+
 async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<TripRecord[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
@@ -535,13 +536,11 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
           id: driver.id,
           name: driver.name,
           rates: rateColumns(driver),
-          terminalId: terminal.id,
-          terminalRates: joinedTerminalRates(),
         })
         .from(driver)
-        .leftJoin(terminal, eq(terminal.id, driver.terminalId))
         .where(inArray(driver.id, driverIds))
     : [];
+  const bases = await payBases(db, driverIds);
   const trailers = await db
     .select({ tripId: tripTrailer.tripId, id: trailer.id, unitNumber: trailer.unitNumber })
     .from(tripTrailer)
@@ -592,7 +591,8 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
             id: d.id,
             name: d.name,
             rates: d.rates,
-            terminalRates: d.terminalId ? d.terminalRates : null,
+            baseRates: bases.get(d.id)?.rates ?? null,
+            payPlan: snap ? planSent(snap.sources) : planOf(bases.get(d.id)),
             tripRates: ownRates.find((x) => x.tripId === tripId && x.driverId === id)?.rates ?? null,
             snapshot: snap ? { rates: snap.rates, sources: snap.sources } : null,
             wagePercent: snap
@@ -2272,7 +2272,7 @@ async function loweredPay(
   return out;
 }
 
-// Copy each driver's resolved rates (driver, else terminal) onto a dispatched
+// Copy each driver's resolved rates (driver, else pay plan) onto a dispatched
 // trip, for drivers who have none yet, and drop those of drivers no longer on
 // it. A driver keeps the rates of the moment they were first sent.
 async function snapshotPay(tx: Tx, row: TripRow) {
@@ -2290,24 +2290,24 @@ async function snapshotPay(tx: Tx, row: TripRow) {
     .select({
       id: driver.id,
       rates: rateColumns(driver),
-      terminalId: terminal.id,
-      terminalRates: joinedTerminalRates(),
     })
     .from(driver)
-    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(inArray(driver.id, ids));
+  const bases = await payBases(tx, ids);
   const perDiem = await sentNow(tx, ids);
   for (const d of found) {
+    const base = bases.get(d.id);
     const values: Record<string, unknown> = {};
     const sources: Record<string, string | null> = {};
     for (const field of PAY_RATE_FIELDS) {
       const own = d.rates[field];
-      // A terminal whose rate columns are all empty comes back from the left
-      // join as null, not as an object of nulls.
-      const fallback = d.terminalId && d.terminalRates ? d.terminalRates[field] : null;
+      const fallback = base?.rates?.[field] ?? null;
       values[field] = own ?? fallback;
-      sources[field] = own !== null ? DRIVER_KIND : fallback !== null ? "terminal" : null;
+      sources[field] =
+        own !== null ? DRIVER_KIND : fallback !== null ? (base?.plan ? "plan" : "terminal") : null;
     }
+    // The plan they were sent under, whatever it is called later.
+    if (base?.plan) Object.assign(sources, { planId: base.plan.id, planName: base.plan.name });
     await tx
       .insert(tripPaySnapshot)
       .values({

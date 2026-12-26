@@ -27,12 +27,15 @@ At least 2,500 miles a week, missing ones paid at the driver's loaded rate:
 { "basis": "miles", "miles": 2500 }
 ```
 
+A pay plan ([pay-plans.md](pay-plans.md)) can have terms of its own, `PUT /v1/pay-plans/{id}/minimum-pay`. A
+driver's own count whole in place of their plan's, and a plan's in place of the company's.
+
 The rest is optional:
 
 | Field | Default | What it does |
 | --- | --- | --- |
 | `per` | `week` | `week`: the figure is for 7 days, whatever the pay period's length. `period`: for a whole pay period of the driver's schedule; a statement for other days, such as an early final one, has its share |
-| `ratePerMile` | the driver's `loadedRatePerMile`, else their terminal's | With `miles`: what a missing mile pays. Set it when drivers aren't paid by the mile |
+| `ratePerMile` | the driver's `loadedRatePerMile`, else their pay plan's (their terminal's, without plans) | With `miles`: what a missing mile pays. Set it when drivers aren't paid by the mile |
 | `daysPerWeek` | 5 | The days a driver is to be available in a week |
 | `whenMissed` | `reduce` | What days not available do: `reduce` the minimum by their share, or `lose` it for that period |
 | `countsEmptyMiles` | true | With `miles`: deadhead miles count too |

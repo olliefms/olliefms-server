@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { facility } from "./facility.js";
+import { payPlan } from "./payPlan.js";
 import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
@@ -43,6 +44,9 @@ export const terminal = pgTable(
     payFrequency: text("pay_frequency"),
     payPeriodAnchor: date("pay_period_anchor", { mode: "string" }),
     payDayOffsetDays: integer("pay_day_offset_days"),
+    // The pay plan its pay settings became. Its own columns above count only
+    // while the company has no plans, and then show what the plan has.
+    payPlanId: uuid("pay_plan_id").references(() => payPlan.id),
     isDefault: boolean("is_default").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -56,6 +60,7 @@ export const terminal = pgTable(
   },
   (table) => [
     ...payRateChecks("terminal", table),
+    index("terminal_pay_plan_idx").on(table.payPlanId),
     index("terminal_facility_idx").on(table.facilityId),
     uniqueIndex("terminal_name_unique").on(TENANT_COLUMN, sql`lower(${table.name})`),
     uniqueIndex("terminal_one_default").on(TENANT_COLUMN, table.isDefault).where(sql`${table.isDefault}`),

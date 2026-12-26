@@ -1,4 +1,5 @@
 import { PAY_FREQUENCIES, type PayFrequency } from "../db/schema/index.js";
+import { Problem } from "../http/problems.js";
 
 // Pay periods (ST5). A schedule says how often a terminal pays; a period is
 // a run of whole days in the terminal's time zone, given as YYYY-MM-DD.
@@ -58,4 +59,20 @@ export function periodOf(s: PaySchedule, day: string): PayPeriod {
 export function lastEndedPeriod(s: PaySchedule, today: string): PayPeriod {
   const current = periodOf(s, today);
   return current.end === today ? current : periodOf(s, addDays(current.start, -1));
+}
+
+const badSchedule = (detail: string, path = "body") =>
+  new Problem(400, "validation", "Bad Request", detail, { errors: [{ path, message: detail }] });
+
+// Here and not in the store: terminals and pay plans check a schedule too, and
+// must not load the statements, which load the trips.
+export function checkSchedule(s: PaySchedule | null) {
+  if (s === null) return;
+  if (!isPayFrequency(s.frequency))
+    throw badSchedule("frequency must be weekly, biweekly, semimonthly or monthly");
+  if ((s.frequency === "weekly" || s.frequency === "biweekly") && !s.anchor)
+    throw badSchedule(
+      "A weekly or biweekly schedule needs an anchor: the first day of any one period",
+      "anchor",
+    );
 }

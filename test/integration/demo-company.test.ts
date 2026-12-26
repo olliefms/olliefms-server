@@ -403,10 +403,16 @@ describe("a visitor", () => {
     app = makeApp("on");
     try {
       // It refills by two a second meanwhile, so a slow machine gets further.
+      // The refusal that ends the reading is the one to check: half a second later one more gets through.
       let read = 0;
-      while (read < 1000 && (await call("GET", "/v1/me", undefined, token)).status === 200) read++;
+      let last = 200;
+      while (read < 1000) {
+        last = (await call("GET", "/v1/me", undefined, token)).status;
+        if (last !== 200) break;
+        read++;
+      }
       expect(read).toBeGreaterThanOrEqual(120);
-      expect((await call("GET", "/v1/me", undefined, token)).status).toBe(429);
+      expect(last).toBe(429);
     } finally {
       app = was;
     }

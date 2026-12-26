@@ -331,6 +331,7 @@ describe("periods and versions", () => {
     ]);
     expect(periodName("quarter", { from: "2026-10-01", to: "2026-12-31" })).toBe("Q4 2026");
     expect(periodName("month", NOV)).toBe("November 2026");
+    expect(periodName("event", { from: "2026-12-03", to: "2026-12-03" })).toBe("Dec 3, 2026");
     expect(yearsLater("2024-02-29", 4)).toBe("2028-02-29");
     expect(reviewFrom("month", "2026-02-10")).toBe("2025-11-01");
     expect(reviewFrom("quarter", "2026-02-10")).toBe("2025-07-01");

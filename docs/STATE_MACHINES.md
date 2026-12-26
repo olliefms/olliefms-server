@@ -2290,3 +2290,23 @@ Since migration 0107 (decisions PD1 to PD24, docs/design/per-diem.md; operations
 - **PD-I5.** Since migration 0108, `per_diem_counted` has the days counted for each driver, in stretches that never touch, written with the count itself. A day outside them says nothing. `classification` on a day is the driver's when it was first counted, and stays.
 - **PD-I6.** Since migration 0109, `trip_pay_snapshot.per_diem_funding` is how a trip was sent to that driver (`none`: not on per diem; null: sent before 0109 or by an older server) with its `wage_percent` for `lower_rate`. Both are written at dispatch and deleted with the snapshot when the dispatch is undone or the driver changes; nothing else changes them. A trip pays its percent while the driver is paid per diem and else its full rates; once on an approved statement, what that line paid (`detail.wagePercent`) (`loweredPay`, src/trips/store.ts), and its per diem follows how it was sent (`wayOf`, src/perDiem/statement.ts).
 - **PD-I7.** Out of a fixed total (`from_total`), the `per_diem` line and the `adjustment` line with `perDiemFromPay` add up to nothing, and come to no more than the pay on the statement of the driver's own trips sent that way.
+
+## 60. Minimum pay on a statement
+
+Since migration 0110 (decisions MP1 to MP13, docs/design/minimum-pay.md; operations: docs/operations/minimum-pay.md). `minimum_pay_terms` has at most one row for the company and for each driver; a driver's own counts whole in place of the company's. What it comes to is worked out when a draft is read (`minimumPayOf`, `src/minimumPay/statement.ts`) and stored as statement lines at approval. Implicit states of a draft's `minimumPay`:
+
+| State | When | Approval |
+| --- | --- | --- |
+| None | no terms, `basis` none, or a period that begins before `startsOn` (which never moves later while a minimum applies) | not held up; earlier top-ups are still given back |
+| Met | what counts is the minimum or more | not held up; no line |
+| Made up | less counts, and the days on trips are a full week's or `minimum_pay_days_missed` is set | a `minimum_pay` line |
+| To review (`needsReview`) | less counts, fewer days on trips, and `minimum_pay_days_missed` is null | refused, 409 `minimum-pay-review` |
+| No rate (`rateMissing`) | miles are short, and neither the terms nor the driver has a rate | refused, 409 `minimum-pay-review` |
+
+Invariants:
+
+- **MP-I1.** Every dollar or mile of a trip counts towards one period only. A trip counts by its days: on the statement that pays it, only the days from the statement's first on. An earlier day counts too when its pay was made up under terms with `creditsLaterTrips` off, or was not made up and it is off now. The part driven in the period of an earlier approved statement with a `minimum_pay` line gives back up to that part, in a `minimum_pay_credit` line naming that statement. No day is guaranteed twice: a statement's minimum is for its days after the last approved statement with their pay on it (their own, or that of a driver they settled through), while they were employed.
+- **MP-I2.** The credits naming a statement never come to more than its `minimum_pay` line, nor a trip's to more than that part of the trip pays at the full rates. A line's days are `coveredFrom` to `coveredTo` of its `detail`, not its statement's whole period.
+- **MP-I3.** What gives back and how is as the earlier line's `detail` has it (basis, rate, what counts, `creditsLaterTrips`), whatever the terms are now.
+- **MP-I4.** Only the statement's own driver's work counts and is made up, never that of drivers who settle through them. Per diem and reimbursements never count, and trips count at the full rates, whatever per diem took from their pay.
+- **MP-I5.** `minimum_pay_days_missed` changes only on a draft, and is cleared when its period changes.

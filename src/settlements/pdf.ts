@@ -22,6 +22,8 @@ const LABEL: Record<string, string> = {
   expense_deduction: "Expense charged back",
   per_diem: "Per diem",
   per_diem_excess: "Per diem (taxable)",
+  minimum_pay: "Minimum pay",
+  minimum_pay_credit: "Minimum pay, earlier",
 };
 
 export const AWAY_LABEL: Record<string, string> = {

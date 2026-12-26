@@ -7,6 +7,7 @@ import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
   ESCROW_ENTRY_KINDS,
+  MINIMUM_PAY_BASES,
   PAY_ADJUSTMENT_KINDS,
   PAY_DEDUCTION_FREQUENCIES,
   PAY_DEDUCTION_KINDS,
@@ -33,6 +34,7 @@ import {
   presentSettlement,
   settlementListFilter,
 } from "../policy/settlements.js";
+import { tenantPaySchedule } from "./compute.js";
 import { renderSettlementPdf } from "./pdf.js";
 import {
   approveSettlement,
@@ -60,7 +62,6 @@ import {
   setTenantPaySchedule,
   statementDriver,
   statementsOfAdjustments,
-  tenantPaySchedule,
   updateAdjustment,
   updateDeduction,
   updateEscrowAccount,
@@ -180,6 +181,47 @@ const Settlement = z
       })
       .nullable()
       .openapi({ description: "Per diem on this statement; null when the driver is paid none" }),
+    minimumPayDaysMissed: z.number().nullable().openapi({
+      description: "Days of the period the driver wasn't available; null: nobody has said",
+    }),
+    minimumPay: z
+      .object({
+        basis: z.enum(MINIMUM_PAY_BASES),
+        minimum: z.number().openapi({
+          description: "The minimum for this period, less days missed: dollars, or miles when basis is miles",
+        }),
+        counted: z.number().openapi({ description: "What counts towards it, in the same unit" }),
+        short: z.number().openapi({ description: "What is missing, in the same unit" }),
+        ratePerMile: z.number().nullable().openapi({ description: "What a missing mile pays" }),
+        topUp: z.number().openapi({ description: "What is added: the minimum_pay line" }),
+        credited: z.number().openapi({
+          description:
+            "Taken off because an earlier statement already made it up for trips paid now (minimum_pay_credit lines)",
+        }),
+        daysToWork: z.number().openapi({ description: "The days the driver was to be available" }),
+        daysMissed: z.number().nullable().openapi({ description: "As minimumPayDaysMissed" }),
+        daysWithoutTrip: z.array(z.string()).openapi({
+          description:
+            "Days guaranteed on which the driver was on no trip. A trip cancelled before its first stop fills none, " +
+            "nor does one still open more than a week after its last stop",
+        }),
+        tripsToCome: z.array(z.string()).openapi({
+          description:
+            "Trips driven in the period and on no statement yet (under way, not completed, or held over): they are paid later",
+        }),
+        needsReview: z.boolean().openapi({
+          description:
+            "Pay is made up and there are too many days without a trip; approval waits for minimumPayDaysMissed",
+        }),
+        rateMissing: z.boolean().openapi({
+          description: "Miles are short and there is no rate to pay them at; approval waits for one",
+        }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          "A draft's minimum pay worked out; null when none is guaranteed, and once approved (it is on the line)",
+      }),
     escrow: z.array(z.object({ id: z.string(), name: z.string(), balance: z.number() })),
     approved: z.object({ at: z.string().datetime(), by: z.string() }).nullable(),
     payment: z
@@ -226,6 +268,10 @@ const SettlementPatch = z
     periodStart: day("Start").optional(),
     periodEnd: day("End: the cutoff").optional(),
     payDate: day("Pay date").optional(),
+    minimumPayDaysMissed: z.number().min(0).max(31).multipleOf(0.5).nullable().optional().openapi({
+      description:
+        "Days the driver was to work and wasn't available: they lower the minimum pay. 0: available throughout. Cleared when the period changes",
+    }),
     ...notes,
   })
   .strict()
@@ -501,7 +547,7 @@ const writeProblems = {
   ...keyResponses,
 };
 const settlementProblems = problemResponse(
-  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
+  "settlement-state (not in a state that allows it), settlement-changed, settled, pay-incomplete, per-diem-review, minimum-pay-review, escrow-balance, escrow-minimum, escrow-closed, settlement-draft-exists, settlement-period, settles-through, pay-schedule-missing, documents-missing, or idempotency-in-progress",
 );
 
 const listSettlementsRoute = classifyRoute(
@@ -612,8 +658,8 @@ const patchSettlementRoute = classifyRoute(
     method: "patch",
     path: "/v1/settlements/{id}",
     operationId: "settlements.update",
-    summary: "Change a statement's dates or notes",
-    description: `Dates and driverNotes, which print on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
+    summary: "Change a statement's dates, days missed or notes",
+    description: `Dates, minimumPayDaysMissed and driverNotes, which prints on the statement, change on a draft only (409 settlement-state); internalNotes change any time. ${IDEMPOTENT}`,
     request: { params: Id, ...body(SettlementPatch) },
     responses: {
       200: ok("The statement", Settlement),
@@ -654,7 +700,7 @@ const approveRoute = classifyRoute(
     operationId: "settlements.approve",
     summary: "Approve a draft statement",
     description:
-      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
+      "Gives it its number, stores its lines and totals, moves escrow deposits and withdrawals, and locks what it counts: those trips, expenses and adjustments refuse changes (409 settled) until it is reopened. Waits for every trip's pay to be worked out (409 pay-incomplete) and for the driver's unclear days away to be looked at when they are paid per diem (409 per-diem-review). When pay is made up to a minimum and trips cover fewer days than a full week, waits for minimumPayDaysMissed, and for a rate when miles are short and none is set (409 minimum-pay-review). Send the earnings, deductions, netPay and carriedOut reviewed: if any is different by now, nothing is approved (409 settlement-changed, with all four as they are now). netPay alone can miss a change: a loan or escrow deposit takes up extra pay. The driver is notified (settlement.approved). " +
       IDEMPOTENT,
     request: { params: Id, body: { content: json(ApproveBody), required: false } },
     responses: {

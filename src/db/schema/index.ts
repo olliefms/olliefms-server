@@ -28,6 +28,7 @@ export * from "./job.js";
 export * from "./load.js";
 export * from "./maintenance.js";
 export * from "./miles.js";
+export * from "./minimumPay.js";
 export * from "./module.js";
 export * from "./notification.js";
 export * from "./payable.js";

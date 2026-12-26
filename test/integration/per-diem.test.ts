@@ -999,6 +999,56 @@ describe("where per diem comes from", () => {
     await ok(company({ ...base, funding: "lower_rate", wagePercent: 80 }));
   });
 
+  // docs/design/minimum-pay.md, MP9.
+  it("a minimum is compared with the full rates, and never fills in what per diem took", async () => {
+    const total = { ...base, funding: "from_total", wagePercent: null, acceptTaxRisk: true };
+    const low = { ...base, funding: "lower_rate", wagePercent: 80 };
+    const guaranteed = async (amount: number) => {
+      const d = await newDriver();
+      await ok(
+        send(owner, "PUT", `/v1/drivers/${d.id}/minimum-pay`, { basis: "pay", amount, startsOn: day(-30) }),
+      );
+      return d;
+    };
+    const missed = (id: string) =>
+      ok(send(owner, "PATCH", `/v1/settlements/${id}`, { minimumPayDaysMissed: 0 }));
+    for (const [terms, wages] of [
+      [low, [["trip_pay", 400]]],
+      [
+        total,
+        [
+          ["trip_pay", 500],
+          ["adjustment", -320],
+        ],
+      ],
+    ] as const) {
+      await ok(company(terms));
+      const [met, short] = [await guaranteed(500), await guaranteed(900)];
+      for (const d of [met, short]) await tour(d.id, -6, -2, 1000);
+      expect(amounts(await draftFor(met.id))).toEqual([...wages, ["per_diem", 320]]);
+      const s = await missed((await draftFor(short.id)).id);
+      expect(s.minimumPay).toMatchObject({ minimum: 900, counted: 500, topUp: 400 });
+      expect(amounts(s)).toEqual([...wages, ["per_diem", 320], ["minimum_pay", 400]]);
+      await ok(approve(s.id));
+    }
+    // Paid late, a trip gives back at the full rates too: 500 made up, not 400.
+    await ok(company(low));
+    const d = await guaranteed(500);
+    const late = await tour(d.id, -13, -9, 1000);
+    const first = await draftFor(d.id, -8);
+    await ok(
+      send(owner, "POST", `/v1/settlements/${first.id}/holds`, {
+        itemKey: `trip:${late.id}:${d.id}`,
+        held: true,
+      }),
+    );
+    await missed(first.id);
+    expect(await ok(approve(first.id))).toMatchObject({ netPay: 500 });
+    await ok(send(owner, "PUT", `/v1/drivers/${d.id}/minimum-pay`, { basis: "none" }));
+    const second = amounts(await draftFor(d.id));
+    expect(second).toEqual([...lower, ["minimum_pay_credit", -500]]);
+  });
+
   it("a driver who now settles through another gets the full rates there", async () => {
     const [d, boss] = [await newDriver(), await newDriver({ classification: "owner_operator" })];
     await tour(d.id, -6, -2, 1000);

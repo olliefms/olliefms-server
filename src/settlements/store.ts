@@ -8,7 +8,6 @@ import {
   escrowAccount,
   escrowEntry,
   expense,
-  getTenantSetting,
   type PayAdjustmentKind,
   type PayDeductionFrequency,
   type PayDeductionKind,
@@ -21,7 +20,6 @@ import {
   settlementHold,
   settlementLine,
   settlementNumberCounter,
-  terminal,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -30,7 +28,16 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { daysToClose, FROM_PAY } from "../perDiem/statement.js";
-import { dayIn, payeesOf, payZoneOf, type Worked, workOut } from "./compute.js";
+import {
+  dayIn,
+  PAY_SCHEDULE_SETTING,
+  payeesOf,
+  payZoneOf,
+  scheduleOf,
+  tenantPaySchedule,
+  type Worked,
+  workOut,
+} from "./compute.js";
 import { assertNotSettled } from "./lock.js";
 import { isPayFrequency, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
 
@@ -43,7 +50,6 @@ export const SETTLEMENT_KIND = "settlement";
 export const PAY_ADJUSTMENT_KIND = "pay_adjustment";
 export const PAY_DEDUCTION_KIND = "pay_deduction";
 export const ESCROW_ACCOUNT_KIND = "escrow_account";
-export const PAY_SCHEDULE_SETTING = "settlements.pay_schedule";
 
 export type SettlementRow = typeof settlement.$inferSelect;
 export type SettlementLineRow = typeof settlementLine.$inferSelect;
@@ -76,10 +82,6 @@ const c = (v: number | string) => Math.round(Number(v) * 100);
 // ---------------------------------------------------------------------------
 // Pay schedules (ST5)
 
-export async function tenantPaySchedule(db: Pick<Tx, "select">): Promise<PaySchedule | null> {
-  return getTenantSetting<PaySchedule>(db, PAY_SCHEDULE_SETTING);
-}
-
 export async function setTenantPaySchedule(tx: Tx, actor: SignedIn, s: PaySchedule | null): Promise<void> {
   checkSchedule(s);
   const before = await tenantPaySchedule(tx);
@@ -103,22 +105,6 @@ export function checkSchedule(s: PaySchedule | null) {
       "A weekly or biweekly schedule needs an anchor: the first day of any one period",
       "anchor",
     );
-}
-
-// The schedule a driver is paid on: their terminal's, else the tenant's.
-export async function scheduleOf(db: Pick<Tx, "select">, driverId: string): Promise<PaySchedule | null> {
-  const [row] = await db
-    .select({
-      frequency: terminal.payFrequency,
-      anchor: terminal.payPeriodAnchor,
-      offset: terminal.payDayOffsetDays,
-    })
-    .from(driver)
-    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
-    .where(eq(driver.id, driverId));
-  if (row?.frequency && isPayFrequency(row.frequency))
-    return { frequency: row.frequency, anchor: row.anchor, payDayOffsetDays: row.offset ?? 0 };
-  return tenantPaySchedule(db);
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +185,7 @@ async function storedWorked(db: Pick<Tx, "select">, row: SettlementRow): Promise
     carriedOut: Number(row.carriedOut),
     incomplete: [],
     perDiem: storedPerDiem(lines),
+    minimumPay: null,
   };
 }
 
@@ -440,6 +427,8 @@ export async function runPayPeriod(
     // run, and events can't be written from a savepoint.
     const last = await lastApproved(tx, d.id);
     if (last && period.end <= last.end) {
+      // A minimum alone is always payable, so it says nothing of a period done.
+      if (probe.lines.every((l) => l.kind === "deduction" || l.kind === "minimum_pay")) continue;
       skipped.push({ driverId: d.id, reason: "settlement-period" });
       continue;
     }
@@ -454,6 +443,7 @@ export type SettlementPatch = {
   payDate?: string | undefined;
   driverNotes?: string | null | undefined;
   internalNotes?: string | null | undefined;
+  minimumPayDaysMissed?: number | null | undefined;
 };
 
 export async function updateSettlement(
@@ -477,6 +467,22 @@ export async function updateSettlement(
   if (patch.internalNotes !== undefined && patch.internalNotes !== before.internalNotes) {
     next.internalNotes = patch.internalNotes;
     changed.push("internalNotes");
+  }
+  // Days missed are those of the period: other dates, and they are asked anew.
+  const missed =
+    patch.minimumPayDaysMissed !== undefined
+      ? patch.minimumPayDaysMissed
+      : next.periodStart || next.periodEnd
+        ? null
+        : undefined;
+  if (
+    missed !== undefined &&
+    missed !== (before.minimumPayDaysMissed === null ? null : Number(before.minimumPayDaysMissed))
+  ) {
+    if (before.approvedAt)
+      throw settlementState("Only a draft's minimumPayDaysMissed changes; reopen the statement first");
+    next.minimumPayDaysMissed = missed === null ? null : missed.toFixed(1);
+    changed.push("minimumPayDaysMissed");
   }
   if (!changed.length) return was;
   const start = next.periodStart ?? before.periodStart;
@@ -660,6 +666,23 @@ export async function approveSettlement(
         { tripIds: perDiem.notOver },
       );
   }
+  const minimum = worked.minimumPay;
+  if (minimum?.rateMissing)
+    throw new Problem(
+      409,
+      "minimum-pay-review",
+      "Conflict",
+      "The driver is short of the minimum miles and there is no rate to pay them at: set ratePerMile in the minimum pay terms, or the driver's loadedRatePerMile",
+      { rateMissing: true },
+    );
+  if (minimum?.needsReview)
+    throw new Problem(
+      409,
+      "minimum-pay-review",
+      "Conflict",
+      "The driver's pay is made up to the minimum and there are days without a trip: say how many of them the driver wasn't available (minimumPayDaysMissed, 0 for none)",
+      { daysWithoutTrip: minimum.daysWithoutTrip },
+    );
   // An escrow withdrawal can't take more than the account holds, nor leave
   // less than its minimum unless the driver leaves by the period's end, and a
   // closed account takes nothing.

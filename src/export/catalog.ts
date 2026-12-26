@@ -99,6 +99,9 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   driver_away_day: {
     about: "Drivers' days away from home, where they rested, and what the office corrected",
   },
+  minimum_pay_terms: {
+    about: "What pay is guaranteed: the company's terms and a driver's own",
+  },
   settlement_hold: { about: "Items held back from a statement" },
   pay_adjustment: { about: "Pay adjustments" },
   pay_deduction: { about: "Recurring deductions" },

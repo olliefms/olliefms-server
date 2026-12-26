@@ -135,7 +135,8 @@ paid, correct it with an adjustment on the next one.
 `amount`, the day it belongs to (`occurredOn`, today when left out) and a
 `note` that prints on the statement. Kinds:
 
-- Earnings: `bonus`, `other_earning`, `escrow_withdrawal` (paid out of an
+- Earnings: `bonus` (approved [bonus programs](bonuses.md) make these; one-offs
+  are added here), `other_earning`, `escrow_withdrawal` (paid out of an
   escrow account, which it names).
 - Deductions: `advance` (money paid ahead, taken back), `chargeback`,
   `other_deduction`.

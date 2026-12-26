@@ -764,6 +764,13 @@
       "when": 1798217442029,
       "tag": "0108_per_diem_counted",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1798305096936,
+      "tag": "0109_bonuses",
+      "breakpoints": true
     }
   ]
 }

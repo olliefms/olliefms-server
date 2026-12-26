@@ -33,6 +33,7 @@ import { mountTabletMeRoutes } from "./me/tabletRoutes.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { seatedNow, truckLabel } from "./assets/store.js";
+import { mountBonusRoutes } from "./bonuses/routes.js";
 import { mountCheckCallRoutes } from "./checkCalls/routes.js";
 import { mountComplianceRoutes } from "./compliance/routes.js";
 import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
@@ -107,6 +108,7 @@ import {
 import { mountPositionRoutes } from "./positions/routes.js";
 import { mountPushRoutes } from "./push/routes.js";
 import { mountReceivablesRoutes } from "./receivables/routes.js";
+import { mountSafetyRoutes } from "./safety/routes.js";
 import { mountScaleTicketRoutes } from "./scaleTickets/routes.js";
 import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
@@ -616,6 +618,8 @@ export function buildApp(given: AppDeps) {
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountPerDiemRoutes(app, bound);
+  mountBonusRoutes(app, bound);
+  mountSafetyRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
   mountIftaRoutes(app, bound);

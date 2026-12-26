@@ -1,5 +1,6 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { scanTablets } from "../attention/scan.js";
+import { scanBonuses } from "../bonuses/scan.js";
 import { COMPLIANCE_KIND, recordsToScan, type ScanRecord } from "../compliance/store.js";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
@@ -240,6 +241,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR), "maintenance"],
         // Settlement pay due and escrow notices (ST13, ST14).
         ["settlements", () => scanSettlements(db, now, SCAN_HOUR), "driver_pay"],
+        // Bonuses of periods that are over, to be reviewed.
+        ["bonuses", () => scanBonuses(db, now, SCAN_HOUR), "driver_pay"],
         // The hourly count of days away, for a company that pays per diem.
         ["per diem", () => queuePerDiemIfOn(db, now).then(() => 0), "driver_pay"],
         // Collections follow-ups (RC11).

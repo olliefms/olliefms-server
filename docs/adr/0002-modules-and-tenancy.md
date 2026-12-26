@@ -64,6 +64,7 @@ The core gets, in the open: a `TenantProvider` resolved before authentication (t
 | Area | Open core | Premium modules |
 |---|---|---|
 | Settlements | Driver settlements, percentage, hourly and flat pay, supplemental invoices, short pays, summary invoices | Payroll exports; an advanced pay-rule engine |
+| Driver bonuses | Bonus programs, scores, approval, the driver safety record, and measures typed in or sent through the API (owner's decision, 2026-12-26) | Automatic feeds from cameras, ELDs and fuel cards |
 | Factoring | Notice of assignment, remit-to, send-to-factor and no-buy flags, factored payments | Schedule submission to factoring companies |
 | Invoice delivery | Email with required documents; portal uploads recorded by hand | EDI 210; accounting sync |
 | EDI | Only the contracts it plugs into | 204 and 990, 214, 210, 997, partner mappings, VAN connections; custom mapping as a service |

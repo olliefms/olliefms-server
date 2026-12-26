@@ -437,11 +437,12 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   },
   [SCOPE.complianceRead]: {
     description:
-      "Unmask a driver's date of birth and licence number; read permits, filings and insurance records",
+      "Unmask a driver's date of birth and licence number; read permits, filings and insurance records, the driver safety record and monthly driver measures",
     reach: "all",
   },
   [SCOPE.complianceWrite]: {
-    description: "Create, update, renew and archive permits, filings and insurance records",
+    description:
+      "Create, update, renew and archive permits, filings and insurance records; keep the driver safety record and monthly driver measures",
     reach: "all",
   },
   [SCOPE.iftaRead]: {

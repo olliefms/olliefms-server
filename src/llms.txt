@@ -195,7 +195,8 @@ hazard|reported|conflicting, `text`; to `facilities:write` holders);
 `weightLbs`, `limitLbs`, `overLbs`; weighed in the last 24 hours, once per ticket, to `scale-tickets:read` holders);
 `invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders); `ifta.due` (`quarter`,
 `dueOn`, `daysLeft`, `stage` soon|overdue; to `ifta:read` holders while the tenant has an `own` truck and the quarter has no filing; once per stage);
-`settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
+`settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `bonus.approved` (`name`, `period`,
+`amount`; to the driver); `bonus.review_ready` (`name`, `period`, `from`, `drivers`, `total`; to `driver-settlements:read` holders); `settlement.pay_due` (`number`,
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,
 `invoiceId`, `invoiceNumber`, `customerName`, `balance`, `promisedOn`; once a day to `revenue-settlements:read`
@@ -1012,6 +1013,30 @@ leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`;
 wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
 `per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
+
+Bonuses. A program: GET/POST /v1/bonus-programs, GET/PATCH/DELETE …/{id} (`driver-settlements:read`; writes
+`pay:write`) `{name, category, description (drivers read it), period month|quarter|year|event, startsOn, endsOn,
+rules}`; rules `{who {classifications (default company; null any), driverIds, minDaysEmployed}, musts [{measure, goal}],
+base {basis per_mile|amount|percent, rate}, extras [{measure, basis, steps [{goal, rate}]}], maxAmount, graceMinutes 15,
+paperworkHours 24}`, or for period event `rules.event` `{on clean_inspection|anniversary|hired|referral, …}`. Every
+must has to be met; each extra pays by itself at its best step. New rules count from the next period (`next`). Try
+rules on past months: POST …/preview `{period, rules, from, to}`, which saves nothing. GET …/{id}/results?on=day: every
+driver. GET /v1/bonus-awards/review: what waits for the office, `status` to_review|waiting (`result.waiting` says for
+what)|changed. POST /v1/bonus-awards `{decision approved|declined, items [{programId, driverId, key, seen, amount?,
+reason?}]}` (`driver-settlements:write`; all or none; 409 `bonus-changed` when it no longer comes to `seen`): an
+approved one is a pay adjustment of kind bonus, changed only through POST …/{id}/undo `{reason}`; …/{id}/keep `{seen}`
+lets a decision stand after a record changed. GET /v1/drivers/{id}/bonuses (or `:self`): progress, with the stops,
+trips and records that counted against each target. PUT/DELETE
+/v1/trips/{id}/stops/{stopId}/bonus-excuses/on_time|paperwork `{reason}` leaves one out. GET/PUT
+/v1/drivers/{id}/referral `{referredBy}`. Events `bonus_program.*`, `bonus_award.*`, `bonus_excuse.*`
+(`driver-settlements:read`), `driver_referral.updated` (`drivers:read`).
+
+Safety record (`compliance:read`, `compliance:write`): GET/POST /v1/safety-records, GET/PATCH …/{id}, POST …/{id}/void
+`{driverId, kind accident|roadside_inspection|violation|complaint, occurredOn, finding (accident
+preventable|not_preventable; roadside_inspection violations|clean; the others upheld|dismissed; null undecided), level,
+description, reference, tripId, truckId, documentId}`; list filters driverId, kind, from, to, undecided. Monthly
+measures of a driver, typed in or sent by another system: GET /v1/driver-measures?month=2026-12, PUT `{month, items
+[{driverId, measure fuel_mpg|idle_percent|speeding_events|hard_braking_events|safety_score, value|null}]}`.
 
 ## Maintenance
 

@@ -97,8 +97,8 @@ give it, to a service account (docs/operations/operator-access.md).
 | `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | in use | Delete a maintenance record entered by mistake (one with no expenses or documents) |
 | `maintenance:read:self` | `olliefms:maintenance:read:self` | own | O F V T | in use | Read open defects, inspection reports and maintenance due on own equipment, without costs |
 | `maintenance:write:self` | `olliefms:maintenance:write:self` | own | O F V T | in use | Sign inspection reports and report defects on own truck or a trailer hooked to it, and review the last ones |
-| `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits, filings and insurance records |
-| `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records |
+| `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits, filings and insurance records, the driver safety record and monthly driver measures |
+| `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records; keep the driver safety record and monthly driver measures |
 | `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check |
 | `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions, and record and correct filed returns |
 | `accounting:read` | `olliefms:accounting:read` | all | O F B | in use | Read the books: accounts, journal, financial reports, driver pay and customer balances included |

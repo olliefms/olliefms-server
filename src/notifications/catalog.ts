@@ -325,6 +325,23 @@ export const NOTIFICATION_TYPES = {
     body: (d) => `Net pay ${dollars(d.netPay)}${d.payDate ? `, paid by ${str(d.payDate)}` : ""}`,
     path: (e) => `/settlements/${e.id}`,
   },
+  "bonus.approved": {
+    scopes: [SCOPE.driverSettlementsReadSelf, SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `You earned a bonus: ${str(d.name, "a bonus")}`,
+    body: (d) => `${dollars(d.amount)} for ${str(d.period, "the period")}, on your next pay statement`,
+    path: (_e, d) => `/drivers/${str(d.driverId)}/bonuses`,
+  },
+  "bonus.review_ready": {
+    scopes: [SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `Review the ${str(d.name, "bonus")} for ${str(d.period, "the period")}`,
+    body: (d) =>
+      `${str(d.drivers, "1")} ${Number(d.drivers) === 1 ? "driver" : "drivers"}, ${dollars(d.total)} so far. Nothing is paid until it is approved.`,
+    path: () => "/bonuses",
+  },
   "settlement.pay_due": {
     scopes: [SCOPE.driverSettlementsRead],
     webhook: true,

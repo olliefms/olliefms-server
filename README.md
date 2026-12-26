@@ -1038,6 +1038,13 @@ trips and splits what is over the IRS limit off as taxable pay. Off until a
 company sets its terms (`PUT /v1/settings/per-diem`, `pay:write`):
 [docs/operations/per-diem.md](docs/operations/per-diem.md).
 
+Bonus programs pay drivers for safety, on-time stops, paperwork, fuel economy, clean
+inspections, referrals, anniversaries and more, by the mile, a set amount or a percent of
+trip pay. The server keeps score from the trips, a new driver safety record and monthly
+measures; the office approves what is paid. Nothing is paid until a company sets up a
+program (`POST /v1/bonus-programs`, `pay:write`). `compliance:read` and `:write` now also
+cover the safety record: [docs/operations/bonuses.md](docs/operations/bonuses.md).
+
 ## Maintenance
 
 Maintenance (`/v1/maintenance`) keeps work orders on trucks and trailers: open

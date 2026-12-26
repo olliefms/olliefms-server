@@ -4,6 +4,7 @@ export * from "./agentLink.js";
 export * from "./asset.js";
 export * from "./auth.js";
 export * from "./bank.js";
+export * from "./bonus.js";
 export * from "./checkCall.js";
 export * from "./companySignIn.js";
 export * from "./compliance.js";

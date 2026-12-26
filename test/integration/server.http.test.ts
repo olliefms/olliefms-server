@@ -59,6 +59,13 @@ describe("the server over real HTTP", () => {
     expect(await rawStatus("/v1/system\\health")).toBe(400);
   });
 
+  // The same goes for a dot segment written with escapes: a proxy may match the
+  // path as sent, while reading it as a URL walks up out of it.
+  it("refuses an encoded dot segment in the path rather than walking up", async () => {
+    expect(await rawStatus("/v1/tracking/%2e%2e/system/health")).toBe(400);
+    expect(await rawStatus("/v1/tracking/.%2E/system/health")).toBe(400);
+  });
+
   // A stream holds a subscriber and a heartbeat that re-checks the principal.
   // Only the real server reports that a client has gone away.
   it("releases an event stream when the client disconnects", async () => {

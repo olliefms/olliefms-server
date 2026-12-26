@@ -525,6 +525,8 @@ function ruleOfLine(r: {
   switch (r.l.kind) {
     case "trip_pay":
     case "per_diem_excess":
+    case "minimum_pay":
+    case "minimum_pay_credit":
       return payRule(r.classification);
     case "per_diem":
       return "driver_per_diem";

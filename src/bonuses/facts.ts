@@ -307,8 +307,9 @@ export async function factsOf(
     const pay = new Map<string, number | null>();
     if (needs.pay)
       for (const some of parts(tripIds))
+        // At the full rates, before per diem took from them.
         for (const t of await findTrips(db, some))
-          for (const d of t.drivers) pay.set(`${t.id}:${d.id}`, payOf(t, d).total);
+          for (const d of t.drivers) pay.set(`${t.id}:${d.id}`, payOf(t, { ...d, wagePercent: null }).total);
 
     for (const t of rows) {
       const ended = t.deliveredAt as Date;

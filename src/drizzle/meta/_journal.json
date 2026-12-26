@@ -768,8 +768,22 @@
     {
       "idx": 109,
       "version": "7",
-      "when": 1798305096936,
-      "tag": "0109_bonuses",
+      "when": 1798303532843,
+      "tag": "0109_per_diem_funding",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798306750002,
+      "tag": "0110_minimum_pay",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1798309968121,
+      "tag": "0111_bonuses",
       "breakpoints": true
     }
   ]

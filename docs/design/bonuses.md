@@ -4,7 +4,7 @@ A record of what was chosen (2026-12-26) for bonus pay, asked for by Jim, who sa
 the [proposal](https://claude.ai/artifact/8jTYr24i2aHb8V4xP7Kp1R) first and decided
 that it is free for everyone. How to use it is in the
 [bonus guide](../operations/bonuses.md); the rules are in `docs/STATE_MACHINES.md`
-section 60.
+section 61.
 
 ## What others do
 
@@ -57,7 +57,8 @@ and a company can try a program on past months before it promises anything.
 - **BN12. An approved bonus is an ordinary pay adjustment** of kind `bonus`, dated the last
   day of its period. Statements, holds, the lock and the books work as they do for any
   other. It changes only through the bonus.
-- **BN13. A percent is of trip pay,** never of per diem, reimbursements or other extras. A
+- **BN13. A percent is of trip pay,** at the full rates whatever
+  per diem took from it, and never of per diem, reimbursements or other extras. A
   mile is a mile of a completed trip, and each of a team gets all of them, as in their pay.
 - **BN14. A period without a trip pays nothing,** so that a set amount for "no accidents"
   isn't paid for a month at home.

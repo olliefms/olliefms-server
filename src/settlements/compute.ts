@@ -8,6 +8,7 @@ import {
   escrowAccount,
   escrowEntry,
   expense,
+  getTenantSetting,
   OPTIONAL_DEDUCTIONS,
   type PayAdjustmentKind,
   type PayDeductionKind,
@@ -21,9 +22,11 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
-import { type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
+import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay/statement.js";
+import { FROM_PAY, type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
-import { findTrips } from "../trips/store.js";
+import { findTrips, percentPaid } from "../trips/store.js";
+import { isPayFrequency, type PaySchedule, periodOf } from "./schedule.js";
 
 // What a statement counts (ST6, ST10): everything payable for its driver (and
 // the hired drivers who settle through them, ST7) dated on or before its
@@ -66,6 +69,8 @@ export type Worked = {
   incomplete: string[];
   // Null: nothing of per diem on it.
   perDiem: PerDiemWorked | null;
+  // Null: no minimum is guaranteed.
+  minimumPay: MinimumPayWorked | null;
 };
 
 const c = (n: number) => Math.round(n * 100);
@@ -89,6 +94,27 @@ export async function payZoneOf(db: Db, driverId: string): Promise<string> {
     .from(terminal)
     .where(eq(terminal.isDefault, true));
   return home?.tz ?? "UTC";
+}
+
+export const PAY_SCHEDULE_SETTING = "settlements.pay_schedule";
+export async function tenantPaySchedule(db: Pick<Tx, "select">): Promise<PaySchedule | null> {
+  return getTenantSetting<PaySchedule>(db, PAY_SCHEDULE_SETTING);
+}
+
+// The schedule a driver is paid on: their terminal's, else the tenant's.
+export async function scheduleOf(db: Pick<Tx, "select">, driverId: string): Promise<PaySchedule | null> {
+  const [row] = await db
+    .select({
+      frequency: terminal.payFrequency,
+      anchor: terminal.payPeriodAnchor,
+      offset: terminal.payDayOffsetDays,
+    })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(eq(driver.id, driverId));
+  if (row?.frequency && isPayFrequency(row.frequency))
+    return { frequency: row.frequency, anchor: row.anchor, payDayOffsetDays: row.offset ?? 0 };
+  return tenantPaySchedule(db);
 }
 
 // The statement's driver and the hired drivers who settle through them.
@@ -181,7 +207,9 @@ async function escrowRoom(db: Db, driverIds: string[], periodEnd: string) {
   };
 }
 
-export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string };
+export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string } & {
+  minimumPayDaysMissed?: string | null;
+};
 
 export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   const payees = await payeesOf(db, s.driverId);
@@ -216,11 +244,15 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         or(isNotNull(trip.completedAt), and(isNotNull(trip.cancelledAt), isNotNull(trip.dispatchedAt))),
       ),
     );
-  const settled = new Set(
+  const settled = new Map(
     tripRows.length
       ? (
           await db
-            .select({ tripId: settlementLine.tripId, driverId: settlementLine.driverId })
+            .select({
+              tripId: settlementLine.tripId,
+              driverId: settlementLine.driverId,
+              detail: settlementLine.detail,
+            })
             .from(settlementLine)
             .innerJoin(settlement, eq(settlement.id, settlementLine.settlementId))
             .where(
@@ -232,7 +264,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
                 isNotNull(settlement.approvedAt),
               ),
             )
-        ).map((r) => `${r.tripId}:${r.driverId}`)
+        ).map((r) => [`${r.tripId}:${r.driverId}`, percentPaid(r.detail)] as const)
       : [],
   );
   const due: Array<{ tripId: string; driverId: string; on: string }> = [];
@@ -245,19 +277,29 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       if (d && ids.includes(d) && !settled.has(`${t.id}:${d}`)) due.push({ tripId: t.id, driverId: d, on });
     }
   }
+  const ownTrips: OwnTrip[] = [];
   const trips = await findTrips(db, [...new Set(due.map((d) => d.tripId))]);
   for (const d of due) {
     const record = trips.find((t) => t.id === d.tripId);
     const crew = record?.drivers.find((x) => x.id === d.driverId);
     if (!record || !crew) continue;
     const pay: DriverPayView = payOf(record, crew);
+    if (d.driverId === s.driverId && !holds.has(`trip:${d.tripId}:${d.driverId}`))
+      ownTrips.push({
+        tripId: d.tripId,
+        tripNumber: record.tripNumber,
+        on: d.on,
+        cancelled: record.cancelledAt !== null,
+        // At the full rates: what per diem lowered them by is not work missing.
+        pay: pay.wagePercent === null ? pay : payOf(record, { ...crew, wagePercent: null }),
+      });
     const what = record.cancelledAt ? `Trip ${record.tripNumber} (cancelled)` : `Trip ${record.tripNumber}`;
     all.push({
       ...blank,
       kind: "trip_pay",
       driverId: d.driverId,
       occurredOn: d.on,
-      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${team ? `, ${nameOf(d.driverId)}` : ""}`,
+      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${pay.wagePercent === null ? "" : ` at ${pay.wagePercent}% of the full rate`}${team ? `, ${nameOf(d.driverId)}` : ""}`,
       amount: pay.total,
       itemKey: `trip:${d.tripId}:${d.driverId}`,
       tripId: d.tripId,
@@ -456,39 +498,79 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         (d) => d.tripId === t.id && d.driverId === s.driverId && !holds.has(`trip:${d.tripId}:${d.driverId}`),
       ),
     ),
-    settledTrips: new Set(tripRows.filter((t) => settled.has(`${t.id}:${s.driverId}`)).map((t) => t.id)),
+    settledTrips: new Map(
+      tripRows.flatMap((t) => {
+        const paid = settled.get(`${t.id}:${s.driverId}`);
+        return paid === undefined ? [] : [[t.id, paid] as const];
+      }),
+    ),
     held: holds.has(`per_diem:${s.driverId}`),
+    tripPay: new Map(
+      all.flatMap((l) =>
+        l.kind === "trip_pay" && l.tripId && l.driverId === s.driverId && !holds.has(l.itemKey)
+          ? [[l.tripId, c(l.amount ?? 0)] as const]
+          : [],
+      ),
+    ),
   });
   all.push(...perDiem.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
+
+  // Their own pay beside trips. One that corrects another statement is that one's.
+  const ownPay = (kind: PayAdjustmentKind) =>
+    adjustments
+      .filter(
+        (a) =>
+          a.kind === kind &&
+          a.driverId === s.driverId &&
+          a.correctsSettlementId === null &&
+          !holds.has(`adjustment:${a.id}`),
+      )
+      .reduce((n, a) => n + c(Number(a.amount)), 0) / 100;
+  const schedule = await scheduleOf(db, s.driverId);
+  const minimumPay = await minimumPayOf(db, s, {
+    zone,
+    periodOf: (day) => {
+      const p = schedule && periodOf(schedule, day);
+      return p ? { first: p.start, last: p.end } : { first: s.periodStart, last: s.periodEnd };
+    },
+    trips: ownTrips,
+    otherPay: ownPay("other_earning"),
+    bonuses: ownPay("bonus"),
+  });
+  all.push(...minimumPay.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
 
   const held = all.filter((l) => holds.has(l.itemKey));
   const kept = all.filter((l) => !holds.has(l.itemKey));
   const rank = (l: DraftLine) =>
+    // Pay, less what per diem takes from it, then what is added to it.
     l.kind === "trip_pay"
       ? 0
-      : l.kind === "reimbursement"
-        ? 1
-        : (l.amount ?? 0) > 0
-          ? 2
-          : l.kind === "deduction" && l.detail?.optional
-            ? 5
-            : l.kind === "deduction"
-              ? 4
-              : 3;
+      : l.detail?.[FROM_PAY]
+        ? 0.5
+        : l.kind === "reimbursement"
+          ? 1
+          : (l.amount ?? 0) > 0
+            ? 2
+            : l.kind === "deduction" && l.detail?.optional
+              ? 5
+              : l.kind === "deduction"
+                ? 4
+                : 3;
   kept.sort((a, b) => rank(a) - rank(b) || a.occurredOn.localeCompare(b.occurredOn));
 
   // Required items are always taken; optional deductions only as far as the
   // pay left allows, and any shortfall is carried forward.
   let earnings = 0;
   let required = 0;
-  const incomplete: string[] = [...perDiem.worked.withoutMiles];
+  const incomplete: string[] = [...perDiem.worked.withoutMiles, ...minimumPay.withoutMiles];
   for (const l of kept) {
     if (l.amount === null) {
       if (l.tripId) incomplete.push(l.tripId);
       continue;
     }
     if (l.kind === "deduction" && l.detail?.optional) continue;
-    if (l.amount > 0) earnings += c(l.amount);
+    // Pay moved to the per diem line is no deduction: earnings stay the same.
+    if (l.amount > 0 || l.detail?.[FROM_PAY]) earnings += c(l.amount);
     else required += -c(l.amount);
   }
   let left = earnings - required;
@@ -522,5 +604,6 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     carriedOut: money(Math.max(0, -net)),
     incomplete: [...new Set(incomplete)],
     perDiem: perDiem.worked.method === "none" && !perDiem.worked.claims.length ? null : perDiem.worked,
+    minimumPay: minimumPay.worked,
   };
 }

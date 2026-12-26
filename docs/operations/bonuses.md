@@ -55,7 +55,8 @@ a mile with no preventable accident or violation, and on top 1 cent a mile at 95
 | `paperworkHours` | How long after leaving a delivery its POD is on time; 24 when left out |
 
 Pay is `per_mile` (dollars for each mile, loaded and deadhead), `amount` (dollars) or
-`percent` (of what the driver's trips paid, never of per diem or reimbursements). A rate is
+`percent` (of what the driver's trips pay at their full rates, before any
+[per diem](per-diem.md) comes out of them, and never of per diem or reimbursements). A rate is
 at most 1 dollar a mile, so that cents typed as dollars are caught.
 
 A driver earns a period's bonus if they still worked at the company on its last day and

@@ -265,7 +265,7 @@ describe("the password reset page", () => {
     expect(page.headers.get("cache-control")).toBe("no-store");
     expect(page.headers.get("referrer-policy")).toBe("same-origin");
     expect(page.headers.get("x-frame-options")).toBe("DENY");
-    expect(text.match(/<script[^>]*>/g)).toEqual(['<script src="/idp/assets/link.js" defer>']);
+    expect(text.match(/<script[^>]*>/gi)).toEqual(['<script src="/idp/assets/link.js" defer>']);
     expect(text).not.toMatch(/\son[a-z]+\s*=/i);
     expect(text).not.toMatch(/\sstyle\s*=/i);
     expect(field(text, "token")).toBe("");

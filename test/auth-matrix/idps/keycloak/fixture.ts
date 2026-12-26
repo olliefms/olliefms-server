@@ -29,10 +29,11 @@ import {
 
 const decodeEntities = (text: string) =>
   text
-    .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<");
+    .replace(/&lt;/g, "<")
+    // Last, so "&amp;lt;" is read once, as "&lt;".
+    .replace(/&amp;/g, "&");
 
 class Keycloak implements RealIssuer {
   name = "keycloak";

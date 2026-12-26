@@ -39,9 +39,9 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
   });
 
 // fetch rewrites a backslash before sending it. This sends the path as written.
-const rawStatus = (path: string) =>
+const rawStatus = (path: string, headers: Record<string, string> = {}) =>
   new Promise<number>((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path }, (res) => {
+    const req = request({ host: "127.0.0.1", port, path, headers }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });
@@ -57,6 +57,18 @@ describe("the server over real HTTP", () => {
     expect(await rawStatus("/v1/system/health")).toBe(200);
     expect(await rawStatus("/v1\\system/health")).toBe(400);
     expect(await rawStatus("/v1/system\\health")).toBe(400);
+  });
+
+  // The same goes for a dot segment written with escapes: a proxy may match the
+  // path as sent, while reading it as a URL walks up out of it.
+  it("refuses an encoded dot segment in the path rather than walking up", async () => {
+    expect(await rawStatus("/v1/tracking/%2e%2e/system/health")).toBe(400);
+    expect(await rawStatus("/v1/tracking/.%2E/system/health")).toBe(400);
+  });
+
+  it("refuses a Host that makes no URL", async () => {
+    expect(await rawStatus("/v1/system/health", { host: "999.1.1.1" })).toBe(400);
+    expect(await rawStatus("/v1/system/health", { host: "fleet.example" })).toBe(200);
   });
 
   // A stream holds a subscriber and a heartbeat that re-checks the principal.

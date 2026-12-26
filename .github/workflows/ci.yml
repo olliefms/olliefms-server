@@ -1,5 +1,7 @@
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -9,11 +11,12 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       # High advisories fail the job. This audit is not the image.
-      # `npm audit --omit=dev` still reports the devOptional
-      # drizzle-kit / esbuild / @esbuild-kit chain (4 moderate on this
-      # lockfile). Those packages are not reachable from the root
-      # dependencies, optionalDependencies, or peerDependencies, and the
-      # runtime image removes them.
+      # `npm audit --omit=dev` still looks at the devOptional
+      # drizzle-kit / esbuild / @esbuild-kit chain. Those packages are not
+      # reachable from the root dependencies, optionalDependencies, or
+      # peerDependencies, and the runtime image removes them. package.json
+      # overrides the esbuild that @esbuild-kit asks for (0.18, which has an
+      # advisory) with the one drizzle-kit uses.
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck

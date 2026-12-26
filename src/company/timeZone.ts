@@ -39,7 +39,7 @@ async function view(db: Pick<Tx, "select">): Promise<z.infer<typeof View>> {
   return { timeZone: source === "company" ? zone : null, effectiveTimeZone: zone, source };
 }
 
-async function setCompanyTimeZone(tx: Tx, actor: SignedIn, zone: string | null) {
+export async function setCompanyTimeZone(tx: Tx, actor: SignedIn, zone: string | null) {
   // Two at once would both record the same value as the one before.
   await lockFleet(tx);
   const before = await getTenantSetting<string>(tx, COMPANY_TIME_ZONE_SETTING);

@@ -15,6 +15,8 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { assertPlanOpen, planForNew } from "../payPlans/store.js";
+import { keepingFirstDays } from "../perDiem/terms.js";
 import { openTripOf } from "../trips/inUse.js";
 import { contactChanges, type EmergencyContactInput, type MailingAddressInput } from "./contact.js";
 
@@ -49,6 +51,8 @@ export type DriverInput = {
   emergencyContact?: EmergencyContactInput | null | undefined;
   mailingAddress?: MailingAddressInput | null | undefined;
   payRates?: PayRatesPatch | undefined;
+  // Null: their fleet's, else the company's.
+  payPlanId?: string | null | undefined;
   settlesThroughDriverId?: string | null | undefined;
 };
 
@@ -155,6 +159,11 @@ export async function createDriver(
   if (input.fleetId) await assertFleetOpen(tx, input.fleetId);
   assertEmploymentDates(input.hiredOn ?? null, input.terminatedOn ?? null);
   if (input.settlesThroughDriverId) await assertSettlesThrough(tx, null, input.settlesThroughDriverId);
+  if (input.payPlanId) await assertPlanOpen(tx, input.payPlanId);
+  const payPlanId =
+    input.payPlanId === undefined
+      ? await planForNew(tx, { terminalId, fleetId: input.fleetId ?? null })
+      : input.payPlanId;
   const { set: rates } = payRateChanges(null, input.payRates);
   const [row] = await guardLink(
     tx
@@ -180,6 +189,7 @@ export async function createDriver(
         ...declarations(null, input, actor, now),
         ...contactChanges(null, input).set,
         ...rates,
+        payPlanId,
         settlesThroughDriverId: input.settlesThroughDriverId ?? null,
         createdBy: actor.principalId,
       })
@@ -289,6 +299,10 @@ export async function updateDriver(
   const fleetId = patch.fleetId === undefined ? before.fleetId : patch.fleetId;
   if (fleetId !== null && (fleetId !== before.fleetId || restoring)) await assertFleetOpen(tx, fleetId);
   if (fleetId !== before.fleetId) next.fleetId = fleetId;
+  const payPlanId = patch.payPlanId === undefined ? before.payPlanId : patch.payPlanId;
+  if (payPlanId !== null && (payPlanId !== before.payPlanId || restoring))
+    await assertPlanOpen(tx, payPlanId);
+  if (payPlanId !== before.payPlanId) next.payPlanId = payPlanId;
   if (
     patch.settlesThroughDriverId !== undefined &&
     patch.settlesThroughDriverId !== before.settlesThroughDriverId
@@ -309,7 +323,11 @@ export async function updateDriver(
   changed.push(...contact.changed);
   if (rates.changed.length) changed.push("payRates");
   if (!changed.length) return { ...before, truckId };
-  const [row] = await guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());
+  const write = () => guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());
+  const [row] =
+    next.payPlanId !== undefined || next.fleetId !== undefined
+      ? await keepingFirstDays(tx, actor, [id], write, now)
+      : await write();
   if (!row) throw new Error("updateDriver: update returned no row");
   fleetEvent(
     tx,
@@ -355,6 +373,12 @@ export async function findDriver(db: Pick<Tx, "select">, id: string): Promise<Dr
 // A LIKE pattern that matches the text given anywhere, literally.
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
+// Paid by a plan: their own, else their fleet's, else the company's, as
+// src/payPlans/resolve.ts decides it for one driver.
+const paidBy = (planId: string) => sql`coalesce(driver.pay_plan_id,
+  (select f.pay_plan_id from fleet f where f.id = driver.fleet_id),
+  (select p.id from pay_plan p where p.is_default)) = ${planId}`;
+
 export async function listDrivers(
   db: Pick<Tx, "select">,
   q: {
@@ -364,6 +388,7 @@ export async function listDrivers(
     q?: string | undefined;
     terminalId?: string | undefined;
     fleetId?: string | undefined;
+    payPlanId?: string | undefined;
     classification?: string | undefined;
   },
 ): Promise<DriverWithSeat[]> {
@@ -377,6 +402,7 @@ export async function listDrivers(
         q.q ? ilike(driver.name, containing(q.q)) : undefined,
         q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
         q.fleetId ? eq(driver.fleetId, q.fleetId) : undefined,
+        q.payPlanId ? paidBy(q.payPlanId) : undefined,
         q.classification ? eq(driver.classification, q.classification) : undefined,
         q.after ? gt(driver.id, q.after) : undefined,
       ),

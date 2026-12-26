@@ -351,7 +351,7 @@ export async function createSettlement(
         409,
         "pay-schedule-missing",
         "Conflict",
-        "No pay schedule for this driver: set one on their terminal or for the company (PUT /v1/settings/pay-schedule), or give periodStart and periodEnd",
+        "No pay schedule for this driver: set one in their pay plan or for the company (PUT /v1/settings/pay-schedule), or give periodStart and periodEnd",
       );
     }
     period = input.periodEnd ? periodOf(schedule, input.periodEnd) : lastEndedPeriod(schedule, today);

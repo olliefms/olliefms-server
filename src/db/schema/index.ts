@@ -34,6 +34,7 @@ export * from "./minimumPay.js";
 export * from "./module.js";
 export * from "./notification.js";
 export * from "./payable.js";
+export * from "./payPlan.js";
 export * from "./payRates.js";
 export * from "./perDiem.js";
 export * from "./position.js";

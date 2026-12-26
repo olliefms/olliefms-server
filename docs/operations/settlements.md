@@ -31,8 +31,9 @@ time zone. The schedule says how long a period is and when it is paid:
   (a Sunday, say). Later periods follow on from it.
 - `payDayOffsetDays`: days after a period ends that it is paid (0 to 31).
 
-Each terminal may have its own (`paySchedule` on `PATCH /v1/terminals/{id}`,
-`terminals:write` plus `driver-settlements:write`); a terminal with none uses the fleet's, kept as the tenant
+Each pay plan may have its own ([pay-plans.md](pay-plans.md)). In a company
+with no pay plans yet, each terminal may (`paySchedule` on `PATCH /v1/terminals/{id}`,
+`terminals:write` plus `driver-settlements:write`); one with none uses the company's, kept as the tenant
 setting `settlements.pay_schedule` and set with
 `PUT /v1/settings/pay-schedule` (`driver-settlements:write`; `null` clears
 it). With neither, a statement needs its dates given (`periodStart` and
@@ -227,7 +228,7 @@ next statement.
 | `driver-settlements:read:self` | driver | their own approved and paid statements (with the rates and revenue they show, without `internalNotes` or held items), deductions and escrow accounts |
 
 A statement is the driver's pay, so reading one needs no `pay:read`.
-Settling a driver through another and a terminal's pay rates still need
+Settling a driver through another and pay rates still need
 `pay:write`. Dispatchers and safety hold none of these. Payroll exports and
 tax withholding are not part of the open core.
 

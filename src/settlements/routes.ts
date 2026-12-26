@@ -614,7 +614,7 @@ const createSettlementRoute = classifyRoute(
     operationId: "settlements.create",
     summary: "Start a draft statement for a driver",
     description:
-      "The period comes from the driver's pay schedule (their terminal's, else the fleet's): the one holding periodEnd, or the latest that has ended. It counts every trip, approved expense, adjustment and recurring deduction of the driver, and of the hired drivers who settle through them, dated on or before the period's end and on no approved statement. " +
+      "The period comes from the driver's pay schedule (their pay plan's, else the company's): the one holding periodEnd, or the latest that has ended. It counts every trip, approved expense, adjustment and recurring deduction of the driver, and of the hired drivers who settle through them, dated on or before the period's end and on no approved statement. " +
       IDEMPOTENT,
     request: body(SettlementCreate),
     responses: { 201: ok("The draft", Settlement), ...writeProblems, 409: settlementProblems },
@@ -1017,7 +1017,7 @@ const getScheduleRoute = classifyRoute(
     path: "/v1/settings/pay-schedule",
     operationId: "settings.paySchedule.get",
     summary: "The fleet's default pay schedule",
-    description: "A terminal's own schedule wins for its drivers. Null: none set.",
+    description: "A pay plan's own schedule wins for its drivers. Null: none set.",
     responses: { 200: ok("The schedule", PayScheduleSetting) },
   }),
   scoped(...OFFICE_READ),

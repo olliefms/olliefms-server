@@ -99,6 +99,7 @@ import { mountMinimumPayRoutes } from "./minimumPay/routes.js";
 import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
+import { mountPayPlanRoutes } from "./payPlans/routes.js";
 import { mountPerDiemRoutes } from "./perDiem/routes.js";
 import {
   assertRoutesClassified,
@@ -613,6 +614,7 @@ export function buildApp(given: AppDeps) {
   mountTrackingRoutes(app, bound);
   mountTerminalRoutes(app, bound);
   mountFleetRoutes(app, bound);
+  mountPayPlanRoutes(app, bound);
   mountCompanyTimeZoneRoutes(app, bound);
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);

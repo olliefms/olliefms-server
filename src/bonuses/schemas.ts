@@ -67,6 +67,9 @@ export const RulesIn = z
         fleetIds: z.array(idField).min(1).max(1000).nullable().default(null).openapi({
           description: "Only drivers in one of these fleets now; null: whichever fleet, or none",
         }),
+        payPlanIds: z.array(idField).min(1).max(1000).nullable().default(null).openapi({
+          description: "Only drivers paid now by one of these pay plans; null: whichever plan, or none",
+        }),
         minDaysEmployed: z.number().int().min(1).max(3660).nullable().default(null),
       })
       .strict()

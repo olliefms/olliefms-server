@@ -110,6 +110,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   minimum_pay_terms: {
     about: "What pay is guaranteed: the company's terms and a driver's own",
   },
+  pay_plan: { about: "Pay plans: rates, pay schedule, per diem and minimum pay for a group of drivers" },
   settlement_hold: { about: "Items held back from a statement" },
   pay_adjustment: { about: "Pay adjustments" },
   pay_deduction: { about: "Recurring deductions" },

@@ -16,7 +16,7 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { featureOn } from "../features/store.js";
-import { fleetToday } from "../fleet/common.js";
+import { companyZone, fleetToday } from "../fleet/common.js";
 import {
   authorityFor,
   caller,
@@ -64,7 +64,7 @@ export const Preferences = z
     effectiveTimeZone: z.string().openapi({
       description:
         "The zone the server uses for this person's emails, alerts, scheduled sends, reports and day " +
-        "boundaries: their own, else their home terminal's, else the company's (the default terminal's), else UTC",
+        "boundaries: their own, else their home terminal's, else the company's (its own, or its default terminal's), else UTC",
     }),
     effectiveTimeZoneSource: z.enum(TIME_ZONE_SOURCES),
   })
@@ -106,13 +106,12 @@ export async function preferencesOf(db: Pick<Tx, "select">, p: SignedIn): Promis
             .where(eq(driver.id, p.driverProfileId))
         : [];
   if (home[0]) return { ...prefs, effectiveTimeZone: home[0].tz, effectiveTimeZoneSource: "terminal" };
-  const [company] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return company
-    ? { ...prefs, effectiveTimeZone: company.tz, effectiveTimeZoneSource: "company" }
-    : { ...prefs, effectiveTimeZone: "UTC", effectiveTimeZoneSource: "default" };
+  const company = await companyZone(db);
+  return {
+    ...prefs,
+    effectiveTimeZone: company.zone,
+    effectiveTimeZoneSource: company.source === "default" ? "default" : "company",
+  };
 }
 
 const MePatch = z

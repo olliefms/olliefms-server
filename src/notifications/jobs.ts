@@ -1,5 +1,6 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { scanTablets } from "../attention/scan.js";
+import { scanBonuses } from "../bonuses/scan.js";
 import { COMPLIANCE_KIND, recordsToScan, type ScanRecord } from "../compliance/store.js";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
@@ -15,6 +16,7 @@ import {
 import { scanFactoring } from "../factoring/scan.js";
 import type { Feature } from "../features/catalog.js";
 import { featureOn } from "../features/store.js";
+import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { scanIftaDue } from "../ifta/due.js";
 import { queueIftaDistanceIfOn } from "../ifta/job.js";
@@ -86,13 +88,9 @@ export type ComplianceItem = {
 };
 
 // Every compliance date there is, with the time zone it is judged in: its
-// terminal's, else the default terminal's, else UTC.
+// terminal's, else the company's (fleetZone).
 export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  const fallback = home?.tz ?? "UTC";
+  const fallback = await fleetZone(db);
   const out: ComplianceItem[] = [];
   const drivers = await db
     .select({
@@ -240,6 +238,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         ["maintenance", () => scanMaintenanceDue(db, now, SCAN_HOUR), "maintenance"],
         // Settlement pay due and escrow notices (ST13, ST14).
         ["settlements", () => scanSettlements(db, now, SCAN_HOUR), "driver_pay"],
+        // Bonuses of periods that are over, to be reviewed.
+        ["bonuses", () => scanBonuses(db, now, SCAN_HOUR), "driver_pay"],
         // The hourly count of days away, for a company that pays per diem.
         ["per diem", () => queuePerDiemIfOn(db, now).then(() => 0), "driver_pay"],
         // Collections follow-ups (RC11).

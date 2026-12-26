@@ -74,12 +74,10 @@ describe("boot", () => {
       const stop = b.stop().then(() => {
         stopped = true;
       });
+      await other.query("select set_config('app.tenant_scope', 'all', false)");
       const written = async () =>
-        (
-          await other.query(
-            "select set_config('app.tenant_scope', 'all', true); select sum(amount)::int as n from tenant_usage where kind = 'emails'",
-          )
-        ).at(-1)?.rows[0]?.n;
+        (await other.query("select sum(amount)::int as n from tenant_usage where kind = 'emails'")).rows[0]
+          ?.n;
       await vi.waitFor(async () => expect(await written()).toBe(3), { timeout: 5000 });
       expect(stopped).toBe(false);
       await other.query("rollback");

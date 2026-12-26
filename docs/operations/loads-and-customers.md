@@ -193,7 +193,7 @@ managers and dispatchers hold.
   cancels the load.
 - **Invoicing**: `POST /v1/invoices` with the `loadId`, and an invoice number
   if you number your own (else the next `INV-<year>-<n>`) and the date if not
-  today (today is the default terminal's date). The due date is the invoice
+  today (today is the date in the company's time zone). The due date is the invoice
   date plus the customer's payment terms unless given. The invoice copies the
   load's revenue lines and the customer's name, billing address, invoice
   emails and MC number, so changing the customer afterwards does not change an

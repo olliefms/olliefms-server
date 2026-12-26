@@ -1,5 +1,5 @@
 {
-  "id": "2f6f53a6-32b7-4cd1-b8e8-b14e5bfcb691",
+  "id": "49151507-94dc-4906-84d4-c5e9e4615cb1",
   "prevId": "7b552d16-7816-41ec-9a5e-c7376bfa9c28",
   "version": "7",
   "dialect": "postgresql",
@@ -1454,6 +1454,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -1622,6 +1628,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "trailer_fleet_idx": {
+          "name": "trailer_fleet_idx",
+          "columns": [
+            {
+              "expression": "fleet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1631,6 +1652,19 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trailer_fleet_id_fleet_id_fk": {
+          "name": "trailer_fleet_id_fleet_id_fk",
+          "tableFrom": "trailer",
+          "tableTo": "fleet",
+          "columnsFrom": [
+            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -1940,6 +1974,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "year": {
           "name": "year",
           "type": "integer",
@@ -2108,6 +2148,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "truck_fleet_idx": {
+          "name": "truck_fleet_idx",
+          "columns": [
+            {
+              "expression": "fleet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2117,6 +2172,19 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "truck_fleet_id_fleet_id_fk": {
+          "name": "truck_fleet_id_fleet_id_fk",
+          "tableFrom": "truck",
+          "tableTo": "fleet",
+          "columnsFrom": [
+            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -8108,6 +8176,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "fleet_id": {
+          "name": "fleet_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "phone": {
           "name": "phone",
           "type": "text",
@@ -8407,6 +8481,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "driver_fleet_idx": {
+          "name": "driver_fleet_idx",
+          "columns": [
+            {
+              "expression": "fleet_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -8429,6 +8518,19 @@
           "tableTo": "terminal",
           "columnsFrom": [
             "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_fleet_id_fleet_id_fk": {
+          "name": "driver_fleet_id_fleet_id_fk",
+          "tableFrom": "driver",
+          "tableTo": "fleet",
+          "columnsFrom": [
+            "fleet_id"
           ],
           "columnsTo": [
             "id"
@@ -11776,6 +11878,99 @@
           "value": "\"factoring_schedule_invoice\".\"amount\" > 0"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.fleet": {
+      "name": "fleet",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "fleet_name_unique": {
+          "name": "fleet_name_unique",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "fleet_created_by_principal_id_fk": {
+          "name": "fleet_created_by_principal_id_fk",
+          "tableFrom": "fleet",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.driver_hours": {
@@ -29302,124 +29497,6 @@
         "trip_plan_driver_via_known": {
           "name": "trip_plan_driver_via_known",
           "value": "\"trip_plan_driver\".\"confirmed_via\" in ('app', 'tablet', 'office')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.tenant_usage": {
-      "name": "tenant_usage",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "ollie_current_tenant()"
-        },
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tenant_usage_tenant_id_tenant_id_fk": {
-          "name": "tenant_usage_tenant_id_tenant_id_fk",
-          "tableFrom": "tenant_usage",
-          "tableTo": "tenant",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "tenant_usage_tenant_id_day_kind_pk": {
-          "name": "tenant_usage_tenant_id_day_kind_pk",
-          "columns": [
-            "tenant_id",
-            "day",
-            "kind"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "tenant_usage_kind_known": {
-          "name": "tenant_usage_kind_known",
-          "value": "\"tenant_usage\".\"kind\" in ('requests', 'server_ms', 'sent_bytes', 'map_requests', 'address_lookups', 'emails', 'file_bytes', 'database_bytes')"
-        },
-        "tenant_usage_amount": {
-          "name": "tenant_usage_amount",
-          "value": "\"tenant_usage\".\"amount\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.usage_total": {
-      "name": "usage_total",
-      "schema": "",
-      "columns": {
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "usage_total_day_kind_pk": {
-          "name": "usage_total_day_kind_pk",
-          "columns": [
-            "day",
-            "kind"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "usage_total_kind_known": {
-          "name": "usage_total_kind_known",
-          "value": "\"usage_total\".\"kind\" in ('requests', 'server_ms', 'sent_bytes', 'map_requests', 'address_lookups', 'emails', 'database_bytes')"
-        },
-        "usage_total_amount": {
-          "name": "usage_total_amount",
-          "value": "\"usage_total\".\"amount\" >= 0"
         }
       },
       "isRLSEnabled": false

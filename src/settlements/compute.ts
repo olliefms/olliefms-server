@@ -1,6 +1,8 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
+  bonusAward,
+  bonusProgram,
   driver,
   EARNING_ADJUSTMENTS,
   escrowAccount,
@@ -20,6 +22,7 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
+import { fleetZone } from "../fleet/common.js";
 import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay/statement.js";
 import { FROM_PAY, type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
@@ -79,7 +82,7 @@ export const dayIn = (at: Date, zone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
 
 // The time zone a driver's pay days are counted in: their terminal's, else
-// the default terminal's, else UTC.
+// the company's (fleetZone).
 export async function payZoneOf(db: Db, driverId: string): Promise<string> {
   const [row] = await db
     .select({ tz: terminal.timezone })
@@ -87,11 +90,7 @@ export async function payZoneOf(db: Db, driverId: string): Promise<string> {
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(eq(driver.id, driverId));
   if (row?.tz) return row.tz;
-  const [home] = await db
-    .select({ tz: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return home?.tz ?? "UTC";
+  return fleetZone(db);
 }
 
 export const PAY_SCHEDULE_SETTING = "settlements.pay_schedule";
@@ -354,7 +353,33 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
           where l.adjustment_id = ${payAdjustment}.id and st.approved_at is not null)`,
       ),
     );
+  // The bonus each one pays, and how it was worked out.
+  const bonuses = adjustments.some((a) => a.kind === "bonus")
+    ? await db
+        .select({
+          adjustmentId: bonusAward.adjustmentId,
+          awardId: bonusAward.id,
+          programId: bonusAward.programId,
+          name: bonusProgram.name,
+          category: bonusProgram.category,
+          from: bonusAward.fromDay,
+          to: bonusAward.toDay,
+          reason: bonusAward.reason,
+          result: bonusAward.result,
+        })
+        .from(bonusAward)
+        .innerJoin(bonusProgram, eq(bonusProgram.id, bonusAward.programId))
+        .where(
+          inArray(
+            bonusAward.adjustmentId,
+            adjustments.map((a) => a.id),
+          ),
+        )
+    : [];
   for (const a of adjustments) {
+    const { adjustmentId: _, ...bonus } = bonuses.find((b) => b.adjustmentId === a.id) ?? {
+      adjustmentId: null,
+    };
     const earning = EARNING_ADJUSTMENTS.includes(a.kind);
     all.push({
       ...blank,
@@ -369,6 +394,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         adjustmentKind: a.kind,
         correctsSettlementId: a.correctsSettlementId,
         escrowAccountId: a.escrowAccountId,
+        ...("awardId" in bonus ? { bonus } : {}),
       },
     });
   }

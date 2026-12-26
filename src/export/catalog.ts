@@ -25,6 +25,7 @@ const HOST_ONLY = { url: "substring(t.url from '^[a-z]+://[^/?#]*')" };
 const RECEIVERS_WORDS = ["response_snippet"];
 
 export const SETTINGS_KEPT = [
+  "company.time_zone",
   "settlements.pay_schedule",
   "documents.required_default",
   "inspection_checklist",
@@ -93,6 +94,13 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   driver: { about: "Drivers, with licences, medical cards and pay rates" },
   driver_hours: { about: "Hours available, as they were entered" },
   settlement: { about: "Driver pay statements" },
+  bonus_program: { about: "Driver bonus programs" },
+  bonus_program_version: { about: "What each bonus program asks and pays, from a day on" },
+  bonus_award: { about: "Bonuses approved or declined, and how they were worked out" },
+  bonus_excuse: { about: "Late stops and paperwork not held against the drivers" },
+  driver_referral: { about: "Which driver referred which" },
+  driver_safety_record: { about: "Accidents, roadside inspections, violations and complaints" },
+  driver_measure: { about: "Fuel economy, idling and safety scores by driver and month" },
   settlement_line: { about: "The lines of an approved statement" },
   per_diem_counted: { about: "The days for which each driver's time away was counted" },
   per_diem_terms: { about: "What per diem pays: the company's terms, a terminal's and a driver's own" },
@@ -109,6 +117,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   escrow_entry: { about: "Money in and out of escrow" },
 
   // Fleet
+  fleet: { about: "Fleets: groups of drivers, trucks and trailers" },
   truck: { about: "Trucks" },
   trailer: { about: "Trailers" },
   truck_seat: { about: "Which driver was in which truck, and when" },
@@ -201,7 +210,7 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   email_suppression: { about: "Addresses that refuse the company's email" },
   tenant_setting: {
     about:
-      "The company's settings: pay schedule, required documents, tablets, inspections, features switched off, its own menu and bars, fleet settings",
+      "The company's settings: time zone, pay schedule, required documents, tablets, inspections, features switched off, its own menu and bars, fleet settings",
     // By name: others are the SMTP server's password and the server's own marks.
     where: `t.key in (${SETTINGS_KEPT.map((k) => `'${k}'`).join(", ")}) or t.key like 'tunable:%'`,
   },

@@ -231,8 +231,8 @@ changes that had to wait to their own days. Each close and reopening stays on
 record (`GET /v1/accounting/closes`).
 
 Escrow interest, short pays and expenses count on the day given on the record;
-a void counts on the day it was made, in the default terminal's time zone.
-Moving that terminal to another zone moves nothing by itself, but a void near
+a void counts on the day it was made, in the [company's time zone](fleets.md#the-companys-time-zone).
+Moving it to another zone moves nothing by itself, but a void near
 midnight may move by a day when its record next changes, and `checks` counts
 it in the new zone at once.
 

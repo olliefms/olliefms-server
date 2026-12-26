@@ -29,6 +29,8 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `expense.reviewed` | whoever submitted the expense (with `expenses:read:self` or `expenses:read`) | someone else approved, partly approved or rejected it ([expenses](expenses.md)) |
   | `invoice.delivery_failed` | `loads:invoice` holders (owner, fleet manager, dispatcher, billing) | an invoice's email was refused or given up on; high urgency ([invoice delivery](invoice-delivery.md)) |
   | `settlement.approved` | the statement's driver | their settlement statement was approved ([settlements](settlements.md)) |
+  | `bonus.approved` | the driver | a bonus of theirs was approved ([bonuses](bonuses.md)) |
+  | `bonus.review_ready` | `driver-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, bonuses of a period that ended, or of an event, came up for review; once for each program and period, or day of events ([bonuses](bonuses.md#approving)) |
   | `settlement.pay_due` | `driver-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, an owner-operator's or lease-purchase driver's approved statement is unpaid 3 days before its pay date; high urgency |
   | `escrow.interest_due` | `driver-settlements:read` holders | an escrow account held money through the last quarter with no interest posted |
   | `escrow.return_due` | `driver-settlements:read` holders | a terminated driver's escrow account still holds money; due back 45 days after termination |

@@ -1,0 +1,767 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { scanBonuses } from "../../src/bonuses/scan.js";
+import {
+  document,
+  driver as driverTable,
+  job,
+  principal,
+  tripStop,
+  trip as tripTable,
+} from "../../src/db/schema/index.js";
+import { midnight } from "../../src/fleet/days.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
+
+// Driver bonuses (docs/design/bonuses.md): programs, scores from the records,
+// the office's decisions and the pay they make.
+
+const PASSWORD = "correct horse battery";
+const PROBLEM = "https://olliefms.org/problems/";
+const ZONE = "America/Chicago";
+const HOUR = 3_600_000;
+type H = Record<string, string>;
+// biome-ignore lint/suspicious/noExplicitAny: answers are read as they come
+type Rec = { id: string; [k: string]: any };
+
+let t: TestApp;
+let owner: H;
+let dispatcher: H;
+let safety: H;
+let driverH: H;
+let customerId: string;
+let terminalId: string;
+let yard: string;
+let n = 0;
+
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE }).format(new Date());
+// The first day of the month so many months from this one.
+const month = (off: number) =>
+  new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 + off, 1))
+    .toISOString()
+    .slice(0, 10);
+const lastOf = (off: number) => new Date(Date.parse(month(off + 1)) - 24 * HOUR).toISOString().slice(0, 10);
+const inMonth = (off: number, dayOfMonth: number) =>
+  new Date(Date.parse(month(off)) + (dayOfMonth - 1) * 24 * HOUR).toISOString().slice(0, 10);
+const LAST = `period:${month(-1)}`;
+
+function send(h: H, method: string, path: string, body?: unknown) {
+  return t.app.request(path, {
+    method,
+    headers: { ...h, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+async function ok(res: Response | Promise<Response>, status = 200): Promise<Rec> {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  return status === 204 ? ({ id: "" } as Rec) : ((await r.json()) as Rec);
+}
+async function refused(res: Response | Promise<Response>, status: number, slug: string) {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  const out = (await r.json()) as Rec;
+  expect(out.type).toBe(`${PROBLEM}${slug}`);
+  return out;
+}
+
+beforeAll(async () => {
+  t = await testApp();
+  const user = async (role: string) => {
+    await createUser(t, { username: `bn-${role}`, password: PASSWORD, roles: [role as "owner"] });
+    return (await accessTokenFor(t, `bn-${role}`)).headers;
+  };
+  owner = await user("owner");
+  dispatcher = await user("dispatcher");
+  safety = await user("safety");
+  driverH = await user("driver");
+  customerId = (await ok(send(owner, "POST", "/v1/customers", { name: "Broker" }), 201)).id;
+  yard = (
+    await ok(
+      send(owner, "POST", "/v1/facilities", {
+        name: "Yard",
+        address: { line1: "1 Main St", city: "Dallas", state: "TX" },
+        lat: 32.78,
+        lng: -96.8,
+        timezone: ZONE,
+      }),
+      201,
+    )
+  ).id;
+  terminalId = (
+    await ok(
+      send(owner, "POST", "/v1/terminals", {
+        name: "Home",
+        timezone: ZONE,
+        isDefault: true,
+        facilityId: yard,
+        payRates: {
+          loadedRatePerMile: 0.5,
+          deadheadRatePerMile: 0.5,
+          extraStopFee: 0,
+          detentionRatePerHour: 0,
+          freeDwellMinutes: 120,
+          lateGraceMinutes: 60,
+        },
+      }),
+      201,
+    )
+  ).id;
+});
+afterAll(async () => {
+  await t?.stop();
+});
+
+const newDriver = (extra: Record<string, unknown> = {}) =>
+  ok(
+    send(owner, "POST", "/v1/drivers", {
+      name: `Driver ${++n}`,
+      terminalId,
+      hiredOn: "2020-05-05",
+      ...extra,
+    }),
+    201,
+  );
+
+// A trip delivered at 14:00 on a day, so many minutes after its appointment.
+async function haul(driverId: string, day: string, miles: number, o: { late?: number; open?: boolean } = {}) {
+  const truck = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `BN-${++n}` }), 201);
+  const load = await ok(
+    send(owner, "POST", "/v1/loads", {
+      customerId,
+      stops: [
+        { type: "pickup", facilityId: yard, appointmentStart: `${day}T08:00` },
+        { type: "delivery", facilityId: yard, appointmentStart: `${day}T14:00` },
+      ],
+      rateItems: [{ type: "linehaul", amount: 2000 }],
+    }),
+    201,
+  );
+  const trip = await ok(
+    send(owner, "POST", "/v1/trips", {
+      truckId: truck.id,
+      driverId,
+      loadedMiles: miles,
+      deadheadMiles: 0,
+      stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+    }),
+    201,
+  );
+  await ok(send(owner, "PUT", `/v1/trips/${trip.id}/dispatch`));
+  for (const s of trip.stops as Rec[]) {
+    const now = new Date().toISOString();
+    await ok(send(owner, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, { actualArrival: now }));
+    await ok(send(owner, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, { actualDeparture: now }));
+  }
+  if (!o.open) await ok(send(owner, "PUT", `/v1/trips/${trip.id}/completion`));
+  const began = new Date(midnight(day, ZONE) + 8 * HOUR);
+  const ended = new Date(midnight(day, ZONE) + 14 * HOUR + (o.late ?? 0) * 60_000);
+  await t.db
+    .update(tripTable)
+    .set({
+      dispatchedAt: began,
+      startedAt: began,
+      deliveredAt: ended,
+      ...(o.open ? {} : { completedAt: ended }),
+    })
+    .where(eq(tripTable.id, trip.id));
+  for (const [i, s] of (trip.stops as Rec[]).entries())
+    await t.db
+      .update(tripStop)
+      .set({ actualArrival: i ? ended : began, actualDeparture: i ? ended : began })
+      .where(eq(tripStop.id, s.id));
+  return { ...trip, loadId: load.id, delivery: (trip.stops as Rec[])[1]?.id as string, ended };
+}
+
+const program = (rules: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  ok(
+    send(owner, "POST", "/v1/bonus-programs", {
+      name: `Program ${++n}`,
+      category: "performance",
+      period: "month",
+      startsOn: month(-2),
+      rules,
+      ...extra,
+    }),
+    201,
+  );
+const review = async (programId: string, h = owner) =>
+  (await ok(send(h, "GET", `/v1/bonus-awards/review?programId=${programId}`))) as Rec & { items: Rec[] };
+const decide = (decision: string, items: unknown[], h = owner) =>
+  send(h, "POST", "/v1/bonus-awards", { decision, items });
+const record = (driverId: string, body: Record<string, unknown>) =>
+  ok(send(safety, "POST", "/v1/safety-records", { driverId, ...body }), 201);
+
+describe("a bonus from the trips to the pay statement", () => {
+  let who: Rec;
+  let prog: Rec;
+  let late: Awaited<ReturnType<typeof haul>>;
+  let award: Rec;
+
+  it("is worked out from the trips, with what counted against it", async () => {
+    who = await newDriver();
+    await t.db
+      .update(driverTable)
+      .set({
+        principalId: (
+          await t.db.select({ id: principal.id }).from(principal).where(eq(principal.username, "bn-driver"))
+        )[0]?.id as string,
+      })
+      .where(eq(driverTable.id, who.id));
+    await haul(who.id, inMonth(-1, 5), 1000);
+    late = await haul(who.id, inMonth(-1, 9), 1500, { late: 45 });
+    // The month before, and this month: another period's.
+    await haul(who.id, inMonth(-2, 9), 7000, { late: 300 });
+    prog = await program({
+      who: { driverIds: [who.id] },
+      base: { basis: "per_mile", rate: 0.02 },
+      musts: [{ measure: "preventable_accidents", goal: 0 }],
+      extras: [
+        {
+          measure: "on_time_percent",
+          basis: "amount",
+          steps: [
+            { goal: 75, rate: 40 },
+            { goal: 100, rate: 90 },
+          ],
+        },
+      ],
+    });
+    expect(prog).toMatchObject({ status: "running", next: null, rules: { graceMinutes: 15 } });
+    const r = await review(prog.id);
+    const mine = r.items.find((i) => i.key === LAST) as Rec;
+    expect(mine).toMatchObject({ status: "to_review", from: month(-1), to: lastOf(-1), award: null });
+    expect(mine.result).toMatchObject({ amount: 90, base: { quantity: 2500, amount: 50 } });
+    const onTime = mine.result.measured.find((m: Rec) => m.measure === "on_time_percent");
+    // Pickup and delivery of two trips, one delivery late.
+    expect(onTime).toMatchObject({ value: 75, good: 3, of: 4 });
+    expect(onTime.against).toMatchObject([{ tripId: late.id, stopId: late.delivery, late: 45 }]);
+  });
+
+  it("leaves out a stop the office excused", async () => {
+    const path = `/v1/trips/${late.id}/stops/${late.delivery}/bonus-excuses/on_time`;
+    await refused(send(dispatcher, "PUT", path, { reason: "x" }), 403, "insufficient_scope");
+    await ok(send(owner, "PUT", path, { reason: "Dock was closed" }));
+    const mine = (await review(prog.id)).items.find((i) => i.key === LAST) as Rec;
+    expect(mine.result.amount).toBe(140);
+    await ok(send(owner, "DELETE", path), 204);
+    await ok(send(owner, "PUT", path, { reason: "Dock was closed" }));
+  });
+
+  it("is shown to the driver, and to no other", async () => {
+    const mine = await ok(send(driverH, "GET", `/v1/drivers/${who.id}/bonuses`));
+    expect(mine.current).toMatchObject([
+      { program: { id: prog.id }, from: month(0), rules: { who: { driverIds: null } } },
+    ]);
+    expect(mine.waiting.map((w: Rec) => w.key)).toContain(LAST);
+    const other = await newDriver();
+    await refused(send(driverH, "GET", `/v1/drivers/${other.id}/bonuses`), 404, "not-found");
+    await refused(send(driverH, "GET", "/v1/bonus-programs"), 403, "insufficient_scope");
+  });
+
+  it("is approved only at the amount seen, once", async () => {
+    const item = { programId: prog.id, driverId: who.id, key: LAST };
+    expect(await refused(decide("approved", [{ ...item, seen: 50 }]), 409, "bonus-changed")).toMatchObject({
+      changed: [{ item: 0, amount: 140 }],
+    });
+    await refused(decide("approved", [{ ...item, seen: 140, amount: 200 }]), 400, "validation");
+    await refused(decide("approved", [{ ...item, key: `period:${month(0)}`, seen: 0 }]), 400, "validation");
+    const out = await ok(decide("approved", [{ ...item, seen: 140 }]));
+    award = out.items[0];
+    expect(award).toMatchObject({ amount: 140, computed: 140, decision: "approved", settledOn: null });
+    await refused(decide("approved", [{ ...item, seen: 140 }]), 409, "bonus-decided");
+    expect((await review(prog.id)).items.some((i) => i.key === LAST)).toBe(false);
+  });
+
+  it("makes a pay adjustment that changes only through the bonus", async () => {
+    const adj = await ok(send(owner, "GET", `/v1/pay-adjustments/${award.adjustmentId}`));
+    expect(adj).toMatchObject({ kind: "bonus", amount: 140, occurredOn: lastOf(-1) });
+    expect(adj.note).toContain(prog.name);
+    await refused(send(owner, "PATCH", `/v1/pay-adjustments/${adj.id}`, { amount: 5 }), 409, "bonus-decided");
+    await refused(
+      send(owner, "POST", `/v1/pay-adjustments/${adj.id}/void`, { reason: "x" }),
+      409,
+      "bonus-decided",
+    );
+    await ok(send(owner, "PATCH", `/v1/pay-adjustments/${adj.id}`, { reference: "Q-1" }));
+  });
+
+  it("comes back to be decided when it is undone", async () => {
+    const undone = await ok(
+      send(owner, "POST", `/v1/bonus-awards/${award.id}/undo`, { reason: "Wrong driver" }),
+    );
+    expect(undone.undone).toMatchObject({ reason: "Wrong driver" });
+    await refused(
+      send(owner, "POST", `/v1/bonus-awards/${award.id}/undo`, { reason: "x" }),
+      409,
+      "bonus-undone",
+    );
+    expect(await ok(send(owner, "GET", `/v1/pay-adjustments/${award.adjustmentId}`))).toMatchObject({
+      voided: { reason: "Wrong driver" },
+    });
+    award = (
+      await ok(
+        decide("approved", [
+          { programId: prog.id, driverId: who.id, key: LAST, seen: 140, amount: 150, reason: "Rounded up" },
+        ]),
+      )
+    ).items[0];
+    expect(award).toMatchObject({ amount: 150, computed: 140, reason: "Rounded up" });
+  });
+
+  it("stands when a record changes, until the office says so", async () => {
+    const accident = await record(who.id, {
+      kind: "accident",
+      occurredOn: inMonth(-1, 20),
+      finding: "preventable",
+    });
+    const changed = (await review(prog.id)).items.find((i) => i.key === LAST) as Rec;
+    expect(changed).toMatchObject({ status: "changed", result: { amount: 0 }, award: { amount: 150 } });
+    await refused(
+      send(owner, "POST", `/v1/bonus-awards/${award.id}/keep`, { seen: 140 }),
+      409,
+      "bonus-changed",
+    );
+    await ok(send(owner, "POST", `/v1/bonus-awards/${award.id}/keep`, { seen: 0 }));
+    expect((await review(prog.id)).items.some((i) => i.key === LAST)).toBe(false);
+    await ok(send(safety, "POST", `/v1/safety-records/${accident.id}/void`, { reason: "Another driver" }));
+    expect((await review(prog.id)).items.find((i) => i.key === LAST)).toMatchObject({ status: "changed" });
+    await ok(send(owner, "POST", `/v1/bonus-awards/${award.id}/keep`, { seen: 140 }));
+  });
+
+  it("is on the pay statement with how it was worked out, and then locked", async () => {
+    const s = await ok(
+      send(owner, "POST", "/v1/settlements", {
+        driverId: who.id,
+        periodStart: month(-1),
+        periodEnd: lastOf(-1),
+      }),
+      201,
+    );
+    const line = (s.lines as Rec[]).find((l) => l.adjustmentId === award.adjustmentId) as Rec;
+    expect(line).toMatchObject({
+      kind: "adjustment",
+      amount: 150,
+      detail: { adjustmentKind: "bonus", bonus: { awardId: award.id, name: prog.name, from: month(-1) } },
+    });
+    await ok(send(owner, "POST", `/v1/settlements/${s.id}/approve`));
+    await refused(send(owner, "POST", `/v1/bonus-awards/${award.id}/undo`, { reason: "x" }), 409, "settled");
+    expect(await ok(send(owner, "GET", `/v1/bonus-awards/${award.id}`))).toMatchObject({
+      settledOn: { id: s.id },
+    });
+    const mine = await ok(send(driverH, "GET", `/v1/drivers/${who.id}/bonuses`));
+    expect(mine.decided).toMatchObject([{ id: award.id, amount: 150, reason: "Rounded up" }]);
+  });
+});
+
+describe("what a bonus waits for", () => {
+  it("is named, and the office may pay by hand all the same", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 5), 1000);
+    const open = await haul(who.id, inMonth(-1, 6), 1000, { open: true });
+    const accident = await record(who.id, { kind: "accident", occurredOn: inMonth(-1, 7) });
+    const prog = await program({
+      who: { driverIds: [who.id] },
+      base: { basis: "percent", rate: 10 },
+      musts: [{ measure: "preventable_accidents", goal: 0 }],
+      extras: [{ measure: "fuel_mpg", basis: "amount", steps: [{ goal: 7, rate: 25 }] }],
+    });
+    const mine = async () => (await review(prog.id)).items.find((i) => i.key === LAST) as Rec;
+    const first = await mine();
+    expect(first).toMatchObject({ status: "waiting", result: { amount: null, soFar: 50 } });
+    expect(first.result.waiting.map((w: Rec) => w.for).sort()).toEqual(["finding", "measure", "trip_open"]);
+    await refused(
+      decide("approved", [{ programId: prog.id, driverId: who.id, key: LAST, seen: null, reason: "x" }]),
+      400,
+      "validation",
+    );
+    await ok(send(safety, "PATCH", `/v1/safety-records/${accident.id}`, { finding: "not_preventable" }));
+    await ok(
+      send(safety, "PUT", "/v1/driver-measures", {
+        month: month(-1).slice(0, 7),
+        items: [{ driverId: who.id, measure: "fuel_mpg", value: 7.4 }],
+      }),
+    );
+    await ok(send(owner, "PUT", `/v1/trips/${open.id}/completion`));
+    expect(await mine()).toMatchObject({ status: "to_review", result: { amount: 125 } });
+  });
+
+  it("counts paperwork by when it came in", async () => {
+    const who = await newDriver();
+    const quick = await haul(who.id, inMonth(-1, 5), 100);
+    const slow = await haul(who.id, inMonth(-1, 6), 100);
+    for (const [h, hours] of [
+      [quick, 3],
+      [slow, 50],
+    ] as const) {
+      const form = new FormData();
+      form.set("metadata", JSON.stringify({ type: "pod", links: [{ kind: "load", id: h.loadId }] }));
+      form.append(
+        "page",
+        new File([new Uint8Array([...Buffer.from(`%PDF-1.4 ${h.id}`)])], "pod.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      const res = await t.app.request("/v1/documents", { method: "POST", headers: owner, body: form });
+      const doc = await ok(res, 201);
+      await t.db
+        .update(document)
+        .set({ createdAt: new Date(h.ended.getTime() + hours * HOUR) })
+        .where(eq(document.id, doc.id));
+    }
+    const prog = await program({
+      who: { driverIds: [who.id] },
+      extras: [
+        {
+          measure: "paperwork_percent",
+          basis: "amount",
+          steps: [
+            { goal: 50, rate: 10 },
+            { goal: 100, rate: 60 },
+          ],
+        },
+      ],
+    });
+    const mine = (await review(prog.id)).items.find((i) => i.key === LAST) as Rec;
+    expect(mine.result).toMatchObject({
+      amount: 10,
+      measured: [{ good: 1, of: 2, against: [{ tripId: slow.id, late: 50 }] }],
+    });
+  });
+});
+
+describe("a program", () => {
+  it("is set by those who set pay, with rules that make sense", async () => {
+    const body = { name: "Nope", category: "safety", period: "month", startsOn: month(0), rules: {} };
+    await refused(send(owner, "POST", "/v1/bonus-programs", body), 400, "validation");
+    const rules = { base: { basis: "amount", rate: 100 } };
+    await refused(
+      send(dispatcher, "POST", "/v1/bonus-programs", { ...body, rules }),
+      403,
+      "insufficient_scope",
+    );
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", { ...body, rules, startsOn: inMonth(0, 2) }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", {
+        ...body,
+        rules: { ...rules, who: { driverIds: [customerId] } },
+      }),
+      400,
+      "validation",
+    );
+    const made = await ok(send(owner, "POST", "/v1/bonus-programs", { ...body, rules }), 201);
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", { ...body, name: "NOPE", rules }),
+      409,
+      "bonus-program-name",
+    );
+    await ok(send(owner, "DELETE", `/v1/bonus-programs/${made.id}`), 204);
+    await refused(send(owner, "GET", `/v1/bonus-programs/${made.id}`), 404, "not-found");
+  });
+
+  it("takes new rules from the next period, and ends with one", async () => {
+    const prog = await program({ base: { basis: "amount", rate: 100 } });
+    const rules = { base: { basis: "amount", rate: 150 } };
+    const now = await ok(send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules }));
+    expect(now).toMatchObject({
+      rules: { base: { rate: 100 } },
+      next: { from: month(1), rules: { base: { rate: 150 } } },
+    });
+    await refused(
+      send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { endsOn: lastOf(-1) }),
+      409,
+      "bonus-program-state",
+    );
+    expect(
+      await ok(send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { endsOn: lastOf(0) })),
+    ).toMatchObject({
+      endsOn: lastOf(0),
+    });
+  });
+
+  it("is tried on past months without saving anything", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 5), 1000);
+    const body = {
+      period: "month",
+      from: month(-2),
+      to: lastOf(-1),
+      rules: { who: { driverIds: [who.id] }, base: { basis: "per_mile", rate: 0.05 } },
+    };
+    const out = await ok(send(owner, "POST", "/v1/bonus-programs/preview", body));
+    expect(out).toMatchObject({ total: 50, waiting: 0 });
+    expect(out.periods.map((p: Rec) => [p.from, p.total])).toEqual([
+      [month(-2), 0],
+      [month(-1), 50],
+    ]);
+  });
+
+  it("shows how every driver stands, the period under way included", async () => {
+    const who = await newDriver();
+    const prog = await program({ who: { driverIds: [who.id] }, base: { basis: "amount", rate: 5 } });
+    const now = await ok(send(owner, "GET", `/v1/bonus-programs/${prog.id}/results`));
+    expect(now).toMatchObject({
+      from: month(0),
+      over: false,
+      items: [{ driverId: who.id, result: { noTrips: true } }],
+    });
+  });
+});
+
+describe("bonuses paid by the event", () => {
+  it("pay a clean inspection and a referral, once each", async () => {
+    const who = await newDriver();
+    const hire = await newDriver({
+      hiredOn: new Date(Date.parse(today) - 40 * 24 * HOUR).toISOString().slice(0, 10),
+    });
+    await ok(send(owner, "PUT", `/v1/drivers/${hire.id}/referral`, { referredBy: who.id }));
+    await refused(
+      send(owner, "PUT", `/v1/drivers/${hire.id}/referral`, { referredBy: hire.id }),
+      400,
+      "validation",
+    );
+    const event = (e: unknown, name: string) =>
+      program(
+        { who: { driverIds: [who.id] }, event: e },
+        {
+          name,
+          period: "event",
+          startsOn: new Date(Date.parse(today) - 90 * 24 * HOUR).toISOString().slice(0, 10),
+        },
+      );
+    const clean = await event(
+      { on: "clean_inspection", amount: 50, levels: [{ level: 1, amount: 100 }] },
+      "Clean",
+    );
+    const refer = await event(
+      {
+        on: "referral",
+        installments: [
+          { days: 30, amount: 500 },
+          { days: 90, amount: 700 },
+        ],
+      },
+      "Refer",
+    );
+    const inspection = await record(who.id, {
+      kind: "roadside_inspection",
+      occurredOn: inMonth(-1, 15),
+      finding: "clean",
+      level: 1,
+    });
+    const [a] = (await review(clean.id)).items as [Rec];
+    expect(a).toMatchObject({ key: `inspection:${inspection.id}`, result: { amount: 100 } });
+    const [b] = (await review(refer.id)).items as [Rec];
+    expect(b).toMatchObject({
+      key: `referral:${hire.id}:30`,
+      result: { amount: 500, event: { about: hire.name } },
+    });
+    await ok(
+      decide("approved", [
+        { programId: clean.id, driverId: who.id, key: a.key, seen: 100 },
+        { programId: refer.id, driverId: who.id, key: b.key, seen: 500 },
+      ]),
+    );
+    expect((await review(clean.id)).items).toEqual([]);
+    // The inspection was another driver's after all.
+    await ok(send(safety, "POST", `/v1/safety-records/${inspection.id}/void`, { reason: "Mistake" }));
+    expect((await review(clean.id)).items).toMatchObject([{ status: "changed", result: null }]);
+    await refused(send(owner, "DELETE", `/v1/bonus-programs/${clean.id}`), 409, "bonus-program-state");
+  });
+});
+
+describe("the safety record", () => {
+  it("is kept by the safety office", async () => {
+    const who = await newDriver();
+    const body = { driverId: who.id, kind: "accident", occurredOn: inMonth(-1, 3) };
+    await refused(send(dispatcher, "POST", "/v1/safety-records", body), 403, "insufficient_scope");
+    await refused(send(driverH, "GET", "/v1/safety-records"), 403, "insufficient_scope");
+    await refused(
+      send(safety, "POST", "/v1/safety-records", { ...body, finding: "clean" }),
+      400,
+      "validation",
+    );
+    await refused(send(safety, "POST", "/v1/safety-records", { ...body, level: 1 }), 400, "validation");
+    const made = await ok(send(safety, "POST", "/v1/safety-records", body), 201);
+    const list = async (q: string) =>
+      ((await ok(send(safety, "GET", `/v1/safety-records?driverId=${who.id}&${q}`))).items as Rec[]).map(
+        (r) => r.id,
+      );
+    expect(await list("undecided=true")).toEqual([made.id]);
+    await ok(send(safety, "PATCH", `/v1/safety-records/${made.id}`, { finding: "preventable" }));
+    expect(await list("undecided=true")).toEqual([]);
+    expect(await list("kind=accident")).toEqual([made.id]);
+    await ok(send(safety, "POST", `/v1/safety-records/${made.id}/void`, { reason: "Twice" }));
+    await refused(
+      send(safety, "PATCH", `/v1/safety-records/${made.id}`, { level: null, finding: null }),
+      409,
+      "safety-record-void",
+    );
+  });
+
+  it("takes a month's measures, and gives them back", async () => {
+    const who = await newDriver();
+    const put = (items: unknown[]) =>
+      send(safety, "PUT", "/v1/driver-measures", { month: month(-1).slice(0, 7), items });
+    await refused(put([{ driverId: who.id, measure: "idle_percent", value: 101 }]), 400, "validation");
+    await ok(put([{ driverId: who.id, measure: "idle_percent", value: 11.5 }]));
+    const read = async () =>
+      (
+        await ok(send(safety, "GET", `/v1/driver-measures?month=${month(-1).slice(0, 7)}&driverId=${who.id}`))
+      ).items.map((m: Rec) => [m.measure, m.value]);
+    expect(await read()).toEqual([["idle_percent", 11.5]]);
+    await ok(put([{ driverId: who.id, measure: "idle_percent", value: null }]));
+    expect(await read()).toEqual([]);
+  });
+});
+
+describe("notices", () => {
+  it("tell the office once a day what is ready", async () => {
+    const raised = await scanBonuses(t.db, new Date(), 0);
+    expect(raised).toBeGreaterThan(0);
+    expect(await scanBonuses(t.db, new Date(), 0)).toBe(0);
+    const jobs = await t.db
+      .select({ payload: job.payload })
+      .from(job)
+      .where(eq(job.kind, "notifications.fanout"));
+    expect(JSON.stringify(jobs)).toContain("bonus.review_ready");
+  });
+});
+
+describe("records that change around a decision", () => {
+  const daysAgo = (d: number) => new Date(Date.parse(today) - d * 24 * HOUR).toISOString().slice(0, 10);
+  const hire = (id: string, body: Record<string, unknown>) =>
+    ok(send(owner, "PATCH", `/v1/drivers/${id}`, body));
+
+  it("doesn't ask for a sign-on bonus again when the hire date changes", async () => {
+    const who = await newDriver({ hiredOn: daysAgo(80) });
+    const prog = await program(
+      { who: { driverIds: [who.id] }, event: { on: "hired", installments: [{ days: 30, amount: 500 }] } },
+      { period: "event", startsOn: daysAgo(300) },
+    );
+    const award = (
+      await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: "hired:30", seen: 500 }]))
+    ).items[0];
+    expect(award.to).toBe(daysAgo(50));
+    // Later, earlier, and so early that the list no longer looks there.
+    for (const days of [60, 90, 200]) {
+      await hire(who.id, { hiredOn: daysAgo(days) });
+      expect((await review(prog.id)).items).toEqual([]);
+    }
+    // Not 30 days ago yet: there is no such bonus for now.
+    await hire(who.id, { hiredOn: daysAgo(5) });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "changed", result: null, award: { id: award.id } },
+    ]);
+    await ok(send(owner, "POST", `/v1/bonus-awards/${award.id}/keep`, { seen: null }));
+    expect((await review(prog.id)).items).toEqual([]);
+  });
+
+  it("flags a bonus whose driver turns out to have left before the period's end", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100);
+    const prog = await program({
+      who: { driverIds: [who.id], minDaysEmployed: 30 },
+      base: { basis: "amount", rate: 100 },
+    });
+    await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: LAST, seen: 100 }]));
+    expect((await review(prog.id)).items).toEqual([]);
+    await hire(who.id, { terminatedOn: inMonth(-1, 10) });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "changed", result: { amount: 0, notEmployed: true } },
+    ]);
+  });
+
+  it("waits for a trip to be closed before a set amount is paid for it", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100, { open: true });
+    const prog = await program({ who: { driverIds: [who.id] }, base: { basis: "amount", rate: 100 } });
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "waiting", result: { amount: null, waiting: [{ for: "trip_open" }] } },
+    ]);
+  });
+
+  it("takes the rules it gave back as no change", async () => {
+    const prog = await program({ base: { basis: "per_mile", rate: 0.02 } });
+    const same = await ok(
+      send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules: prog.rules, endsOn: lastOf(0) }),
+    );
+    expect(same).toMatchObject({ next: null, endsOn: lastOf(0) });
+  });
+
+  it("refuses numbers and days that make no sense", async () => {
+    const bad = (rules: unknown) =>
+      refused(
+        send(owner, "POST", "/v1/bonus-programs", {
+          name: `Bad ${++n}`,
+          category: "other",
+          period: "month",
+          startsOn: month(0),
+          rules,
+        }),
+        400,
+        "validation",
+      );
+    await bad({ base: { basis: "amount", rate: 1e-9 } });
+    await bad({ base: { basis: "per_mile", rate: 2 } });
+    const prog = await program({ base: { basis: "amount", rate: 10 } });
+    await refused(
+      send(owner, "GET", `/v1/bonus-programs/${prog.id}/results?on=9999-12-31`),
+      400,
+      "validation",
+    );
+  });
+
+  it("is decided once when two decide at the same time", async () => {
+    const who = await newDriver();
+    await haul(who.id, inMonth(-1, 3), 100);
+    const prog = await program({ who: { driverIds: [who.id] }, base: { basis: "amount", rate: 100 } });
+    const item = { programId: prog.id, driverId: who.id, key: LAST, seen: 100 };
+    const both = await Promise.all([decide("approved", [item]), decide("approved", [item])]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const paid = await ok(send(owner, "GET", `/v1/pay-adjustments?driverId=${who.id}`));
+    expect(paid.items).toHaveLength(1);
+    await refused(
+      send(owner, "PATCH", `/v1/pay-adjustments/${paid.items[0].id}`, { occurredOn: "2030-01-01" }),
+      409,
+      "bonus-decided",
+    );
+  });
+
+  it("is for the drivers of a fleet, and stands when one leaves it", async () => {
+    const west = await ok(send(owner, "POST", "/v1/fleets", { name: `West ${++n}` }), 201);
+    const who = await newDriver({ fleetId: west.id });
+    const other = await newDriver();
+    for (const d of [who, other]) await haul(d.id, inMonth(-1, 3), 100);
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", {
+        name: `No fleet ${++n}`,
+        category: "other",
+        period: "month",
+        startsOn: month(0),
+        rules: { who: { fleetIds: [who.id] }, base: { basis: "amount", rate: 5 } },
+      }),
+      400,
+      "validation",
+    );
+    const prog = await program({ who: { fleetIds: [west.id] }, base: { basis: "amount", rate: 100 } });
+    expect((await review(prog.id)).items.map((i) => i.driverId)).toEqual([who.id]);
+    await ok(decide("approved", [{ programId: prog.id, driverId: who.id, key: LAST, seen: 100 }]));
+    await hire(who.id, { fleetId: null });
+    expect((await review(prog.id)).items).toEqual([]);
+  });
+
+  it("takes an excuse for paperwork at a delivery only", async () => {
+    const who = await newDriver();
+    const trip = await haul(who.id, inMonth(-1, 3), 100);
+    const at = (stop: string) => `/v1/trips/${trip.id}/stops/${stop}/bonus-excuses/paperwork`;
+    const pickup = (trip as Rec).stops[0].id;
+    await refused(send(owner, "PUT", at(pickup), { reason: "x" }), 400, "validation");
+    await ok(send(owner, "PUT", at(trip.delivery), { reason: "Scanner broke" }));
+  });
+});

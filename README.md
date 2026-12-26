@@ -1032,6 +1032,10 @@ provider's roles. A statement downloads as a PDF
 pay. The admin guide:
 [docs/operations/settlements.md](docs/operations/settlements.md).
 
+Drivers, trucks and trailers can be grouped in fleets, and the company can set its
+own time zone (`PUT /v1/settings/time-zone`, `terminals:write`):
+[docs/operations/fleets.md](docs/operations/fleets.md).
+
 Company drivers can be paid per diem, by the day or by the mile, for the days
 they are away overnight. The server counts the days from truck locations and
 trips and splits what is over the IRS limit off as taxable pay. Off until a
@@ -1044,6 +1048,13 @@ wasn't available lower it, and a trip paid later gives back what was already
 made up for its days. Off until a company sets its terms
 (`PUT /v1/settings/minimum-pay`, `pay:write`):
 [docs/operations/minimum-pay.md](docs/operations/minimum-pay.md).
+
+Bonus programs pay drivers for safety, on-time stops, paperwork, fuel economy, clean
+inspections, referrals, anniversaries and more, by the mile, a set amount or a percent of
+trip pay. The server keeps score from the trips, a new driver safety record and monthly
+measures; the office approves what is paid. Nothing is paid until a company sets up a
+program (`POST /v1/bonus-programs`, `pay:write`). `compliance:read` and `:write` now also
+cover the safety record: [docs/operations/bonuses.md](docs/operations/bonuses.md).
 
 ## Maintenance
 

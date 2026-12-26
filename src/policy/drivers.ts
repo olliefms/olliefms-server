@@ -27,6 +27,7 @@ export type DriverView = {
   name: string;
   principalId: string | null;
   terminalId: string | null;
+  fleetId: string | null;
   truckId: string | null;
   phone: string | null;
   email: string | null;
@@ -60,6 +61,7 @@ const BASE = fields<DriverView>()(
   "name",
   "principalId",
   "terminalId",
+  "fleetId",
   "truckId",
   "phone",
   "email",
@@ -107,6 +109,7 @@ function viewOf(row: DriverWithSeat): DriverView {
     name: row.name,
     principalId: row.principalId,
     terminalId: row.terminalId,
+    fleetId: row.fleetId,
     truckId: row.truckId,
     phone: row.phone,
     email: row.email,

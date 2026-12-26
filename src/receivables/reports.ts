@@ -19,8 +19,8 @@ import { cents } from "../loads/store.js";
 // Read-only receivables reports (RC8, RC9, RC12, RC13): aging as of any day,
 // a customer's account, remittance matching and short pays. Each is worked
 // out from the money rows when asked, never stored. "As of" a day counts
-// what had happened by the end of that day in the fleet's time zone (the
-// default terminal's): an invoice dated by then and not voided by then, and
+// what had happened by the end of that day in the company's time zone
+// (fleetZone): an invoice dated by then and not voided by then, and
 // payments, adjustments and refunds dated by then and not reversed by then.
 // So an aging run for last month's end gives the same answer next month.
 

@@ -50,7 +50,7 @@ export async function getTenantSmtp(db: Pick<Db, "select">): Promise<TenantSmtpS
 }
 
 export async function putTenantSmtp(
-  db: Pick<Db, "select" | "insert">,
+  db: Pick<Db, "select" | "insert" | "delete">,
   key: Buffer | null,
   input: TenantSmtpInput,
   now = new Date(),

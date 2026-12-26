@@ -48,6 +48,7 @@ const assetOut = {
   id: z.string(),
   unitNumber: z.string().openapi({ description: "The fleet's own number for it" }),
   terminalId: z.string().nullable().openapi({ description: "The home terminal" }),
+  fleetId: z.string().nullable().openapi({ description: "The fleet it runs with (GET /v1/fleets)" }),
   year: z.number().int().nullable(),
   make: z.string().nullable(),
   vin: z.string().nullable(),
@@ -147,6 +148,9 @@ const assetIn = {
   terminalId: idField
     .nullable()
     .openapi({ description: "An active terminal's id (409 terminal-unavailable otherwise)" }),
+  fleetId: idField
+    .nullable()
+    .openapi({ description: "An active fleet's id (409 fleet-unavailable otherwise); null: none" }),
   year: z.number().int().min(1900).max(2100).nullable(),
   make: optionalLine(100),
   vin: VIN,
@@ -183,6 +187,7 @@ const TruckCreate = z
     registeredWeightLbs: z.number().int().min(1).max(200_000).nullable().optional(),
     sleeperBerth: z.boolean().nullable().optional().openapi({ description: SLEEPER_BERTH }),
     terminalId: assetIn.terminalId.optional(),
+    fleetId: assetIn.fleetId.optional(),
     year: assetIn.year.optional(),
     make: assetIn.make.optional(),
     vin: assetIn.vin.optional(),
@@ -219,6 +224,7 @@ const TrailerCreate = z
     ownership: ownership.optional().openapi({ description: "fleet when left out" }),
     ownerName: optionalLine(200).optional(),
     terminalId: assetIn.terminalId.optional(),
+    fleetId: assetIn.fleetId.optional(),
     year: assetIn.year.optional(),
     make: assetIn.make.optional(),
     vin: assetIn.vin.optional(),
@@ -302,6 +308,7 @@ const listQuery = listParamsSchema.extend({
     .optional()
     .openapi({ description: "Text found in the unit number, VIN or plate, ignoring case" }),
   terminalId: idField.optional().openapi({ description: "Only assets based at this terminal" }),
+  fleetId: idField.optional().openapi({ description: "Only assets in this fleet" }),
   outOfService: outOfServiceFilter,
   complianceDueBy: z.string().date().optional().openapi({
     description: "Only those whose inspection is due or registration runs out on or before this date",
@@ -326,8 +333,8 @@ const listOf = <T extends z.ZodTypeAny>(item: T) =>
   z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 
 const writeConflicts =
-  "Another active one has the unit number (name-taken), the terminal is missing or archived " +
-  "(terminal-unavailable), or idempotency-in-progress";
+  "Another active one has the unit number (name-taken), the terminal or fleet is missing or archived " +
+  "(terminal-unavailable, fleet-unavailable), or idempotency-in-progress";
 
 type Thing = "truck" | "trailer";
 const things = (t: Thing) => `${t}s`;

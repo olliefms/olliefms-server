@@ -2116,7 +2116,7 @@ pairing and registration routes per client network (the IPv4 /24 or IPv6 /56), i
 before it reads a request's body (`docs/design/rate-limiter.md` has the table).
 A refused request gets 429 with `Retry-After` and changes nothing: the token
 endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
-"Too many requests came from your network" page (never a redirect), the page
+"Too many requests from your network" page (never a redirect), the page
 scripts' calls `{"error":"rate_limited"}`, and device unlock and pairing problem+json
 `too-many-requests`. Token, revoke, unlock and pairing refuse, before any work and without charging, a
 browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the

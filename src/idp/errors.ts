@@ -8,37 +8,33 @@ import { waysIn } from "./waysIn.js";
 // operator can find the cause without the page echoing anything.
 
 export const IDP_ERRORS = {
-  invalid_request:
-    "The sign-in request is not valid or has expired. Go back to the application and try again.",
-  invalid_client: "The application that sent you here is not known to this server.",
+  invalid_request: "This sign-in request has expired or isn't valid. Go back to the app and try again.",
+  invalid_client: "This server doesn't know the app that sent you here.",
   // A program known by the address of its document (src/idp/clientMetadata.ts).
   // Why a document could not be fetched stays in the log: anyone may name an
   // address, and the page must not tell them what this server can reach.
   client_unchecked:
-    "This server could not check the application that sent you here. Try again in a few minutes. If it keeps " +
-    "happening, give your administrator the reference below.",
+    "The app that sent you here couldn't be checked. Try again in a few minutes, or give your administrator the " +
+    "reference below.",
   client_not_listed:
-    "This server does not accept the application that sent you here. Trying again will not help. Whoever runs " +
-    "this server may be able to allow it: give them the reference below.",
+    "This server doesn't allow the app that sent you here. To have it allowed, give your administrator the " +
+    "reference below.",
   client_unsuitable:
-    "This server cannot work with the application that sent you here. Trying again will not help. Whoever " +
-    "runs this server can find the reason with the reference below.",
-  client_disabled: "The application that sent you here has been disabled.",
-  unauthorized_client: "The application that sent you here may not sign in this way.",
-  invalid_redirect: "The application's return address is not registered with this server.",
-  unsupported_request: "This kind of sign-in request is not supported.",
+    "The app that sent you here doesn't work with this server. Give your administrator the reference below.",
+  client_disabled: "The app that sent you here is turned off.",
+  unauthorized_client: "The app that sent you here can't sign in this way.",
+  invalid_redirect: "The app's return address isn't registered here.",
+  unsupported_request: "This kind of sign-in isn't supported.",
   access_denied: "Access was denied.",
-  session_invalid: "Your sign-in here cannot be used. Go back to the application and sign in again.",
-  forbidden: "The request did not come from this server's own page, so it was refused.",
+  session_invalid: "Your sign-in can't be used. Go back to the app and sign in again.",
+  forbidden: "Refused: the request didn't come from this server's own page.",
   signed_out: "You are signed out.",
   link_invalid:
-    "This link cannot be used: it has expired, has already been used, or was replaced by a newer one. " +
-    "Ask your administrator, or whoever sent it to you, for a new one.",
+    "This link has expired, was already used, or was replaced. Ask your administrator for a new one.",
   server_error: "Something went wrong. Try again later.",
   // The per-network limiter's refusal (src/idp/limits.ts).
-  demo_limited:
-    "Many demos were started from your network. Go back to the one you have, or try again in an hour.",
-  rate_limited: "Too many requests came from your network. Wait a minute and try again.",
+  demo_limited: "Too many demos from your network. Use the one you have, or try again in an hour.",
+  rate_limited: "Too many requests from your network. Wait a minute and try again.",
 } as const;
 
 export type IdpErrorCode = keyof typeof IDP_ERRORS;
@@ -70,8 +66,8 @@ const LEADS_BACK: ReadonlySet<IdpErrorCode> = new Set([
 
 // With a "Sign in" link below, in place of going back to an application.
 const WITH_WAYS: Partial<Record<IdpErrorCode, string>> = {
-  invalid_request: "The sign-in request is not valid or has expired. Start again.",
-  session_invalid: "Your sign-in here cannot be used. Sign in again.",
+  invalid_request: "This sign-in request has expired or isn't valid. Start again.",
+  session_invalid: "Your sign-in can't be used. Sign in again.",
 };
 
 const STATUS: Partial<Record<IdpErrorCode, number>> = {

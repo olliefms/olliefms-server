@@ -80,7 +80,7 @@ describe("the ways in", () => {
     const driverOnly = await text({ ...both, office: null }, "link_invalid");
     expect(driverOnly).toContain('href="https://d.test/">Sign in as a driver</a>');
     expect(driverOnly).not.toContain(">Sign in</a>");
-    expect(await text(both, "invalid_request")).not.toContain("Go back to the application");
+    expect(await text(both, "invalid_request")).not.toContain("Go back to the app");
     expect(await text(both, "server_error")).not.toContain("<a ");
     expect(await text(both, "invalid_redirect")).not.toContain("<a ");
   });

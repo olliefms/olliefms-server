@@ -84,6 +84,10 @@ export const SETTLEMENT_LINE_KINDS = [
   // Per diem: up to the IRS limit, and what is over it, which is pay.
   "per_diem",
   "per_diem_excess",
+  // What made the driver's pay up to the minimum, and what a trip paid later
+  // gives back of it.
+  "minimum_pay",
+  "minimum_pay_credit",
 ] as const;
 export type SettlementLineKind = (typeof SETTLEMENT_LINE_KINDS)[number];
 
@@ -280,6 +284,9 @@ export const settlement = pgTable(
     settlementNumber: text("settlement_number"),
     driverNotes: text("driver_notes"),
     internalNotes: text("internal_notes"),
+    // Days the driver wasn't available, which lower the minimum pay. Null:
+    // nobody has said.
+    minimumPayDaysMissed: numeric("minimum_pay_days_missed", { precision: 4, scale: 1 }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     approvedBy: uuid("approved_by").references(() => principal.id),
     // Frozen at approval: what was earned, taken, carried in and out, and paid.
@@ -315,6 +322,7 @@ export const settlement = pgTable(
     uniqueIndex("settlement_number_unique")
       .on(TENANT_COLUMN, sql`lower(${t.settlementNumber})`)
       .where(sql`${t.settlementNumber} is not null`),
+    check("settlement_minimum_pay_days", sql`${t.minimumPayDaysMissed} >= 0`),
     check("settlement_period", sql`${t.periodEnd} >= ${t.periodStart}`),
     check(
       "settlement_paid_method_known",

@@ -1038,6 +1038,13 @@ trips and splits what is over the IRS limit off as taxable pay. Off until a
 company sets its terms (`PUT /v1/settings/per-diem`, `pay:write`):
 [docs/operations/per-diem.md](docs/operations/per-diem.md).
 
+A company can guarantee its drivers a minimum for each week or pay period, in
+dollars or in miles. A statement that falls short is made up, days the driver
+wasn't available lower it, and a trip paid later gives back what was already
+made up for its days. Off until a company sets its terms
+(`PUT /v1/settings/minimum-pay`, `pay:write`):
+[docs/operations/minimum-pay.md](docs/operations/minimum-pay.md).
+
 ## Maintenance
 
 Maintenance (`/v1/maintenance`) keeps work orders on trucks and trailers: open

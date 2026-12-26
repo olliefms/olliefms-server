@@ -968,7 +968,7 @@ rated revenue and the driver's share).
 A statement: `number` (ST-YYYY-NNNN, from approval), `status`, `driverId`, `periodStart`, `periodEnd`, `payDate`,
 `driverNotes`, `internalNotes`, `earnings`, `deductions`, `netPay`, `carriedOut`, `lines`, `held`, `skipped`,
 `incompleteTripIds`, `escrow` balances, `approved`, `payment`. A line: `kind`
-trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance|per_diem|per_diem_excess, `driverId` (a hired driver settling
+trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance|per_diem|per_diem_excess|minimum_pay|minimum_pay_credit, `driverId` (a hired driver settling
 through this one), `occurredOn`, `description`, signed `amount` (null: the trip's pay can't be worked out yet),
 `due` (optional deductions), `itemKey` (drafts), the source id, and `detail` (trip pay: the trip's whole pay view).
 Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
@@ -1012,6 +1012,18 @@ leaving|full|returning|none|as_found|null, reason}` (`driver-settlements:write`;
 wages), and `perDiem {taxFree, overLimit, daysToReview, homeMissing, termsIncomplete, tripsNotOver}`; approval answers 409
 `per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
+
+Minimum pay (a guarantee in dollars or miles). Terms: GET/PUT/DELETE /v1/settings/minimum-pay,
+/v1/terminals/{id}/minimum-pay, /v1/drivers/{id}/minimum-pay (`pay:read`, `pay:write`) `{basis none|pay|miles, amount
+(pay), miles, ratePerMile? (miles; else the driver's loadedRatePerMile), per week|period, daysPerWeek 1-7 (5),
+whenMissed reduce|lose, countsEmptyMiles, countsStopPay, countsOtherPay, countsBonuses (false), creditsLaterTrips,
+startsOn}`; the nearest level that has terms counts whole (answers `{own, effective}`), and the company's and a
+terminal's are for company drivers only. On a statement: line `minimum_pay` (the top-up, wages), and
+`minimum_pay_credit` (negative: an earlier statement already made pay up for the days of a trip paid now). A draft's
+`minimumPay {basis, minimum, counted, short, ratePerMile, topUp, credited, daysToWork, daysMissed, daysWithoutTrip,
+tripsUnderWay, needsReview, rateMissing}`; PATCH the draft's `minimumPayDaysMissed` (0 to 31 by halves; 0: available
+throughout) to say how many days the driver wasn't available. Approval answers 409 `minimum-pay-review` while
+`needsReview` or `rateMissing`. Event `minimum_pay_terms.updated` (`pay:read`).
 
 ## Maintenance
 

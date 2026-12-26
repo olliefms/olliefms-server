@@ -3,6 +3,7 @@ import { inReach, reachOf } from "../core/auth/reach.js";
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import type { MinimumPayWorked } from "../minimumPay/statement.js";
 import type { DraftLine } from "../settlements/compute.js";
 import {
   ESCROW_ACCOUNT_KIND,
@@ -95,6 +96,8 @@ export type SettlementView = {
     termsIncomplete: boolean;
     tripsNotOver: string[];
   } | null;
+  minimumPayDaysMissed: number | null;
+  minimumPay: Omit<MinimumPayWorked, "withoutMiles"> | null;
   escrow: Array<{ id: string; name: string; balance: number }>;
   approved: { at: string; by: string } | null;
   payment: {
@@ -128,6 +131,8 @@ const SETTLEMENT_ALL = fields<SettlementView>()(
   "skipped",
   "incompleteTripIds",
   "perDiem",
+  "minimumPayDaysMissed",
+  "minimumPay",
   "escrow",
   "approved",
   "payment",
@@ -159,6 +164,12 @@ const lineView = (l: DraftLine, draft: boolean): SettlementLineView => ({
   carriedFromId: l.carriedFromId,
   detail: l.detail,
 });
+
+function minimumPayView(w: MinimumPayWorked | null): SettlementView["minimumPay"] {
+  if (!w) return null;
+  const { withoutMiles: _, ...shown } = w;
+  return shown;
+}
 
 export function settlementViewOf(row: SettlementRecord): SettlementView {
   const draft = row.approvedAt === null;
@@ -193,6 +204,8 @@ export function settlementViewOf(row: SettlementRecord): SettlementView {
             tripsNotOver: w.perDiem.notOver,
           }
         : null,
+    minimumPayDaysMissed: row.minimumPayDaysMissed === null ? null : Number(row.minimumPayDaysMissed),
+    minimumPay: minimumPayView(w.minimumPay),
     escrow: row.escrow,
     approved:
       row.approvedAt && row.approvedBy ? { at: row.approvedAt.toISOString(), by: row.approvedBy } : null,
@@ -225,6 +238,7 @@ const settlementEventView = (row: SettlementRecord) => {
     payDate: v.payDate,
     driverNotes: v.driverNotes,
     internalNotes: v.internalNotes,
+    minimumPayDaysMissed: v.minimumPayDaysMissed,
     netPay: v.netPay,
     payment: v.payment,
   };
@@ -392,6 +406,7 @@ const EVENT_FIELDS: ReadonlySet<string> = new Set([
   "payDate",
   "driverNotes",
   "internalNotes",
+  "minimumPayDaysMissed",
   "netPay",
   "payment",
 ]);

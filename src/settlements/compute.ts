@@ -19,6 +19,7 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
+import { type MinimumPayWorked, minimumPayOf, type OwnTrip } from "../minimumPay/statement.js";
 import { type PerDiemWorked, perDiemOf } from "../perDiem/statement.js";
 import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips } from "../trips/store.js";
@@ -64,6 +65,8 @@ export type Worked = {
   incomplete: string[];
   // Null: nothing of per diem on it.
   perDiem: PerDiemWorked | null;
+  // Null: no minimum is guaranteed.
+  minimumPay: MinimumPayWorked | null;
 };
 
 const c = (n: number) => Math.round(n * 100);
@@ -179,7 +182,9 @@ async function escrowRoom(db: Db, driverIds: string[], periodEnd: string) {
   };
 }
 
-export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string };
+export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string } & {
+  minimumPayDaysMissed?: string | null;
+};
 
 export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   const payees = await payeesOf(db, s.driverId);
@@ -243,12 +248,21 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       if (d && ids.includes(d) && !settled.has(`${t.id}:${d}`)) due.push({ tripId: t.id, driverId: d, on });
     }
   }
+  const ownTrips: OwnTrip[] = [];
   const trips = await findTrips(db, [...new Set(due.map((d) => d.tripId))]);
   for (const d of due) {
     const record = trips.find((t) => t.id === d.tripId);
     const crew = record?.drivers.find((x) => x.id === d.driverId);
     if (!record || !crew) continue;
     const pay: DriverPayView = payOf(record, crew);
+    if (d.driverId === s.driverId && !holds.has(`trip:${d.tripId}:${d.driverId}`))
+      ownTrips.push({
+        tripId: d.tripId,
+        tripNumber: record.tripNumber,
+        on: d.on,
+        cancelled: record.cancelledAt !== null,
+        pay,
+      });
     const what = record.cancelledAt ? `Trip ${record.tripNumber} (cancelled)` : `Trip ${record.tripNumber}`;
     all.push({
       ...blank,
@@ -432,6 +446,25 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   });
   all.push(...perDiem.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
 
+  // Their own pay beside trips. One that corrects another statement is that one's.
+  const ownPay = (kind: PayAdjustmentKind) =>
+    adjustments
+      .filter(
+        (a) =>
+          a.kind === kind &&
+          a.driverId === s.driverId &&
+          a.correctsSettlementId === null &&
+          !holds.has(`adjustment:${a.id}`),
+      )
+      .reduce((n, a) => n + c(Number(a.amount)), 0) / 100;
+  const minimumPay = await minimumPayOf(db, s, {
+    zone,
+    trips: ownTrips,
+    otherPay: ownPay("other_earning"),
+    bonuses: ownPay("bonus"),
+  });
+  all.push(...minimumPay.lines.map((l) => ({ ...blank, ...l, driverId: s.driverId })));
+
   const held = all.filter((l) => holds.has(l.itemKey));
   const kept = all.filter((l) => !holds.has(l.itemKey));
   const rank = (l: DraftLine) =>
@@ -452,7 +485,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
   // pay left allows, and any shortfall is carried forward.
   let earnings = 0;
   let required = 0;
-  const incomplete: string[] = [...perDiem.worked.withoutMiles];
+  const incomplete: string[] = [...perDiem.worked.withoutMiles, ...(minimumPay.worked?.withoutMiles ?? [])];
   for (const l of kept) {
     if (l.amount === null) {
       if (l.tripId) incomplete.push(l.tripId);
@@ -493,5 +526,6 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     carriedOut: money(Math.max(0, -net)),
     incomplete: [...new Set(incomplete)],
     perDiem: perDiem.worked.method === "none" && !perDiem.worked.claims.length ? null : perDiem.worked,
+    minimumPay: minimumPay.worked,
   };
 }

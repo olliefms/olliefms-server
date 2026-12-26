@@ -7,6 +7,7 @@ import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
   ESCROW_ENTRY_KINDS,
+  MINIMUM_PAY_BASES,
   PAY_ADJUSTMENT_KINDS,
   PAY_DEDUCTION_FREQUENCIES,
   PAY_DEDUCTION_KINDS,
@@ -170,6 +171,43 @@ const Settlement = z
       })
       .nullable()
       .openapi({ description: "Per diem on this statement; null when the driver is paid none" }),
+    minimumPayDaysMissed: z.number().nullable().openapi({
+      description: "Days of the period the driver wasn't available; null: nobody has said",
+    }),
+    minimumPay: z
+      .object({
+        basis: z.enum(MINIMUM_PAY_BASES),
+        minimum: z.number().openapi({
+          description: "The minimum for this period, less days missed: dollars, or miles when basis is miles",
+        }),
+        counted: z.number().openapi({ description: "What counts towards it, in the same unit" }),
+        short: z.number().openapi({ description: "What is missing, in the same unit" }),
+        ratePerMile: z.number().nullable().openapi({ description: "What a missing mile pays" }),
+        topUp: z.number().openapi({ description: "What is added: the minimum_pay line" }),
+        credited: z.number().openapi({
+          description:
+            "Taken off because an earlier statement already made it up for trips paid now (minimum_pay_credit lines)",
+        }),
+        daysToWork: z.number().openapi({ description: "The days the driver was to be available" }),
+        daysMissed: z.number().nullable().openapi({ description: "As minimumPayDaysMissed" }),
+        daysWithoutTrip: z.array(z.string()),
+        tripsUnderWay: z.array(z.string()).openapi({
+          description:
+            "Trips driven in the period and not over by its end: they are paid on a later statement",
+        }),
+        needsReview: z.boolean().openapi({
+          description:
+            "Pay is made up and there are too many days without a trip; approval waits for minimumPayDaysMissed",
+        }),
+        rateMissing: z.boolean().openapi({
+          description: "Miles are short and there is no rate to pay them at; approval waits for one",
+        }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          "A draft's minimum pay worked out; null when none is guaranteed, and once approved (it is on the line)",
+      }),
     escrow: z.array(z.object({ id: z.string(), name: z.string(), balance: z.number() })),
     approved: z.object({ at: z.string().datetime(), by: z.string() }).nullable(),
     payment: z
@@ -216,6 +254,10 @@ const SettlementPatch = z
     periodStart: day("Start").optional(),
     periodEnd: day("End: the cutoff").optional(),
     payDate: day("Pay date").optional(),
+    minimumPayDaysMissed: z.number().min(0).max(31).multipleOf(0.5).nullable().optional().openapi({
+      description:
+        "Days the driver was to work and wasn't available: they lower the minimum pay. 0: available throughout. Cleared when the period changes",
+    }),
     ...notes,
   })
   .strict()

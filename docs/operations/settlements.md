@@ -58,6 +58,8 @@ period's end and on no approved statement:
 - **Recurring deductions** that are due (below).
 - **Per diem**, for company drivers where it is turned on: see
   [per diem](per-diem.md).
+- **Minimum pay**, where one is guaranteed: what the driver's pay or miles fell
+  short of it, see [minimum pay](minimum-pay.md).
 - **A carried balance**: what the driver's previous statement could not pay.
 
 The **period end is a cutoff**. Anything dated after it waits for the next

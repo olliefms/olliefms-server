@@ -32,6 +32,20 @@ export const AWAY_LABEL: Record<string, string> = {
   returning: "Came home",
 };
 
+// What a top-up was worked out from: the line itself only names it.
+function minimumText(detail: Record<string, unknown>): string {
+  const miles = detail.basis === "miles";
+  const n = (key: string) => Number(detail[key] ?? 0);
+  const of = (key: string) => (miles ? `${n(key).toLocaleString("en-US")} miles` : money(n(key)));
+  const missed = n("daysMissed");
+  return [
+    `Minimum ${of("minimum")}`,
+    `counted ${of("counted")}`,
+    ...(miles ? [`$${n("ratePerMile")} a mile`] : []),
+    ...(missed ? [`${missed} day${missed === 1 ? "" : "s"} not available`] : []),
+  ].join(", ");
+}
+
 export async function renderSettlementPdf(
   db: Pick<Db, "select">,
   row: SettlementRecord,
@@ -66,10 +80,18 @@ export async function renderSettlementPdf(
     const due = l.due !== null && l.amount !== null && Math.abs(l.due) !== Math.abs(l.amount);
     rows.push([
       usDate(l.occurredOn),
-      l.detail?.[FROM_PAY] ? "Less trip pay" : (LABEL[l.kind] ?? l.kind),
+      l.detail?.[FROM_PAY] ? "Trip pay" : (LABEL[l.kind] ?? l.kind),
       `${l.description}${due ? ` (due ${money(Math.abs(l.due ?? 0))})` : ""}`,
       l.amount === null ? "" : money(l.amount),
     ]);
+    if (l.kind === "minimum_pay" && l.detail) rows.push(["", "", `  ${minimumText(l.detail)}`, ""]);
+    if (l.kind === "minimum_pay_credit") {
+      const trips = ((l.detail?.trips ?? []) as Array<Record<string, unknown>>).map((t) =>
+        String(t.tripNumber),
+      );
+      if (trips.length)
+        rows.push(["", "", `  For trip${trips.length === 1 ? "" : "s"} ${trips.join(", ")}`, ""]);
+    }
     // The rated freight bill behind percent pay (ST15).
     const revenue = (l.detail?.loadRevenue ?? []) as Array<Record<string, unknown>>;
     for (const r of revenue) {
@@ -103,7 +125,7 @@ export async function renderSettlementPdf(
     ...(v.perDiem && v.perDiem.fromPay > 0
       ? ([
           [
-            "Trip pay left, taxable",
+            "Taxable trip pay",
             money(
               sumOf(
                 (l) => (l.kind === "trip_pay" && l.driverId === v.driverId) || l.detail?.[FROM_PAY] === true,
@@ -113,14 +135,14 @@ export async function renderSettlementPdf(
         ] as Array<[string, string]>)
       : []),
     ["Earnings", money(v.earnings)],
+    ...(v.perDiem && v.perDiem.taxFree > 0
+      ? ([["Includes tax-free per diem", money(v.perDiem.taxFree)]] as Array<[string, string]>)
+      : []),
     ["Deductions", money(-v.deductions)],
     ...(v.carriedOut > 0
       ? ([["Carried to next statement", money(v.carriedOut)]] as Array<[string, string]>)
       : []),
     ["Net pay", money(v.netPay)],
-    ...(v.perDiem && v.perDiem.taxFree > 0
-      ? ([["Of the earnings, tax-free per diem", money(v.perDiem.taxFree)]] as Array<[string, string]>)
-      : []),
   ]);
   // Of every per diem line: trips sent different ways have lines of their own.
   const away = [

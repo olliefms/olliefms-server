@@ -14,7 +14,7 @@ import {
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import type { FacilityIssue } from "../facilities/hours.js";
-import { DRIVER_KIND } from "../fleet/kinds.js";
+import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { ReviewedSuggestion } from "../routing/legs.js";
@@ -22,7 +22,7 @@ import type { TripOrigin } from "../trips/origin.js";
 import type { PlanChange, ToConfirm } from "../trips/planChanges.js";
 import type { DriverStanding } from "../trips/plans.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
-import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
+import type { TripDriver, TripRecord, TripStopRecord } from "../trips/store.js";
 import { canReadFacility, type FacilityAddress } from "./facilities.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";

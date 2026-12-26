@@ -40,7 +40,7 @@ import {
   workOut,
 } from "./compute.js";
 import { assertNotSettled } from "./lock.js";
-import { isPayFrequency, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
+import { checkSchedule, lastEndedPeriod, type PaySchedule, periodOf } from "./schedule.js";
 
 // Every write to settlements, pay adjustments, recurring deductions and
 // escrow (decisions ST5 to ST16). Approval stores a statement's lines, and a
@@ -95,17 +95,6 @@ export async function setTenantPaySchedule(tx: Tx, actor: SignedIn, s: PaySchedu
     actor,
     payload: { changed: ["paySchedule"], before: { paySchedule: before }, after: { paySchedule: s } },
   });
-}
-
-export function checkSchedule(s: PaySchedule | null) {
-  if (s === null) return;
-  if (!isPayFrequency(s.frequency))
-    throw badInput("frequency must be weekly, biweekly, semimonthly or monthly");
-  if ((s.frequency === "weekly" || s.frequency === "biweekly") && !s.anchor)
-    throw badInput(
-      "A weekly or biweekly schedule needs an anchor: the first day of any one period",
-      "anchor",
-    );
 }
 
 // ---------------------------------------------------------------------------

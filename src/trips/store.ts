@@ -61,7 +61,7 @@ import type { Site } from "../facilities/hours.js";
 import { centreOf } from "../facilities/polygon.js";
 import { featureOn, featuresOff } from "../features/store.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
-import { DRIVER_KIND } from "../fleet/kinds.js";
+import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import type { ListOrder, TimeWindow } from "../http/listFilters.js";
 import {
@@ -107,8 +107,6 @@ import { inWindow, tripMatches } from "./search.js";
 // its id through every edit, and editing stops never touches the trip's chain.
 // Status is never written: it follows from the trip's columns, and the
 // progress columns (started, delivered) follow from the stops' actual times.
-
-export const TRIP_KIND = "trip" as const;
 
 // How far ahead of the server's clock an actual time may be (device clocks drift).
 const FUTURE_SLACK_MS = 15 * 60_000;

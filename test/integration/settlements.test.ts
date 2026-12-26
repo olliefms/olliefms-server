@@ -151,6 +151,10 @@ const kinds = (s: Rec) => linesOf(s).map((l) => [l.kind, l.amount]);
 describe("pay schedules (ST5)", () => {
   it("keeps a fleet default and a terminal's own", async () => {
     expect(await ok(send(owner, "GET", "/v1/settings/pay-schedule"))).toEqual({ paySchedule: null });
+    // Clearing it is allowed, set or not.
+    expect(await ok(send(owner, "PUT", "/v1/settings/pay-schedule", { paySchedule: null }))).toEqual({
+      paySchedule: null,
+    });
     await refused(
       send(owner, "PUT", "/v1/settings/pay-schedule", {
         paySchedule: { frequency: "weekly", payDayOffsetDays: 5 },

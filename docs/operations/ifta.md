@@ -45,8 +45,7 @@ for the return and IRP.
   Natural Earth's and can be off by a kilometre or more: the Hull part of
   Gatineau, Quebec reads as Ontario. Check the miles of trucks that run along one, and enter
   a trip sheet where they are wrong.
-- A day is the fleet's local day (the default terminal's time zone, else
-  UTC). A stretch between two fixes belongs to the day of the later fix.
+- A day is the fleet's local day (the [company's time zone](fleets.md#the-companys-time-zone)). A stretch between two fixes belongs to the day of the later fix.
 - Jitter under 0.1 mile is ignored.
 - A fix that would mean faster than 90 mph from the fix before it is held
   until the next one arrives. If the next fix agrees with the old track, the

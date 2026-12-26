@@ -79,8 +79,8 @@ give it, to a service account (docs/operations/operator-access.md).
 | `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records and drivers' tips about them |
 | `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates, and correct, check and hide tips |
 | `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |
-| `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminal records |
-| `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |
+| `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminals, fleets and the company time zone |
+| `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals and fleets, and set the company time zone |
 | `blobs:read` | `olliefms:blobs:read` | all | O F D B S | in use | Read, list, search and download any document |
 | `blobs:write` | `olliefms:blobs:write` | all | O F D B S | in use | Upload and change any document |
 | `blobs:delete` | `olliefms:blobs:delete` | all | O F | in use | Archive any document |

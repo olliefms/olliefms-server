@@ -1,3 +1,4 @@
+import { Agent, get } from "node:http";
 import { connect } from "node:net";
 import { serve } from "@hono/node-server";
 import { eq, sql } from "drizzle-orm";
@@ -121,9 +122,13 @@ it("keeps what a deleted company used in the sums, without its name", async () =
   // What comes in after is left out, as the company's rows go.
   runInTenant(gone, () => noteUsage("map_requests", 100));
   await flushUsage(t.db);
+  // From the moment it is marked as deleted, and once its rows went.
+  const marked = await usageBetween(t.db, today, today);
   await deleteRows(t.db, gone);
   await deleteRows(t.db, gone);
   const all = await usageBetween(t.db, today, today);
+  expect(all).toEqual(marked);
+  expect(all.countedFrom).toBe(today);
   expect(all.tenants.map((x) => x.slug)).not.toContain("gone");
   expect(all.deletedTenants).toMatchObject({ mapRequests: 5, requests: 7, emails: 0 });
   expect(all.mapRequestDays).toEqual([{ day: today, requests: 7 }]);
@@ -195,6 +200,31 @@ it("counts each answer once where the requests came all at once", async () => {
   await new Promise((resolve) => server.close(resolve));
   await flushUsage(t.db);
   expect(await used("default")).toMatchObject({ requests: 4, sentBytes: got });
+});
+
+it("leaves out what was sent before for no company", async () => {
+  let connections = 0;
+  const server = serve({
+    port: 0,
+    fetch: (req, env) =>
+      req.url.endsWith("/nobody") ? new Response("x".repeat(500_000)) : t.app.fetch(req, env),
+  });
+  server.on("connection", () => {
+    connections += 1;
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address() as { port: number };
+  // One connection, kept open for the second.
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  for (const path of ["/nobody", "/v1/system/version"])
+    await new Promise((resolve, reject) =>
+      get({ port, path, agent }, (res) => res.resume().on("end", resolve)).on("error", reject),
+    );
+  agent.destroy();
+  await new Promise((resolve) => server.close(resolve));
+  await flushUsage(t.db);
+  expect(connections).toBe(1);
+  expect((await used("default"))?.sentBytes).toBeLessThan(100_000);
 });
 
 it("says what the routing service last said is left", async () => {

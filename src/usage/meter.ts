@@ -105,8 +105,9 @@ export function startMeter(db: Db, everyMs = FLUSH_MS): Meter {
   };
 }
 
-// Bytes of a connection already counted.
-const counted = new WeakMap<Socket, number>();
+// Bytes of a connection already counted, and answers to a company on it that
+// haven't ended.
+const counted = new WeakMap<Socket, { bytes: number; open: number }>();
 
 // Counts every request of a company: that it was made, how long until its
 // answer began (waiting for the database included), and every byte of its
@@ -119,10 +120,15 @@ export const meterRequests: MiddlewareHandler = async (c, next) => {
   if (env?.outgoing && socket) {
     // Answers on one connection end one after another, even where the requests
     // came all at once: each has what was written since the one before ended.
+    const mark = counted.get(socket) ?? { bytes: 0, open: 0 };
+    counted.set(socket, mark);
+    // What went out before belongs to no company: a 404 for an unknown host.
+    if (mark.open === 0) mark.bytes = socket.bytesWritten;
+    mark.open += 1;
     env.outgoing.once("close", () => {
-      const written = socket.bytesWritten;
-      noteUsage("sent_bytes", written - (counted.get(socket) ?? 0), tenantId);
-      counted.set(socket, written);
+      noteUsage("sent_bytes", socket.bytesWritten - mark.bytes, tenantId);
+      mark.bytes = socket.bytesWritten;
+      mark.open -= 1;
     });
   }
   const started = performance.now();

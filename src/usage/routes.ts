@@ -36,6 +36,11 @@ const Usage = z
   .object({
     from: z.string().date(),
     to: z.string().date(),
+    countedFrom: z
+      .string()
+      .date()
+      .nullable()
+      .openapi({ description: "The first day anything was counted, whatever `from` is; null: nothing yet" }),
     measuredOn: z.string().date().nullable().openapi({
       description: "When files and the database were last measured by the last day; null: not by then",
     }),

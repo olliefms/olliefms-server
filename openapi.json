@@ -3044,6 +3044,11 @@
             "type": "string",
             "format": "date"
           },
+          "countedFrom": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The first day anything was counted, whatever `from` is; null: nothing yet"
+          },
           "measuredOn": {
             "type": ["string", "null"],
             "format": "date",
@@ -3186,6 +3191,7 @@
         "required": [
           "from",
           "to",
+          "countedFrom",
           "measuredOn",
           "databaseBytes",
           "routingAllowance",

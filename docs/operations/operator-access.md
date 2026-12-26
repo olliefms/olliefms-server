@@ -196,7 +196,7 @@ included, at most 400), and what it had stored when last measured. There is noth
   share of the whole, count it in.
 - **Kept 400 days.** When a company is deleted its numbers go, and only the sums without its name stay. It holds a number for a company, a day and a kind: nothing about a person. It is not in a
   company's export.
-- Counting begins with the version that brings it: days before it are zero.
+- Counting begins with the version that brings it: days before `countedFrom` are zero.
 
 External identity provider: register the three scopes there and grant them to the
 control plane's machine client only. The server can't tell who holds a scope at

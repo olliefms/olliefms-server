@@ -14,7 +14,9 @@ is, go to page 7, and go back. The office app could only offer "Show more".
   before.
 - **LP2. The cursor stays, and stays the way to read everything.** Records
   added or removed while someone pages by number move the ones after them, so
-  one can be seen twice or missed; a cursor never does that. A page opened by
+  one can be seen twice or missed; a cursor never does that. The page and its
+  total are read one after the other, so a write between them can leave the
+  total one off. A page opened by
   its number also answers `nextCursor`, so a program can go on from there.
 - **LP3. `cursor` and `offset` together are refused** (400 `validation`): both
   say where to start.
@@ -47,8 +49,8 @@ row-level security on, pages of 50):
 | Loads in a week / in two years | 2.8 / 0.6 s | 5.8 / 1.7 s |
 | Text search, trips / loads | 0.4 / 0.3 s | 1.2 / 0.8 s |
 
-Page 3,001 by `offset` took 0.13 s for trips and 0.15 s for loads. So a count roughly doubles to
-quadruples a filtered page and is close to free on a fleet of ordinary size.
+Page 3,001 by `offset` took 0.13 s for trips and 0.15 s for loads. So a page with its count
+takes two to six times as long as the page alone.
 A client that pages through an unchanged filter can keep the total it has.
 
 ## Compared with other products

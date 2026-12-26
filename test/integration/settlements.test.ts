@@ -726,4 +726,5 @@ describe("statement edge cases", () => {
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/settlements");
   await expectPages(t.app, owner, "/v1/pay-adjustments");
+  await expectPages(t.app, owner, "/v1/pay-adjustments?open=true", 0);
 });

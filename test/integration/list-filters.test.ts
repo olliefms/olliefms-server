@@ -6,6 +6,7 @@ import { listLoads } from "../../src/loads/store.js";
 import { listTrips } from "../../src/trips/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { expectPages } from "../helpers/pages.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // GET /v1/trips and GET /v1/loads: the time window, order, text search and
@@ -596,4 +597,13 @@ describe("search", () => {
       await refused(send(driverUser, "GET", `/v1/loads?${q}`), 403, "insufficient_scope");
     }
   });
+});
+
+// After everything above, on the records it left.
+it("counts what the window and the search find", async () => {
+  const from = encodeURIComponent(new Date(Date.now() - 30 * DAY).toISOString());
+  for (const path of ["/v1/trips", "/v1/loads"]) {
+    await expectPages(t.app, owner, `${path}?from=${from}`);
+    await expectPages(t.app, owner, `${path}?q=dallas&order=newest`);
+  }
 });

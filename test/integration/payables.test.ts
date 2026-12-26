@@ -689,6 +689,8 @@ describe("vendors and their bills", () => {
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/accounting/vendors");
   await expectPages(t.app, owner, "/v1/accounting/bills");
+  await expectPages(t.app, owner, "/v1/accounting/bills?status=paid", 0);
+  await expectPages(t.app, owner, "/v1/accounting/bills?dueBy=2099-01-01", 0);
   await expectPages(t.app, owner, "/v1/accounting/payables/expenses", 1);
   await expectPages(t.app, owner, "/v1/accounting/bill-payments");
 });

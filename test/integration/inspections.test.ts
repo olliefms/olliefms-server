@@ -859,5 +859,7 @@ describe("the truck's tablet", () => {
 // After everything above, on the records it left.
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/maintenance/inspections");
+  await expectPages(t.app, owner, "/v1/maintenance/inspections?awaitsReview=true", 0);
+  await expectPages(t.app, owner, "/v1/maintenance/inspections?withDefects=true");
   await expectPages(t.app, owner, "/v1/maintenance/defects");
 });

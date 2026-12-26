@@ -429,4 +429,5 @@ describe("aging, matching, statements", () => {
 // After everything above, on the records it left.
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/payments");
+  await expectPages(t.app, owner, "/v1/payments?unapplied=true", 0);
 });

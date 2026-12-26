@@ -230,7 +230,55 @@ export const ReasonBody = z.object({ reason: singleLine(500) }).strict();
 
 // ---- what is answered ----
 
-const Rules = z.any().openapi({ type: "object", description: "As in BonusRules, every field given" });
+// RulesIn once saved: every field is there, whatever was left out.
+const installments = z.array(z.object({ days: z.number().int(), amount: z.number() }));
+const EventOut = z
+  .discriminatedUnion("on", [
+    z.object({
+      on: z.literal("clean_inspection"),
+      amount: z.number(),
+      levels: z
+        .array(z.object({ level: z.number().int(), amount: z.number() }))
+        .openapi({ description: "Another amount for an inspection of that level" }),
+    }),
+    z.object({
+      on: z.literal("anniversary"),
+      amount: z.number(),
+      perYear: z.boolean().openapi({
+        description: "The amount for each year worked, instead of the same every year",
+      }),
+    }),
+    z.object({ on: z.literal("hired"), installments }),
+    z.object({ on: z.literal("referral"), installments }),
+  ])
+  .nullable();
+const Rules = z
+  .object({
+    who: z.object({
+      classifications: z
+        .array(z.enum(DRIVER_CLASSIFICATIONS))
+        .nullable()
+        .openapi({ description: "null: any" }),
+      driverIds: z.array(z.string()).nullable(),
+      fleetIds: z.array(z.string()).nullable(),
+      payPlanIds: z.array(z.string()).nullable(),
+      minDaysEmployed: z.number().int().nullable(),
+    }),
+    musts: z.array(z.object({ measure: Measure, goal: z.number() })),
+    base: z.object({ basis: z.enum(BONUS_BASES), rate: z.number() }).nullable(),
+    extras: z.array(
+      z.object({
+        measure: Measure,
+        basis: z.enum(BONUS_BASES),
+        steps: z.array(z.object({ goal: z.number(), rate: z.number() })),
+      }),
+    ),
+    maxAmount: z.number().nullable(),
+    graceMinutes: z.number().int(),
+    paperworkHours: z.number().int(),
+    event: EventOut,
+  })
+  .openapi("BonusProgramRules", { description: "As in BonusRules, with every field given" });
 export const ProgramOut = z
   .object({
     id: z.string(),
@@ -438,7 +486,9 @@ export const DriverBonuses = z
           key: z.string(),
           from: z.string(),
           to: z.string(),
-          rules: Rules.nullable(),
+          rules: z.union([Rules, z.null()]).openapi({
+            description: "Without the drivers, fleets and pay plans they name: those are the office's to see",
+          }),
           result: Result,
         }),
       )

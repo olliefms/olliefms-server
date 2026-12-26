@@ -238,12 +238,12 @@ const Rate = z.object({
       description: "A number, or for payMethod the method's name",
     }),
   source: z
-    .enum(["trip_driver", "trip", DRIVER_KIND, "terminal"])
+    .enum(["trip_driver", "trip", DRIVER_KIND, "plan", "terminal"])
     .nullable()
     .openapi({
       description:
         "Where the rate comes from: trip_driver, set for this driver on this trip; trip, the trip's own; else the " +
-        "driver's, else the terminal's. Null: not set",
+        "driver's, else their pay plan's (their terminal's in a company with no pay plans, or on a trip sent before it had them). Null: not set",
     }),
 });
 const PercentLoad = z
@@ -271,6 +271,10 @@ const LoadRevenue = PercentLoad.extend({
 const DriverPay = z
   .object({
     driverId: z.string(),
+    payPlan: z.object({ id: z.string(), name: z.string() }).nullable().openapi({
+      description:
+        "The pay plan the driver is on, or was on when the trip was sent. Null: none, in a company with no pay plans",
+    }),
     method: z.enum(PAY_METHODS).openapi({ description: "The pay method in force: payMethod, else per_mile" }),
     wagePercent: z
       .number()
@@ -512,7 +516,7 @@ const Trip = z
       .openapi({ description: "For the office. With trips:read only." }),
     payRates: PayRatesSchema.optional().openapi({
       description:
-        "The trip's own rates; one not set is the driver's, then the terminal's. With pay:read only.",
+        "The trip's own rates; one not set is the driver's, then their pay plan's. With pay:read only.",
     }),
     driverRates: z
       .array(z.object({ driverId: z.string(), payRates: PayRatesSchema }))

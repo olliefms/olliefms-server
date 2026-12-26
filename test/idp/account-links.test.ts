@@ -132,7 +132,7 @@ const linkRows = (userId = danaId) => t.db.select().from(accountLink).where(eq(a
 
 async function expectInvalid(res: Response) {
   expect(res.status).toBe(400);
-  expect(await res.text()).toContain("This link cannot be used");
+  expect(await res.text()).toContain("This link has expired, was already used");
 }
 
 // Through the sign-in page, as #15 tests it: the user's password signs in.

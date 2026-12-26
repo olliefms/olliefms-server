@@ -204,7 +204,7 @@ by the core on a new response.
 - OAuth JSON (token, revoke, register): `{"error":"temporarily_unavailable"}`. Never a
   redirect.
 - HTML page (authorize, the sign-in and consent pages, the sign-in post, the reset and
-  enrol posts): the error page `rate_limited`, "Too many requests came from your network.
+  enrol posts): the error page `rate_limited`, "Too many requests from your network.
   Wait a minute and try again." Never a redirect: on authorize the client and redirect URI
   are not validated yet. Not logged and given no reference.
 - Page JSON (passkey options, reset/account, enrol/options): `{"error":"rate_limited"}`.

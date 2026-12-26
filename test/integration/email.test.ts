@@ -323,13 +323,11 @@ describe("suppression rows", () => {
 // After everything above, on the records it left.
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/system/email/messages");
-  await t.db
-    .insert(emailSuppression)
-    .values(
-      ["b@example.com", "a@example.com", "c@example.com"].map((address) => ({
-        address,
-        reason: "manual" as const,
-      })),
-    );
+  await t.db.insert(emailSuppression).values(
+    ["b@example.com", "a@example.com", "c@example.com"].map((address) => ({
+      address,
+      reason: "manual" as const,
+    })),
+  );
   await expectPages(t.app, owner, "/v1/system/email/suppressions");
 });

@@ -288,7 +288,7 @@ describe.skipIf(!CHROME && !process.env.CI)("the sign-in pages in Chrome", () =>
     await page.fill("#password", "another password");
     await page.fill("#confirm", "another password");
     await page.click("#reset-submit");
-    await page.getByText("This link cannot be used").waitFor();
+    await page.getByText("This link has expired, was already used").waitFor();
     const ways = async () =>
       Promise.all(
         ["Sign in", "Sign in as a driver"].map((name) =>

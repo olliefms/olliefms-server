@@ -6,6 +6,7 @@ import { driver, facility, terminal, trailer, truck } from "../db/schema/index.j
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { assertFeature } from "../features/gate.js";
+import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Paging } from "../http/pagination.js";
 import {
@@ -17,8 +18,16 @@ import {
   timezoneMismatch,
 } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { companyPlan } from "../payPlans/resolve.js";
+import {
+  createPlan,
+  freePlanName,
+  planOfTerminal,
+  scheduleColumns,
+  updatePlan,
+  withPlanPay,
+} from "../payPlans/store.js";
 import type { PaySchedule } from "../settlements/schedule.js";
-import { checkSchedule } from "../settlements/store.js";
 
 // Every write to the terminal table, except the time zone a facility hands on
 // to the terminals at it (src/facilities/store.ts). Each runs in its caller's
@@ -156,6 +165,8 @@ const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Recor
 
 // A new terminal. It is the default when asked, or when no terminal is.
 export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInput): Promise<TerminalRow> {
+  // Before the terminals' own lock, as wherever both are taken.
+  await lockFleet(tx);
   await lockTerminals(tx);
   await assertNameFree(tx, input.name);
   const at = input.facilityId ? await facilityOf(tx, input.facilityId, true) : null;
@@ -165,6 +176,17 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
   if (input.paySchedule) await assertFeature(tx, "driver_pay");
   const replaced = isDefault ? await clearDefault(tx) : null;
   const { set: rates } = payRateChanges(null, input.payRates);
+  // Once there are pay plans, pay settings given here (by a program from
+  // before them) become a plan of the terminal's name.
+  const paid = Object.values(rates).some((v) => v !== null) || Boolean(input.paySchedule);
+  const planned = paid && (await companyPlan(tx)) !== undefined;
+  const plan = planned
+    ? await createPlan(tx, actor, {
+        name: await freePlanName(tx, input.name),
+        payRates: input.payRates,
+        paySchedule: input.paySchedule,
+      })
+    : null;
   const [row] = await guardName(
     tx
       .insert(terminal)
@@ -174,8 +196,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
         timezone,
         notes: input.notes ?? null,
         isDefault,
-        ...rates,
-        ...scheduleColumns(input.paySchedule ?? null),
+        ...(plan ? { payPlanId: plan.id } : { ...rates, ...scheduleColumns(input.paySchedule ?? null) }),
         createdBy: actor.principalId,
       })
       .returning(),
@@ -183,7 +204,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
   if (!row) throw new Error("createTerminal: insert returned no row");
   if (replaced) defaultCleared(tx, actor, replaced);
   event(tx, actor, "terminal.created", row.id, { name: row.name, isDefault: row.isDefault });
-  return row;
+  return shown(tx, row);
 }
 
 // The terminal as it is after the patch, or undefined when there is none. A
@@ -195,9 +216,14 @@ export async function updateTerminal(
   patch: TerminalPatch,
   now = new Date(),
 ): Promise<TerminalRow | undefined> {
+  const paid = patch.payRates !== undefined || patch.paySchedule !== undefined;
+  if (paid) await lockFleet(tx);
   await lockTerminals(tx);
-  const [before] = await tx.select().from(terminal).where(eq(terminal.id, id)).for("update");
-  if (!before) return undefined;
+  const [stored] = await tx.select().from(terminal).where(eq(terminal.id, id)).for("update");
+  if (!stored) return undefined;
+  const planned = paid && (await companyPlan(tx)) !== undefined;
+  // With its plan's pay, once there are plans; its own columns are unread then.
+  const before = planned ? await shown(tx, stored) : stored;
   const archived = patch.archived ?? before.archivedAt !== null;
   const isDefault = patch.isDefault ?? before.isDefault;
   if (before.isDefault && !isDefault) {
@@ -238,14 +264,28 @@ export async function updateTerminal(
     }
   }
   const rates = payRateChanges(before, patch.payRates);
-  Object.assign(next, rates.set);
-  const scheduleKeys = ["payFrequency", "payPeriodAnchor", "payDayOffsetDays"];
+  if (planned) {
+    // Only what differs, so saving a terminal's name in a program from before
+    // plans is not a change of pay.
+    const schedule = PAY_SCHEDULE_COLUMNS.some((k) => k in next);
+    for (const k of PAY_SCHEDULE_COLUMNS) delete next[k];
+    if (schedule || rates.changed.length) {
+      const planId = await planOfTerminal(tx, actor, stored);
+      if (planId)
+        await updatePlan(tx, actor, planId, {
+          payRates: patch.payRates,
+          ...(schedule ? { paySchedule: patch.paySchedule } : {}),
+        });
+    }
+    rates.changed = [];
+  } else Object.assign(next, rates.set);
+  const scheduleKeys: readonly string[] = PAY_SCHEDULE_COLUMNS;
   const changed = Object.keys(next)
     .filter((key) => !(rates.changed as string[]).includes(key) && !scheduleKeys.includes(key))
     .map((key) => (key === "archivedAt" ? "archived" : key));
   if (scheduleKeys.some((k) => k in next)) changed.push("paySchedule");
   if (rates.changed.length) changed.push("payRates");
-  if (!changed.length) return before;
+  if (!changed.length) return findTerminal(tx, id);
   // A change of case alone is the same name to the index, and allowed.
   if (next.name !== undefined) await assertNameFree(tx, next.name, id);
   const replaced = next.isDefault ? await clearDefault(tx, id) : null;
@@ -253,23 +293,16 @@ export async function updateTerminal(
   if (!row) throw new Error("updateTerminal: update returned no row");
   if (replaced) defaultCleared(tx, actor, replaced);
   event(tx, actor, "terminal.updated", row.id, changePayload("terminal", before, row, changed));
-  return row;
+  return shown(tx, row);
 }
 
-// The columns of a terminal's pay schedule; anchor only for weekly and
-// biweekly.
-function scheduleColumns(s: PaySchedule | null) {
-  checkSchedule(s);
-  if (s === null) return { payFrequency: null, payPeriodAnchor: null, payDayOffsetDays: null };
-  return {
-    payFrequency: s.frequency,
-    payPeriodAnchor: s.frequency === "weekly" || s.frequency === "biweekly" ? (s.anchor ?? null) : null,
-    payDayOffsetDays: s.payDayOffsetDays,
-  };
-}
+const PAY_SCHEDULE_COLUMNS = ["payFrequency", "payPeriodAnchor", "payDayOffsetDays"] as const;
+
+// As its plan has its pay, once there are plans.
+const shown = async (tx: Tx, row: TerminalRow) => (await withPlanPay(tx, [row]))[0] ?? row;
 
 export const findTerminal = async (tx: Pick<Tx, "select">, id: string) =>
-  (await tx.select().from(terminal).where(eq(terminal.id, id)))[0];
+  (await withPlanPay(tx, await tx.select().from(terminal).where(eq(terminal.id, id))))[0];
 
 export async function listTerminals(
   db: Pick<Tx, "select">,
@@ -286,5 +319,5 @@ export async function listTerminals(
     .orderBy(asc(terminal.id))
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows, total: await countOf(db, q, terminal, filters) };
+  return { rows: await withPlanPay(db, rows), total: await countOf(db, q, terminal, filters) };
 }

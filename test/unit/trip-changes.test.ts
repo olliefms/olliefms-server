@@ -195,7 +195,7 @@ describe("the notification's words", () => {
     );
   });
   it("still words a row written before it said what changed", () => {
-    expect(body({ change: "stops" })).toBe("Its stops changed; check the trip");
-    expect(body({ change: "reassigned" })).toBe("The trip is no longer yours");
+    expect(body({ change: "stops" })).toBe("Check the stops");
+    expect(body({ change: "reassigned" })).toBe("No longer your trip");
   });
 });

@@ -412,8 +412,9 @@ required. `facilityId` places the terminal at an
 active facility (its address and coordinates are the facility's); a missing or archived one is 409
 `facility-unavailable`. In a PATCH only the fields given change, null clears an optional field, and
 `archived: true|false` archives or restores; a terminal that active drivers, trucks or trailers are based at
-cannot be archived (409 `terminal-in-use`). There is no delete. `payRates` holds the default driver pay rates
-(below), shown only with `pay:read` and set only with `pay:write`.
+cannot be archived (409 `terminal-in-use`). There is no delete. `payRates` and `paySchedule` are
+from before pay plans (below): in a company with plans they show the plan the terminal became, and changing them is 409
+`pay-plans-in-use` when others are on that plan. Shown only with `pay:read`, set only with `pay:write`.
 
 Exactly one terminal is the default once any exists: the first one created becomes it, and `isDefault: true` on
 another moves it. Unsetting the default, archiving it, or making an archived terminal the default is 409
@@ -431,6 +432,22 @@ a fleet with active members cannot be archived (409 `fleet-in-use`), and an arch
 200 of each, moves them all in or none; it needs `drivers:write` for drivers and `assets:write` for trucks and
 trailers. To take one out, PATCH its `fleetId` to null. `fleetId` filters /v1/drivers, /v1/trucks, /v1/trailers and
 /v1/trips (trips whose truck, driver or co-driver is in it now).
+
+## Pay plans
+
+How a group of drivers is paid: rates, pay schedule, per diem, minimum pay. A driver is on one: their `payPlanId`, else
+their fleet's `payPlanId`, else the company's plan (`isDefault`). GET /v1/pay-plans (cursor pages; `archived`) and
+/v1/pay-plans/{id} need `pay:read` and count `drivers` and `fleets`; POST /v1/pay-plans `{name, notes?, payRates?,
+paySchedule?, isDefault?, copyFrom?}` and PATCH /v1/pay-plans/{id} (`archived` too) need `pay:write`, and
+`driver-settlements:write` for `paySchedule`. Also GET/PUT /v1/pay-plans/{id}/per-diem and GET/PUT/DELETE
+/v1/pay-plans/{id}/minimum-pay. GET /v1/drivers/{id}/pay answers how a driver is paid now: `payPlan {id, name, chosenBy
+driver|fleet|company}`, `payRates`, `rateSources`, `paySchedule`, `perDiem`, `minimumPay`. `payPlanId` filters
+/v1/drivers by the plan that pays them. Before changing pay, POST /v1/pay-plans/preview, one of `{driverIds, payPlanId}`,
+`{fleetId, payPlanId}`, `{planId, payRates?, paySchedule?, isDefault?, perDiem?, minimumPay?}` or `{fromTerminals:
+true}`: it answers `drivers [{name, changed, before, after}]` and keeps nothing. Show the person that first. A company
+with no plans pays by terminal; POST /v1/pay-plans/from-terminals, or its first plan, moves it, changing nobody's pay,
+and can't be taken back. Problems: `pay-plan-in-use` (archiving the company's plan or one that is named),
+`pay-plan-unavailable` (missing or archived). Events `pay_plan.*` (`pay:read`).
 
 ## The company's time zone
 
@@ -482,8 +499,8 @@ Pay rates `payRates` are `{payMethod, loadedRatePerMile, deadheadRatePerMile, ex
 freeDwellMinutes, lateGraceMinutes, tonuPay, revenuePercent, fuelSurchargePercent, accessorialPercent, hourlyRate,
 flatPerTrip}`: `payMethod` per_mile|percent|hourly|flat (null means per_mile), percentages 0 to 100, money as numbers
 with at most four decimal places, minutes an integer, null for not set. A
-driver's rate replaces the home terminal's for that field; a trip resolves each as trip, else driver, else
-terminal. They are left out of every answer to a caller without `pay:read`, and a write that gives `payRates`
+driver's rate replaces their pay plan's for that field; a trip resolves each as trip, else driver, else
+pay plan. They are left out of every answer to a caller without `pay:read`, and a write that gives `payRates`
 needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates given change.
 
 ## Trucks and trailers
@@ -739,9 +756,9 @@ since, changes}]}`; PUT /v1/me/trip-changes/{tripId} `{version, driverId?}` (`st
 still waits (`driverId` only from a device whose trip has two drivers; 400 above the newest version, 404 a trip never sent to them). PUT
 /v1/trips/{id}/confirmations/{driverId} `{version}` (`trips:write`) records that the office told them.
 
-Driver and terminal rates are copied onto the trip at dispatch, so later changes to them never reprice it; the
+Driver and pay plan rates are copied onto the trip at dispatch, so later changes to them never reprice it; the
 trip's own rates still override. With `pay:read` a trip answers `payRates` (its own), `driverRates` (each driver's on this trip alone)
-and `pay`: per driver, each rate with its `source` (trip_driver, trip, driver or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
+and `pay`: per driver, each rate with its `source` (trip_driver, trip, driver, plan or terminal), `payPlan`, loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
 (none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
 dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace
 set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), `percent`, `hourly`, `flat`, and `total` (null while a needed rate is unset). `method` is the
@@ -1024,12 +1041,12 @@ escrowAccountId?}`, PATCH /v1/pay-deductions/{id} (`archived`), GET /v1/drivers/
 (a withdrawal may not leave less, unless the driver's `terminatedOn` is by the period's end; no deposit is taken then)}`, PATCH (`closedOn` at a zero balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
 /v1/escrow-accounts/{id}/entries `{kind interest|opening, amount, occurredOn, note?}`. Pay schedule `{frequency
 weekly|biweekly|semimonthly|monthly, anchor (weekly, biweekly: a period's first day), payDayOffsetDays}`: a
-terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's
+pay plan's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's
 `settlesThroughDriverId` (`pay:write`) puts their pay on that driver's statement. Events `settlement.*`,
 `pay_adjustment.*`, `pay_deduction.*`, `escrow_account.*`, `pay_schedule.updated`, shown to `driver-settlements:read`.
 
 Per diem (meal money for days away overnight; company drivers only). Terms: GET/PUT /v1/settings/per-diem,
-/v1/terminals/{id}/per-diem, /v1/drivers/{id}/per-diem (`pay:read`, `pay:write`) `{method none|per_day|per_mile,
+/v1/pay-plans/{id}/per-diem, /v1/drivers/{id}/per-diem (`pay:read`, `pay:write`) `{method none|per_day|per_mile,
 dailyAmount, amountPerMile, leavingShare, returningShare (0|50|75|100, not on a driver), startsOn, homeMiles,
 homeFacilityId (driver only), joined (driver only), funding on_top|lower_rate|from_total, wagePercent, driversChoose
 (those three not on a driver)}`; PUT replaces, a field left out comes from the level above, but funding, wagePercent,
@@ -1048,11 +1065,11 @@ daysToReview, daysWaiting (their trip's pay is still to come), homeMissing, term
 `per-diem-review` while any of the last four stands in the way. Events `per_diem_terms.updated` (`pay:read`),
 `driver_away_day.updated` (`driver-settlements:read`).
 
-Minimum pay (a guarantee in dollars or miles). Terms: GET/PUT/DELETE /v1/settings/minimum-pay and
+Minimum pay (a guarantee in dollars or miles). Terms: GET/PUT/DELETE /v1/settings/minimum-pay, /v1/pay-plans/{id}/minimum-pay and
 /v1/drivers/{id}/minimum-pay (`pay:read`, `pay:write`) `{basis none|pay|miles, amount
 (pay), miles, ratePerMile? (miles; else the driver's loadedRatePerMile), per week|period, daysPerWeek 1-7 (5),
 whenMissed reduce|lose, countsEmptyMiles, countsStopPay, countsOtherPay, countsBonuses (false), creditsLaterTrips,
-startsOn}`; a driver's own terms count whole in place of the company's (answers `{own, effective}`), which
+startsOn}`; a driver's own terms count whole in place of their plan's, and a plan's of the company's (answers `{own, effective}`), which
 are for company drivers only. On a statement: line `minimum_pay` (the top-up, wages), and
 `minimum_pay_credit` (negative: an earlier statement already made pay up for the days of a trip paid now). A draft's
 `minimumPay {basis, minimum, counted, short, ratePerMile, topUp, credited, daysToWork, daysMissed, daysWithoutTrip,
@@ -1062,7 +1079,7 @@ throughout) to say how many days the driver wasn't available. Approval answers 4
 
 Bonuses. A program: GET/POST /v1/bonus-programs, GET/PATCH/DELETE …/{id} (`driver-settlements:read`; writes
 `pay:write`) `{name, category, description (drivers read it), period month|quarter|year|event, startsOn, endsOn,
-rules}`; rules `{who {classifications (default company; null any), driverIds, fleetIds, minDaysEmployed}, musts [{measure, goal}],
+rules}`; rules `{who {classifications (default company; null any), driverIds, fleetIds, payPlanIds, minDaysEmployed}, musts [{measure, goal}],
 base {basis per_mile|amount|percent, rate}, extras [{measure, basis, steps [{goal, rate}]}], maxAmount, graceMinutes 15,
 paperworkHours 24}`, or for period event `rules.event` `{on clean_inspection|anniversary|hired|referral, …}`. Every
 must has to be met; each extra pays by itself at its best step. New rules count from the next period (`next`). Try

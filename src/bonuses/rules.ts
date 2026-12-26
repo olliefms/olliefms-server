@@ -52,6 +52,8 @@ export type BonusRules = {
     classifications: string[] | null;
     driverIds: string[] | null;
     fleetIds: string[] | null;
+    // Not in rules stored before there were pay plans.
+    payPlanIds?: string[] | null | undefined;
     minDaysEmployed: number | null;
   };
   // Every one has to be met for anything to be paid.
@@ -135,6 +137,8 @@ export type Employee = {
   name: string;
   classification: string;
   fleetId: string | null;
+  // The plan that pays them, whoever chose it. Null: none, before pay plans.
+  payPlanId: string | null;
   hiredOn: string | null;
   terminatedOn: string | null;
   // The day the driver was archived.
@@ -155,7 +159,8 @@ export function meant(who: BonusRules["who"], d: Employee): boolean {
   return (
     among(who.classifications, d.classification) &&
     among(who.driverIds, d.id) &&
-    among(who.fleetIds, d.fleetId)
+    among(who.fleetIds, d.fleetId) &&
+    among(who.payPlanIds, d.payPlanId)
   );
 }
 

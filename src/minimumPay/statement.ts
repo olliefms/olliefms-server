@@ -1,7 +1,8 @@
 import { and, asc, eq, gte, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { driver, type MinimumPayBasis, settlement, settlementLine, terminal } from "../db/schema/index.js";
+import { driver, type MinimumPayBasis, settlement, settlementLine } from "../db/schema/index.js";
 import { localDay } from "../ifta/distance.js";
+import { payBases } from "../payPlans/resolve.js";
 import { crewTrips } from "../perDiem/trips.js";
 import type { DriverPayView } from "../policy/trips.js";
 import {
@@ -79,15 +80,12 @@ function countOf(t: OwnTrip, k: Kept): number | null {
   return c(t.pay.total) - c(stops);
 }
 
-// The driver's rate per loaded mile, their own or their terminal's.
+// The driver's rate per loaded mile, their own or their pay plan's.
 async function mileRateOf(db: Read, driverId: string): Promise<number | null> {
-  const [r] = await db
-    .select({ own: driver.loadedRatePerMile, theirs: terminal.loadedRatePerMile })
-    .from(driver)
-    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
-    .where(eq(driver.id, driverId));
+  const [r] = await db.select({ own: driver.loadedRatePerMile }).from(driver).where(eq(driver.id, driverId));
+  const theirs = (await payBases(db, [driverId])).get(driverId)?.rates?.loadedRatePerMile;
   // A driver not paid by the mile may have it at 0, which is no rate either.
-  return Number(r?.own ?? r?.theirs ?? 0) || null;
+  return Number(r?.own ?? theirs ?? 0) || null;
 }
 
 type Earlier = EarlierTopUp & {

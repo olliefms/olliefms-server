@@ -121,20 +121,22 @@ day unless `startsOn` says otherwise. `"joined": false` takes a driver out again
 When `driversChoose` is switched off, per diem starts that day for those who never
 joined, unless you give another `startsOn`; those who had joined keep their first day.
 
-## Terminals and drivers
+## Pay plans and drivers
 
-A terminal (`PUT /v1/terminals/{id}/per-diem`) and a driver
+A pay plan (`PUT /v1/pay-plans/{id}/per-diem`, [pay-plans.md](pay-plans.md)) and a driver
 (`PUT /v1/drivers/{id}/per-diem`) can have terms of their own. Each field comes
-from the driver, else their terminal, else the company; `GET` on the same paths
+from the driver, else their plan, else the company; `GET` on the same paths
 (`pay:read`) shows what is set there and what applies. `PUT` replaces the terms
 whole, so send every field to keep; only `funding`, `wagePercent`,
 `driversChoose` and `joined` stay as they are when left out (null clears one).
 A driver has no shares or funding of their own. `{"method": "none"}` leaves one driver or
-terminal out.
+plan out. In a company with no pay plans yet, terminals
+(`PUT /v1/terminals/{id}/per-diem`) stand where plans do here.
 
-Terminals and drivers with a method of their own may take the amount from above.
+Plans and drivers with a method of their own may take the amount from above.
 A change that would leave one of them without an amount is refused (400) and says
-whose. Moving a driver to a terminal with other terms can still do that; their
+whose, and so is putting such a driver on a plan without one. Without pay
+plans, moving a driver to a terminal with other terms can still do that; their
 statement then can't be approved until the terms are set (409 `per-diem-review`
 with `termsIncomplete`).
 

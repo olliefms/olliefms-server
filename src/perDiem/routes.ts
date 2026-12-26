@@ -17,6 +17,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { notFound } from "../http/problems.js";
+import { planShownFor, planToChangeFor } from "../payPlans/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { awayDayViewOf } from "../policy/perDiem.js";
 import { canReadDriverPay } from "../policy/settlements.js";
@@ -125,7 +126,7 @@ const homeFacilityId = idField.nullable().optional().openapi({
   description: "Where this driver lives or keeps the truck: home to them beside their terminal",
 });
 
-const TermsPut = z
+export const TermsPut = z
   .object({ ...companyFields, ...shares, ...how })
   .strict()
   .openapi("PerDiemTermsPut");
@@ -133,6 +134,26 @@ const DriverTermsPut = z
   .object({ ...companyFields, joined, homeFacilityId })
   .strict()
   .openapi("DriverPerDiemTermsPut");
+
+// What applies, each field from the nearest level that sets it.
+export const PerDiemEffective = z.object({
+  method: z.enum(PER_DIEM_METHODS),
+  dailyAmount: z.number().nullable(),
+  amountPerMile: z.number().nullable(),
+  leavingShare: z
+    .number()
+    .int()
+    .openapi({ enum: [...PER_DIEM_SHARES] }),
+  returningShare: z
+    .number()
+    .int()
+    .openapi({ enum: [...PER_DIEM_SHARES] }),
+  funding: z.enum(PER_DIEM_FUNDINGS),
+  wagePercent: z.number().nullable(),
+  driversChoose: z.boolean(),
+  startsOn: z.string().nullable(),
+  homeMiles: z.number().int(),
+});
 
 const Terms = z
   .object({
@@ -160,29 +181,10 @@ const Terms = z
         homeFacilityId: z.string().nullable(),
       })
       .openapi({ description: "Set here; null: as the level above has it" }),
-    effective: z
-      .object({
-        method: z.enum(PER_DIEM_METHODS),
-        dailyAmount: z.number().nullable(),
-        amountPerMile: z.number().nullable(),
-        leavingShare: z
-          .number()
-          .int()
-          .openapi({ enum: [...PER_DIEM_SHARES] }),
-        returningShare: z
-          .number()
-          .int()
-          .openapi({ enum: [...PER_DIEM_SHARES] }),
-        funding: z.enum(PER_DIEM_FUNDINGS),
-        wagePercent: z.number().nullable(),
-        driversChoose: z.boolean(),
-        startsOn: z.string().nullable(),
-        homeMiles: z.number().int(),
-      })
-      .openapi({
-        description:
-          "What applies here (method none for a driver who hasn't joined), each field from the nearest level that sets it",
-      }),
+    effective: PerDiemEffective.openapi({
+      description:
+        "What applies here (method none for a driver who hasn't joined), each field from the nearest level that sets it",
+    }),
   })
   .openapi("PerDiemTerms");
 
@@ -308,6 +310,13 @@ const atTerminal = termsRoutes(
   "terminal",
   TermsPut,
 );
+const ofPlan = termsRoutes(
+  "/v1/pay-plans/{id}/per-diem",
+  "payPlans.perDiem",
+  "a pay plan's own",
+  "pay plan",
+  TermsPut,
+);
 const ofDriver = termsRoutes(
   "/v1/drivers/{id}/per-diem",
   "drivers.perDiem",
@@ -415,7 +424,7 @@ export function mountPerDiemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     );
     return body as T;
   };
-  const level = (kind: "terminal" | "crew", given: string, what: string): Level => {
+  const level = (kind: "terminal" | "plan" | "crew", given: string, what: string): Level => {
     const id = idOf(given);
     if (!id) throw noSuch(what);
     return { kind, id };
@@ -434,13 +443,31 @@ export function mountPerDiemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       200,
     );
   });
-  app.openapi(atTerminal.get, async (c) =>
-    c.json(await read(level("terminal", c.req.param("id") as string, "Terminal"), "Terminal"), 200),
+  app.openapi(ofPlan.get, async (c) =>
+    c.json(await read(level("plan", c.req.param("id") as string, "Pay plan"), "Pay plan"), 200),
   );
+  app.openapi(ofPlan.put, async (c) => {
+    const at = level("plan", c.req.param("id") as string, "Pay plan");
+    const input = c.req.valid("json");
+    return c.json(await write(c, SCOPE.payWrite, "Pay plan", (tx, p) => putTerms(tx, p, at, input)), 200);
+  });
+  // Once there are pay plans, the terms of the plan the terminal became.
+  app.openapi(atTerminal.get, async (c) => {
+    const at = level("terminal", c.req.param("id") as string, "Terminal");
+    const planId = at.kind === "terminal" ? await planShownFor(deps.db, at.id) : null;
+    return c.json(await read(planId ? { kind: "plan", id: planId } : at, "Terminal"), 200);
+  });
   app.openapi(atTerminal.put, async (c) => {
     const at = level("terminal", c.req.param("id") as string, "Terminal");
     const input = c.req.valid("json");
-    return c.json(await write(c, SCOPE.payWrite, "Terminal", (tx, p) => putTerms(tx, p, at, input)), 200);
+    return c.json(
+      await write(c, SCOPE.payWrite, "Terminal", async (tx, p) => {
+        if (at.kind !== "terminal") return undefined;
+        const planId = await planToChangeFor(tx, p, at.id);
+        return putTerms(tx, p, planId ? { kind: "plan", id: planId } : at, input);
+      }),
+      200,
+    );
   });
   app.openapi(ofDriver.get, async (c) =>
     c.json(await read(level("crew", c.req.param("id") as string, "Driver"), "Driver"), 200),

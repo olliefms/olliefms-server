@@ -9,7 +9,7 @@ export type PayRates = { [K in PayRateField]: K extends "payMethod" ? PayMethod 
 const MINUTE_FIELDS = ["freeDwellMinutes", "lateGraceMinutes"] as const;
 type MinuteField = (typeof MINUTE_FIELDS)[number];
 const isMinutes = (f: PayRateField): f is MinuteField => (MINUTE_FIELDS as readonly string[]).includes(f);
-type PayRateColumnsRow = {
+export type PayRateColumns = {
   [K in PayRateField]: K extends "payMethod"
     ? PayMethod | null
     : K extends MinuteField
@@ -79,7 +79,7 @@ export const PayRatesPatchSchema = z.object(shape).partial().strict().openapi("P
 
 const number = (value: string | null) => (value === null ? null : Number(value));
 
-export function payRatesOf(row: PayRateColumnsRow): PayRates {
+export function payRatesOf(row: PayRateColumns): PayRates {
   return {
     payMethod: row.payMethod,
     loadedRatePerMile: number(row.loadedRatePerMile),
@@ -103,9 +103,9 @@ export const NO_PAY_RATES = Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, nu
 
 // The columns a patch writes, with the names of those that change.
 export function payRateChanges(
-  before: PayRateColumnsRow | null,
+  before: PayRateColumns | null,
   patch: PayRatesPatch | undefined,
-): { set: Partial<PayRateColumnsRow>; changed: PayRateField[] } {
+): { set: Partial<PayRateColumns>; changed: PayRateField[] } {
   const set: Record<string, string | number | null> = {};
   const changed: PayRateField[] = [];
   if (!patch) return { set, changed };
@@ -123,5 +123,5 @@ export function payRateChanges(
     set[field] = column;
     changed.push(field);
   }
-  return { set: set as Partial<PayRateColumnsRow>, changed };
+  return { set: set as Partial<PayRateColumns>, changed };
 }

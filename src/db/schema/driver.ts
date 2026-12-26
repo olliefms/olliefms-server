@@ -14,6 +14,7 @@ import {
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
 import { fleet } from "./fleet.js";
+import { payPlan } from "./payPlan.js";
 import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
@@ -43,6 +44,8 @@ export const driver = pgTable(
     terminalId: uuid("terminal_id").references(() => terminal.id),
     // The group the driver runs with, if any.
     fleetId: uuid("fleet_id").references(() => fleet.id),
+    // Null: their fleet's pay plan, else the company's (src/payPlans/resolve.ts).
+    payPlanId: uuid("pay_plan_id").references(() => payPlan.id),
     phone: text("phone"),
     email: text("email"),
     licenseNumber: text("license_number"),
@@ -101,6 +104,7 @@ export const driver = pgTable(
     uniqueIndex("driver_principal_unique").on(table.principalId),
     index("driver_terminal_idx").on(table.terminalId),
     index("driver_fleet_idx").on(table.fleetId),
+    index("driver_pay_plan_idx").on(table.payPlanId),
     check("driver_cdl_class", sql`${table.cdlClass} in ('A', 'B', 'C')`),
     check(
       "driver_cdl_endorsements",

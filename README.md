@@ -1036,6 +1036,9 @@ Drivers, trucks and trailers can be grouped in fleets, and the company can set i
 own time zone (`PUT /v1/settings/time-zone`, `terminals:write`):
 [docs/operations/fleets.md](docs/operations/fleets.md).
 
+How drivers are paid is kept in pay plans, for the company, a fleet or one driver:
+[docs/operations/pay-plans.md](docs/operations/pay-plans.md).
+
 Company drivers can be paid per diem, by the day or by the mile, for the days
 they are away overnight. The server counts the days from truck locations and
 trips and splits what is over the IRS limit off as taxable pay. Off until a
@@ -2127,7 +2130,7 @@ pairing and registration routes per client network (the IPv4 /24 or IPv6 /56), i
 before it reads a request's body (`docs/design/rate-limiter.md` has the table).
 A refused request gets 429 with `Retry-After` and changes nothing: the token
 endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
-"Too many requests came from your network" page (never a redirect), the page
+"Too many requests from your network" page (never a redirect), the page
 scripts' calls `{"error":"rate_limited"}`, and device unlock and pairing problem+json
 `too-many-requests`. Token, revoke, unlock and pairing refuse, before any work and without charging, a
 browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the

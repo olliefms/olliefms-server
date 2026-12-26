@@ -768,6 +768,31 @@ describe("records that change around a decision", () => {
     expect((await review(prog.id)).items).toEqual([]);
   });
 
+  it("is for the drivers a pay plan pays, whoever chose it", async () => {
+    const plan = await ok(send(owner, "POST", "/v1/pay-plans", { name: `Teams ${++n}` }), 201);
+    const crew = await ok(
+      send(owner, "POST", "/v1/fleets", { name: `Teams ${++n}`, payPlanId: plan.id }),
+      201,
+    );
+    const own = await newDriver({ payPlanId: plan.id });
+    const byFleet = await newDriver({ fleetId: crew.id });
+    const other = await newDriver();
+    for (const d of [own, byFleet, other]) await haul(d.id, inMonth(-1, 3), 100);
+    const prog = await program({ who: { payPlanIds: [plan.id] }, base: { basis: "amount", rate: 100 } });
+    expect((await review(prog.id)).items.map((i) => i.driverId).sort()).toEqual([own.id, byFleet.id].sort());
+    await refused(
+      send(owner, "POST", "/v1/bonus-programs", {
+        name: `No plan ${++n}`,
+        category: "other",
+        period: "month",
+        startsOn: month(0),
+        rules: { who: { payPlanIds: [own.id] }, base: { basis: "amount", rate: 5 } },
+      }),
+      400,
+      "validation",
+    );
+  });
+
   it("takes an excuse for paperwork at a delivery only", async () => {
     const who = await newDriver();
     const trip = await haul(who.id, inMonth(-1, 3), 100);

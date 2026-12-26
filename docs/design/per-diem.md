@@ -78,7 +78,45 @@ or by the mile, and only days nobody can be sure of reach a person.
   it, made permanent in 2025 (Notice 2026-10, section 3), and what was paid
   tax-free is never deducted again (Publication 463).
 
+Added 2026-12-26, when Jim said that at some companies per diem is not extra but
+part of the pay, and that companies need options:
+
+- **PD18. Three ways to pay for it, chosen by the company or a terminal:** on
+  top, beside a lower rate, or out of a fixed total. Schneider pays $0.30 a mile
+  and $0.17 of per diem in place of $0.49; Melton keeps the weekly total and
+  splits it. On top stays the default. A driver has none of their own, for the
+  IRS wants a plan applied alike.
+- **PD19. A lower rate is a percent of the regular rates**, so one number fits
+  pay by the mile, percent, hour or trip, and every driver's own rates.
+- **PD20. A trip keeps the way it was dispatched with**, like its rates. That
+  makes the lower rate one set ahead of time, which is what Rev. Rul. 2012-25
+  accepts (situation 4), and nobody finds work already done paid less. Days away
+  wait for the statement that pays their trip, so wages and per diem of one trip
+  go together and a company can change its mind, or
+  undo a slip, without anyone being paid twice or short. A trip sent at full
+  rates before the driver was on per diem earns none beside a lower rate.
+- **PD21. Leaving gives the full rates back** on what isn't settled. The rate was
+  lowered for the per diem; without it the driver would lose both. It is worked
+  out when read and the trip keeps what it was sent with, so coming back undoes it.
+- **PD22. A fixed total is offered with its risk said, never by default.** The
+  same ruling rejects the same total with or without travel (situation 2), yet
+  carriers do it, and it is the company's decision. The API asks for
+  `acceptTaxRisk`. The statement shows the pay, less per diem, then per diem
+  added back, as drivers know it from carriers that do this.
+- **PD23. Drivers can be let to choose**, as at Schneider and Roehl. The office
+  records it; joining never reaches back unless a day is given.
+- **PD24. The line that takes per diem from the pay is an `adjustment`** with
+  `perDiemFromPay` in its detail, not a new kind: a server one version older can
+  still read and post it while an update is under way.
+
+**Where this improves on them:** the change of rate and the per diem start on the
+same trip, by themselves, and a driver who leaves gets the full rates on every
+trip not yet on an approved statement.
+
 ## Known limits
+
+- The minimum wage isn't checked: hours worked aren't known well enough. The
+  guide says so.
 
 - When a silence hides the day a driver left, only the last day it can have been
   is listed (marked); an earlier one is added by hand.

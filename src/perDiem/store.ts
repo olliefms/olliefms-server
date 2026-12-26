@@ -7,6 +7,7 @@ import { midnight } from "../fleet/days.js";
 import { Problem } from "../http/problems.js";
 import { localDay } from "../ifta/distance.js";
 import { payZoneOf } from "../settlements/compute.js";
+import { crewTrips } from "./trips.js";
 
 // Reading a driver's days away, and what the office makes of them.
 
@@ -99,6 +100,10 @@ export async function correctDays(
   }
   if (input.counts !== null && input.counts !== "as_found" && input.counts !== "none") {
     const had = new Set(rows.map((r) => r.day));
+    // The trip they were on, for its way of paying per diem; the later of two.
+    const trips = (await crewTrips(tx, driverId, new Date(midnight(input.from, zone)), now))
+      .filter((t) => t.present)
+      .sort((a, b) => b.from - a.from);
     for (
       let ms = Date.parse(`${input.from}T00:00:00Z`);
       ms <= Date.parse(`${input.to}T00:00:00Z`);
@@ -107,12 +112,14 @@ export async function correctDays(
       const day = new Date(ms).toISOString().slice(0, 10);
       if (had.has(day)) continue;
       changed.push({ day, before: null, after: input.counts });
+      const [start, end] = [midnight(day, zone), midnight(day, zone, 1)];
       await tx.insert(driverAwayDay).values({
         driverId,
         day,
+        tripId: trips.find((t) => t.from < end && t.to > start)?.id ?? null,
         classification: who.classification,
-        awayFrom: new Date(midnight(day, zone)),
-        awayTo: new Date(midnight(day, zone, 1)),
+        awayFrom: new Date(start),
+        awayTo: new Date(end),
         correction: input.counts,
         correctionReason: reason,
         ...by,

@@ -676,6 +676,8 @@ describe("money recorded some other way, shared invoices and the cash basis", ()
     const rest = await pays("FB-2001", 100, { periodEnd: ago(8) });
     expect(rest.effects).toMatchObject({ applied: 100, otherIncome: 0 });
     await record(rest.id);
+    const unpaid = await ok<{ items: Rec[] }>(send("GET", `${S}?unpaid=true&limit=100`));
+    expect(unpaid.items.map((x) => x.id)).toContain(rest.id);
     expect(await invoiceOf(l.invoiceId)).toMatchObject({ status: "paid" });
     await agree();
   });

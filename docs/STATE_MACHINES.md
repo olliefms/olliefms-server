@@ -2406,4 +2406,4 @@ Since migration 0116 (decisions CX1 to CX14, docs/design/carrier-statements.md; 
 - **CX-I4.** For each load, `applied + on_account + extra + counted` is what the statement's earnings for it come to.
 - **CX-I5.** `opening_adjustment` is the opening balance less the closing balance of the recorded statement before it on the same account, history left out. Recording and voiding rewrite it for the whole account.
 - **CX-I6.** The balance of the `carrier_clearing` account is, for each statement counted, `opening_adjustment` + lines, less the net pay of those paid.
-- **CX-I7.** On the cash basis a statement and its payment post on `paid_on`, or on `period_end` when the net pay is 0, and not at all before there is such a day.
+- **CX-I7.** On the cash basis a statement, its payment and the expenses it made post on `paid_on`, or on `period_end` when the net pay is 0, and not at all before there is such a day.

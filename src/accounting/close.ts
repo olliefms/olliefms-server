@@ -141,7 +141,7 @@ async function lessStatements(db: Read, lines: UnbilledLine[], through: string, 
     .where(
       and(
         sql`${carrierStatementLoad.loadId} = any(${sql.param([...new Set(lines.map((l) => l.loadId))])}::uuid[])`,
-        sql`${carrierStatementLoad.extra} > 0 and ${carrierStatement.recordedAt} is not null`,
+        sql`${carrierStatement.recordedAt} is not null`,
         sql`${carrierStatement.periodEnd} <= ${through}::date`,
         sql`(${carrierStatement.voidedAt} is null or ${carrierStatement.voidedAt} >= ${dayEnd(through, zone)})`,
       ),

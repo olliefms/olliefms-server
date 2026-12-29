@@ -92,20 +92,22 @@ export const negated = (lines: MovementLine[]): MovementLine[] =>
 
 const later = (a: string, b: string) => (a > b ? a : b);
 
-// A carrier's statement, and the payment made with it, count on the accrual
-// basis from the statement's last day and on the cash basis from the day the
-// money came: null while it hasn't. One that came to nothing is never paid,
-// so its own day it is.
-const cameOn = (s: Pick<typeof carrierStatement.$inferSelect, "paidOn" | "netPay" | "periodEnd">) =>
-  s.paidOn ?? (cents(s.netPay) === 0 ? s.periodEnd : null);
-function cashFrom(from: string | null, movements: Movement[]): Movement[] {
+// A carrier's statement, the payment made with it and the expenses it made
+// count on the accrual basis on their own days, and on the cash basis from the
+// day the carrier's money came: not at all while it hasn't. A statement that
+// came to nothing is never paid, so its last day it is. A refund is money of
+// its own and keeps its day.
+type CashDay = Pick<typeof carrierStatement.$inferSelect, "paidOn" | "netPay" | "periodEnd">;
+function whenPaid(s: CashDay, movements: Movement[]): Movement[] {
+  const from = s.paidOn ?? (cents(s.netPay) === 0 ? s.periodEnd : null);
   return movements.flatMap((m) => {
-    if (from !== null && from <= m.on) return [m];
+    const cashOn = from === null ? null : m.on > s.periodEnd ? later(m.on, from) : from;
+    if (cashOn === m.on || /^(un)?refund:/.test(m.key)) return [m];
     const on = (basis: "accrual" | "cash") =>
       m.lines.filter((l) => l.basis === "both" || l.basis === basis).map((l) => ({ ...l, basis }));
     return [
       { ...m, lines: on("accrual") },
-      ...(from === null ? [] : [{ ...m, key: `${m.key}:cash`, on: from, lines: on("cash") }]),
+      ...(cashOn === null ? [] : [{ ...m, key: `${m.key}:cash`, on: cashOn, lines: on("cash") }]),
     ];
   });
 }
@@ -341,7 +343,7 @@ const payments: Loader = async (db, ids, dayOf) => {
       }
     }
     const statement = statements.find((s) => s.id === p.carrierStatementId);
-    out.set(p.id, statement ? cashFrom(cameOn(statement), movements) : movements);
+    out.set(p.id, statement ? whenPaid(statement, movements) : movements);
   }
   return out;
 };
@@ -413,6 +415,12 @@ const adjustments: Loader = async (db, ids, dayOf) => {
 // statement is paid, not before.
 const expenses: Loader = async (db, ids) => {
   const rows = await db.select().from(expense).where(inArray(expense.id, ids));
+  // Made by a carrier's statement: the carrier took it from its pay.
+  const makers = await db
+    .select({ expenseId: carrierStatementExpense.expenseId, s: carrierStatement })
+    .from(carrierStatementExpense)
+    .innerJoin(carrierStatement, eq(carrierStatement.id, carrierStatementExpense.statementId))
+    .where(and(inArray(carrierStatementExpense.expenseId, ids), eq(carrierStatementExpense.made, true)));
   const out = new Map<string, Movement[]>();
   for (const e of rows) {
     if (e.status !== "approved" && e.status !== "rejected") continue;
@@ -451,9 +459,11 @@ const expenses: Loader = async (db, ids) => {
     const kept = lines.filter((l) => l.cents !== 0);
     if (!kept.length) continue;
     const memo = `${e.category.replace("_", " ")}${e.vendor ? `, ${e.vendor}` : ""}${e.paymentRef ? ` (${e.paymentRef})` : ""}`;
-    out.set(e.id, [
+    const movements: Movement[] = [
       { key: "expense", on: e.incurredOn, memo: memo.charAt(0).toUpperCase() + memo.slice(1), lines: kept },
-    ]);
+    ];
+    const by = makers.find((m) => m.expenseId === e.id);
+    out.set(e.id, by ? whenPaid(by.s, movements) : movements);
   }
   return out;
 };
@@ -891,7 +901,7 @@ const carrierStatements: Loader = async (db, ids, dayOf) => {
         });
       }
     }
-    out.set(s.id, cashFrom(cameOn(s), movements));
+    out.set(s.id, whenPaid(s, movements));
   }
   return out;
 };

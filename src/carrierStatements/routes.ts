@@ -170,7 +170,7 @@ const Check = z
         "what the last statement closed with. remaining_balance_differs: from the last statement's less this " +
         "line. share_differs: the amount is not percent of gross. load_not_found: no load has the freight bill. " +
         "paid_short, paid_over: than the load's revenue, over all statements. not_invoiced: the money waits on " +
-        "account. expense_maybe_counted: expenses not named look like this line. line_repeated: on an earlier " +
+        "account. payment_maybe_counted: a payment of just this much, entered apart, is on no invoice. expense_maybe_counted: expenses not named look like this line. line_repeated: on an earlier " +
         "statement too",
     }),
     blocks: z.boolean().openapi({ description: "It can't be recorded until this is put right" }),

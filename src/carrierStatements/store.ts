@@ -419,8 +419,11 @@ export async function updateStatement(
       .catch(once);
   }
   if (input.paidOn !== undefined && before.status === "recorded") {
-    // On the cash basis its payment counts from that day too: posted again.
+    // On the cash basis its payment and the expenses it made count from that
+    // day too: the triggers have them posted again.
     await tx.execute(sql`update payment set received_on = received_on where carrier_statement_id = ${id}`);
+    await tx.execute(sql`update expense e set amount = e.amount from carrier_statement_expense c
+      where c.expense_id = e.id and c.statement_id = ${id} and c.made and c.live`);
   }
   if (input.lines) {
     const lines = await readLines(tx, before.customerId, input.lines);

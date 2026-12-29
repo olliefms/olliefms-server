@@ -490,7 +490,10 @@ export async function markStatements(db: Pick<Tx, "execute">): Promise<void> {
     insert into ledger_dirty (source_kind, source_id)
     select 'carrier_statement', r.id from recent r
     union all
-    select 'payment', p.id from payment p join recent r on r.id = p.carrier_statement_id`);
+    select 'payment', p.id from payment p join recent r on r.id = p.carrier_statement_id
+    union all
+    select 'expense', c.expense_id from carrier_statement_expense c join recent r on r.id = c.statement_id
+    where c.made and c.expense_id is not null`);
 }
 
 export async function pendingCounts(db: Pick<Tx, "select">): Promise<{ waiting: number; failed: number }> {

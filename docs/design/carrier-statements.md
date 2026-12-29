@@ -53,7 +53,8 @@ checked, and what recording it will do is shown first and taken back by one void
   same payment, or more money. The same goes for one paid in part by a payment entered some
   other way. After an earlier statement that covered the load it is plainly a correction.
   On an invoice for several loads, each load answers for its own part only, and nothing is
-  written off when other money on the invoice makes that part uncertain.
+  written off when other money on the invoice makes that part uncertain. A payment of just
+  this much that is on no invoice is pointed out.
 - **CX9. A cost becomes an approved expense,** or names the ones entered before; the part
   they don't cover becomes one more. An expense is on one live bill or statement at most.
   An unnamed expense that looks the same is pointed out. Money given back lowers the cost
@@ -63,8 +64,8 @@ checked, and what recording it will do is shown first and taken back by one void
   is nothing left to approve.
 - **CX11. The carrier owes it until it pays.** The books get an account for that (1240),
   one for escrow carriers hold (1250) and one for their loans (2510), and the ninth check
-  of the books against the records. On the cash basis all of it counts from the day the
-  money came, so a statement of December paid in January is next year's income. One that
+  of the books against the records. On the cash basis it counts from the day the
+  money came, the costs it made included, so a statement of December paid in January is next year's income. One that
   came to nothing counts from its last day, for nothing will be paid.
 - **CX12. History only.** Statements from before can be entered to compare loads without
   touching money that is in the records already.

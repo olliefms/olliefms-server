@@ -65,7 +65,8 @@ What the server would do with a load's money can be changed on the draft, in `lo
 
 The server asks (`treatment_needed`) when the load's invoice took a payment entered some
 other way, in part or in full: choose `counted` if it is this same money, `extra` if it is
-more, or `apply` if it pays what is still owed. When it can't tell how short one load of a
+more, or `apply` if it pays what is still owed. It also asks when an earlier statement's
+money for the load still waits on account: apply that to the invoice first. When it can't tell how short one load of a
 shared invoice is, or a statement's money for it still waits on account, it refuses
 `settle` (`settle_unclear`): choose `apply`, and write the rest off on the invoice.
 
@@ -91,6 +92,7 @@ itself.
 
 A recorded statement is owed by the carrier (1240) from its last day until `paidOn`; what
 is left there is the balance carried forward. `GET /v1/accounting/checks` compares it with
-the statements. On the cash basis nothing of it counts before `paidOn`, so enter that day:
+the statements. On the cash basis nothing of it counts before `paidOn`, save the expenses you had
+entered before, which keep their own day. So enter that day:
 a statement left unpaid is not in the year's cash income. The day after recording, or as soon as a report is opened, the entries are
 there, like those of every other record ([accounting.md](accounting.md)).

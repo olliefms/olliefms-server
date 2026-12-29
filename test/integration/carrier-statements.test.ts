@@ -721,6 +721,113 @@ describe("money recorded some other way, shared invoices and the cash basis", ()
     expect((await send("DELETE", `${S}/${s.id}`, undefined, billing)).status).toBe(204);
   });
 
+  const takeOff = async (s: Statement) => {
+    const p = await ok<{ applications: Rec[] }>(send("GET", `/v1/payments/${s.paymentId}`));
+    const path = `/v1/payments/${s.paymentId}/applications/${p.applications[0]?.id}/reverse`;
+    return send("POST", path, { reason: "wrong invoice" });
+  };
+
+  it("asks while the load's own money waits on account", async () => {
+    const l = await haul("FB-2011", 1000, ago(20));
+    const s = await record((await pays("FB-2011", 1000)).id);
+    expect((await takeOff(s)).status).toBeLessThan(300);
+    const more = await pays("FB-2011", 20, { periodEnd: ago(8) });
+    expect(codes(more)).toContain("treatment_needed");
+    const settle = await choose(more, l.loadId, "settle");
+    expect(codes(settle)).toContain("settle_unclear");
+    expect(settle.effects).toMatchObject({ shortPaid: 0 });
+    await ok(
+      send("POST", `/v1/payments/${s.paymentId}/applications`, {
+        applications: [{ invoiceId: l.invoiceId, amount: 1000 }],
+      }),
+    );
+    const now = await ok<Statement>(send("PATCH", `${S}/${more.id}`, { loads: [] }, billing));
+    expect(now.effects).toMatchObject({ applied: 0, otherIncome: 20 });
+    await record(more.id);
+    // Another load of the same statement on account says nothing of this one.
+    await haul("FB-2012", 1000, ago(20));
+    await haul("FB-2013", 500, ago(20), false);
+    const both = await enter({
+      statementNumber: "R-both",
+      periodEnd: ago(9),
+      netPay: 1400,
+      lines: [
+        { description: "Linehaul", freightBill: "FB-2012", amount: 900 },
+        { description: "Linehaul", freightBill: "FB-2013", amount: 500 },
+      ],
+    });
+    await record(both.id);
+    const last = await pays("FB-2012", 20, { periodEnd: ago(8) });
+    expect(last.effects).toMatchObject({ applied: 20 });
+    await agree();
+  });
+
+  it("pays a short pay the carrier made good, on a shared invoice", async () => {
+    const i = await summary("FB-2014", "FB-2015", ago(20));
+    const s = await choose(await pays("FB-2014", 900), i.a, "settle");
+    await record(s.id);
+    await record((await pays("FB-2015", 1000)).id);
+    const inv = await ok<{ adjustments: Rec[] }>(
+      send("GET", `/v1/payments/${(await ok<Statement>(send("GET", `${S}/${s.id}`))).paymentId}`),
+    );
+    const adjustment = inv.adjustments[0]?.id;
+    const back = await send("POST", `/v1/invoices/${i.invoiceId}/adjustments/${adjustment}/reverse`, {
+      reason: "agreed to pay",
+    });
+    expect(back.status, await back.clone().text()).toBeLessThan(300);
+    const rest = await pays("FB-2014", 100, { periodEnd: ago(8) });
+    expect(codes(rest)).toContain("treatment_needed");
+    const pay = await choose(rest, i.a, "apply");
+    expect(pay.effects).toMatchObject({ applied: 100, otherIncome: 0 });
+    await record(pay.id);
+    expect(await invoiceOf(i.invoiceId)).toMatchObject({ status: "paid" });
+    await agree();
+  });
+
+  it("asks once about money entered by hand, and points out what waits on account", async () => {
+    const l = await haul("FB-2016", 1000, ago(20));
+    await paidByHand(l.invoiceId, 400);
+    const s = await choose(await pays("FB-2016", 600), l.loadId, "apply");
+    await record(s.id);
+    const more = await pays("FB-2016", 30, { periodEnd: ago(8) });
+    expect(codes(more)).toEqual(expect.not.arrayContaining(["treatment_needed"]));
+    expect(more.effects).toMatchObject({ otherIncome: 30 });
+    await haul("FB-2017", 777, ago(20));
+    await ok(
+      send("POST", "/v1/payments", {
+        customerId: carrier,
+        method: "ach",
+        receivedOn: ago(8),
+        amount: 777,
+      }),
+      201,
+    );
+    expect(codes(await pays("FB-2017", 777))).toContain("payment_maybe_counted");
+  });
+
+  it("counts a cost it made with the money, whichever side of the week's end that came", async () => {
+    await haul("FB-2018", 1000, ago(20));
+    const cash = (on: string) => balances(on, "cash");
+    const was = { before: await cash(ago(10)), after: await cash(today) };
+    const s = await pays("FB-2018", 1000, {
+      netPay: 400,
+      lines: [
+        { description: "Linehaul", freightBill: "FB-2018", amount: 1000 },
+        { description: "Repair", amount: -600, occurredOn: ago(11) },
+      ],
+    });
+    await record(s.id);
+    expect(await cash(today)).toEqual(was.after);
+    // Sent the day before the last day it covers.
+    await ok(send("PATCH", `${S}/${s.id}`, { paidOn: ago(10) }, billing));
+    const now = await cash(ago(10));
+    expect((now["4000"] ?? 0) - (was.before["4000"] ?? 0)).toBe(-1000);
+    expect((now["1000"] ?? 0) - (was.before["1000"] ?? 0)).toBe(400);
+    expect(now["2050"] ?? 0).toBe(was.before["2050"] ?? 0);
+    expect(now["1240"] ?? 0).toBe(was.before["1240"] ?? 0);
+    await agree();
+  });
+
   it("won't pay a load that is another customer's by now", async () => {
     const l = await haul("FB-2007", 500, ago(20), false);
     const s = await pays("FB-2007", 500);
@@ -816,6 +923,9 @@ describe("money recorded some other way, shared invoices and the cash basis", ()
     const s = await choose(await pays("FB-2010", 1000, { periodEnd: last }), l.loadId, "extra");
     await record(s.id);
     expect(was - (await unbilled())).toBe(1000);
+    // Taken back by a later one, it is still to be billed.
+    await record((await pays("FB-2010", -1000, { periodEnd: last, netPay: 0, closingBalance: -1000 })).id);
+    expect(await unbilled()).toBe(was);
   });
 
   it("says nothing would happen for history only, and refuses sums that can't be kept", async () => {

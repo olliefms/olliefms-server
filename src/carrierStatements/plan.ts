@@ -51,6 +51,7 @@ export const CHECKS = [
   "paid_short",
   "paid_over",
   "not_invoiced",
+  "payment_maybe_counted",
   "expense_maybe_counted",
   "line_repeated",
 ] as const;
@@ -156,9 +157,17 @@ type InvoiceFacts = {
   shared: boolean;
   // Less what statements put on it, by load.
   due: Map<string, number>;
+  billed: Map<string, number>;
   // What lowered its balance is all from statements, so `due` is certain.
   certain: boolean;
 };
+
+// Of payment p, what is on no invoice and wasn't given back.
+const UNAPPLIED = sql`case when p.voided_at is null then p.amount else 0 end
+  - coalesce((select sum(a.amount) from payment_application a
+      where a.payment_id = p.id and a.reversed_at is null), 0)
+  - coalesce((select sum(r.amount) from payment_refund r
+      where r.payment_id = p.id and r.reversed_at is null), 0)`;
 
 // Where these loads' invoices stand: what each load still owes on each, as far
 // as statements tell, and money recorded some other way.
@@ -185,40 +194,43 @@ async function moneyFacts(db: Db, d: StatementRecord, loadIds: string[]) {
     .from(invoiceLine)
     .where(inArray(invoiceLine.loadId, ids))
     .groupBy(invoiceLine.loadId, invoiceLine.invoiceId);
-  const hand = new Map(
-    (
-      await rowsOf<{ invoice_id: string; n: string }>(
-        db,
-        sql`select a.invoice_id, sum(a.amount)::text as n
-          from payment_application a join payment p on p.id = a.payment_id
-          where a.invoice_id = any(${sql.param(invoiceIds)}::uuid[]) and a.reversed_at is null
-            and p.voided_at is null and p.carrier_statement_id is null
-          group by a.invoice_id`,
-      )
-    ).map((r) => [r.invoice_id, cents(r.n)]),
+  // Money on them that came some other way, and when it was entered.
+  const hand = await rowsOf<{ invoice_id: string; amount: string; at: string }>(
+    db,
+    sql`select a.invoice_id, a.amount::text as amount, extract(epoch from a.created_at)::text as at
+      from payment_application a join payment p on p.id = a.payment_id
+      where a.invoice_id = any(${sql.param(invoiceIds)}::uuid[]) and a.reversed_at is null
+        and p.voided_at is null and p.carrier_statement_id is null`,
   );
   const earlier = sql`s.period_end <= ${d.periodEnd}::date`;
   const statements = new Map(
     (
-      await rowsOf<{ load_id: string; put: string; seen: string; covered: boolean; waiting: boolean }>(
+      await rowsOf<{
+        load_id: string;
+        put: string;
+        seen: string;
+        covered: boolean;
+        covered_at: string | null;
+        waiting: boolean;
+      }>(
         db,
         sql`select x.load_id, sum(x.put)::text as put, sum(x.seen)::text as seen,
-            bool_or(x.covered) as covered, bool_or(x.waiting) as waiting
+            bool_or(x.covered) as covered, bool_or(x.waiting) as waiting,
+            extract(epoch from max(x.at) filter (where x.covered))::text as covered_at
           from (
-            select c.load_id, c.applied + c.on_account + c.short_paid as put,
+            select c.load_id, s.recorded_at as at, c.applied + c.on_account + c.short_paid as put,
               case when ${earlier} then c.counted else 0 end as seen,
               ${earlier} and c.applied + c.on_account + c.counted > 0 as covered,
-              c.on_account > 0 and exists (select 1 from payment p
-                where p.carrier_statement_id = s.id and p.voided_at is null and p.amount
-                  > coalesce((select sum(a.amount) from payment_application a
-                      where a.payment_id = p.id and a.reversed_at is null), 0)
-                  + coalesce((select sum(r.amount) from payment_refund r
-                      where r.payment_id = p.id and r.reversed_at is null), 0)) as waiting
+              c.applied + c.on_account > 0 and exists (select 1 from payment p
+                where p.carrier_statement_id = s.id and ${UNAPPLIED}
+                  -- More than was left for loads with no invoice: some was taken off one.
+                  > case when c.on_account > 0 then 0 else
+                    (select sum(o.on_account) from carrier_statement_load o where o.statement_id = s.id) end) as waiting
             from carrier_statement_load c join carrier_statement s on s.id = c.statement_id
             where c.load_id = any(${sql.param(ids)}::uuid[]) and s.status = 'recorded'
               and not s.history_only and s.id <> ${d.id}
             union all
-            select l.load_id, 0, sum(l.amount), sum(l.amount) > 0, false
+            select l.load_id, max(s.recorded_at), 0, sum(l.amount), sum(l.amount) > 0, false
             from carrier_statement_line l join carrier_statement s on s.id = l.statement_id
             where l.load_id = any(${sql.param(ids)}::uuid[]) and l.kind = 'earning'
               and s.status = 'recorded' and s.history_only and s.id <> ${d.id} and ${earlier}
@@ -227,7 +239,13 @@ async function moneyFacts(db: Db, d: StatementRecord, loadIds: string[]) {
       )
     ).map((r) => [
       r.load_id,
-      { put: cents(r.put), seen: cents(r.seen), covered: r.covered, waiting: r.waiting },
+      {
+        put: cents(r.put),
+        seen: cents(r.seen),
+        covered: r.covered,
+        coveredAt: Number(r.covered_at ?? 0),
+        waiting: r.waiting,
+      },
     ]),
   );
 
@@ -256,10 +274,12 @@ async function moneyFacts(db: Db, d: StatementRecord, loadIds: string[]) {
         balance: cents(i.balance),
         shared: false,
         due: new Map<string, number>(),
+        billed: new Map<string, number>(),
         certain: false,
       };
       f.shared = f.due.size > 0;
       f.due.set(loadId, (shares[k] as number) - n);
+      f.billed.set(loadId, shares[k] as number);
       facts.set(i.id, f);
       from.set(i.id, (from.get(i.id) ?? 0) + n);
     }
@@ -278,9 +298,12 @@ async function moneyFacts(db: Db, d: StatementRecord, loadIds: string[]) {
     maybeTwice: (loadId: string) => {
       const mine = of(loadId);
       const others = new Set(mine.flatMap((f) => [...f.due.keys()]));
+      const came = hand.filter((h) => mine.some((f) => f.id === h.invoice_id));
+      // What was there when an earlier statement paid the load was asked about then.
+      const since = statements.get(loadId)?.coveredAt ?? 0;
       return (
-        sum(mine.map((f) => hand.get(f.id) ?? 0)) >
-        sum([...others].map((id) => statements.get(id)?.seen ?? 0))
+        came.some((h) => Number(h.at) > since) &&
+        sum(came.map((h) => cents(h.amount))) > sum([...others].map((id) => statements.get(id)?.seen ?? 0))
       );
     },
   };
@@ -365,19 +388,25 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
         ) {
           // What is short would be a guess, and another load's money may go.
           ask("settle_unclear");
+        } else if (!choice && books.waiting(loadId)) {
+          // Its own money may be what the invoice waits for, and this a correction.
+          ask("treatment_needed");
         } else {
           let left = paid;
           const parts: LoadOutcome["invoices"] = [];
           for (const f of open) {
             const balance = owed.get(f.id) as number;
-            const due = f.shared ? Math.max(0, Math.min(balance, f.due.get(loadId) ?? 0)) : balance;
+            // Someone who says apply knows better than an uncertain sum.
+            const mine = f.certain || !choice ? f.due.get(loadId) : f.billed.get(loadId);
+            const due = f.shared ? Math.max(0, Math.min(balance, mine ?? 0)) : balance;
             const applied = Math.min(left, due);
             const shortPaid = choice === "settle" ? due - applied : 0;
             left -= applied;
             if (applied || shortPaid) parts.push({ invoiceId: f.id, applied, shortPaid });
           }
-          if (left > 0 && !choice && open.some((f) => f.shared && !f.certain)) ask("treatment_needed");
-          else {
+          if (!choice && (left > 0 || books.covered(loadId)) && open.some((f) => f.shared && !f.certain)) {
+            ask("treatment_needed");
+          } else {
             for (const x of parts) {
               owed.set(x.invoiceId, (owed.get(x.invoiceId) as number) - x.applied - x.shortPaid);
             }
@@ -395,6 +424,20 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
         say(difference < 0 ? "paid_short" : "paid_over", false, { loadId, amount: difference });
       }
     }
+  }
+
+  // A payment entered by hand, on no invoice, for just this money.
+  if (draft && money && loads.some((l) => l.applied + l.onAccount > 0)) {
+    const amounts = [cents(d.netPay), ...loads.map((l) => l.paid)].filter((n) => n > 0);
+    const [alike] = await rowsOf<{ n: string }>(
+      db,
+      sql`select p.amount::text as n from payment p
+        where p.customer_id = ${d.customerId} and p.voided_at is null and p.carrier_statement_id is null
+          and p.received_on between ${d.periodEnd}::date - 30 and ${d.periodEnd}::date + 30
+          and p.amount = any(${sql.param(amounts.map((n) => (n / 100).toFixed(2)))}::numeric[])
+          and ${UNAPPLIED} > 0 limit 1`,
+    );
+    if (alike) say("payment_maybe_counted", false, { amount: cents(alike.n) });
   }
 
   // ---- lines ----

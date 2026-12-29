@@ -183,6 +183,8 @@ export type Facts = {
   periodEnd?: string;
   lines?: number;
   topic?: string;
+  review?: "to_review" | "waiting" | "changed";
+  awardId?: string;
 };
 
 // What a caller must be able to read to be told of an item.
@@ -244,6 +246,8 @@ export const FIXES = [
   "settlements.approve",
   "settlements.pay",
   "bonusAwards.decide",
+  "bonusAwards.keep",
+  "bonusAwards.undo",
   "accounting.createBillPayment",
   "accounting.matchBankLines",
   "facilityTips.update",
@@ -271,6 +275,7 @@ export const FIX_FEATURES: Partial<Record<Fix, Feature>> = {
   "settlements.approve": "driver_pay",
   "settlements.pay": "driver_pay",
   "bonusAwards.decide": "driver_pay",
+  "bonusAwards.keep": "driver_pay",
   "accounting.createBillPayment": "accounting",
   "accounting.matchBankLines": "accounting",
   "facilityTips.update": "driver_tips",
@@ -299,6 +304,9 @@ export type Candidate = {
   // The key of an item that says the same and more: whoever is given that one
   // is not given this.
   unless?: string;
+  // Not for whoever is given another item of the same trip that says how it
+  // goes. That a driver has not confirmed a change says nothing of that.
+  alone?: true;
   // Given in its place to a caller who may not be given this one.
   otherwise?: Candidate;
 };

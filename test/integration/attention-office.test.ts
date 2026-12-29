@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import {
+  bonusAward,
   invoice,
   invoiceDelivery,
   principal,
@@ -86,7 +88,7 @@ afterAll(async () => {
 });
 
 describe("trips to dispatch soon", () => {
-  const assigned = async (starts: number, driver?: string) => {
+  const assigned = async (starts: number, driver?: string, before: unknown[] = []) => {
     const truck = await ok(send(as.owner, "POST", "/v1/trucks", { unitNumber: `AO-${++n}` }), 201);
     const customer = await newCustomer();
     const load = await ok(
@@ -105,7 +107,7 @@ describe("trips to dispatch soon", () => {
         truckId: truck.id,
         driverId: driver ?? (await newDriver()).id,
         loadedMiles: 400,
-        stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+        stops: [...before, ...(load.stops as Rec[]).map((s) => ({ loadStopId: s.id }))],
       }),
       201,
     );
@@ -120,6 +122,13 @@ describe("trips to dispatch soon", () => {
     ]);
     await ok(send(as.dispatcher, "PUT", `/v1/trips/${soon.id}/dispatch`));
     expect(await of(as.dispatcher, "trip_dispatch_due", soon.id)).toEqual([]);
+  });
+
+  it("goes by the first stop with a time, for a trip that starts from a yard", async () => {
+    const trip = await assigned(2, undefined, [{ kind: "terminal", facilityId: place }]);
+    expect(await of(as.dispatcher, "trip_dispatch_due", trip.id)).toMatchObject([
+      { facts: { stopId: (trip.stops as Rec[])[1]?.id } },
+    ]);
   });
 
   it("says nothing of a trip already listed for something else, or whose driver is out", async () => {
@@ -156,6 +165,11 @@ describe("invoices never sent", () => {
       { section: "billing", urgency: "today", facts: { balance: 400 }, operations: ["invoices.send"] },
     ]);
     expect(await listed(as.safety, "invoice_unsent")).toEqual([]);
+    const noRates = await accessTokenFor(t, "ao-owner", [SCOPE.loadsRead, SCOPE.loadsInvoice]);
+    const [plain] = await of(noRates.headers, "invoice_unsent", inv.id);
+    expect(plain?.operations).toEqual(["invoices.send"]);
+    expect(plain?.facts).not.toHaveProperty("balance");
+    expect(plain?.facts).not.toHaveProperty("amount");
     await ok(send(as.billing, "POST", `/v1/invoices/${inv.id}/send`, { method: "portal" }), 201);
     expect(await of(as.billing, "invoice_unsent", inv.id)).toEqual([]);
     const set = (status: "failed" | "queued") =>
@@ -304,6 +318,20 @@ describe("driver pay", () => {
       }),
     );
     expect((await listed(as.owner, "bonus_to_review")).length).toBe(asked.length - 1);
+    // Something changed since: kept as it was, it is dealt with at once.
+    const awards = await t.db
+      .update(bonusAward)
+      .set({ computed: "90.00" })
+      .where(eq(bonusAward.driverId, d.id))
+      .returning({ id: bonusAward.id });
+    expect(await of(as.owner, "bonus_to_review", d.id)).toMatchObject([
+      {
+        facts: { review: "changed", awardId: awards[0]?.id },
+        operations: ["bonusAwards.keep", "bonusAwards.undo"],
+      },
+    ]);
+    await ok(send(as.owner, "POST", `/v1/bonus-awards/${awards[0]?.id}/keep`, { seen: 100 }));
+    expect(await of(as.owner, "bonus_to_review", d.id)).toEqual([]);
   });
 });
 
@@ -332,6 +360,9 @@ describe("the books", () => {
         201,
       );
     const far = await bill(day(20));
+    const voided = await bill(day(-3));
+    await ok(send(as.owner, "POST", `${A}/bills/${voided.id}/void`, { reason: "Entered twice" }));
+    expect(await of(as.owner, "bill_due", voided.id)).toEqual([]);
     const next = await bill(day(5));
     const late = await bill(day(-2));
     expect(await of(as.owner, "bill_due", far.id)).toEqual([]);
@@ -379,6 +410,15 @@ describe("the books", () => {
         operations: ["accounting.matchBankLines"],
       },
     ]);
+    // As many as the account's own page lists as open.
+    const open = async () =>
+      (await ok<{ items: Rec[] }>(send(as.owner, "GET", `${A}/bank-accounts/${bank.id}/lines?status=open`)))
+        .items;
+    await ok(
+      send(as.owner, "PATCH", `${A}/bank-lines/${(await open())[0]?.id}`, { ignoreReason: "Not ours" }),
+    );
+    expect(await open()).toHaveLength(1);
+    expect(await listed(as.owner, "bank_lines_to_match")).toMatchObject([{ facts: { lines: 1 } }]);
   });
 });
 

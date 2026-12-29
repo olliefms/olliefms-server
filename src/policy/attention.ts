@@ -62,6 +62,8 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "settlements.approve": { all: [SCOPE.driverSettlementsWrite] },
   "settlements.pay": { all: [SCOPE.driverSettlementsWrite] },
   "bonusAwards.decide": { all: [SCOPE.driverSettlementsWrite] },
+  "bonusAwards.keep": { all: [SCOPE.driverSettlementsWrite] },
+  "bonusAwards.undo": { all: [SCOPE.driverSettlementsWrite] },
   "accounting.createBillPayment": { all: [SCOPE.accountingWrite] },
   "accounting.matchBankLines": { all: [SCOPE.accountingWrite] },
   "facilityTips.update": { all: [SCOPE.facilitiesWrite] },

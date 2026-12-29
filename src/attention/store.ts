@@ -339,8 +339,10 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
     underWay(t) ? {} : { officeOnly: ["trips.updateStop"] };
   for (const t of trips) {
     const { at, ahead } = progress(t.stops);
-    const before = out.length;
-    type Said = Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">;
+    type Said = Pick<
+      Candidate,
+      "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly" | "alone"
+    >;
     const itemOf = (c: Said, stop: TripStopRecord, reads: Candidate["reads"] = []): Candidate => {
       const related: Ref[] = [];
       if (t.truckId) related.push({ type: "truck", id: t.truckId, label: t.unitNumber ?? "" });
@@ -519,16 +521,10 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       );
     }
 
-    // Nothing else is said of it, and it is nearly time to go.
-    const first = ahead[0];
+    // Nearly time to go. A yard it starts from has no appointment.
+    const first = ahead.find((s) => s.eta ?? s.plannedStart);
     const starts = first && (first.eta ?? first.plannedStart);
-    if (
-      out.length === before &&
-      t.status === "assigned" &&
-      starts &&
-      starts.getTime() < now.getTime() + DISPATCH_BEFORE &&
-      free(t)
-    ) {
+    if (t.status === "assigned" && starts && starts.getTime() < now.getTime() + DISPATCH_BEFORE && free(t)) {
       add(
         {
           kind: "trip_dispatch_due",
@@ -537,6 +533,7 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
           dueAt: starts,
           facts: stopFacts(first),
           fixes: ["trips.dispatch", "trips.update"],
+          alone: true,
         },
         first,
       );

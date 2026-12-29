@@ -30068,7 +30068,7 @@
             "items": {
               "$ref": "#/components/schemas/AttentionReference"
             },
-            "description": "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer; a statement's or bonus's driver; a bill's nothing"
+            "description": "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer and loads (one never sent: its customer); a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer; a statement's or bonus's driver; a bill's nothing"
           },
           "facts": {
             "$ref": "#/components/schemas/AttentionFacts"
@@ -30114,6 +30114,8 @@
                 "settlements.approve",
                 "settlements.pay",
                 "bonusAwards.decide",
+                "bonusAwards.keep",
+                "bonusAwards.undo",
                 "accounting.createBillPayment",
                 "accounting.matchBankLines",
                 "facilityTips.update"
@@ -30389,6 +30391,15 @@
           "topic": {
             "type": "string",
             "description": "tip_to_review: what it is about, as a facility tip's topic"
+          },
+          "review": {
+            "type": "string",
+            "enum": ["to_review", "waiting", "changed"],
+            "description": "bonus_to_review: not decided yet, short of something, or decided and changed since: as GET /v1/bonus-awards/review"
+          },
+          "awardId": {
+            "type": "string",
+            "description": "bonus_to_review, changed: the decision to keep or undo"
           },
           "incurredOn": {
             "type": "string",

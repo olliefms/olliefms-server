@@ -193,6 +193,11 @@ const FactsBody = z
     periodEnd: at("The last day it is for"),
     lines: count.optional().openapi({ description: "bank_lines_to_match: how many are not matched yet" }),
     topic: at("tip_to_review: what it is about, as a facility tip's topic"),
+    review: z.enum(["to_review", "waiting", "changed"]).optional().openapi({
+      description:
+        "bonus_to_review: not decided yet, short of something, or decided and changed since: as GET /v1/bonus-awards/review",
+    }),
+    awardId: at("bonus_to_review, changed: the decision to keep or undo"),
     incurredOn: at("expense_to_review: the day it was spent, YYYY-MM-DD"),
   })
   .openapi("AttentionFacts");
@@ -219,7 +224,7 @@ const Item = z
     related: z.array(Reference).openapi({
       description:
         "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer " +
-        "and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer; a statement's or bonus's driver; a bill's nothing",
+        "and loads (one never sent: its customer); a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer; a statement's or bonus's driver; a bill's nothing",
     }),
     facts: FactsBody,
     operations: z
@@ -340,11 +345,16 @@ async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | und
   // Loads and billing are read together: keep only the sections asked for.
   const mine = found.flatMap((c) => {
     const item = presentAttention(p, c);
-    return item ? [{ item, unless: c.unless }] : [];
+    return item ? [{ item, unless: c.unless, alone: c.alone }] : [];
   });
   const keys = new Set(mine.map(({ item }) => item.key));
+  const told = new Set(
+    mine.flatMap(({ item, alone }) => (alone || item.kind === "trip_unconfirmed" ? [] : [item.subject.id])),
+  );
   const items = mine
-    .filter(({ unless }) => !unless || !keys.has(unless))
+    .filter(
+      ({ item, unless, alone }) => !(unless && keys.has(unless)) && !(alone && told.has(item.subject.id)),
+    )
     .map(({ item }) => item)
     .filter((i) => sections.includes(i.section));
   return { sections, items };

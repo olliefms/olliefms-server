@@ -139,38 +139,61 @@ export async function statementsToSettle({ db, today, zone }: Ctx): Promise<Cand
 
 type Waiting = Awaited<ReturnType<typeof review>>;
 // Working bonuses out reads months of trips, and the list is asked for all day.
-// Kept per process and tenant until somebody decides one or changes a program,
-// or for ten minutes.
-const BONUSES_KEPT_MS = 10 * 60_000;
-const bonuses = new Map<string, { seen: string; at: number; answer: Promise<Waiting> }>();
+// The answer is kept per process and tenant until somebody decides one or
+// changes a program. After ten minutes it is worked out again behind a caller
+// who gets the old one; nobody is given one older than an hour.
+const RENEWED_MS = 10 * 60_000;
+const KEPT_MS = 60 * 60_000;
+type Kept = { seen: string; at: number; answer: Promise<Waiting>; renewing?: boolean };
+const bonuses = new Map<string, Kept>();
 
 async function bonusesWaiting(db: Db, now: Date, today: string): Promise<Waiting> {
   const [programs] = await db
     .select({ n: sql<number>`count(*)::int`, last: sql<string | null>`max(${bonusProgram.updatedAt})::text` })
     .from(bonusProgram);
   if (!programs?.n) return [];
+  // Keeping a decision whose records changed moves only what it came to.
   const [awards] = await db
     .select({
-      n: sql<number>`count(*)::int`,
-      last: sql<string | null>`greatest(max(${bonusAward.decidedAt}), max(${bonusAward.undoneAt}))::text`,
+      state: sql<
+        string | null
+      >`md5(string_agg(${bonusAward.id}::text || ':' || coalesce(${bonusAward.computed}::text, ''),
+        ',' order by ${bonusAward.id}))`,
     })
-    .from(bonusAward);
+    .from(bonusAward)
+    .where(isNull(bonusAward.undoneAt));
   const key = `${currentTenantId()}`;
   const seen = JSON.stringify([programs, awards, today]);
+  const at = now.getTime();
   const had = bonuses.get(key);
-  if (had?.seen === seen && now.getTime() - had.at < BONUSES_KEPT_MS) return had.answer;
-  for (const [k, { at }] of bonuses) if (now.getTime() - at >= BONUSES_KEPT_MS) bonuses.delete(k);
-  const answer = review(db, now);
-  bonuses.set(key, { seen, at: now.getTime(), answer });
+  if (had?.seen === seen && at - had.at < KEPT_MS) {
+    if (at - had.at >= RENEWED_MS && !had.renewing) {
+      had.renewing = true;
+      const answer = review(db, now);
+      answer.then(
+        () => {
+          if (bonuses.get(key) === had) bonuses.set(key, { seen, at, answer });
+        },
+        // The next caller tries again.
+        () => {
+          had.renewing = false;
+        },
+      );
+    }
+    return had.answer;
+  }
+  for (const [k, v] of bonuses) if (at - v.at >= KEPT_MS) bonuses.delete(k);
+  const kept: Kept = { seen, at, answer: review(db, now) };
+  bonuses.set(key, kept);
   // A failure is not kept.
-  answer.catch(() => {
-    if (bonuses.get(key)?.answer === answer) bonuses.delete(key);
+  kept.answer.catch(() => {
+    if (bonuses.get(key) === kept) bonuses.delete(key);
   });
-  return answer;
+  return kept.answer;
 }
 
 export async function bonusItems({ db, now, today, zone }: Ctx): Promise<Candidate[]> {
-  return (await bonusesWaiting(db, now, today)).map((r) => ({
+  return (await bonusesWaiting(db, now, today)).slice(0, MOST).map((r) => ({
     kind: "bonus_to_review",
     key: `bonus_to_review:${r.program.id}:${r.driver.id}:${r.key}`,
     urgency: "today",
@@ -180,10 +203,13 @@ export async function bonusItems({ db, now, today, zone }: Ctx): Promise<Candida
     facts: {
       periodStart: r.from,
       periodEnd: r.to,
+      review: r.status,
+      ...(r.status === "changed" && r.award ? { awardId: r.award.id } : {}),
       ...(typeof r.result?.amount === "number" ? { cost: r.result.amount } : {}),
     },
     reads: ["driver_pay"],
-    fixes: ["bonusAwards.decide"],
+    // One decided already is kept as it was, or taken back to be decided again.
+    fixes: r.status === "changed" ? ["bonusAwards.keep", "bonusAwards.undo"] : ["bonusAwards.decide"],
   }));
 }
 
@@ -229,7 +255,7 @@ export async function billItems({ db, today, zone }: Ctx): Promise<Candidate[]> 
 }
 
 // One item an account, however many lines a statement brought.
-export async function bankItems({ db, today, zone }: Ctx): Promise<Candidate[]> {
+export async function bankItems({ db, zone }: Ctx): Promise<Candidate[]> {
   const rows = await db
     .select({
       id: bankAccount.id,
@@ -244,7 +270,6 @@ export async function bankItems({ db, today, zone }: Ctx): Promise<Candidate[]> 
       and(
         isNull(bankAccount.archivedAt),
         isNull(bankLine.ignoredAt),
-        lte(bankLine.postedOn, today),
         sql`not exists (select 1 from ${bankMatch} m where m.bank_line_id = ${bankLine}.id)`,
       ),
     )

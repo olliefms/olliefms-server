@@ -26,7 +26,7 @@ const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`
 
 // What money was spent on (decision E1): one ledger for every kind of cost, a
 // truck stop's fuel and a shop's repair invoice alike. Fuel purchases and
-// tolls are categories here, not resources of their own.
+// tolls are categories here; a toll's plazas (toll.ts) are detail behind one.
 export const EXPENSE_CATEGORIES = [
   "fuel",
   "toll",
@@ -72,7 +72,7 @@ export const FUEL_UNITS = ["gal", "l"] as const;
 export type FuelUnit = (typeof FUEL_UNITS)[number];
 
 // How the expense came in (E9). Only manual entry for now; an import from a
-// fuel card or toll transponder feed comes later and names its transaction in
+// fuel card comes later and names its transaction in
 // external_ref, unique per source, so a second import adds nothing.
 export const EXPENSE_SOURCES = ["manual", "import"] as const;
 export type ExpenseSource = (typeof EXPENSE_SOURCES)[number];

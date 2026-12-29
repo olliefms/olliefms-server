@@ -839,6 +839,173 @@ describe("records that change around a decision", () => {
   });
 });
 
+describe("a bonus every pay period", () => {
+  const plus = (day: string, k: number) =>
+    new Date(Date.parse(day) + k * 24 * HOUR).toISOString().slice(0, 10);
+  // Today's week began on this Sunday; the last one ended the day before.
+  const sunday = plus(today, -new Date(today).getUTCDay());
+  const last = { from: plus(sunday, -7), to: plus(sunday, -1) };
+  const weekly = { frequency: "weekly", anchor: last.from, payDayOffsetDays: 6 };
+  const NONE_IN_90 = { measure: "preventable_accidents", goal: 0, days: 90 };
+  let plan: Rec;
+  let ann: Rec;
+  let bob: Rec;
+  let otr: Rec;
+  let prog: Rec;
+
+  // A dedicated fleet on a plan of its own: weeks from Sunday, $1,750 at
+  // least, and 5 cents a mile on top with no accident in 90 days.
+  beforeAll(async () => {
+    plan = await ok(
+      send(owner, "POST", "/v1/pay-plans", {
+        name: "Dedicated",
+        payRates: {
+          loadedRatePerMile: 0.5,
+          deadheadRatePerMile: 0.5,
+          extraStopFee: 0,
+          detentionRatePerHour: 0,
+          freeDwellMinutes: 120,
+          lateGraceMinutes: 60,
+        },
+        paySchedule: weekly,
+      }),
+      201,
+    );
+    await ok(
+      send(owner, "PUT", `/v1/pay-plans/${plan.id}/minimum-pay`, {
+        basis: "pay",
+        amount: 1750,
+        startsOn: plus(today, -30),
+      }),
+    );
+    const fleet = await ok(send(owner, "POST", "/v1/fleets", { name: "Dedicated", payPlanId: plan.id }), 201);
+    ann = await newDriver({ fleetId: fleet.id });
+    bob = await newDriver({ fleetId: fleet.id });
+    otr = await newDriver();
+    for (const d of [ann, bob, otr]) await haul(d.id, plus(last.from, 2), 2000);
+    prog = await program(
+      {
+        who: { payPlanIds: [plan.id] },
+        musts: [NONE_IN_90],
+        base: { basis: "per_mile", rate: 0.05 },
+      },
+      { name: "Weekly safety bonus", category: "safety", period: "pay_period", startsOn: plus(sunday, -21) },
+    );
+  });
+
+  it("is paid on the week's statement, on top of the plan's minimum", async () => {
+    await record(bob.id, { kind: "accident", occurredOn: plus(last.to, -60), finding: "preventable" });
+    const { items } = await review(prog.id);
+    const key = `period:${last.from}`;
+    expect(items).toMatchObject([{ driverId: ann.id, key, ...last, result: { amount: 100 } }]);
+    await ok(decide("approved", [{ programId: prog.id, driverId: ann.id, key, seen: 100 }]));
+    await refused(
+      decide("approved", [{ programId: prog.id, driverId: ann.id, key, seen: 100 }]),
+      409,
+      "bonus-decided",
+    );
+    const draft = (driverId: string, extra = {}) =>
+      ok(send(owner, "POST", "/v1/settlements", { driverId, ...extra }), 201);
+    const s = await draft(ann.id);
+    expect(s).toMatchObject({ periodStart: last.from, periodEnd: last.to, netPay: 1850 });
+    const lines = s.lines as Rec[];
+    expect(lines.find((l) => l.kind === "minimum_pay")).toMatchObject({ amount: 750 });
+    expect(lines.find((l) => l.kind === "adjustment")).toMatchObject({
+      amount: 100,
+      description: expect.stringMatching(/^Weekly safety bonus, [A-Z][a-z]{2} \d+ to .*\d{4}$/),
+    });
+    // The accident costs the bonus, never the minimum.
+    expect((await draft(bob.id)).netPay).toBe(1750);
+    // Another plan has neither.
+    expect((await draft(otr.id, { periodStart: last.from, periodEnd: last.to })).netPay).toBe(1000);
+  });
+
+  it("shows who is clear, and from when the others are", async () => {
+    const out = await ok(send(owner, "GET", `/v1/bonus-programs/${prog.id}/results?on=${last.to}`));
+    expect(out).toMatchObject({ ...last, over: true });
+    const of = (id: string) => (out.items as Rec[]).find((i) => i.driverId === id) as Rec;
+    expect(out.items).toHaveLength(2);
+    expect(of(ann.id)).toMatchObject({ award: { amount: 100 }, result: { musts: [{ met: true }] } });
+    expect(of(bob.id)).toMatchObject({
+      award: null,
+      result: { amount: 0, musts: [{ met: false, days: 90, clearOn: plus(last.to, 30) }] },
+    });
+    const now = await ok(send(owner, "GET", `/v1/drivers/${bob.id}/bonuses`));
+    expect((now.current as Rec[]).find((c) => c.program.id === prog.id)).toMatchObject({
+      from: sunday,
+      to: plus(sunday, 6),
+      rules: { musts: [NONE_IN_90], who: { payPlanIds: null } },
+      result: { musts: [{ met: false, clearOn: plus(last.to, 30) }] },
+    });
+  });
+
+  it("brings a paid week back when an accident of the days before comes to light", async () => {
+    const accident = await record(ann.id, {
+      kind: "accident",
+      occurredOn: plus(last.from, -30),
+      finding: "preventable",
+    });
+    expect((await review(prog.id)).items).toMatchObject([
+      { driverId: ann.id, status: "changed", result: { amount: 0 }, award: { amount: 100 } },
+    ]);
+    await ok(send(safety, "POST", `/v1/safety-records/${accident.id}/void`, { reason: "Another driver" }));
+    expect((await review(prog.id)).items).toEqual([]);
+  });
+
+  it("pays no day twice after the pay schedule changes", async () => {
+    // Weeks from Monday now, which cross the week that was paid.
+    await ok(
+      send(owner, "PATCH", `/v1/pay-plans/${plan.id}`, {
+        paySchedule: { ...weekly, anchor: plus(last.from, 1) },
+      }),
+    );
+    await haul(ann.id, plus(last.from, -2), 100);
+    const { items } = await review(prog.id);
+    const cut = { from: plus(last.from, -6), to: plus(last.from, -1) };
+    expect(items).toMatchObject([{ driverId: ann.id, ...cut, result: { amount: 5 } }]);
+    const key = `period:${cut.from}`;
+    await ok(decide("approved", [{ programId: prog.id, driverId: ann.id, key, seen: 5 }]));
+    expect((await review(prog.id)).items).toEqual([]);
+    // The week that was paid is still followed over its own days.
+    await haul(ann.id, last.to, 100);
+    expect((await review(prog.id)).items).toMatchObject([
+      { status: "changed", ...last, result: { amount: 105 }, award: { amount: 100 } },
+    ]);
+  });
+
+  it("takes new rules for periods that begin from tomorrow, and any first and last day", async () => {
+    const base = { basis: "per_mile", rate: 0.06 };
+    const out = await ok(
+      send(owner, "PATCH", `/v1/bonus-programs/${prog.id}`, { rules: { base }, endsOn: plus(today, 9) }),
+    );
+    expect(out).toMatchObject({ endsOn: plus(today, 9), next: { from: plus(today, 1), rules: { base } } });
+  });
+
+  it("is tried on past weeks, and refuses what is kept by the month", async () => {
+    const ask = (rules: Record<string, unknown>) =>
+      send(owner, "POST", "/v1/bonus-programs/preview", { period: "pay_period", rules, ...last });
+    const base = { basis: "amount", rate: 10 };
+    const who = { driverIds: [otr.id] };
+    expect(await ok(ask({ who, base }))).toMatchObject({ total: 10, periods: [{ total: 10 }] });
+    await refused(ask({ base, musts: [{ measure: "fuel_mpg", goal: 7 }] }), 400, "validation");
+    await refused(ask({ base, musts: [{ measure: "miles", goal: 7, days: 90 }] }), 400, "validation");
+  });
+
+  it("gives what older rules and decisions lack", async () => {
+    const [version] = await t.db
+      .select()
+      .from(bonusProgramVersion)
+      .where(eq(bonusProgramVersion.programId, prog.id));
+    const old = { ...version?.rules, musts: [{ measure: "preventable_accidents", goal: 0 }] };
+    await t.db
+      .update(bonusProgramVersion)
+      .set({ rules: old as never })
+      .where(eq(bonusProgramVersion.programId, prog.id));
+    const now = await ok(send(owner, "GET", `/v1/bonus-programs/${prog.id}`));
+    expect(ProgramOut.parse(now).rules.musts).toEqual([{ ...NONE_IN_90, days: null }]);
+  });
+});
+
 // After everything above, on the records it left.
 it("opens its lists at any page and counts them", async () => {
   await expectPages(t.app, owner, "/v1/bonus-awards");

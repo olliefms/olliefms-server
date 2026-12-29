@@ -4,12 +4,13 @@ The admin and deployer guide to bonus pay: safety, performance, fuel, clean insp
 referral, anniversary and sign-on bonuses, or any other a company thinks of. OllieFMS
 keeps score from the trips and records, shows drivers where they stand, and puts what the
 office approves on the [pay statement](settlements.md). The decisions behind it are BN1 to
-BN18 in [bonuses.md](../design/bonuses.md).
+BN23 in [bonuses.md](../design/bonuses.md).
 
 Nothing is paid until a company sets up a program and approves what it comes to. Bonuses
 are part of the `driver_pay` [feature](feature-switches.md); the safety record and driver
 measures are always there. There is no environment variable. Upgrading runs the migration
-`bonuses`, which only adds tables. The `compliance:*` [scopes](../scopes.md) now also cover
+`bonuses`, which only adds tables; `pay_period_bonuses` (0115) then allows pay-period programs. Set the
+first of those up once every copy of the server runs the new version: an older one can't read them. The `compliance:*` [scopes](../scopes.md) now also cover
 the safety record and driver measures: look at who holds them in an external identity
 provider.
 
@@ -46,8 +47,8 @@ a mile with no preventable accident or violation, and on top 1 cent a mile at 95
 | Part | What it says |
 | --- | --- |
 | `who` | `classifications` (company drivers when left out; `null`: any), `driverIds`, `fleetIds` (drivers in one of these [fleets](fleets.md)), `payPlanIds` (drivers paid now by one of these [pay plans](pay-plans.md)), and `minDaysEmployed` by the period's end. A driver has to fit all that are given |
-| `period` | `month`, `quarter` or `year` by the calendar, or `event`. It never changes |
-| `musts` | Miss one and the bonus pays nothing |
+| `period` | `pay_period`, `month`, `quarter` or `year` by the calendar, or `event`. It never changes |
+| `musts` | Miss one and the bonus pays nothing. With `days`, it looks back further than the period ([below](#a-weekly-bonus-on-top-of-a-weekly-minimum)) |
 | `base` | What it pays when the musts are met |
 | `extras` | What it pays on top, each by itself, at the best step reached |
 | `maxAmount` | The most for one period |
@@ -63,6 +64,55 @@ A driver earns a period's bonus if they still worked at the company on its last 
 had a trip in it. Trips count on the day they were delivered, in the driver's pay time
 zone, once completed. Each of a team gets all the trip's miles, as in their pay.
 
+### A weekly bonus on top of a weekly minimum
+
+A dedicated fleet, paid by the week, that guarantees $1,750 and pays 5 cents a mile on top to
+whoever had no preventable accident in 90 days:
+
+1. Give the fleet a [pay plan](pay-plans.md) of its own, with its rates and weekly
+   `paySchedule`, and put the [fleet](fleets.md) on it. Drivers elsewhere keep theirs.
+2. `PUT /v1/pay-plans/{id}/minimum-pay` with `{ "basis": "pay", "amount": 1750 }`. Bonuses don't
+   count towards a minimum unless you say so (`countsBonuses`), so they come on top.
+3. `POST /v1/bonus-programs`:
+
+```json
+{
+  "name": "Weekly safety bonus",
+  "category": "safety",
+  "period": "pay_period",
+  "startsOn": "2027-01-03",
+  "rules": {
+    "who": { "payPlanIds": ["…"] },
+    "musts": [{ "measure": "preventable_accidents", "goal": 0, "days": 90 }],
+    "base": { "basis": "per_mile", "rate": 0.05 }
+  }
+}
+```
+
+**`pay_period`** is each driver's own, by the schedule of their pay plan or the company; without
+one, the week from Sunday to Saturday. A driver who settles through another goes by that
+driver's. `startsOn` and `endsOn` can be any day, and a period is cut to them: begin on the
+first day of a period so that a set amount isn't paid for half a week.
+
+Approve the week's bonuses before its statements. One approved later goes on the next
+statement. After a change of pay schedule, the weeks not decided yet are counted by the new
+one, and days already decided are left out, so a first period can be short. Approve the
+old ones before you change it.
+
+**`days`** counts that many days up to the period's last day, from 1 to 1096, and never fewer
+than the period. It is for what comes from the safety record: `preventable_accidents`,
+`violations`, `failed_inspections`, `complaints` and `clean_inspections`. A must can be there
+once for each number of days, such as none in 90 and at most one in 365.
+
+- A driver who misses it earns nothing until enough days have passed. `clearOn` is the first
+  day they are clear if nothing more happens: a period that ends then or later pays again.
+  Drivers see it too, with the record that counts.
+- Records from before the program began count.
+- A record nobody has decided holds up every period that looks back at it. Decide it, or pay by
+  hand with a reason.
+- Correct or void a record, and every decided period that looked back at it comes up again as
+  `changed`.
+
 ### What can be measured
 
 | Measure | From |
@@ -75,7 +125,8 @@ zone, once completed. Each of a team gets all the trip's miles, as in their pay.
 | `fuel_mpg`, `idle_percent`, `speeding_events`, `hard_braking_events`, `safety_score` | The monthly driver measures |
 
 For accidents, violations, failed inspections, complaints, idling, speeding and braking
-the goal is a most; for the others it is a least.
+the goal is a most; for the others it is a least. The monthly driver measures can't be
+used with `pay_period`.
 
 With nothing to measure, a must is met and an extra pays nothing.
 
@@ -108,8 +159,8 @@ would have cost. It saves nothing.
 ### Changing or ending one
 
 `PATCH /v1/bonus-programs/{id}`. New rules count from the next period (for events, from
-tomorrow), so what drivers are working towards stays as they were told; `next` shows them
-until then. `endsOn` is the last day of a period, today or later. Installments promised
+tomorrow; for pay periods, for those that begin from tomorrow), so what drivers are working towards stays as they were told; `next` shows them
+until then. `endsOn` is the last day of a period (any day for pay periods and events), today or later. Installments promised
 before a program ended still come due. A program set up by mistake can be deleted while
 none of its bonuses were decided.
 
@@ -159,7 +210,7 @@ paperwork, name the load's delivery stop. `DELETE` counts it again. Drivers read
 From the day after a period ends (by the driver's own time zone), `GET /v1/bonus-awards/review`
 (`driver-settlements:read`) lists what waits for the office, and holders of that scope get
 a `bonus.review_ready` notification. It looks back 3 months, 2 quarters, a year, or 100
-days for events; `from` looks back further. Drivers who earned nothing aren't on it: see
+days for pay periods and events; `from` looks back further. Drivers who earned nothing aren't on it: see
 `GET /v1/bonus-programs/{id}/results`.
 
 | `status` | What it means | What to do |

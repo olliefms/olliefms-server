@@ -22,6 +22,8 @@ import { midnight } from "../fleet/days.js";
 import { wallClockMs } from "../loads/time.js";
 import { payBases } from "../payPlans/resolve.js";
 import { payOf } from "../policy/trips.js";
+import { tenantPaySchedule } from "../settlements/compute.js";
+import type { PaySchedule } from "../settlements/schedule.js";
 import { findTrips } from "../trips/store.js";
 import {
   type BonusRules,
@@ -30,6 +32,7 @@ import {
   type Employee,
   measuresOf,
   monthsIn,
+  plusDays,
   type Span,
   type TripFact,
 } from "./rules.js";
@@ -48,7 +51,12 @@ const parts = <T>(all: T[]): T[][] =>
 const localDay = (at: Date, zone: string) =>
   new Date(wallClockMs(at.getTime(), zone)).toISOString().slice(0, 10);
 
-export type CrewMember = Employee & { zone: string; principalId: string | null };
+export type CrewMember = Employee & {
+  zone: string;
+  principalId: string | null;
+  // Of the statement that pays them. Null: none is set.
+  schedule: PaySchedule | null;
+};
 
 export const today = (zone: string, now = new Date()) => localDay(now, zone);
 
@@ -66,18 +74,20 @@ export async function crewOf(db: Db, ids?: string[]): Promise<CrewMember[]> {
       terminatedOn: driver.terminatedOn,
       archivedAt: driver.archivedAt,
       principalId: driver.principalId,
+      through: driver.settlesThroughDriverId,
       tz: terminal.timezone,
     })
     .from(driver)
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))
     .where(ids ? inArray(driver.id, ids) : undefined)
     .orderBy(driver.name, driver.id);
-  const bases = await payBases(
-    db,
-    rows.map((d) => d.id),
-  );
-  return rows.map(({ archivedAt, tz, ...d }) => ({
+  const bases = await payBases(db, [
+    ...new Set(rows.flatMap((d) => (d.through ? [d.id, d.through] : [d.id]))),
+  ]);
+  const company = await tenantPaySchedule(db);
+  return rows.map(({ archivedAt, tz, through, ...d }) => ({
     ...d,
+    schedule: bases.get(through ?? d.id)?.schedule ?? company,
     payPlanId: bases.get(d.id)?.plan?.id ?? null,
     zone: tz ?? home,
     archivedOn: archivedAt && localDay(archivedAt, tz ?? home),
@@ -114,6 +124,8 @@ export type Needs = {
   pay: boolean;
   safety: boolean;
   measures: boolean;
+  // How many days before a period its safety record is read from.
+  lookback: number;
 };
 export function needsOfRules(all: BonusRules[]): Needs {
   const m = new Set(all.flatMap((r) => [...measuresOf(r)]));
@@ -139,6 +151,7 @@ export function needsOfRules(all: BonusRules[]): Needs {
     measures: (
       ["fuel_mpg", "idle_percent", "speeding_events", "hard_braking_events", "safety_score"] as const
     ).some((x) => m.has(x)),
+    lookback: Math.max(0, ...all.flatMap((r) => r.musts.map((x) => x.days ?? 0))),
   };
 }
 
@@ -380,7 +393,7 @@ export async function factsOf(
         and(
           inArray(driverSafetyRecord.driverId, ids),
           isNull(driverSafetyRecord.voidedAt),
-          gte(driverSafetyRecord.occurredOn, span.from),
+          gte(driverSafetyRecord.occurredOn, plusDays(span.from, -needs.lookback)),
           lte(driverSafetyRecord.occurredOn, span.to),
         ),
       )

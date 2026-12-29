@@ -75,7 +75,26 @@ export const RulesIn = z
       .strict()
       .prefault({}),
     musts: z
-      .array(z.object({ measure: Measure, goal }).strict())
+      .array(
+        z
+          .object({
+            measure: Measure,
+            goal,
+            days: z
+              .number()
+              .int()
+              .min(1)
+              .max(1096)
+              .nullable()
+              .default(null)
+              .openapi({
+                description:
+                  "Counted over so many days up to the period's last day, such as none in 90 days, and never over " +
+                  "less than the period. Only for what is counted from the safety record. null: over the period",
+              }),
+          })
+          .strict(),
+      )
       .max(20)
       .default([])
       .openapi({ description: "Every one has to be met for anything to be paid" }),
@@ -161,10 +180,15 @@ export const ProgramCreate = z
     category: z.enum(BONUS_CATEGORIES),
     description: description.optional().openapi({ description: "For the drivers" }),
     period: z.enum(BONUS_PERIODS).openapi({
-      description: "Calendar months, quarters or years; event: paid when something happens. Never changes",
+      description:
+        "Calendar months, quarters or years. pay_period: each driver's own, by the pay schedule of their pay plan or " +
+        "the company; without one, weeks from Sunday to Saturday. event: paid when something happens. Never changes",
     }),
-    startsOn: day.openapi({ description: "For a month, quarter or year: its first day" }),
-    endsOn: day.nullable().optional().openapi({ description: "The last day; for a period, its last day" }),
+    startsOn: day.openapi({ description: "For a month, quarter or year: its first day. Otherwise any day" }),
+    endsOn: day
+      .nullable()
+      .optional()
+      .openapi({ description: "The last day; for a month, quarter or year, its last day" }),
     rules: RulesIn,
   })
   .strict()
@@ -176,7 +200,9 @@ export const ProgramPatchBody = z
     description: description.optional(),
     endsOn: day.nullable().optional(),
     rules: RulesIn.optional().openapi({
-      description: "All of them. They count from the next period; paid by the event, from tomorrow",
+      description:
+        "All of them. They count from the next period; paid by the event, from tomorrow; by the pay period, for " +
+        "those that begin from tomorrow",
     }),
   })
   .strict()
@@ -264,7 +290,7 @@ const Rules = z
       payPlanIds: z.array(z.string()).nullable(),
       minDaysEmployed: z.number().int().nullable(),
     }),
-    musts: z.array(z.object({ measure: Measure, goal: z.number() })),
+    musts: z.array(z.object({ measure: Measure, goal: z.number(), days: z.number().int().nullable() })),
     base: z.object({ basis: z.enum(BONUS_BASES), rate: z.number() }).nullable(),
     extras: z.array(
       z.object({
@@ -348,7 +374,24 @@ export const Result = z
         }),
       )
       .openapi({ description: "What is missing" }),
-    musts: z.array(z.object({ measure: z.enum(MEASURE_NAMES), goal: z.number(), met: z.boolean() })),
+    musts: z.array(
+      z.object({
+        measure: z.enum(MEASURE_NAMES),
+        goal: z.number(),
+        days: z.number().int().nullable().openapi({
+          description: "Counted over so many days up to the period's last; null: over the period",
+        }),
+        met: z.boolean(),
+        clearOn: z
+          .string()
+          .nullable()
+          .openapi({
+            description:
+              "For one missed over so many days: the first day it is met again if nothing more happens. Periods that " +
+              "end from then on can be earned",
+          }),
+      }),
+    ),
     base: Part.nullable(),
     extras: z.array(
       z.object({
@@ -364,6 +407,7 @@ export const Result = z
     measured: z.array(
       z.object({
         measure: z.enum(MEASURE_NAMES),
+        days: z.number().int().nullable().openapi({ description: "As the must has it" }),
         value: z.number().nullable().openapi({ description: "null: nothing to measure" }),
         good: z.number().nullable(),
         of: z.number().nullable(),
@@ -444,7 +488,11 @@ export const ReviewOut = z
   .openapi("BonusReview");
 export const ResultsOut = z
   .object({
-    from: z.string(),
+    from: z.string().openapi({
+      description:
+        "By the pay period: that of the program's drivers when all share one, else the company's. A driver paid by " +
+        "another schedule has their own periods that touch it, each with its days",
+    }),
     to: z.string(),
     over: z.boolean().openapi({ description: "The period has ended" }),
     items: z.array(z.object({ ...due, result: Result, award: Decision.nullable() })),

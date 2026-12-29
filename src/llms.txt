@@ -1090,11 +1090,12 @@ throughout) to say how many days the driver wasn't available. Approval answers 4
 `needsReview` or `rateMissing`. Event `minimum_pay_terms.updated` (`pay:read`).
 
 Bonuses. A program: GET/POST /v1/bonus-programs, GET/PATCH/DELETE …/{id} (`driver-settlements:read`; writes
-`pay:write`) `{name, category, description (drivers read it), period month|quarter|year|event, startsOn, endsOn,
-rules}`; rules `{who {classifications (default company; null any), driverIds, fleetIds, payPlanIds, minDaysEmployed}, musts [{measure, goal}],
+`pay:write`) `{name, category, description (drivers read it), period pay_period|month|quarter|year|event, startsOn, endsOn,
+rules}`; rules `{who {classifications (default company; null any), driverIds, fleetIds, payPlanIds, minDaysEmployed}, musts [{measure, goal, days?}],
 base {basis per_mile|amount|percent, rate}, extras [{measure, basis, steps [{goal, rate}]}], maxAmount, graceMinutes 15,
 paperworkHours 24}`, or for period event `rules.event` `{on clean_inspection|anniversary|hired|referral, …}`. Every
-must has to be met; each extra pays by itself at its best step. New rules count from the next period (`next`). Try
+must has to be met, with `days` over so many days up to the period's last (safety record only; `clearOn` in a result:
+the day a driver is clear again); pay_period is each driver's own, by their pay schedule; each extra pays by itself at its best step. New rules count from the next period (`next`). Try
 rules on past months: POST …/preview `{period, rules, from, to}`, which saves nothing. GET …/{id}/results?on=day: every
 driver. GET /v1/bonus-awards/review: what waits for the office, `status` to_review|waiting (`result.waiting` says for
 what)|changed. POST /v1/bonus-awards `{decision approved|declined, items [{programId, driverId, key, seen, amount?,

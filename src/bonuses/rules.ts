@@ -5,6 +5,7 @@ import type {
   SafetyFinding,
   SafetyKind,
 } from "../db/schema/index.js";
+import { type PaySchedule, periodOf } from "../settlements/schedule.js";
 
 // Driver bonuses (docs/design/bonuses.md): what a program's rules are, the
 // periods they run by, and what a driver's record comes to under them. Pure:
@@ -62,7 +63,9 @@ export type BonusRules = {
     minDaysEmployed: number | null;
   };
   // Every one has to be met for anything to be paid.
-  musts: Array<{ measure: Measure; goal: number }>;
+  // days: counted over so many days up to the period's last, however short the
+  // period; null: over the period.
+  musts: Array<{ measure: Measure; goal: number; days: number | null }>;
   // Paid when the musts are met.
   base: { basis: BonusBasis; rate: number } | null;
   // Each pays by itself, at the best step reached.
@@ -91,20 +94,56 @@ export const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
 
 const MONTHS = { month: 1, quarter: 3, year: 12 } as const;
-export type MeasuredPeriod = keyof typeof MONTHS;
+export type CalendarPeriod = keyof typeof MONTHS;
 
 // The calendar month, quarter or year that holds a day.
-export function periodAt(period: MeasuredPeriod, day: string): Span {
+export function periodAt(period: CalendarPeriod, day: string): Span {
   const size = MONTHS[period];
   const y = Number(day.slice(0, 4));
   const m = Math.floor((Number(day.slice(5, 7)) - 1) / size) * size;
   return { from: dayOf(Date.UTC(y, m, 1)), to: dayOf(Date.UTC(y, m + size, 0)) };
 }
 // The periods from one day to another, oldest first, each whole.
-export function periodsIn(period: MeasuredPeriod, from: string, to: string): Span[] {
+export function periodsIn(period: CalendarPeriod, from: string, to: string): Span[] {
   const out: Span[] = [];
   for (let p = periodAt(period, from); p.from <= to; p = periodAt(period, plusDays(p.to, 1))) out.push(p);
   return out;
+}
+
+// For a driver with no pay schedule of their own or the company's: weeks from
+// Sunday to Saturday.
+const WEEKLY: PaySchedule = { frequency: "weekly", payDayOffsetDays: 0 };
+export const payPeriodAt = (schedule: PaySchedule | null, day: string): Span => {
+  const p = periodOf(schedule ?? WEEKLY, day);
+  return { from: p.start, to: p.end };
+};
+export const overlaps = (a: Span, b: Span) => a.from <= b.to && b.from <= a.to;
+// A driver's pay periods that touch some days, cut to the days a program runs
+// and by the periods decided already: after a change of schedule the new
+// periods cross the old ones, and no day may be paid twice.
+export function payPeriodsIn(
+  schedule: PaySchedule | null,
+  asked: Span,
+  runs: { from: string; to: string | null },
+  decided: readonly Span[],
+): Span[] {
+  const out: Span[] = [];
+  const done = [...decided].sort((a, b) => a.from.localeCompare(b.from));
+  for (
+    let p = payPeriodAt(schedule, asked.from);
+    p.from <= asked.to;
+    p = payPeriodAt(schedule, plusDays(p.to, 1))
+  ) {
+    let from = p.from < runs.from ? runs.from : p.from;
+    const to = runs.to !== null && runs.to < p.to ? runs.to : p.to;
+    for (const d of done) {
+      if (d.to < from || d.from > to) continue;
+      if (d.from > from) out.push({ from, to: plusDays(d.from, -1) });
+      from = plusDays(d.to, 1);
+    }
+    if (from <= to) out.push({ from, to });
+  }
+  return out.filter((s) => overlaps(s, asked));
 }
 // The first day of each month in a span.
 export const monthsIn = (s: Span) => periodsIn("month", s.from, s.to).map((p) => p.from);
@@ -119,6 +158,14 @@ export function periodName(period: BonusPeriod, s: Span): string {
   const y = s.from.slice(0, 4);
   if (period === "year") return y;
   if (period === "quarter") return `Q${Math.ceil(Number(s.from.slice(5, 7)) / 3)} ${y}`;
+  if (period === "pay_period" && s.from !== s.to) {
+    // "Dec 20 to 26, 2026", "Dec 27 to Jan 2, 2027".
+    const at = (day: string, o: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-US", { ...o, timeZone: "UTC" }).format(Date.parse(day));
+    const end = s.from.slice(0, 7) === s.to.slice(0, 7) ? at(s.to, { day: "numeric" }) : undefined;
+    const short = { month: "short", day: "numeric" } as const;
+    return `${at(s.from, short)} to ${end ?? at(s.to, short)}, ${s.to.slice(0, 4)}`;
+  }
   // "March 2027", or for an event its day, "Mar 5, 2027".
   const parts: Intl.DateTimeFormatOptions =
     period === "month"
@@ -227,6 +274,8 @@ export type Item = {
 };
 export type Measured = {
   measure: Measure;
+  // As the must has it: over how many days, instead of the period.
+  days: number | null;
   // Null: nothing to measure.
   value: number | null;
   // For a percent worked out here: so many of so many.
@@ -248,7 +297,15 @@ export type BonusResult = {
   // As things stand, leaving out what is missing.
   soFar: number;
   waiting: Waiting[];
-  musts: Array<{ measure: Measure; goal: number; met: boolean }>;
+  // clearOn: for a must missed over so many days, the first day it is met again
+  // if nothing more happens. Null: met, or it counts the period alone.
+  musts: Array<{
+    measure: Measure;
+    goal: number;
+    days: number | null;
+    met: boolean;
+    clearOn: string | null;
+  }>;
   base: BonusPart | null;
   extras: Array<{
     measure: Measure;
@@ -277,6 +334,8 @@ type Found = Measured & {
   waiting: Waiting[];
   // The exact number, for the comparison; value is rounded for people.
   exact: number | null;
+  // The days of a safety record that were counted, latest first.
+  counted: string[];
 };
 
 // Rounded so that it never looks better than it is.
@@ -302,10 +361,14 @@ const SAFETY_MEASURES: Partial<Record<Measure, { kind: SafetyKind; finding: Safe
   clean_inspections: { kind: "roadside_inspection", finding: "clean" },
 };
 
-function measureOf(m: Measure, r: BonusRules, f: DriverFacts, span: Span): Found {
+// So many days up to the period's last, and never less than the period.
+const reachOf = (span: Span, days: number | null) => Math.max(days ?? 0, daysBetween(span.from, span.to) + 1);
+
+function measureOf(m: Measure, days: number | null, r: BonusRules, f: DriverFacts, span: Span): Found {
   const waiting: Waiting[] = [];
   const against: Item[] = [];
   const excused: Item[] = [];
+  const counted: string[] = [];
   const closed = f.trips.filter((t) => !t.open);
   const tripsWait = () => {
     for (const t of f.trips)
@@ -313,7 +376,9 @@ function measureOf(m: Measure, r: BonusRules, f: DriverFacts, span: Span): Found
   };
   const done = (exact: number | null, good: number | null = null, of: number | null = null): Found => ({
     measure: m,
+    days,
     exact,
+    counted,
     value: exact === null ? null : shown(m, exact),
     good,
     of,
@@ -325,12 +390,12 @@ function measureOf(m: Measure, r: BonusRules, f: DriverFacts, span: Span): Found
 
   const kept = SAFETY_MEASURES[m];
   if (kept) {
-    let n = 0;
+    const since = plusDays(span.to, 1 - reachOf(span, days));
     for (const s of f.safety) {
-      if (s.kind !== kept.kind) continue;
+      if (s.kind !== kept.kind || s.day < since || s.day > span.to) continue;
       if (s.finding === null) waiting.push({ for: "finding", recordId: s.id, day: s.day });
       if (s.finding !== kept.finding) continue;
-      n++;
+      counted.push(s.day);
       if (MEASURES[m].better === "lower")
         against.push({
           day: s.day,
@@ -343,7 +408,8 @@ function measureOf(m: Measure, r: BonusRules, f: DriverFacts, span: Span): Found
           excused: null,
         });
     }
-    return done(n);
+    counted.sort((a, b) => b.localeCompare(a));
+    return done(counted.length);
   }
 
   switch (m) {
@@ -482,9 +548,13 @@ const once = (list: Waiting[]) => {
 // What a driver's period comes to. The facts are the period's own.
 export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): BonusResult {
   const waiting: Waiting[] = [];
-  const found = new Map<Measure, Found>();
-  for (const m of measuresOf(r)) found.set(m, measureOf(m, r, f, span));
-  const get = (m: Measure) => found.get(m) as Found;
+  const found = new Map<string, Found>();
+  const get = (m: Measure, days: number | null = null) => {
+    const key = `${m}:${days}`;
+    const v = found.get(key) ?? measureOf(m, days, r, f, span);
+    found.set(key, v);
+    return v;
+  };
   const noTrips = f.trips.length === 0;
 
   if (r.who.minDaysEmployed !== null && d.hiredOn === null) waiting.push({ for: "hire_date" });
@@ -493,15 +563,17 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
     for (const t of f.trips) waiting.push({ for: "trip_open", tripId: t.id, tripNumber: t.number });
 
   let failed = noTrips;
-  const musts = r.musts.map(({ measure, goal }) => {
-    const v = get(measure);
+  const musts = r.musts.map(({ measure, goal, days }) => {
+    const v = get(measure, days);
     const met = v.exact === null || reaches(measure, v.exact, goal);
     const settled =
       v.waiting.length === 0 ||
       (ONLY_GROWS.has(measure) && v.exact !== null && met === (MEASURES[measure].better === "higher"));
     if (!settled) waiting.push(...v.waiting);
     else if (!met) failed = true;
-    return { measure, goal, met };
+    // Clear once the record that is one too many is out of the days counted.
+    const last = days !== null && !met && MEASURES[measure].better === "lower" && v.counted[Math.floor(goal)];
+    return { measure, goal, days, met, clearOn: last ? plusDays(last, reachOf(span, days)) : null };
   });
   const met = !noTrips && musts.every((m) => m.met);
 
@@ -568,7 +640,7 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
     musts,
     base,
     extras,
-    measured: [...found.values()].map(({ waiting: _, exact: __, ...m }) => m),
+    measured: [...found.values()].map(({ waiting: _, exact: __, counted: ___, ...m }) => m),
     capped,
     noTrips,
     notEmployed: false,
@@ -585,12 +657,13 @@ export const withoutPay = (r: BonusResult): BonusResult => ({
   notEmployed: true,
 });
 
-// The part of a driver's facts that belongs to a span.
+// The part of a driver's facts that belongs to a span. The safety record stays
+// whole, for the musts that look back further.
 export const factsIn = (f: DriverFacts, s: Span): DriverFacts => {
   const within = (day: string) => day >= s.from && day <= s.to;
   return {
     trips: f.trips.filter((t) => within(t.day)),
-    safety: f.safety.filter((r) => within(r.day)),
+    safety: f.safety,
     measures: f.measures.filter((m) => within(m.month)),
   };
 };
@@ -710,6 +783,15 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
 // Far above any bonus: 2 meant as cents is caught.
 const MOST_PER_MILE = 1;
 
+// Measures of other systems, one value for a month (driver_measure).
+const MONTHLY: ReadonlySet<Measure> = new Set<Measure>([
+  "fuel_mpg",
+  "idle_percent",
+  "speeding_events",
+  "hard_braking_events",
+  "safety_score",
+]);
+
 export type Fault = { path: string; message: string };
 // What is wrong with a program's rules beyond the shape of each field.
 export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
@@ -724,6 +806,15 @@ export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
       say("event", "a program paid by the event has no musts, base, extras or maxAmount");
   } else {
     if (r.event) say("event", "only a program whose period is event has one");
+    if (period === "pay_period")
+      for (const [list, items] of [
+        ["musts", r.musts],
+        ["extras", r.extras],
+      ] as const)
+        items.forEach((x, i) => {
+          if (MONTHLY.has(x.measure))
+            say(`${list}.${i}.measure`, "is kept by the month: use a month, a quarter or a year");
+        });
     if (!r.base && !r.extras.length) say("base", "say what it pays: a base, extras or both");
   }
   const rateFits = (path: string, basis: BonusBasis, rate: number) => {
@@ -733,8 +824,10 @@ export function faultsOf(period: BonusPeriod, r: BonusRules): Fault[] {
   if (r.base) rateFits("base.rate", r.base.basis, r.base.rate);
   r.musts.forEach((m, i) => {
     goalFits(`musts.${i}.goal`, m.measure, m.goal);
-    if (r.musts.findIndex((o) => o.measure === m.measure) !== i)
-      say(`musts.${i}.measure`, "each measure once");
+    if (r.musts.findIndex((o) => o.measure === m.measure && o.days === m.days) !== i)
+      say(`musts.${i}.measure`, "each measure once, or once for each number of days");
+    if (m.days !== null && !SAFETY_MEASURES[m.measure])
+      say(`musts.${i}.days`, "only what is counted from the safety record looks back");
   });
   r.extras.forEach((e, i) => {
     if (r.extras.findIndex((o) => o.measure === e.measure) !== i)

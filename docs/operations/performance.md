@@ -24,7 +24,8 @@ Spending is left out while the company has expenses switched off.
 
 - **Trips and miles**: trips delivered in those days and not cancelled, by the
   day of delivery. `tripsWithoutMiles` are those
-  lacking their loaded or their empty miles.
+  lacking their loaded or their empty miles. The needs-attention list has them
+  as `trip_miles_missing` ([attention.md](attention.md)).
 - **On time**: stops of loads the truck arrived at in those days, by the end of
   the appointment. Those with no booked time are left out.
 - **Revenue**: all revenue lines of the loads delivered in those days, invoiced

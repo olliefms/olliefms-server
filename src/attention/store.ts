@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import { missingLoads } from "../carrierStatements/loads.js";
 import { PARKED_LESS_MINUTES } from "../core/auth/deviceScopes.js";
 import { type Reach, reachFilter } from "../core/auth/reach.js";
@@ -9,6 +9,7 @@ import {
   customer,
   driver,
   driverHours,
+  expense,
   factoringSchedule,
   factoringScheduleInvoice,
   invoice,
@@ -22,6 +23,8 @@ import {
   paymentApplication,
   position,
   SERVICE_STOP_KINDS,
+  settlement,
+  settlementLine,
   trailer,
   trip,
   tripStop,
@@ -1097,6 +1100,119 @@ async function unconfirmedItems(ctx: Ctx): Promise<Candidate[]> {
   return out;
 }
 
+// ---- miles nobody has ----
+
+// As far back as the office app's figures reach: 13 weeks and the 13 before.
+const MILES_DAYS = 182;
+const MOST_MILES = 500;
+// The calculated ones come a little after the last stop's time does.
+const MILES_WAIT = HOUR;
+
+// Delivered trips lacking their loaded or empty miles: revenue per mile, fuel tax
+// and bonuses lack them too. Not those an approved statement counts, whose miles
+// can't be entered any more (assertNotSettled, src/settlements/lock.ts).
+async function milesItems(ctx: Ctx): Promise<Candidate[]> {
+  const { db, now } = ctx;
+  // Only somebody who changes trips can enter them.
+  if (ctx.trips.kind !== "all") return [];
+  const rows = await db
+    .select({
+      id: trip.id,
+      tripNumber: trip.tripNumber,
+      deliveredAt: trip.deliveredAt,
+      completedAt: trip.completedAt,
+      loaded: trip.loadedMiles,
+      deadhead: trip.deadheadMiles,
+      truckId: trip.truckId,
+      unitNumber: truck.unitNumber,
+      driverId: trip.driverId,
+      driverName: driver.name,
+    })
+    .from(trip)
+    .leftJoin(truck, eq(truck.id, trip.truckId))
+    .leftJoin(driver, eq(driver.id, trip.driverId))
+    .where(
+      and(
+        isNull(trip.cancelledAt),
+        or(isNull(trip.loadedMiles), isNull(trip.deadheadMiles)),
+        gt(trip.deliveredAt, new Date(now.getTime() - MILES_DAYS * DAY)),
+        lt(trip.deliveredAt, new Date(now.getTime() - MILES_WAIT)),
+        sql`not exists (select 1 from ${settlementLine} sl join ${settlement} st on st.id = sl.settlement_id
+          where sl.trip_id = ${trip}.id and st.approved_at is not null)`,
+      ),
+    )
+    .orderBy(sql`${trip.deliveredAt} desc`, trip.id)
+    .limit(MOST_MILES);
+  return rows.map((t) => ({
+    kind: "trip_miles_missing",
+    key: `trip_miles_missing:${t.id}`,
+    urgency: "soon",
+    dueAt: t.deliveredAt,
+    subject: { type: "trip", id: t.id, label: t.tripNumber },
+    related: [
+      ...(t.truckId ? [{ type: "truck" as const, id: t.truckId, label: t.unitNumber ?? "" }] : []),
+      ...(t.driverId ? [{ type: DRIVER_KIND, id: t.driverId, label: t.driverName ?? "" }] : []),
+    ],
+    facts: {
+      ...(t.deliveredAt ? { deliveredAt: t.deliveredAt.toISOString() } : {}),
+      missingMiles: [
+        ...(t.loaded === null ? (["loaded"] as const) : []),
+        ...(t.deadhead === null ? (["deadhead"] as const) : []),
+      ],
+    },
+    reads: ["trip"],
+    // The miles of a closed trip are changed as its pay is.
+    fixes: [t.completedAt ? "trips.correctPay" : "trips.update"],
+  }));
+}
+
+// ---- expenses to review ----
+
+// The longest waiting first; past this many the count stops.
+const MOST_EXPENSES = 1000;
+
+async function expenseItems({ db }: Ctx): Promise<Candidate[]> {
+  // An edit that reopened a reviewed one leaves no time of its own.
+  const since = sql`coalesce(${expense.resubmittedAt}, ${expense.createdAt})`.mapWith(expense.createdAt);
+  const rows = await db
+    .select({
+      id: expense.id,
+      category: expense.category,
+      vendor: expense.vendor,
+      amount: expense.amount,
+      incurredOn: expense.incurredOn,
+      since,
+      driverId: expense.driverId,
+      driverName: driver.name,
+      truckId: expense.truckId,
+      truckNumber: truck.unitNumber,
+      trailerId: expense.trailerId,
+      trailerNumber: trailer.unitNumber,
+    })
+    .from(expense)
+    .leftJoin(driver, eq(driver.id, expense.driverId))
+    .leftJoin(truck, eq(truck.id, expense.truckId))
+    .leftJoin(trailer, eq(trailer.id, expense.trailerId))
+    .where(eq(expense.status, "submitted"))
+    .orderBy(since, expense.id)
+    .limit(MOST_EXPENSES);
+  return rows.map((e) => ({
+    kind: "expense_to_review",
+    key: `expense_to_review:${e.id}`,
+    urgency: "today",
+    dueAt: e.since,
+    subject: { type: "expense", id: e.id, label: e.vendor ?? e.category },
+    related: [
+      ...(e.driverId ? [{ type: DRIVER_KIND, id: e.driverId, label: e.driverName ?? "" }] : []),
+      ...(e.truckId ? [{ type: "truck" as const, id: e.truckId, label: e.truckNumber ?? "" }] : []),
+      ...(e.trailerId ? [{ type: "trailer" as const, id: e.trailerId, label: e.trailerNumber ?? "" }] : []),
+    ],
+    facts: { category: e.category, vendor: e.vendor, cost: Number(e.amount), incurredOn: e.incurredOn },
+    reads: ["expense"],
+    fixes: ["expenses.review"],
+  }));
+}
+
 // Everything that needs attention in the sections asked for, in no order.
 export async function needsAttention(
   db: Db,
@@ -1121,11 +1237,13 @@ export async function needsAttention(
     off,
   };
   const out: Candidate[] = [];
-  if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));
+  if (want.has("trips"))
+    out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)), ...(await milesItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
   if (want.has("billing")) out.push(...(await invoiceItems(ctx)), ...(await statementItems(ctx)));
   if (want.has("maintenance") && !off.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
   if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
+  if (want.has("expenses") && !off.has("expenses")) out.push(...(await expenseItems(ctx)));
   if (!off.size) return out;
   // Nothing of a feature that is off, nor a way to put things right in one.
   return out.flatMap((c) => {

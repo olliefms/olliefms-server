@@ -38,6 +38,7 @@ tablet was when last heard is shown only with `devices:read`.
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
 | `trip_held` | At a pickup, delivery or other service stop for `ATTENTION_FREE_MINUTES`, counted from the appointment when the truck came early | now |
 | `trip_unconfirmed` | A trip changed, was taken back, cancelled or given to someone else, and a driver has not confirmed it for ten minutes. Only for a driver who used their own sign-in in the last 30 days ([trips.md](trips.md#changes-a-driver-has-to-confirm)) | now when the trip is no longer theirs or the next stop is due within four hours; else today |
+| `trip_miles_missing` | Delivered more than an hour ago, within the last 182 days, with no loaded or no empty miles, which revenue per mile, fuel tax and bonuses need. The newest 500, and none that an approved pay statement counts, since its miles can't change | soon |
 | `tablet_silent` | A truck's tablet has stopped calling the server: after `ATTENTION_SILENT_MINUTES` (at least an hour) when its truck has a trip and it last had power, twelve hours when it did not, three days with no trip ([all the cases](truck-tablets.md#a-tablet-that-goes-quiet)). Left out for whoever is given the same trip's `trip_silent` | today at work, soon with no trip |
 | `load_uncovered` | A stop of a load not delivered is due within `ATTENTION_PICKUP_HOURS` and no trip makes it: usually the pickup, or a later leg nobody planned | by the time left |
 | `load_papers_missing` | Delivered, and a document its customer requires is not there | today |
@@ -51,6 +52,7 @@ tablet was when last heard is shown only with `devices:read`.
 | `defect_open` | A reported defect nobody has taken up | now when unsafe, else today |
 | `compliance_expired`, `compliance_expiring` | A licence, medical card, inspection, registration, permit, filing or policy has run out, or will within the longest of `COMPLIANCE_NOTICE_DAYS` | now from the last day, today within a week, else soon |
 | `ifta_return_due` | A fuel tax return is due and not filed, for each such quarter since the IFTA profile was made (two years back at most) | now when late, today within three days, else soon |
+| `expense_to_review` | An expense is submitted and nobody has approved or rejected it, also one sent back for review. For whoever holds `expenses:review` and `expenses:read`. The 1,000 that have waited longest | today |
 
 "By the time left" is now within four hours, today before midnight where the
 fleet is, and soon after that.

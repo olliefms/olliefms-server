@@ -23,6 +23,7 @@ import {
   COMPLIANCE_ITEMS,
   FIXES,
   LATE_BASES,
+  MILES,
   SUBJECT_TYPES,
   sectionOn,
   URGENCIES,
@@ -48,7 +49,7 @@ const Reference = z
     label: z.string().openapi({
       description:
         "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. " +
-        "A defect's is its unit's number, a device's the tablet's name",
+        "A defect's is its unit's number, a device's the tablet's name, an expense's who was paid, else its category",
     }),
   })
   .openapi("AttentionReference");
@@ -137,6 +138,7 @@ const FactsBody = z
         "trip_unconfirmed: what the driver (in related) has not confirmed, as a trip's confirmations",
     }),
     minutesWaiting: count.optional(),
+    missingMiles: z.array(z.enum(MILES)).optional().openapi({ description: "trip_miles_missing" }),
     missingDocuments: z
       .array(z.string())
       .optional()
@@ -166,7 +168,7 @@ const FactsBody = z
     category: z
       .string()
       .optional()
-      .openapi({ description: "As a maintenance record's or defect's category" }),
+      .openapi({ description: "As a maintenance record's, defect's or expense's category" }),
     description: z.string().optional().openapi({ description: "defect_open: what was reported" }),
     unsafe: z.boolean().optional(),
     item: z.enum(COMPLIANCE_ITEMS).optional().openapi({ description: "compliance_*: what runs out" }),
@@ -177,6 +179,9 @@ const FactsBody = z
     recordType: z.string().optional(),
     recordName: z.string().nullable().optional().openapi({ description: "Given for type other" }),
     quarter: z.string().optional(),
+    vendor: z.string().nullable().optional().openapi({ description: "expense_to_review: who was paid" }),
+    cost: z.number().optional().openapi({ description: "expense_to_review: what the receipt says was paid" }),
+    incurredOn: at("expense_to_review: the day it was spent, YYYY-MM-DD"),
   })
   .openapi("AttentionFacts");
 
@@ -196,13 +201,13 @@ const Item = z
       .openapi({
         description:
           "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the " +
-          "delivery, the report. Null when it is not by a time, or follows from one the caller may not see",
+          "delivery, the report, when an expense was sent for review. Null when it is not by a time, or follows from one the caller may not see",
       }),
     subject: Reference,
     related: z.array(Reference).openapi({
       description:
         "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer " +
-        "and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers",
+        "and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer",
     }),
     facts: FactsBody,
     operations: z

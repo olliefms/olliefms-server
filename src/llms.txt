@@ -1394,7 +1394,7 @@ the last report that lists a defect on that truck or trailer). GET /v1/me/inspec
 `awaitsReview`, `from`, `to`), /{id}, /{id}/pdf, and /checklist (PATCH with `maintenance:write`: own `truck` and `trailer` items,
 `askPreTrip`, `askPostTrip`). Completing a work order or closing a defect is the carrier's certification on the report.
 
-What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance, `kind`,
+What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance|expenses, `kind`,
 `urgency` now|today|soon) lists the work that needs this caller, most urgent first; start here when asked "what should
 I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
 operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets
@@ -1403,6 +1403,8 @@ only what they could act on. GET /v1/attention/counts gives the same per section
 fully rested driver can't make it, whatever hours are entered: `minutesLate` is the least it will be). A trip only likely to be late is not listed.
 `tablet_silent` (subject `device`, in section trips) is a truck's tablet that stopped calling; `tabletSeenAt`, `tabletOnPower`,
 `tabletBatteryPercent` and `tabletUnsent` say how it last was, on `trip_silent` too.
+`trip_miles_missing` is a delivered trip whose `missingMiles` (`loaded`, `deadhead`) nobody has entered or calculated: ask for them, never guess.
+`expense_to_review` (section expenses) is a submitted expense nobody has approved or rejected; `cost` is its amount.
 
 How the company did: GET /v1/performance?from&to&every (days, YYYY-MM-DD; left out: the last 28 whole days in parts of 7;
 at most 366 days) gives `current`, `previous` (as many days just before) and `series`, each with `work` (trips, miles,

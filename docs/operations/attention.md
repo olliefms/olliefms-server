@@ -21,7 +21,7 @@ record's own state, such as a dispatch while a paper has lapsed. Roles are never
 role or an external identity provider's scopes work the same way.
 
 A driver or a truck's device with only `:self` scopes gets its own trips and
-no other section. Amounts are shown only with `rates:read`, promised and
+no other section. A load's or invoice's amounts are shown only with `rates:read` (an expense's is part of the expense), promised and
 follow-up days only with `revenue-settlements:read`, and trip items never
 carry money. When a silent trip last reported is shown only with
 `positions:read`, `check-calls:read` and `hos:read`, and a missing paper that
@@ -38,7 +38,7 @@ tablet was when last heard is shown only with `devices:read`.
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
 | `trip_held` | At a pickup, delivery or other service stop for `ATTENTION_FREE_MINUTES`, counted from the appointment when the truck came early | now |
 | `trip_unconfirmed` | A trip changed, was taken back, cancelled or given to someone else, and a driver has not confirmed it for ten minutes. Only for a driver who used their own sign-in in the last 30 days ([trips.md](trips.md#changes-a-driver-has-to-confirm)) | now when the trip is no longer theirs or the next stop is due within four hours; else today |
-| `trip_miles_missing` | Delivered more than an hour ago, within the last 182 days, with no loaded or no empty miles, which revenue per mile, fuel tax and bonuses need. The newest 500, and none that an approved pay statement counts, since its miles can't change | soon |
+| `trip_miles_missing` | Delivered more than an hour ago, within the last 182 days, with no loaded or no empty miles, which revenue per mile, fuel tax and bonuses need. The newest 500, and none that an approved pay statement counts, since its miles can't change; nor a closed relay leg's loaded miles once a statement paid another leg a percentage of the load | soon |
 | `tablet_silent` | A truck's tablet has stopped calling the server: after `ATTENTION_SILENT_MINUTES` (at least an hour) when its truck has a trip and it last had power, twelve hours when it did not, three days with no trip ([all the cases](truck-tablets.md#a-tablet-that-goes-quiet)). Left out for whoever is given the same trip's `trip_silent` | today at work, soon with no trip |
 | `load_uncovered` | A stop of a load not delivered is due within `ATTENTION_PICKUP_HOURS` and no trip makes it: usually the pickup, or a later leg nobody planned | by the time left |
 | `load_papers_missing` | Delivered, and a document its customer requires is not there | today |

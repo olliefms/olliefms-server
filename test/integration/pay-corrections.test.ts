@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { events, principal, tripDriverRates } from "../../src/db/schema/index.js";
+import { events, principal, tripDriverRates, trip as tripTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -386,6 +386,23 @@ describe("correcting a closed trip's pay", () => {
     const miles = { loadedMiles: 300, was: { loadedMiles: 100 } };
     await refused(fix(legs[0] as Rec, miles), 409, "settled");
     await ok(fix(legs[0] as Rec, { deadheadMiles: 5, was: { deadheadMiles: 0 } }));
+    // Nobody is asked for loaded miles that would be refused.
+    const asked = async () => {
+      const { items } = await ok<{ items: Rec[] }>(
+        send(owner, "GET", "/v1/attention?kind=trip_miles_missing&limit=100"),
+      );
+      return items.find((i) => (i.subject as Rec).id === legs[0]?.id)?.facts;
+    };
+    const lacking = (miles: { loadedMiles: string | null; deadheadMiles: string | null }) =>
+      t.db
+        .update(tripTable)
+        .set({ ...miles, deliveredAt: new Date(Date.now() - 2 * 3_600_000) })
+        .where(eq(tripTable.id, legs[0]?.id as string));
+    await lacking({ loadedMiles: null, deadheadMiles: "5" });
+    expect(await asked()).toBeUndefined();
+    await lacking({ loadedMiles: null, deadheadMiles: null });
+    expect(await asked()).toMatchObject({ missingMiles: ["deadhead"] });
+    await lacking({ loadedMiles: "100", deadheadMiles: "5" });
     await ok(send(billing, "POST", `/v1/settlements/${s.id}/reopen`));
     expect(payOf(await ok(fix(legs[0] as Rec, miles))).total).toBe(375);
   });

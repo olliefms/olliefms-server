@@ -145,7 +145,8 @@ const FactsBody = z
       .openapi({ description: "load_papers_missing: document types the customer requires" }),
     deliveredAt: z.string().datetime().optional(),
     amount: z.number().optional().openapi({
-      description: "The load's revenue, or the invoice's total. Money is shown with rates:read only",
+      description:
+        "The load's revenue, or the invoice's total. These and an invoice's sums are shown with rates:read only",
     }),
     balance: z.number().optional(),
     amountPaid: z.number().optional(),
@@ -201,7 +202,7 @@ const Item = z
       .openapi({
         description:
           "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the " +
-          "delivery, the report, when an expense was sent for review. Null when it is not by a time, or follows from one the caller may not see",
+          "delivery, the report, when an expense was entered, or last sent back after a rejection. Null when it is not by a time, or follows from one the caller may not see",
       }),
     subject: Reference,
     related: z.array(Reference).openapi({

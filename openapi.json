@@ -28525,7 +28525,7 @@
           "dueAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the delivery, the report, when an expense was sent for review. Null when it is not by a time, or follows from one the caller may not see"
+            "description": "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the delivery, the report, when an expense was entered, or last sent back after a rejection. Null when it is not by a time, or follows from one the caller may not see"
           },
           "subject": {
             "$ref": "#/components/schemas/AttentionReference"
@@ -28752,7 +28752,7 @@
           },
           "amount": {
             "type": "number",
-            "description": "The load's revenue, or the invoice's total. Money is shown with rates:read only"
+            "description": "The load's revenue, or the invoice's total. These and an invoice's sums are shown with rates:read only"
           },
           "balance": {
             "type": "number"

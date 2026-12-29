@@ -496,6 +496,9 @@ describe("miles nobody has", () => {
     // Whoever can't enter them isn't asked.
     expect(await one(as.driver, id, "trip_miles_missing")).toBeUndefined();
     expect(await one(as.billing, id, "trip_miles_missing")).toBeUndefined();
+    // Its miles may still be on their way.
+    await without("450", new Date(ago(0.5)));
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeUndefined();
     // Longer ago than the figures reach.
     await t.db
       .update(tripTable)

@@ -1143,7 +1143,27 @@ async function milesItems(ctx: Ctx): Promise<Candidate[]> {
     )
     .orderBy(sql`${trip.deliveredAt} desc`, trip.id)
     .limit(MOST_MILES);
-  return rows.map((t) => ({
+  // A closed relay leg's loaded miles wait for the statement that paid another leg its share of the
+  // load (assertSharesNotSettled).
+  const legs = rows.filter((t) => t.completedAt && t.loaded === null).map((t) => t.id);
+  const held = new Set(
+    legs.length
+      ? (
+          await db.execute<{ id: string }>(sql`
+            select distinct mine.trip_id as id
+            from ${tripStop} mine
+            join ${loadStop} here on here.id = mine.load_stop_id
+            join ${loadStop} there on there.load_id = here.load_id
+            join ${tripStop} theirs on theirs.load_stop_id = there.id and theirs.trip_id <> mine.trip_id
+            join ${settlementLine} sl on sl.trip_id = theirs.trip_id
+              and sl.kind = 'trip_pay' and sl.detail->>'method' = 'percent'
+            join ${settlement} st on st.id = sl.settlement_id and st.approved_at is not null
+            where ${inArray(sql`mine.trip_id`, legs)}`)
+        ).rows.map(({ id }) => id)
+      : [],
+  );
+  const open = rows.filter((t) => t.deadhead === null || !held.has(t.id));
+  return open.map((t) => ({
     kind: "trip_miles_missing",
     key: `trip_miles_missing:${t.id}`,
     urgency: "soon",
@@ -1156,7 +1176,7 @@ async function milesItems(ctx: Ctx): Promise<Candidate[]> {
     facts: {
       ...(t.deliveredAt ? { deliveredAt: t.deliveredAt.toISOString() } : {}),
       missingMiles: [
-        ...(t.loaded === null ? (["loaded"] as const) : []),
+        ...(t.loaded === null && !held.has(t.id) ? (["loaded"] as const) : []),
         ...(t.deadhead === null ? (["deadhead"] as const) : []),
       ],
     },
@@ -1172,7 +1192,6 @@ async function milesItems(ctx: Ctx): Promise<Candidate[]> {
 const MOST_EXPENSES = 1000;
 
 async function expenseItems({ db }: Ctx): Promise<Candidate[]> {
-  // An edit that reopened a reviewed one leaves no time of its own.
   const since = sql`coalesce(${expense.resubmittedAt}, ${expense.createdAt})`.mapWith(expense.createdAt);
   const rows = await db
     .select({

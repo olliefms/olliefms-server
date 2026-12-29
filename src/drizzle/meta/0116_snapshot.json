@@ -1,5 +1,5 @@
 {
-  "id": "5bf279f2-7cbd-4382-9e64-9841f5b4966d",
+  "id": "32261989-88d8-4a70-9bfc-40a47124918e",
   "prevId": "b94b02fc-5104-4d47-bf2a-659bd353005d",
   "version": "7",
   "dialect": "postgresql",
@@ -5496,6 +5496,941 @@
         "driver_safety_record_void_whole": {
           "name": "driver_safety_record_void_whole",
           "value": "(\"driver_safety_record\".\"voided_at\" is null) = (\"driver_safety_record\".\"voided_by\" is null) and (\"driver_safety_record\".\"voided_at\" is null) = (\"driver_safety_record\".\"void_reason\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.carrier_statement": {
+      "name": "carrier_statement",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "statement_number": {
+          "name": "statement_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_ref": {
+          "name": "account_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "period_end": {
+          "name": "period_end",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "opening_balance": {
+          "name": "opening_balance",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "net_pay": {
+          "name": "net_pay",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "closing_balance": {
+          "name": "closing_balance",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "paid_on": {
+          "name": "paid_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payment_reference": {
+          "name": "payment_reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "escrow_balance": {
+          "name": "escrow_balance",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ytd_earnings": {
+          "name": "ytd_earnings",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "history_only": {
+          "name": "history_only",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "opening_adjustment": {
+          "name": "opening_adjustment",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_by": {
+          "name": "recorded_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_by": {
+          "name": "voided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "void_reason": {
+          "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "generated": {
+            "as": "case when voided_at is not null then 'void' when recorded_at is not null then 'recorded' else 'draft' end",
+            "type": "stored"
+          }
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "carrier_statement_once": {
+          "name": "carrier_statement_once",
+          "columns": [
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "period_end",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(coalesce(\"account_ref\", ''))",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(coalesce(\"statement_number\", ''))",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"carrier_statement\".\"voided_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_period_idx": {
+          "name": "carrier_statement_period_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "period_end",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_document_idx": {
+          "name": "carrier_statement_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"carrier_statement\".\"document_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "carrier_statement_tenant_id_tenant_id_fk": {
+          "name": "carrier_statement_tenant_id_tenant_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_customer_id_customer_id_fk": {
+          "name": "carrier_statement_customer_id_customer_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "customer",
+          "columnsFrom": [
+            "customer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_truck_id_truck_id_fk": {
+          "name": "carrier_statement_truck_id_truck_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_document_id_document_id_fk": {
+          "name": "carrier_statement_document_id_document_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "document",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_recorded_by_principal_id_fk": {
+          "name": "carrier_statement_recorded_by_principal_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "recorded_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_voided_by_principal_id_fk": {
+          "name": "carrier_statement_voided_by_principal_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "voided_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_created_by_principal_id_fk": {
+          "name": "carrier_statement_created_by_principal_id_fk",
+          "tableFrom": "carrier_statement",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "carrier_statement_net_pay": {
+          "name": "carrier_statement_net_pay",
+          "value": "\"carrier_statement\".\"net_pay\" >= 0"
+        },
+        "carrier_statement_recorded_whole": {
+          "name": "carrier_statement_recorded_whole",
+          "value": "(\"carrier_statement\".\"recorded_at\" is null) = (\"carrier_statement\".\"recorded_by\" is null)"
+        },
+        "carrier_statement_void_recorded": {
+          "name": "carrier_statement_void_recorded",
+          "value": "\"carrier_statement\".\"voided_at\" is null or \"carrier_statement\".\"recorded_at\" is not null"
+        },
+        "carrier_statement_void_whole": {
+          "name": "carrier_statement_void_whole",
+          "value": "(\"carrier_statement\".\"voided_at\" is null) = (\"carrier_statement\".\"voided_by\" is null) and (\"carrier_statement\".\"voided_at\" is null) = (\"carrier_statement\".\"void_reason\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.carrier_statement_expense": {
+      "name": "carrier_statement_expense",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "line_id": {
+          "name": "line_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expense_id": {
+          "name": "expense_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "made": {
+          "name": "made",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "live": {
+          "name": "live",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expense_on": {
+          "name": "expense_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "carrier_statement_expense_live": {
+          "name": "carrier_statement_expense_live",
+          "columns": [
+            {
+              "expression": "expense_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"carrier_statement_expense\".\"live\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_expense_expense_idx": {
+          "name": "carrier_statement_expense_expense_idx",
+          "columns": [
+            {
+              "expression": "expense_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_expense_statement_idx": {
+          "name": "carrier_statement_expense_statement_idx",
+          "columns": [
+            {
+              "expression": "statement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_expense_line_idx": {
+          "name": "carrier_statement_expense_line_idx",
+          "columns": [
+            {
+              "expression": "line_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "carrier_statement_expense_tenant_id_tenant_id_fk": {
+          "name": "carrier_statement_expense_tenant_id_tenant_id_fk",
+          "tableFrom": "carrier_statement_expense",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_expense_statement_id_carrier_statement_id_fk": {
+          "name": "carrier_statement_expense_statement_id_carrier_statement_id_fk",
+          "tableFrom": "carrier_statement_expense",
+          "tableTo": "carrier_statement",
+          "columnsFrom": [
+            "statement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_expense_line_id_carrier_statement_line_id_fk": {
+          "name": "carrier_statement_expense_line_id_carrier_statement_line_id_fk",
+          "tableFrom": "carrier_statement_expense",
+          "tableTo": "carrier_statement_line",
+          "columnsFrom": [
+            "line_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_expense_expense_id_expense_id_fk": {
+          "name": "carrier_statement_expense_expense_id_expense_id_fk",
+          "tableFrom": "carrier_statement_expense",
+          "tableTo": "expense",
+          "columnsFrom": [
+            "expense_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "carrier_statement_expense_amount": {
+          "name": "carrier_statement_expense_amount",
+          "value": "\"carrier_statement_expense\".\"amount\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.carrier_statement_line": {
+      "name": "carrier_statement_line",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "category_source": {
+          "name": "category_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_on": {
+          "name": "occurred_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "freight_bill": {
+          "name": "freight_bill",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "load_id": {
+          "name": "load_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gross": {
+          "name": "gross",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "percent": {
+          "name": "percent",
+          "type": "numeric(6, 3)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "original_balance": {
+          "name": "original_balance",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "remaining_balance": {
+          "name": "remaining_balance",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "carrier_statement_line_position": {
+          "name": "carrier_statement_line_position",
+          "columns": [
+            {
+              "expression": "statement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "carrier_statement_line_load_idx": {
+          "name": "carrier_statement_line_load_idx",
+          "columns": [
+            {
+              "expression": "load_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"carrier_statement_line\".\"load_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "carrier_statement_line_tenant_id_tenant_id_fk": {
+          "name": "carrier_statement_line_tenant_id_tenant_id_fk",
+          "tableFrom": "carrier_statement_line",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_line_statement_id_carrier_statement_id_fk": {
+          "name": "carrier_statement_line_statement_id_carrier_statement_id_fk",
+          "tableFrom": "carrier_statement_line",
+          "tableTo": "carrier_statement",
+          "columnsFrom": [
+            "statement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_line_load_id_load_id_fk": {
+          "name": "carrier_statement_line_load_id_load_id_fk",
+          "tableFrom": "carrier_statement_line",
+          "tableTo": "load",
+          "columnsFrom": [
+            "load_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_line_truck_id_truck_id_fk": {
+          "name": "carrier_statement_line_truck_id_truck_id_fk",
+          "tableFrom": "carrier_statement_line",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "carrier_statement_line_amount": {
+          "name": "carrier_statement_line_amount",
+          "value": "\"carrier_statement_line\".\"amount\" <> 0"
+        },
+        "carrier_statement_line_kind": {
+          "name": "carrier_statement_line_kind",
+          "value": "\"carrier_statement_line\".\"kind\" in ('earning', 'deduction')"
+        },
+        "carrier_statement_line_category": {
+          "name": "carrier_statement_line_category",
+          "value": "\"carrier_statement_line\".\"category\" is null\n        or (\"carrier_statement_line\".\"kind\" = 'earning' and \"carrier_statement_line\".\"category\" in ('linehaul', 'fuel_surcharge', 'detention', 'layover', 'lumper', 'stop_off', 'tonu', 'accessorial', 'other'))\n        or (\"carrier_statement_line\".\"kind\" = 'deduction' and \"carrier_statement_line\".\"category\" in ('fuel', 'toll', 'scale', 'lumper', 'parking', 'repair', 'parts', 'supplies', 'permit', 'insurance', 'wash', 'fuel_tax', 'other', 'escrow', 'advance', 'loan'))"
+        },
+        "carrier_statement_line_source": {
+          "name": "carrier_statement_line_source",
+          "value": "(\"carrier_statement_line\".\"category\" is null) = (\"carrier_statement_line\".\"category_source\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.carrier_statement_load": {
+      "name": "carrier_statement_load",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "ollie_current_tenant()"
+        },
+        "statement_id": {
+          "name": "statement_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "load_id": {
+          "name": "load_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "treatment": {
+          "name": "treatment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "applied": {
+          "name": "applied",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "on_account": {
+          "name": "on_account",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "short_paid": {
+          "name": "short_paid",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "extra": {
+          "name": "extra",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        },
+        "counted": {
+          "name": "counted",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'0'"
+        }
+      },
+      "indexes": {
+        "carrier_statement_load_load_idx": {
+          "name": "carrier_statement_load_load_idx",
+          "columns": [
+            {
+              "expression": "load_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "carrier_statement_load_tenant_id_tenant_id_fk": {
+          "name": "carrier_statement_load_tenant_id_tenant_id_fk",
+          "tableFrom": "carrier_statement_load",
+          "tableTo": "tenant",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_load_statement_id_carrier_statement_id_fk": {
+          "name": "carrier_statement_load_statement_id_carrier_statement_id_fk",
+          "tableFrom": "carrier_statement_load",
+          "tableTo": "carrier_statement",
+          "columnsFrom": [
+            "statement_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "carrier_statement_load_load_id_load_id_fk": {
+          "name": "carrier_statement_load_load_id_load_id_fk",
+          "tableFrom": "carrier_statement_load",
+          "tableTo": "load",
+          "columnsFrom": [
+            "load_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "carrier_statement_load_statement_id_load_id_pk": {
+          "name": "carrier_statement_load_statement_id_load_id_pk",
+          "columns": [
+            "statement_id",
+            "load_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "carrier_statement_load_treatment": {
+          "name": "carrier_statement_load_treatment",
+          "value": "\"carrier_statement_load\".\"treatment\" in ('apply', 'settle', 'extra', 'counted')"
         }
       },
       "isRLSEnabled": false
@@ -24281,6 +25216,12 @@
           "notNull": true,
           "default": false
         },
+        "carrier_statement_id": {
+          "name": "carrier_statement_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "voided_at": {
           "name": "voided_at",
           "type": "timestamp with time zone",
@@ -24369,6 +25310,22 @@
           ],
           "isUnique": false,
           "where": "\"payment\".\"document_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_carrier_statement_idx": {
+          "name": "payment_carrier_statement_idx",
+          "columns": [
+            {
+              "expression": "carrier_statement_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payment\".\"carrier_statement_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -27993,1234 +28950,6 @@
         "tenant_theme_file_size": {
           "name": "tenant_theme_file_size",
           "value": "octet_length(\"tenant_theme_file\".\"bytes\") between 1 and 524288"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.toll_account": {
-      "name": "toll_account",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_number": {
-          "name": "account_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "timezone": {
-          "name": "timezone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "csv_format": {
-          "name": "csv_format",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "toll_account_name_unique": {
-          "name": "toll_account_name_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower(\"name\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_account_created_by_principal_id_fk": {
-          "name": "toll_account_created_by_principal_id_fk",
-          "tableFrom": "toll_account",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.toll_charge": {
-      "name": "toll_charge",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "import_id": {
-          "name": "import_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(12, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "occurred_on": {
-          "name": "occurred_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "occurred_at": {
-          "name": "occurred_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "entered_at": {
-          "name": "entered_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "posted_on": {
-          "name": "posted_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "agency": {
-          "name": "agency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "entry_plaza": {
-          "name": "entry_plaza",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "exit_plaza": {
-          "name": "exit_plaza",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lane": {
-          "name": "lane",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "vehicle_class": {
-          "name": "vehicle_class",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tag_number": {
-          "name": "tag_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tag_key": {
-          "name": "tag_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate": {
-          "name": "plate",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate_state": {
-          "name": "plate_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "unit_number": {
-          "name": "unit_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lat": {
-          "name": "lat",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lng": {
-          "name": "lng",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "trailer_id": {
-          "name": "trailer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "driver_id": {
-          "name": "driver_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "trip_id": {
-          "name": "trip_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "matched_by": {
-          "name": "matched_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "confirmed": {
-          "name": "confirmed",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "flags": {
-          "name": "flags",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::text[]"
-        },
-        "review": {
-          "name": "review",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_note": {
-          "name": "review_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reviewed_by": {
-          "name": "reviewed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reviewed_at": {
-          "name": "reviewed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expense_id": {
-          "name": "expense_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attached": {
-          "name": "attached",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        }
-      },
-      "indexes": {
-        "toll_charge_once": {
-          "name": "toll_charge_once",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "fingerprint",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_day_idx": {
-          "name": "toll_charge_day_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "occurred_on",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_import_idx": {
-          "name": "toll_charge_import_idx",
-          "columns": [
-            {
-              "expression": "import_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_tag_idx": {
-          "name": "toll_charge_tag_idx",
-          "columns": [
-            {
-              "expression": "tag_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_truck_idx": {
-          "name": "toll_charge_truck_idx",
-          "columns": [
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "occurred_on",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_trailer_idx": {
-          "name": "toll_charge_trailer_idx",
-          "columns": [
-            {
-              "expression": "trailer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_charge\".\"trailer_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_trip_idx": {
-          "name": "toll_charge_trip_idx",
-          "columns": [
-            {
-              "expression": "trip_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_charge\".\"trip_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_driver_idx": {
-          "name": "toll_charge_driver_idx",
-          "columns": [
-            {
-              "expression": "driver_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_charge\".\"driver_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_charge_expense_idx": {
-          "name": "toll_charge_expense_idx",
-          "columns": [
-            {
-              "expression": "expense_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_charge\".\"expense_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_charge_account_id_toll_account_id_fk": {
-          "name": "toll_charge_account_id_toll_account_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "toll_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_charge_import_id_toll_import_id_fk": {
-          "name": "toll_charge_import_id_toll_import_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "toll_import",
-          "columnsFrom": [
-            "import_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_charge_truck_id_truck_id_fk": {
-          "name": "toll_charge_truck_id_truck_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "toll_charge_trailer_id_trailer_id_fk": {
-          "name": "toll_charge_trailer_id_trailer_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "trailer",
-          "columnsFrom": [
-            "trailer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "toll_charge_driver_id_driver_id_fk": {
-          "name": "toll_charge_driver_id_driver_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "driver",
-          "columnsFrom": [
-            "driver_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "toll_charge_trip_id_trip_id_fk": {
-          "name": "toll_charge_trip_id_trip_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "trip",
-          "columnsFrom": [
-            "trip_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "toll_charge_reviewed_by_principal_id_fk": {
-          "name": "toll_charge_reviewed_by_principal_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "reviewed_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_charge_expense_id_expense_id_fk": {
-          "name": "toll_charge_expense_id_expense_id_fk",
-          "tableFrom": "toll_charge",
-          "tableTo": "expense",
-          "columnsFrom": [
-            "expense_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "toll_charge_kind_known": {
-          "name": "toll_charge_kind_known",
-          "value": "\"toll_charge\".\"kind\" in ('toll', 'fee')"
-        },
-        "toll_charge_match_known": {
-          "name": "toll_charge_match_known",
-          "value": "\"toll_charge\".\"matched_by\" in ('tag', 'plate', 'unit', 'person')"
-        },
-        "toll_charge_flags_known": {
-          "name": "toll_charge_flags_known",
-          "value": "\"toll_charge\".\"flags\" <@ array['duplicate', 'wrong_vehicle', 'truck_elsewhere', 'truck_parked', 'billed_by_plate']::text[]"
-        },
-        "toll_charge_review_known": {
-          "name": "toll_charge_review_known",
-          "value": "\"toll_charge\".\"review\" in ('ok', 'disputed')"
-        },
-        "toll_charge_amount": {
-          "name": "toll_charge_amount",
-          "value": "\"toll_charge\".\"amount\" <> 0"
-        },
-        "toll_charge_point": {
-          "name": "toll_charge_point",
-          "value": "(\"toll_charge\".\"lat\" is null) = (\"toll_charge\".\"lng\" is null)"
-        },
-        "toll_charge_review_whole": {
-          "name": "toll_charge_review_whole",
-          "value": "(\"toll_charge\".\"review\" is null) = (\"toll_charge\".\"reviewed_by\" is null) and (\"toll_charge\".\"review\" is null) = (\"toll_charge\".\"reviewed_at\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.toll_import": {
-      "name": "toll_import",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "statement_number": {
-          "name": "statement_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "statement_on": {
-          "name": "statement_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "due_on": {
-          "name": "due_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "amount_due": {
-          "name": "amount_due",
-          "type": "numeric(12, 2)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "document_id": {
-          "name": "document_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "total": {
-          "name": "total",
-          "type": "numeric(14, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "added": {
-          "name": "added",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "known": {
-          "name": "known",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "changed": {
-          "name": "changed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "differs": {
-          "name": "differs",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payments": {
-          "name": "payments",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "changes": {
-          "name": "changes",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "toll_import_account_idx": {
-          "name": "toll_import_account_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_import_document_idx": {
-          "name": "toll_import_document_idx",
-          "columns": [
-            {
-              "expression": "document_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_import\".\"document_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_import_account_id_toll_account_id_fk": {
-          "name": "toll_import_account_id_toll_account_id_fk",
-          "tableFrom": "toll_import",
-          "tableTo": "toll_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_import_document_id_document_id_fk": {
-          "name": "toll_import_document_id_document_id_fk",
-          "tableFrom": "toll_import",
-          "tableTo": "document",
-          "columnsFrom": [
-            "document_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "toll_import_created_by_principal_id_fk": {
-          "name": "toll_import_created_by_principal_id_fk",
-          "tableFrom": "toll_import",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.toll_payment": {
-      "name": "toll_payment",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "import_id": {
-          "name": "import_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "paid_on": {
-          "name": "paid_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount": {
-          "name": "amount",
-          "type": "numeric(12, 2)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "note": {
-          "name": "note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "toll_payment_once": {
-          "name": "toll_payment_once",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "fingerprint",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_payment_import_idx": {
-          "name": "toll_payment_import_idx",
-          "columns": [
-            {
-              "expression": "import_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"toll_payment\".\"import_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_payment_account_id_toll_account_id_fk": {
-          "name": "toll_payment_account_id_toll_account_id_fk",
-          "tableFrom": "toll_payment",
-          "tableTo": "toll_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_payment_import_id_toll_import_id_fk": {
-          "name": "toll_payment_import_id_toll_import_id_fk",
-          "tableFrom": "toll_payment",
-          "tableTo": "toll_import",
-          "columnsFrom": [
-            "import_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_payment_created_by_principal_id_fk": {
-          "name": "toll_payment_created_by_principal_id_fk",
-          "tableFrom": "toll_payment",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "toll_payment_amount": {
-          "name": "toll_payment_amount",
-          "value": "\"toll_payment\".\"amount\" <> 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.toll_tag": {
-      "name": "toll_tag",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tag_key": {
-          "name": "tag_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "note": {
-          "name": "note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "toll_tag_key_unique": {
-          "name": "toll_tag_key_unique",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "tag_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "toll_tag_account_idx": {
-          "name": "toll_tag_account_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_tag_account_id_toll_account_id_fk": {
-          "name": "toll_tag_account_id_toll_account_id_fk",
-          "tableFrom": "toll_tag",
-          "tableTo": "toll_account",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "toll_tag_created_by_principal_id_fk": {
-          "name": "toll_tag_created_by_principal_id_fk",
-          "tableFrom": "toll_tag",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.toll_tag_span": {
-      "name": "toll_tag_span",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "trailer_id": {
-          "name": "trailer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "from_at": {
-          "name": "from_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "until_at": {
-          "name": "until_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "toll_tag_span_tag_idx": {
-          "name": "toll_tag_span_tag_idx",
-          "columns": [
-            {
-              "expression": "tag_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "toll_tag_span_tag_id_toll_tag_id_fk": {
-          "name": "toll_tag_span_tag_id_toll_tag_id_fk",
-          "tableFrom": "toll_tag_span",
-          "tableTo": "toll_tag",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "toll_tag_span_truck_id_truck_id_fk": {
-          "name": "toll_tag_span_truck_id_truck_id_fk",
-          "tableFrom": "toll_tag_span",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "toll_tag_span_trailer_id_trailer_id_fk": {
-          "name": "toll_tag_span_trailer_id_trailer_id_fk",
-          "tableFrom": "toll_tag_span",
-          "tableTo": "trailer",
-          "columnsFrom": [
-            "trailer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "toll_tag_span_one_unit": {
-          "name": "toll_tag_span_one_unit",
-          "value": "(\"toll_tag_span\".\"truck_id\" is null) <> (\"toll_tag_span\".\"trailer_id\" is null)"
-        },
-        "toll_tag_span_order": {
-          "name": "toll_tag_span_order",
-          "value": "\"toll_tag_span\".\"until_at\" > \"toll_tag_span\".\"from_at\""
         }
       },
       "isRLSEnabled": false

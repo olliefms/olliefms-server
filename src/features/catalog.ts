@@ -22,6 +22,10 @@ export const FEATURES = {
     summary: "Selling invoices to a factoring company: factors, schedules and what they hold",
     needs: ["receivables"],
   },
+  carrier_statements: {
+    summary: "Statements from a carrier you are leased to: what each load paid and what was taken off",
+    needs: ["receivables", "expenses"],
+  },
   expenses: { summary: "Fuel, tolls, repairs and other costs, and their approval" },
   driver_pay: {
     summary: "Driver pay statements, pay adjustments, recurring deductions, escrow, per diem and bonuses",
@@ -69,6 +73,7 @@ const ROUTES: ReadonlyArray<readonly [path: string, feature: Feature]> = [
   ["/v1/customers/*/factoring", "factoring"],
   ["/v1/invoices/*/factoring", "factoring"],
   ["/v1/payments", "receivables"],
+  ["/v1/carrier-statements", "carrier_statements"],
   ["/v1/receivables", "receivables"],
   ["/v1/invoices/*/payments", "receivables"],
   ["/v1/invoices/*/adjustments", "receivables"],
@@ -152,6 +157,8 @@ const TAKES_BACK = [
   "DELETE /v1/factoring/schedules/*/invoices/*",
   "POST /v1/factoring/schedules/*/invoices/*/reject",
   "POST /v1/factors/*/entries/*/reverse",
+  "DELETE /v1/carrier-statements/*",
+  "POST /v1/carrier-statements/*/void",
   "POST /v1/expenses/*/void",
   "DELETE /v1/settlements/*",
   "POST /v1/settlements/*/reopen",

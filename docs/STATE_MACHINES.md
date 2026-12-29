@@ -2382,9 +2382,35 @@ A plan:
 - **PP-I5.** `trip_pay_snapshot.sources` has the plan's `planId` and `planName` as they were at dispatch.
 - **PP-I6.** A preview commits nothing and writes no event.
 
-## 64. Tolls
+## 64. Statement from a carrier
 
-Since migration 0116 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is no truck and no trailer; *to check* is a flag of `TOLL_HOLDS` and no `review`.
+Since migration 0116 (decisions CX1 to CX14, docs/design/carrier-statements.md; operations: docs/operations/carrier-statements.md). One `carrier_statement` for a statement a carrier sent a company leased to it, with its lines, a row for each load whose money was decided on (`carrier_statement_load`) and one for each expense behind a deduction (`carrier_statement_expense`). `status` is generated from `recorded_at` and `voided_at`. Written by `src/carrierStatements/store.ts` alone, which takes one lock a company while it records or voids (either may rewrite another statement's opening), then the statement, then as section 42: loads, invoices, payment; then expenses.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/carrier-statements` | Draft |
+| (none) | the same, for the carrier, last day, account and number of one not void | refused, 409 `carrier-statement-exists` |
+| Draft | `PATCH`; `lines` and `loads` replace all of them | Draft |
+| Draft | `DELETE` | gone; nothing came of it |
+| Draft | `POST …/{id}/record` | Recorded; one payment, an approved expense for each cost no named expense covers |
+| Draft | the same, with a check that `blocks` | refused, 409 `carrier-statement-blocked` |
+| Draft, `historyOnly` | `POST …/{id}/record` | Recorded; nothing else |
+| Recorded | `PATCH` `paidOn`, `paymentReference`, `escrowBalance`, `ytdEarnings`, `notes`, `documentId` | Recorded |
+| Recorded | `PATCH` anything else, `DELETE` | refused, 409 `carrier-statement-state` |
+| Recorded | `POST …/{id}/void` | Void; its payment and the expenses it made are voided |
+| Recorded | the same, after a refund of its payment | refused, 409 `payment-refunded` |
+
+- **CX-I1.** A recorded statement adds up: opening balance + lines = net pay + closing balance.
+- **CX-I2.** A live bill line or a live `carrier_statement_expense` names an expense, never both, and each at most once. While one does, the expense doesn't change (`assertNotBilled`).
+- **CX-I3.** The payment (`payment.carrier_statement_id`) is voided only with its statement: 409 `payment-on-statement`.
+- **CX-I4.** For each load, `applied + on_account + extra + counted` is what the statement's earnings for it come to.
+- **CX-I5.** `opening_adjustment` is the opening balance less the closing balance of the recorded statement before it on the same account, history left out. Recording and voiding rewrite it for the whole account.
+- **CX-I6.** The balance of the `carrier_clearing` account is, for each statement counted, `opening_adjustment` + lines, less the net pay of those paid.
+- **CX-I7.** On the cash basis a statement, its payment and the expenses it made post on `paid_on`, or on `period_end` when the net pay is 0, and not at all before there is such a day.
+
+## 65. Tolls
+
+Since migration 0117 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is no truck and no trailer; *to check* is a flag of `TOLL_HOLDS` and no `review`.
 
 | From | Event | To |
 | --- | --- | --- |

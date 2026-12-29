@@ -6,6 +6,9 @@ fix balances. The API detail is in `src/llms.txt` ("Receivables"); the rules
 are in `docs/STATE_MACHINES.md` section 42. Decisions RC4 to RC13 in the
 receivables decisions record explain why it works this way.
 
+A carrier you are leased to sends a statement rather than a remittance: record it
+as [one](carrier-statements.md), and its payment is made for you.
+
 ## Settings
 
 None. Receivables add no environment variable or tenant setting. Statements

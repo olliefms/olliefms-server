@@ -194,6 +194,7 @@ describe("what is stored", () => {
   it("takes with it whatever needs it, all the way", () => {
     expect([...featuresOffFrom({ invoicing: since }).keys()].sort()).toEqual([
       "accounting",
+      "carrier_statements",
       "factoring",
       "invoicing",
       "receivables",
@@ -206,7 +207,7 @@ describe("needs-attention sections", () => {
     const off = (...names: Feature[]) => new Map(names.map((f) => [f, new Date()]));
     expect(sectionOn("maintenance", off("maintenance"))).toBe(false);
     expect(sectionOn("billing", off("receivables"))).toBe(true);
-    expect(sectionOn("billing", off("invoicing", "receivables"))).toBe(false);
+    expect(sectionOn("billing", off("invoicing", "receivables", "carrier_statements"))).toBe(false);
     expect(sectionOn("trips", off(...FEATURE_NAMES))).toBe(true);
     expect(sectionOn("compliance", off(...FEATURE_NAMES))).toBe(true);
   });

@@ -3,6 +3,7 @@ import type { Tx } from "../db/client.js";
 import {
   type AccountType,
   type BookBasis,
+  carrierStatement,
   expense,
   factorEntry,
   loadStop,
@@ -558,6 +559,16 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
       - coalesce((select sum(p.amount) from bill_payment p
           where p.paid_on <= ${asOf}::date and ${standsThen(sql.raw("p.voided_at"))}), 0)
     )::text as n`);
+  // What carriers' statements came to (their lines and what they opened with
+  // that no statement here had carried), less what the carriers sent.
+  const statements = sql`select s.*, s.opening_adjustment
+      + coalesce((select sum(l.amount) from carrier_statement_line l where l.statement_id = s.id), 0) as came_to
+    from ${carrierStatement} s where s.recorded_at is not null and not s.history_only`;
+  const carriers = await one(sql`
+    select (
+      coalesce(sum(s.came_to) filter (where s.period_end <= ${asOf}::date), 0)
+      - coalesce(sum(s.net_pay) filter (where s.paid_on <= ${asOf}::date), 0)
+    )::text as n from (${statements}) s where ${standsThen(sql.raw("s.voided_at"))}`);
   const records: Array<[RuleKey, number]> = [
     ["ar", ar],
     ["ap", ap],
@@ -567,6 +578,7 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
     ["driver_payable", payable],
     ["escrow", escrow],
     ["factor", factor],
+    ["carrier_clearing", carriers],
   ];
   const res = await db.execute(sql`
     select a.id, a.control, a.number, a.name, a.type,
@@ -577,7 +589,11 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
         and e.belongs_on <= ${asOf}::date) on l.account_id = a.id and ${onBasis("accrual")}
     where a.control is not null group by a.id`);
   const rows = res.rows as Array<Record<string, string>>;
-  return records.map(([rule, n]) => {
+  // Books an older server opened while one still ran have no such account.
+  const kept = records.filter(
+    ([rule]) => rule !== "carrier_clearing" || rows.some((r) => r.control === rule),
+  );
+  return kept.map(([rule, n]) => {
     const a = rows.find((r) => r.control === rule);
     if (!a) throw new Error(`no control account for ${rule}`);
     const type = a.type as AccountType;

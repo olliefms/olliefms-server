@@ -325,9 +325,21 @@ describe("GET /v1/performance", () => {
     expect(current.spending).toEqual({ total: 500, byCategory: { fuel: 400.25, toll: 99.75 } });
     expect(previous.spending).toEqual({ total: 0, byCategory: {} });
 
-    await ok(send(as.owner, "PATCH", "/v1/settings/features", { expenses: false, ifta: false }));
+    await ok(
+      send(as.owner, "PATCH", "/v1/settings/features", {
+        expenses: false,
+        ifta: false,
+        carrier_statements: false,
+      }),
+    );
     expect((await read(as.owner)).current.spending).toBeUndefined();
-    await ok(send(as.owner, "PATCH", "/v1/settings/features", { expenses: true, ifta: true }));
+    await ok(
+      send(as.owner, "PATCH", "/v1/settings/features", {
+        expenses: true,
+        ifta: true,
+        carrier_statements: true,
+      }),
+    );
   });
 
   it("gives each person what they may read", async () => {

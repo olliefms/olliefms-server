@@ -24,7 +24,7 @@ import { TENANT_COLUMN } from "./tenant.js";
 import { trip } from "./trip.js";
 
 // Tolls, plaza by plaza (docs/design/tolls.md, docs/STATE_MACHINES.md section
-// 64). What a toll cost the company is an expense; a charge here is the detail
+// 65). What a toll cost the company is an expense; a charge here is the detail
 // behind one and moves no money by itself. src/tolls/ is the code that writes.
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));

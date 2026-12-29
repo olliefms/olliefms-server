@@ -4,8 +4,8 @@ The admin and deployer guide to tolls plaza by plaza: toll company files,
 transponders, checks, and making [expenses](expenses.md) of them. The decisions
 are TL1 to TL12 in [tolls.md](../design/tolls.md).
 
-There is no setting and no environment variable. Upgrading runs migration 0116
-(`0116_tolls`), which adds `toll_account`, `toll_tag`, `toll_tag_span`,
+There is no setting and no environment variable. Upgrading runs migration 0117
+(`0117_tolls`), which adds `toll_account`, `toll_tag`, `toll_tag_span`,
 `toll_import`, `toll_charge` and `toll_payment`; nothing needs backfilling. The
 server calls no outside service for this. It belongs to the `expenses`
 [feature](feature-switches.md).

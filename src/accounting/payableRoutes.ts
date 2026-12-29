@@ -487,7 +487,7 @@ const expensesRoute = route(
     method: "get",
     path: "/v1/accounting/payables/expenses",
     operationId: "accounting.listUnbilledExpenses",
-    summary: "Company expenses on no bill yet, newest first",
+    summary: "Company expenses on no bill or carrier statement yet, newest first",
     description: "What a fuel card's or a shop's bill can be made of.",
     request: {
       query: listParamsSchema.extend({

@@ -719,6 +719,17 @@ setting; statements are emailed through the email sender (see
 [Email and branding](#email-and-branding)). The admin guide:
 [docs/operations/receivables.md](docs/operations/receivables.md).
 
+### Statements from a carrier
+
+A company leased to a carrier records the statements it gets
+(`/v1/carrier-statements`, with the scopes above): what each load really paid
+beside what it was booked at, and what was taken off. Recording one pays the
+invoices, enters the costs as approved expenses and posts to the books;
+voiding takes it back. Delivered loads that no statement paid are pointed out.
+Migration `carrier_statements` adds the tables and, where the books are open,
+three accounts; there is no setting. The admin guide:
+[docs/operations/carrier-statements.md](docs/operations/carrier-statements.md).
+
 ## Factoring
 
 Factoring companies are records (`/v1/factors`) with their remit-to and the
@@ -1019,7 +1030,7 @@ charges (`/v1/tolls`), each matched to its truck, driver and trip by transponder
 plate or unit number, and checked for duplicates and against where the truck was.
 What looks wrong waits for a person; the rest becomes one toll expense per trip.
 Whoever records expenses handles tolls. No setting and no outside service;
-migration 0116 adds the tables. The admin guide:
+migration 0117 adds the tables. The admin guide:
 [docs/operations/tolls.md](docs/operations/tolls.md).
 
 ## Driver settlements

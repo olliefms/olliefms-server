@@ -5,6 +5,7 @@ import type { Tx } from "../db/client.js";
 import {
   type AppointmentKind,
   type CancelReason,
+  carrierStatementLine,
   customer,
   facility,
   invoice,
@@ -988,6 +989,12 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   if (before.cancelledAt !== null) {
     throw loadCancelled("A cancelled load is kept as a record; only an open load is deleted");
   }
+  const [stated] = await tx
+    .select({ id: carrierStatementLine.statementId })
+    .from(carrierStatementLine)
+    .where(eq(carrierStatementLine.loadId, id))
+    .limit(1);
+  if (stated) throw loadInvoiced("A carrier's statement names the load; take it off there, or cancel it");
   try {
     await tx.delete(load).where(eq(load.id, id));
   } catch (err) {

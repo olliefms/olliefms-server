@@ -427,7 +427,7 @@ export async function createPayment(
   tx: Tx,
   actor: SignedIn,
   input: PaymentInput,
-  opts: { shortcut?: boolean } = {},
+  opts: { shortcut?: boolean; carrierStatementId?: string } = {},
 ): Promise<PaymentRecord> {
   const apps = input.applications ?? [];
   const adjs = input.adjustments ?? [];
@@ -450,6 +450,7 @@ export async function createPayment(
       notes: input.notes ?? null,
       documentId: input.documentId ?? null,
       shortcut: opts.shortcut ?? false,
+      carrierStatementId: opts.carrierStatementId ?? null,
       createdBy: actor.principalId,
     })
     .returning();
@@ -522,18 +523,29 @@ export async function unapply(
 
 // Void a payment entered by mistake (a bounced check, a duplicate): its
 // applications and the adjustments recorded with it are reversed. A payment
-// with a live refund is refused: the refund is reversed first.
+// with a live refund is refused: the refund is reversed first. One that came
+// with a carrier's statement is voided with it (src/carrierStatements/store.ts).
 export async function voidPayment(
   tx: Tx,
   actor: SignedIn,
   id: string,
   reason: string,
   now = new Date(),
+  opts: { withStatement?: boolean } = {},
 ): Promise<PaymentRecord | undefined> {
   const got = await lockPaymentWithInvoices(tx, id);
   if (!got) return undefined;
   const { pay, invoices } = got;
   if (pay.voidedAt !== null) return mustFind(tx, id);
+  if (pay.carrierStatementId !== null && !opts.withStatement) {
+    throw conflict(
+      "payment-on-statement",
+      "The payment came with a carrier's statement; void the statement",
+      {
+        carrierStatementId: pay.carrierStatementId,
+      },
+    );
+  }
   const [refund] = await tx
     .select({ id: paymentRefund.id })
     .from(paymentRefund)

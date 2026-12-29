@@ -33,7 +33,7 @@ import { type ChargeRow, chargesOfTags, crewFor, judgeDoubles, matchCharges, unb
 
 // Every write to tolls but booking them (src/tolls/book.ts): accounts, tags,
 // files taken in, and what a person says of a charge. docs/STATE_MACHINES.md
-// section 64. A charge moves no money: the expense it is part of does.
+// section 65. A charge moves no money: the expense it is part of does.
 
 // One write at a time in a company, so that no toll is matched, booked and
 // taken out by two at once. Taken before any row lock.

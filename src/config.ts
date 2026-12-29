@@ -1238,6 +1238,12 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // Open event and notification streams one principal may hold on this
     // instance (src/events/sse.ts); one more ends the oldest.
     streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 20),
+    // Lists (src/http/listLimits.ts): how long one query may run, 0 for no
+    // limit, and how many one company reads at once on this instance.
+    lists: {
+      timeoutMs: wholeIn("LIST_TIMEOUT_SECONDS", env.LIST_TIMEOUT_SECONDS, 0, 600, 10) * 1000,
+      atOnce: wholeIn("LISTS_AT_ONCE", env.LISTS_AT_ONCE, 1, 100, 4),
+    },
     geocoding: geocodingConfig(env),
     routing: routingConfig(env),
     miles: milesConfig(env),

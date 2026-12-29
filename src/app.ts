@@ -79,6 +79,7 @@ import { featuresOff, featuresOn } from "./features/store.js";
 import { mountFleetRoutes } from "./fleets/routes.js";
 import { mountHosRoutes } from "./hos/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
+import { DEFAULT_LISTS, listLimits } from "./http/listLimits.js";
 import { annotateContract } from "./http/openapiContract.js";
 import { annotateFeatures } from "./http/openapiFeatures.js";
 import { annotateScopes } from "./http/openapiScopes.js";
@@ -548,6 +549,9 @@ export function buildApp(given: AppDeps) {
   });
   // Writes to a feature the company switched off.
   app.use("/v1/*", featureGate(deps.db));
+  // Last, so that only the list itself is limited, not signing in before it.
+  const lists = listLimits(deps.config.lists ?? DEFAULT_LISTS, honoPath);
+  app.use("/v1/*", lists.guard);
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
@@ -664,6 +668,7 @@ export function buildApp(given: AppDeps) {
     ),
     { "documents.create": DOCUMENT_UPLOAD_BODY, "v2Import.sendPart": V2_PART_BODY },
   );
+  lists.learn(openApiDocument);
   declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));
   assertRoutesClassified(app.routes);

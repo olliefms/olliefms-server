@@ -82,6 +82,17 @@ payload, masked per field as `GET /v1/events` masks it. One caller may hold
 `STREAMS_PER_PRINCIPAL` open streams (events, notifications and a truck tablet's changes
 together, default 20) on each instance; one more ends the caller's oldest, which reconnects if its page is still open.
 
+Two settings keep one company's long lists from holding every database
+connection of an instance (it has 10). `LIST_TIMEOUT_SECONDS` (default 10, 0 to
+600, 0 for no limit) is how long one query of a list may run: a longer one is
+stopped and answered 422 `list-too-slow`. `LISTS_AT_ONCE` (default 4, 1 to 100)
+is how many lists one company reads at once on an instance: more wait their
+turn, and one that waits 15 seconds is answered 429 with `Retry-After`. Raise
+the time if a large company's lists are stopped; it replaces a
+`statement_timeout` of the database or its role for lists only. Reports,
+single records, writes, exports, imports, migrations and jobs are not limited
+(`docs/design/list-limits.md`).
+
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, run

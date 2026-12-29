@@ -45,6 +45,7 @@ tablet was when last heard is shown only with `devices:read`.
 | `load_ready_to_invoice` | Delivered (or a TONU or administrative load) with revenue and its papers | today |
 | `invoice_overdue` | Past due with nothing paid | today; now from 30 days, or when a promise or follow-up day has come |
 | `invoice_short_paid` | Paid in part, due or not | as above |
+| `load_not_on_statement` | Delivered 15 days ago or more for a carrier whose statements are recorded, and on none of them, nor paid otherwise ([carrier-statements.md](carrier-statements.md)) | today |
 | `maintenance_overdue` | A service is overdue | now; today when the work is already booked |
 | `maintenance_due_soon` | A service is due soon ([maintenance.md](maintenance.md)) and not booked | soon |
 | `defect_open` | A reported defect nobody has taken up | now when unsafe, else today |

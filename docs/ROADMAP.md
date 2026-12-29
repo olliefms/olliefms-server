@@ -76,6 +76,7 @@ that swap the backend behind a route, never the route.
 | How the company did | Decisions HP1 to HP11 (2026-12-29), in [design/performance.md](design/performance.md), asked for by the owner. Trips, miles, on-time stops, revenue and spending over some days beside the days before, in one read for the office app's home page, each group shown to whoever may read its records. No setting or migration | #233 |
 | Chrome modules | A company's own menu and bars in the office app, drawn by a reviewed module in sealed frames; asked for by the owner (2026-12-24). The module and its interface are the office app's ([guide](https://github.com/olliefms/olliefms-app/blob/main/docs/chrome.md)); the server says which one a company has ([chrome-modules.md](operations/chrome-modules.md)). No setting or migration | |
 | A company's own sign-in server | Decisions CS1 to CS18 (2026-12-24), in [design/company-sign-in.md](design/company-sign-in.md), asked for by the owner and free in every plan. "Sign in with Acme" beside the password, at the company's OpenID Connect provider; it can be made the only way in for everyone but administrators, and then whoever the company takes off its server is out of OllieFMS within days. Migration 0103 | #199 |
+| Statements from a carrier | Decisions CX1 to CX14 (2026-12-29), in [design/carrier-statements.md](design/carrier-statements.md), asked for by the owner. A company leased to a carrier records the statement it is sent: each load's pay beside what it was booked at, over every statement; invoices paid, costs entered as expenses or tied to those entered before, escrow, advances and loans kept apart, all undone by one void; delivered loads on no statement pointed out; old statements for comparison only | #234 |
 
 ## Next
 
@@ -84,12 +85,12 @@ Nothing is slotted. What is left, besides the later work noted below:
 - No small open-core items. Work that needs the owner's direction first: the later phases of ADR 0002 and
   the first premium modules.
 
-The previous version's backlog is all built: settlements #396, IFTA #397,
+The previous version's backlog is all built: statements from a carrier #396, IFTA #397,
 tolls #398 (an expense category), permits #399, insurance #400, hours of
 service #401 and scale tickets #402. Those numbers are the old repository's
 issues. Slotted with them, and later:
 
-- **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver
+- **With settlements.** Percentage-of-linehaul, hourly and flat driver
   pay, common for owner-operators and local work (review D5), keyed off the
   driver classification and truck ownership already recorded (#35).
   Supplemental invoices for accessorials found after billing, pointing at the

@@ -420,7 +420,7 @@ export function parseRemittanceCsv(text: string): RemittanceLine[] {
   return out;
 }
 
-function splitCsv(line: string): string[] {
+export function splitCsv(line: string): string[] {
   const cells: string[] = [];
   let cur = "";
   let quoted = false;

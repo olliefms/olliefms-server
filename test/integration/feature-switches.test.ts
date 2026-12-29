@@ -154,7 +154,10 @@ describe("the switches", () => {
     const all = await ok(send(owner, "GET", PATH));
     expect(all.features.map((f: Any) => f.name)).toEqual(FEATURE_NAMES);
     expect(all.features.every((f: Any) => f.on && f.offSince === null)).toBe(true);
-    expect(one(all, "receivables")).toMatchObject({ needs: ["invoicing"], neededBy: ["factoring"] });
+    expect(one(all, "receivables")).toMatchObject({
+      needs: ["invoicing"],
+      neededBy: ["factoring", "carrier_statements"],
+    });
     expect(await features(dispatcher)).toEqual(FEATURE_NAMES);
     await refused(send(dispatcher, "GET", PATH), 403, "insufficient_scope");
     await refused(set({ ifta: false }, dispatcher), 403, "insufficient_scope");
@@ -180,7 +183,13 @@ describe("the switches", () => {
     const problem = await refused(set({ tracking: false, invoicing: false }), 409, "feature-needed");
     expect(problem.detail).toContain("invoicing");
     expect(await features(owner)).toEqual(FEATURE_NAMES);
-    const off = { invoicing: false, receivables: false, factoring: false, accounting: false };
+    const off = {
+      invoicing: false,
+      receivables: false,
+      factoring: false,
+      carrier_statements: false,
+      accounting: false,
+    };
     await ok(set(off));
     await refused(set({ receivables: true }), 409, "feature-needed");
     await ok(set({ receivables: true, invoicing: true }));
@@ -225,7 +234,7 @@ describe("a feature that is off", () => {
     const truck = await newTruck();
     const cost = { category: "parking", amount: 5, paidBy: "company", truckId: truck.id };
     const kept = await ok(send(owner, "POST", "/v1/expenses", cost), 201);
-    await ok(set({ expenses: false, ifta: false }));
+    await ok(set({ expenses: false, carrier_statements: false, ifta: false }));
     const problem = await refused(send(owner, "POST", "/v1/expenses", cost), 403, "feature-off");
     expect(problem.feature).toBe("expenses");
     await refused(send(owner, "PATCH", `/v1/expenses/${kept.id}`, { amount: 6 }), 403, "feature-off");
@@ -490,7 +499,7 @@ describe("what is under way when a feature is switched off", () => {
       201,
     );
     expect(await kinds()).toContain("invoice_short_paid");
-    const off = await ok(set({ receivables: false, factoring: false }));
+    const off = await ok(set({ receivables: false, factoring: false, carrier_statements: false }));
     expect(one(off, "receivables").unfinished).toEqual([{ what: "invoices_unpaid", count: 1 }]);
     const left = await kinds();
     expect(left).toContain("invoice_overdue");
@@ -552,7 +561,15 @@ describe("what is under way when a feature is switched off", () => {
     const cost = { category: "parking", amount: 7, paidBy: "company", truckId: truck.id };
     const keyed = (key: string) => send({ ...owner, "Idempotency-Key": key }, "POST", "/v1/expenses", cost);
     const kept = await ok(keyed("fs-key-1"), 201);
-    await ok(set({ expenses: false, ifta: false, hours_of_service: false, driver_pay: false }));
+    await ok(
+      set({
+        expenses: false,
+        carrier_statements: false,
+        ifta: false,
+        hours_of_service: false,
+        driver_pay: false,
+      }),
+    );
     expect((await ok(keyed("fs-key-1"), 201)).id).toBe(kept.id);
     await refused(keyed("fs-key-2"), 403, "feature-off");
     const call = await ok(

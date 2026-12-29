@@ -1,4 +1,5 @@
 import { and, eq, gt, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { missingLoads } from "../carrierStatements/loads.js";
 import { PARKED_LESS_MINUTES } from "../core/auth/deviceScopes.js";
 import { type Reach, reachFilter } from "../core/auth/reach.js";
 import { slowReporting } from "../core/auth/tabletStore.js";
@@ -583,7 +584,9 @@ type LoadFacts = {
   podFromBol: boolean;
 };
 
-const loadCandidate = (l: LoadFacts): Pick<Candidate, "subject" | "related" | "reads"> => ({
+const loadCandidate = (
+  l: Pick<LoadFacts, "id" | "loadNumber" | "customerId" | "customerName">,
+): Pick<Candidate, "subject" | "related" | "reads"> => ({
   subject: { type: "load", id: l.id, label: l.loadNumber },
   related: [{ type: "customer", id: l.customerId, label: l.customerName }],
   reads: ["load"],
@@ -747,6 +750,25 @@ async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise
     }
   }
   return out;
+}
+
+// ---- carriers' statements ----
+
+// Delivered for a carrier that sends statements, and on none of them by the
+// day it must have paid.
+async function statementItems(ctx: Ctx): Promise<Candidate[]> {
+  if (ctx.off.has("carrier_statements")) return [];
+  const late = await missingLoads(ctx.db, ctx.now);
+  return late.map((l) => ({
+    ...loadCandidate(l),
+    kind: "load_not_on_statement" as const,
+    key: `load_not_on_statement:${l.id}`,
+    urgency: "today" as const,
+    dueAt: l.expectedBy,
+    facts: { deliveredAt: l.doneAt.toISOString(), amount: l.quoted },
+    reads: ["load" as const, "receivables" as const],
+    fixes: ["carrierStatements.create" as const],
+  }));
 }
 
 // ---- invoices ----
@@ -1101,7 +1123,7 @@ export async function needsAttention(
   const out: Candidate[] = [];
   if (want.has("trips")) out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
-  if (want.has("billing")) out.push(...(await invoiceItems(ctx)));
+  if (want.has("billing")) out.push(...(await invoiceItems(ctx)), ...(await statementItems(ctx)));
   if (want.has("maintenance") && !off.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
   if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
   if (!off.size) return out;

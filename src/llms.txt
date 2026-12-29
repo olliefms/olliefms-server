@@ -953,6 +953,29 @@ makes a statement PDF, kept, and emails it when `send` (409 `email-unavailable`,
 `customer_statement.created` go to `revenue-settlements:read`; an invoice whose balance changes writes
 `invoice.updated` (`balance`, and `status` and `payment` when they change).
 
+## Statements from a carrier
+
+For a company leased to a carrier (Landstar, say): the statement it gets, not one it makes (`revenue-settlements:read` /
+`:write`). POST /v1/carrier-statements `{customerId (the carrier), periodEnd, netPay, openingBalance?, closingBalance?,
+statementNumber?, accountRef?, truckId?, paidOn?, paymentReference?, escrowBalance?, ytdEarnings?, notes?, documentId?,
+historyOnly?, lines?: [{description, amount (below zero: taken off), kind? earning|deduction, category?, occurredOn?,
+freightBill?, loadId?, truckId?, gross?, percent?, originalBalance?, remainingBalance?, expenseIds?}], loads?: [{loadId,
+treatment apply|settle|extra|counted, reason?, note?}]}` makes a draft, which changes nothing else. To enter one from a PDF,
+send every line as printed; leave out `loadId`, `kind` and `category` to have them found by the freight bill, remembered from
+the carrier's last such line, or guessed (`categorySource`). The answer has `checks` (those with `blocks` must be put right:
+does_not_add_up, category_missing, not_over_yet, treatment_needed, expenses_exceed_line, expense_unavailable), `loads` (quoted, paid,
+difference) and `effects`, what recording does. Show those to your person before POST
+/v1/carrier-statements/{id}/record, which makes one payment for the invoices and an approved expense for each cost no
+`expenseIds` covers (409 `carrier-statement-blocked` with the checks). POST …/{id}/void `{reason}` takes all of it back. PATCH
+…/{id}: `lines` and `loads` replace all of them; once recorded only how it was paid, notes and the document change (409
+`carrier-statement-state`). DELETE a draft. 409 `carrier-statement-exists`: that carrier, day, account and number is here.
+`historyOnly`: compared with the loads, no money. POST /v1/carrier-statements/preview `{customerId, text | lines}` reads pasted
+columns or CSV and keeps nothing. GET /v1/carrier-statements (`customerId`, `truckId`, `loadId`, `status`, `periodFrom`,
+`periodTo`, `unpaid=true`, `q`, `sort`), GET …/{id}. GET /v1/carrier-statements/loads (`customerId`, `state`
+paid|short|over|missing, `deliveredFrom`, `deliveredTo`, `q`, `sort`): what each load was to pay and what statements paid;
+missing is delivered and on none. Its payment and expenses are fixed while it stands: 409 `payment-on-statement`, `accounting-state`. Events
+`carrier_statement.created`, `.updated`, `.recorded`, `.voided`, `.deleted` go to `revenue-settlements:read`.
+
 ## Factoring
 
 Factors and schedules (`revenue-settlements:read` / `:write`). GET|POST /v1/factors `{name, remitTo: {name?, line1, line2?,

@@ -53,6 +53,13 @@ export const dayAfter = (day: string, days = 1) => {
 
 export type RuleSet = { accountFor(key: RuleKey, on: string): string };
 
+const INSTEAD: Partial<Record<RuleKey, RuleKey>> = {
+  driver_per_diem: "driver_pay.company",
+  carrier_clearing: "bank",
+  carrier_escrow: "bank",
+  carrier_loan: "company_paid",
+};
+
 export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   const rows = await db
     .select()
@@ -62,9 +69,8 @@ export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   for (const r of rows) byKey.set(r.key, [...(byKey.get(r.key) ?? []), r]);
   return {
     accountFor(key, on) {
-      // Books opened by a server from before per diem have no rule for it.
-      const mine =
-        byKey.get(key) ?? (key === "driver_per_diem" ? byKey.get("driver_pay.company") : null) ?? [];
+      // Books opened by an older server, while one still ran, lack a newer rule.
+      const mine = byKey.get(key) ?? byKey.get(INSTEAD[key] ?? key) ?? [];
       const rule = mine.findLast((r) => r.effectiveFrom <= on) ?? mine[0];
       if (!rule) throw new Error(`no account is set for ${key}`);
       return rule.accountId;

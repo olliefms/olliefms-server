@@ -5,7 +5,13 @@ import {
   billLine,
   billPayment,
   billPaymentApplication,
+  carrierStatement,
+  carrierStatementExpense,
+  carrierStatementLine,
+  carrierStatementLoad,
+  customer,
   driver,
+  type ExpenseCategory,
   escrowAccount,
   escrowEntry,
   expense,
@@ -21,6 +27,7 @@ import {
   payment,
   paymentApplication,
   paymentRefund,
+  type RateItemType,
   settlement,
   settlementLine,
   trip,
@@ -50,6 +57,7 @@ export const SOURCE_KINDS = [
   "factor_entry",
   "bill",
   "bill_payment",
+  "carrier_statement",
   // The accruals of a close (AC8): made by src/accounting/close.ts, not here.
   "accounting_close",
 ] as const;
@@ -245,7 +253,8 @@ const payments: Loader = async (db, ids, dayOf) => {
     const what = `${toFactor ? "Paid to factor" : "Payment"}${p.reference ? ` ${p.reference}` : ""}`;
     const received: MovementLine[] = [
       {
-        rule: toFactor ? "factor" : "bank",
+        // With a carrier's statement: the money comes as part of its net pay.
+        rule: toFactor ? "factor" : p.carrierStatementId ? "carrier_clearing" : "bank",
         cents: amount,
         basis: "both",
         customerId,
@@ -764,6 +773,106 @@ const billPayments: Loader = async (db, ids, dayOf) => {
   return out;
 };
 
+// A carrier's statement, recorded: what it came to is owed by the carrier
+// (carrier_clearing) until it pays. What paid invoices, or waits on account, is
+// the payment made with it. The rest is here: income with no invoice, costs
+// (each is an expense, so this only takes it out of what is unpaid), refunds of
+// costs, and what the carrier holds, advanced or takes for a loan.
+const carrierStatements: Loader = async (db, ids, dayOf) => {
+  const rows = await db
+    .select({ s: carrierStatement, name: customer.name })
+    .from(carrierStatement)
+    .innerJoin(customer, eq(customer.id, carrierStatement.customerId))
+    .where(inArray(carrierStatement.id, ids));
+  const lines = await db
+    .select()
+    .from(carrierStatementLine)
+    .where(inArray(carrierStatementLine.statementId, ids))
+    .orderBy(carrierStatementLine.statementId, carrierStatementLine.position);
+  const loads = await db
+    .select()
+    .from(carrierStatementLoad)
+    .where(inArray(carrierStatementLoad.statementId, ids))
+    .orderBy(carrierStatementLoad.statementId, carrierStatementLoad.loadId);
+  const costs = await db
+    .select()
+    .from(carrierStatementExpense)
+    .where(inArray(carrierStatementExpense.statementId, ids))
+    .orderBy(carrierStatementExpense.id);
+  const out = new Map<string, Movement[]>();
+  for (const { s, name } of rows) {
+    if (!s.recordedAt || s.historyOnly) continue;
+    const customerId = s.customerId;
+    const mine = lines.filter((l) => l.statementId === s.id);
+    const posted: MovementLine[] = [];
+    const post = (rule: RuleKey, n: number, dims: Dims = {}, asOf?: string) => {
+      if (n === 0) return;
+      posted.push({ rule, cents: n, basis: "both", customerId, ...dims, ...(asOf ? { asOf } : {}) });
+      posted.push({ rule: "carrier_clearing", cents: -n, basis: "both", customerId });
+    };
+    const income = (l: (typeof mine)[number], n: number) =>
+      post(`revenue.${(l.category ?? "other") as RateItemType}`, -n, {
+        loadId: l.loadId,
+        truckId: l.truckId,
+      });
+    post("opening_equity", -cents(s.openingAdjustment));
+    for (const l of mine) {
+      const n = cents(l.amount);
+      const about: Dims = { loadId: l.loadId, truckId: l.truckId ?? s.truckId };
+      if (l.kind === "earning") {
+        if (l.loadId === null) income(l, n);
+      } else if (l.category === "escrow") post("carrier_escrow", -n, about);
+      else if (l.category === "loan") post("carrier_loan", -n, about);
+      else if (l.category === "advance") post("company_paid", -n, about);
+      else if (n > 0) post(`expense.${l.category as ExpenseCategory}`, -n, about);
+      else {
+        for (const e of costs.filter((x) => x.lineId === l.id)) {
+          post("company_paid", cents(e.amount), about, e.expenseOn);
+        }
+      }
+    }
+    for (const a of loads.filter((x) => x.statementId === s.id)) {
+      // Paid before: the bank had it then, and this payment is for the rest.
+      post("bank", -cents(a.counted), { loadId: a.loadId });
+      const extra = cents(a.extra);
+      if (extra === 0) continue;
+      const earned = mine.filter((l) => l.kind === "earning" && l.loadId === a.loadId);
+      const all = earned.reduce((sum, l) => sum + cents(l.amount), 0);
+      const up = earned.filter((l) => cents(l.amount) > 0);
+      if (extra === all) for (const l of earned) income(l, cents(l.amount));
+      else {
+        const shares = prorate(
+          extra,
+          up.map((l) => cents(l.amount)),
+        );
+        for (const [i, l] of up.entries()) income(l, shares[i] as number);
+      }
+    }
+    const memo = `Statement from ${name}, ${s.periodEnd}${s.statementNumber ? ` (${s.statementNumber})` : ""}`;
+    const paid: MovementLine[] = [
+      { rule: "bank", cents: cents(s.netPay), basis: "both", customerId },
+      { rule: "carrier_clearing", cents: -cents(s.netPay), basis: "both", customerId },
+    ];
+    const movements: Movement[] = [];
+    if (posted.length) movements.push({ key: "record", on: s.periodEnd, memo, lines: posted });
+    if (s.paidOn && cents(s.netPay) !== 0) {
+      movements.push({ key: "pay", on: s.paidOn, memo: `${memo}, paid`, lines: paid });
+    }
+    if (s.voidedAt) {
+      for (const m of [...movements]) {
+        movements.push({
+          key: `void_${m.key}`,
+          on: later(dayOf(s.voidedAt), m.on),
+          memo: `${m.memo}, voided`,
+          lines: negated(m.lines),
+        });
+      }
+    }
+    out.set(s.id, movements);
+  }
+  return out;
+};
+
 const LOADERS: Record<Exclude<SourceKind, "accounting_close">, Loader> = {
   invoice: invoices,
   payment: payments,
@@ -775,6 +884,7 @@ const LOADERS: Record<Exclude<SourceKind, "accounting_close">, Loader> = {
   factor_entry: factorEntries,
   bill: bills,
   bill_payment: billPayments,
+  carrier_statement: carrierStatements,
 };
 
 // What these records of one kind should have posted. A record that is gone, or

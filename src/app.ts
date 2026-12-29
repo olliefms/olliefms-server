@@ -34,6 +34,7 @@ import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { seatedNow, truckLabel } from "./assets/store.js";
 import { mountBonusRoutes } from "./bonuses/routes.js";
+import { mountCarrierStatementRoutes } from "./carrierStatements/routes.js";
 import { mountCheckCallRoutes } from "./checkCalls/routes.js";
 import { mountCompanyTimeZoneRoutes } from "./company/timeZone.js";
 import { mountComplianceRoutes } from "./compliance/routes.js";
@@ -630,6 +631,7 @@ export function buildApp(given: AppDeps) {
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
   mountReceivablesRoutes(app, bound);
+  mountCarrierStatementRoutes(app, bound);
   mountFactoringRoutes(app, bound);
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);

@@ -117,6 +117,9 @@ sent.
 - `GET bills?dueBy=` is what to pay next. `GET payables/aging?asOf=` is what
   was owed on any day, by age.
 
+What a carrier you are leased to takes off its statement is no bill: record the
+[statement](carrier-statements.md).
+
 An expense on a live bill is fixed: changing, resubmitting or voiding it is refused
 (`accounting-state`) until the bill is void or no longer names it. Notes and
 receipts can still change. An expense from before the books start may be on a

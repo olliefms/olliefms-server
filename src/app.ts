@@ -102,6 +102,7 @@ import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
 import { mountPayPlanRoutes } from "./payPlans/routes.js";
 import { mountPerDiemRoutes } from "./perDiem/routes.js";
+import { mountPerformanceRoutes } from "./performance/routes.js";
 import {
   assertRoutesClassified,
   classifyRoute,
@@ -648,6 +649,7 @@ export function buildApp(given: AppDeps) {
   mountTripRoutes(app, bound);
   mountTripChangeRoutes(app, bound);
   mountAttentionRoutes(app, bound);
+  mountPerformanceRoutes(app, bound);
   mountAgentLinkRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

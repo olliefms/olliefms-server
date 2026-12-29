@@ -54,6 +54,9 @@ export const DEFAULT_LISTS = { timeoutMs: 10_000, atOnce: 4 };
 type Document = { paths?: object };
 type Operation = { parameters?: Array<{ name?: string }> };
 
+// Reads that take no cursor and still go over a great many records.
+const HEAVY = new Set(["/v1/performance"]);
+
 // The lists are the GET routes that take a cursor, a module's included. The
 // document is there only once every route is mounted.
 export function listLimits(
@@ -83,7 +86,8 @@ export function listLimits(
   const learn = (document: Document) => {
     for (const [path, item] of Object.entries(document.paths ?? {})) {
       const get = (item as { get?: Operation }).get;
-      if (get?.parameters?.some((p) => p.name === "cursor")) lists.add(honoPath(path));
+      if (get?.parameters?.some((p) => p.name === "cursor") || (get && HEAVY.has(path)))
+        lists.add(honoPath(path));
     }
   };
   return { guard, learn };

@@ -27,6 +27,9 @@ such requests from one company made everybody else on the instance wait.
   anybody remembering to. A one-company server has the same limits, and can
   raise or turn them off. Single records, reports, writes, exports, imports,
   migrations and jobs keep the database's own setting.
+  One report is limited as a list is, because everybody's home page reads it:
+  the company's figures ([performance.md](performance.md), HP11). Such a route is
+  named in `HEAVY` in `src/http/listLimits.ts`.
 - **LL5. The pool sets the limit** when it hands out a connection, as it sets
   the tenant, and puts the database's own setting back when the next holder has
   none (`src/db/timeLimit.ts`). No store function passes it along, and no

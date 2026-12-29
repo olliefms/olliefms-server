@@ -27881,6 +27881,184 @@
           }
         }
       },
+      "Performance": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "description": "The company's, whose days these are"
+          },
+          "current": {
+            "$ref": "#/components/schemas/PerformancePart"
+          },
+          "previous": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PerformancePart"
+              },
+              {
+                "description": "The same number of days just before"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PerformancePart"
+            },
+            "description": "The days asked for in parts of `every` days, oldest first. Only the first can be shorter"
+          },
+          "trucks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/PerformanceWork"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "unitNumber": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "unitNumber"]
+                }
+              ]
+            },
+            "description": "Every truck of the fleet, those that did nothing included, most miles first. With assets:read as well as what work needs"
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/PerformanceRevenue"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"]
+                }
+              ]
+            },
+            "description": "The ten customers with the most revenue. With what revenue needs"
+          }
+        },
+        "required": ["timeZone", "current", "previous", "series"]
+      },
+      "PerformancePart": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "work": {
+            "$ref": "#/components/schemas/PerformanceWork"
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/PerformanceRevenue"
+          },
+          "spending": {
+            "$ref": "#/components/schemas/PerformanceSpending"
+          }
+        },
+        "required": ["from", "to"]
+      },
+      "PerformanceWork": {
+        "type": "object",
+        "properties": {
+          "trips": {
+            "type": "integer",
+            "description": "Trips delivered, not cancelled"
+          },
+          "tripsWithoutMiles": {
+            "type": "integer",
+            "description": "Of those, the ones whose loaded or empty miles nobody entered and nothing calculated"
+          },
+          "loadedMiles": {
+            "type": "number",
+            "description": "Loaded miles of the trips delivered"
+          },
+          "emptyMiles": {
+            "type": "number",
+            "description": "Their empty miles"
+          },
+          "pickups": {
+            "$ref": "#/components/schemas/PerformanceOnTime"
+          },
+          "deliveries": {
+            "$ref": "#/components/schemas/PerformanceOnTime"
+          }
+        },
+        "required": ["trips", "tripsWithoutMiles", "loadedMiles", "emptyMiles", "pickups", "deliveries"],
+        "description": "With trips:read and stops:read"
+      },
+      "PerformanceOnTime": {
+        "type": "object",
+        "properties": {
+          "onTime": {
+            "type": "integer",
+            "description": "Arrived by the end of the appointment, to the minute"
+          },
+          "of": {
+            "type": "integer",
+            "description": "Arrived at, with a booked time"
+          }
+        },
+        "required": ["onTime", "of"]
+      },
+      "PerformanceRevenue": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "description": "Every revenue line of these loads, invoiced or not. Of a TONU not invoiced yet, only the fee, US dollars"
+          },
+          "loads": {
+            "type": "integer",
+            "description": "Loads delivered, with administrative loads and trucks ordered and not used"
+          },
+          "loadsWithoutRevenue": {
+            "type": "integer",
+            "description": "Of those, the ones with no revenue line yet, or a TONU with no fee"
+          }
+        },
+        "required": ["total", "loads", "loadsWithoutRevenue"],
+        "description": "With loads:read and rates:read"
+      },
+      "PerformanceSpending": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "description": "Approved expenses the company carries. Driver pay is not an expense, US dollars"
+          },
+          "byCategory": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": ["total", "byCategory"],
+        "description": "With expenses:read, unless the company has expenses switched off"
+      },
       "AgentLinkKept": {
         "type": "object",
         "properties": {
@@ -127703,6 +127881,228 @@
           }
         ],
         "x-required-scopes": []
+      }
+    },
+    "/v1/performance": {
+      "get": {
+        "tags": ["performance"],
+        "operationId": "performance.get",
+        "summary": "How the company and its fleet did over some days",
+        "description": "Trips, miles, on-time stops, revenue and spending, beside the same number of days before, in parts for a chart, by truck and for the biggest customers. Worked out at each call. A trip counts on the day it was delivered, a stop on the day the truck arrived, a load's revenue on the day the load was delivered (an administrative load's and a TONU's on its invoice's day, else the day it was entered or cancelled; so does an invoiced load with no delivery recorded), an expense on the day it was incurred. Each group of figures is given only with the scopes it names.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "The first day, YYYY-MM-DD. Left out: 28 days in all"
+            },
+            "required": false,
+            "description": "The first day, YYYY-MM-DD. Left out: 28 days in all",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "The last day. Left out: yesterday where the company is. At most 366 days in all"
+            },
+            "required": false,
+            "description": "The last day. Left out: yesterday where the company is. At most 366 days in all",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366,
+              "default": 7,
+              "description": "Days in each part of series, which has at most 100"
+            },
+            "required": false,
+            "description": "Days in each part of series, which has at most 100",
+            "name": "every",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The figures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Performance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Days that are out of order, too many or not over yet (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Too much to add up in time: ask for fewer days (list-too-slow)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The company is reading many long lists at once (rate-limited)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:read"]
+          },
+          {
+            "oidc": ["olliefms:loads:read"]
+          },
+          {
+            "oidc": ["olliefms:expenses:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:read", "olliefms:loads:read", "olliefms:expenses:read"]
       }
     },
     "/v1/agent-links/{name}": {

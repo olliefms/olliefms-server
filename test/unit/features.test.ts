@@ -58,6 +58,7 @@ const CORE = new Set([
   "modules",
   "notifications",
   "payPlans",
+  "performance",
   "positions",
   "principals",
   "push",

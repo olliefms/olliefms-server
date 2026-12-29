@@ -60,6 +60,15 @@ describe("limits on lists", () => {
     expect((await get("/v1/trucks")).status).toBe(200);
   });
 
+  it("limits the company's figures too, which every home page reads", async () => {
+    await whileLocked(async () => {
+      const res = await get("/v1/performance");
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/list-too-slow" });
+    });
+    expect((await get("/v1/performance")).status).toBe(200);
+  });
+
   it("puts the database's own setting back on every connection", async () => {
     await Promise.all(Array.from({ length: 6 }, () => get("/v1/trucks")));
     const clients = await Promise.all(Array.from({ length: 6 }, () => t.pool.connect()));

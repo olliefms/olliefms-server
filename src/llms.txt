@@ -1379,3 +1379,10 @@ only what they could act on. GET /v1/attention/counts gives the same per section
 fully rested driver can't make it, whatever hours are entered: `minutesLate` is the least it will be). A trip only likely to be late is not listed.
 `tablet_silent` (subject `device`, in section trips) is a truck's tablet that stopped calling; `tabletSeenAt`, `tabletOnPower`,
 `tabletBatteryPercent` and `tabletUnsent` say how it last was, on `trip_silent` too.
+
+How the company did: GET /v1/performance?from&to&every (days, YYYY-MM-DD; left out: the last 28 whole days in parts of 7;
+at most 366 days) gives `current`, `previous` (as many days just before) and `series`, each with `work` (trips, miles,
+on-time pickups and deliveries; `trips:read` and `stops:read`), `revenue` (`loads:read` and `rates:read`) and `spending`
+(`expenses:read`), plus `trucks` (idle ones too; `assets:read` as well) and the ten biggest `customers`. A group the caller may not see is left
+out. Revenue counts when a load is delivered, invoiced or not; `loadsWithoutRevenue` and `tripsWithoutMiles` say what a figure
+lacks, so mention them. Driver pay is in none of it: for profit, read the accounting reports.

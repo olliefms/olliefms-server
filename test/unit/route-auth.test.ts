@@ -185,6 +185,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PUT /v1/loads/{id}/cancellation": any(SCOPE.loadsCancel),
   "DELETE /v1/loads/{id}/cancellation": any(SCOPE.loadsCancel),
   "GET /v1/expenses": any(SCOPE.expensesRead, SCOPE.expensesReadSelf),
+  "GET /v1/performance": any(SCOPE.tripsRead, SCOPE.loadsRead, SCOPE.expensesRead),
   "GET /v1/expenses/totals": any(SCOPE.expensesRead, SCOPE.expensesReadSelf),
   "GET /v1/expenses/{id}": any(SCOPE.expensesRead, SCOPE.expensesReadSelf),
   "POST /v1/expenses": any(SCOPE.expensesWrite, SCOPE.expensesWriteSelf),

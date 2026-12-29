@@ -1241,6 +1241,15 @@ call an operation that puts it right, and names those operations. Settings:
 0075 adds one index. The admin guide:
 [docs/operations/attention.md](docs/operations/attention.md).
 
+## How the company did
+
+`GET /v1/performance` gives trips, loaded and empty miles, on-time pickups and
+deliveries, revenue and spending over some days (the last 28 unless told),
+beside the same number of days before, in parts for a chart, by truck and for
+the biggest customers. Each group needs the scopes its records need, and
+drivers get none. No setting, no migration. The admin guide:
+[docs/operations/performance.md](docs/operations/performance.md).
+
 ## Scale tickets
 
 A driver, a truck device or the office enters the weights off a scale ticket

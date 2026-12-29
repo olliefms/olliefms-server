@@ -1,0 +1,47 @@
+# How the company did
+
+The admin and deployer guide to `GET /v1/performance`: the figures on the
+office app's home page. There is nothing to turn on, no setting and no
+migration. The reasons are in [design/performance.md](../design/performance.md).
+
+## Who sees what
+
+| Figures | Needs | Built-in roles |
+| --- | --- | --- |
+| Trips, miles, on-time stops | `trips:read`, `stops:read` | owner, fleet manager, dispatcher, billing |
+| The same by truck | also `assets:read` | owner, fleet manager, dispatcher |
+| Revenue, and by customer | `loads:read`, `rates:read` | owner, fleet manager, dispatcher, billing |
+| Spending | `expenses:read` | owner, fleet manager, dispatcher, billing |
+
+To keep the company's revenue from somebody, give them scopes without
+`rates:read`; they then don't see what a load pays either. Drivers and truck
+tablets get nothing here. With an external identity provider, the scopes in its
+tokens decide the same way.
+
+Spending is left out while the company has expenses switched off.
+
+## What a figure counts
+
+- **Trips and miles**: trips delivered in those days and not cancelled, by the
+  day of delivery. `tripsWithoutMiles` are those with no miles at all.
+- **On time**: stops of loads the truck arrived at in those days, by the end of
+  the appointment. Those with no booked time are left out.
+- **Revenue**: all revenue lines of the loads delivered in those days, invoiced
+  or not. A canceled load counts only as a TONU. `loadsWithoutRevenue` have no
+  line yet: enter it and the figure is right at once.
+- **Spending**: approved expenses the company carries, by the day they were
+  incurred. What waits for review, is charged to a driver, or is driver pay is
+  not in it.
+
+It differs from the income in the books, which goes by invoices, accruals and
+adjustments ([accounting.md](accounting.md)).
+
+Days are those of the company's time zone. Left out, `from` and `to` are the
+last 28 whole days.
+
+## Load on the server
+
+Each call adds the records up again, in about a second for a fleet delivering
+a thousand loads a day and much faster for smaller ones. An app should keep an answer for
+some minutes. `LIST_TIMEOUT_SECONDS` limits each query, as for lists; one that
+takes longer is answered 422 `list-too-slow`.

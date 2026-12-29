@@ -44,6 +44,7 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "invoices.adjust": { all: [SCOPE.revenueSettlementsWrite] },
   "invoices.addCollectionNote": { all: [SCOPE.revenueSettlementsWrite] },
   "payments.create": { all: [SCOPE.revenueSettlementsWrite] },
+  "carrierStatements.create": { all: [SCOPE.revenueSettlementsWrite] },
   "maintenance.create": { all: [SCOPE.maintenanceWrite] },
   "maintenance.update": { all: [SCOPE.maintenanceWrite] },
   "maintenance.complete": { all: [SCOPE.maintenanceWrite] },

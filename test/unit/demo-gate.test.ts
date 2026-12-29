@@ -20,6 +20,7 @@ const OPEN_AREAS = new Set([
   "agent-links",
   "bonus-awards",
   "bonus-programs",
+  "carrier-statements",
   "compliance",
   "customers",
   "devices",

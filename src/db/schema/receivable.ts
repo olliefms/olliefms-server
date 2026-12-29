@@ -56,6 +56,9 @@ export const payment = pgTable(
     // Made by PUT /v1/invoices/{id}/payment for one invoice's whole balance:
     // voided on its own once nothing of it is applied (RC7).
     shortcut: boolean("shortcut").notNull().default(false),
+    // The carrier's statement it came with (carrierStatement.ts), and is voided
+    // with. No foreign key: the two tables would then name each other.
+    carrierStatementId: uuid("carrier_statement_id"),
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidedBy: uuid("voided_by").references(() => principal.id),
     voidReason: text("void_reason"),
@@ -73,6 +76,9 @@ export const payment = pgTable(
     index("payment_received_idx").on(t.receivedOn),
     // Finds what names a row that is deleted (src/tenancy/deletion.ts).
     index("payment_document_idx").on(t.documentId).where(sql`${t.documentId} is not null`),
+    index("payment_carrier_statement_idx")
+      .on(t.carrierStatementId)
+      .where(sql`${t.carrierStatementId} is not null`),
     check("payment_amount_positive", sql`${t.amount} > 0`),
     check("payment_method_known", sql`${t.method} in (${listOf(PAYMENT_METHODS)})`),
     check(

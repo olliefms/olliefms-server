@@ -52,6 +52,7 @@ export function presentPayment(row: PaymentRecord) {
     notes: row.notes,
     documentId: row.documentId,
     shortcut: row.shortcut,
+    carrierStatementId: row.carrierStatementId,
     applications: row.applications.map((a) => ({
       id: a.id,
       invoiceId: a.invoiceId,

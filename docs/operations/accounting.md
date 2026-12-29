@@ -117,6 +117,9 @@ sent.
 - `GET bills?dueBy=` is what to pay next. `GET payables/aging?asOf=` is what
   was owed on any day, by age.
 
+What a carrier you are leased to takes off its statement is no bill: record the
+[statement](carrier-statements.md).
+
 An expense on a live bill is fixed: changing, resubmitting or voiding it is refused
 (`accounting-state`) until the bill is void or no longer names it. Notes and
 receipts can still change. An expense from before the books start may be on a
@@ -266,8 +269,9 @@ All under `/v1/accounting/reports`, on either basis (`basis=accrual|cash`):
   balance.
 
 On the cash basis revenue counts when a payment is applied to an invoice,
-driver pay and reimbursed costs when the statement is paid, and costs the
-company paid when they were incurred.
+driver pay and reimbursed costs when the statement is paid, costs the company
+paid when they were incurred, and a [carrier's statement](carrier-statements.md)
+when the carrier's money came.
 
 `GET /v1/accounting/checks?asOf=` works out receivables, payables, customer
 credit, advances, expenses to settle, driver pay, escrow and factoring again from their

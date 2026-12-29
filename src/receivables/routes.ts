@@ -115,6 +115,9 @@ const Payment = z
     shortcut: z.boolean().openapi({
       description: "Made by PUT /v1/invoices/{id}/payment; voided on its own once it pays nothing",
     }),
+    carrierStatementId: z.string().nullable().openapi({
+      description: "The carrier's statement it came with, and is voided with",
+    }),
     applications: z.array(
       z.object({
         id: z.string(),
@@ -410,7 +413,8 @@ const r = <T extends Parameters<typeof createRoute>[0]>(def: T, scope: "read" | 
 const paymentAnswer = (description: string) => ({ description, content: json(Payment) });
 const conflicts = problemResponse(
   "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment " +
-    "has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+    "has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, " +
+    "payment-on-statement (it came with a carrier's statement: void that)",
 );
 
 const listPaymentsRoute = r(

@@ -53,6 +53,13 @@ export const dayAfter = (day: string, days = 1) => {
 
 export type RuleSet = { accountFor(key: RuleKey, on: string): string };
 
+const INSTEAD: Partial<Record<RuleKey, RuleKey>> = {
+  driver_per_diem: "driver_pay.company",
+  carrier_clearing: "bank",
+  carrier_escrow: "bank",
+  carrier_loan: "company_paid",
+};
+
 export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   const rows = await db
     .select()
@@ -62,9 +69,8 @@ export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   for (const r of rows) byKey.set(r.key, [...(byKey.get(r.key) ?? []), r]);
   return {
     accountFor(key, on) {
-      // Books opened by a server from before per diem have no rule for it.
-      const mine =
-        byKey.get(key) ?? (key === "driver_per_diem" ? byKey.get("driver_pay.company") : null) ?? [];
+      // Books opened by an older server, while one still ran, lack a newer rule.
+      const mine = byKey.get(key) ?? byKey.get(INSTEAD[key] ?? key) ?? [];
       const rule = mine.findLast((r) => r.effectiveFrom <= on) ?? mine[0];
       if (!rule) throw new Error(`no account is set for ${key}`);
       return rule.accountId;
@@ -468,6 +474,26 @@ async function drainOne(db: Db, row: Taken): Promise<void> {
         ),
       );
   }
+}
+
+// During an upgrade, a server from before carriers' statements takes their
+// marks off the queue without posting them, and posts their payments to the
+// bank. So those of the last days are looked at again now and then; what is
+// posted already stays as it is.
+export async function markStatements(db: Pick<Tx, "execute">): Promise<void> {
+  await db.execute(sql`
+    with recent as (
+      select s.id from carrier_statement s
+      where s.recorded_at is not null and not s.history_only and s.updated_at > now() - interval '3 days'
+        and exists (select 1 from accounting_book)
+    )
+    insert into ledger_dirty (source_kind, source_id)
+    select 'carrier_statement', r.id from recent r
+    union all
+    select 'payment', p.id from payment p join recent r on r.id = p.carrier_statement_id
+    union all
+    select 'expense', c.expense_id from carrier_statement_expense c join recent r on r.id = c.statement_id
+    where c.made and c.expense_id is not null`);
 }
 
 export async function pendingCounts(db: Pick<Tx, "select">): Promise<{ waiting: number; failed: number }> {

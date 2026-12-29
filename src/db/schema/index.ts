@@ -5,6 +5,7 @@ export * from "./asset.js";
 export * from "./auth.js";
 export * from "./bank.js";
 export * from "./bonus.js";
+export * from "./carrierStatement.js";
 export * from "./checkCall.js";
 export * from "./companySignIn.js";
 export * from "./compliance.js";

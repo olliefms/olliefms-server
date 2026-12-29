@@ -24,6 +24,7 @@ import {
   bankAccount,
   bill,
   billPayment,
+  carrierStatement,
   customer,
   driver,
   escrowEntry,
@@ -144,6 +145,7 @@ const SOURCES: Array<[Exclude<SourceKind, "accounting_close">, (tx: Tx) => SQL]>
   ["factor_entry", () => sql`select id from ${factorEntry}`],
   ["bill", () => sql`select id from ${bill}`],
   ["bill_payment", () => sql`select id from ${billPayment}`],
+  ["carrier_statement", () => sql`select id from ${carrierStatement} where recorded_at is not null`],
 ];
 
 async function markEverything(tx: Tx): Promise<void> {

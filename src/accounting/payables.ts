@@ -7,6 +7,7 @@ import {
   billLine,
   billPayment,
   billPaymentApplication,
+  carrierStatementExpense,
   document,
   type ExpenseCategory,
   expense,
@@ -365,6 +366,14 @@ async function lineValues(tx: Tx, from: VendorRow, lines: BillLineInput[], billI
         .from(billLine)
         .where(and(inArray(billLine.expenseId, wanted), eq(billLine.live, true)))
     : [];
+  const onStatement = wanted.length
+    ? await tx
+        .select({ expenseId: carrierStatementExpense.expenseId })
+        .from(carrierStatementExpense)
+        .where(
+          and(inArray(carrierStatementExpense.expenseId, wanted), eq(carrierStatementExpense.live, true)),
+        )
+    : [];
   return lines.map((l, i) => {
     if (!l.expenseId) {
       return {
@@ -384,6 +393,9 @@ async function lineValues(tx: Tx, from: VendorRow, lines: BillLineInput[], billI
     if (e.paidBy !== "company") throw linkUnavailable(path, "A driver paid that expense, not the company");
     if (e.status !== "approved" && e.status !== "rejected") {
       throw linkUnavailable(path, `That expense is ${e.status}; review it first`);
+    }
+    if (onStatement.some((s) => s.expenseId === e.id)) {
+      throw accountingState("A carrier's statement counts that expense already", { expenseId: e.id });
     }
     if (billed.some((b) => b.expenseId === e.id && b.billId !== billId)) {
       throw accountingState("That expense is on another bill already", { expenseId: e.id });
@@ -558,6 +570,7 @@ export async function unbilledExpenses(
     q.vendor ? ilike(expense.vendor, like(q.vendor)) : undefined,
     q.to ? lte(expense.incurredOn, q.to) : undefined,
     sql`not exists (select 1 from bill_line l where l.expense_id = ${expense}.id and l.live)`,
+    sql`not exists (select 1 from carrier_statement_expense c where c.expense_id = ${expense}.id and c.live)`,
   );
   const rows = await db
     .select({

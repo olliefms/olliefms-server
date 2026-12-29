@@ -18,6 +18,7 @@ Loads, trips, customers, facilities, drivers, trucks, trailers and documents are
 | `invoicing` | Invoices to customers: issuing, sending, marking paid | |
 | `receivables` | Customer payments, adjustments, collection notes, aging, account statements | `invoicing` |
 | `factoring` | Factors, schedules and what they hold | `receivables` |
+| `carrier_statements` | Statements from a carrier you are leased to | `receivables`, `expenses` |
 | `expenses` | Fuel, tolls, repairs and other costs, and their approval | |
 | `driver_pay` | Pay statements, pay adjustments, recurring deductions, escrow, per diem, bonuses | |
 | `receivables` | An overdue invoice is listed as overdue also when part of it was paid, and follow-up dates no longer hold it back |

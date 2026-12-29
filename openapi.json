@@ -2890,6 +2890,10 @@
             "type": "boolean",
             "description": "Selling invoices to a factoring company: factors, schedules and what they hold. false switches it off"
           },
+          "carrier_statements": {
+            "type": "boolean",
+            "description": "Statements from a carrier you are leased to: what each load paid and what was taken off. false switches it off"
+          },
           "expenses": {
             "type": "boolean",
             "description": "Fuel, tolls, repairs and other costs, and their approval. false switches it off"
@@ -10433,6 +10437,10 @@
             "type": "boolean",
             "description": "Made by PUT /v1/invoices/{id}/payment; voided on its own once it pays nothing"
           },
+          "carrierStatementId": {
+            "type": ["string", "null"],
+            "description": "The carrier's statement it came with, and is voided with"
+          },
           "applications": {
             "type": "array",
             "items": {
@@ -10593,6 +10601,7 @@
           "notes",
           "documentId",
           "shortcut",
+          "carrierStatementId",
           "applications",
           "adjustments",
           "refunds",
@@ -11524,6 +11533,925 @@
             },
             "maxItems": 20,
             "description": "Who to email. Left out: the customer's invoice addresses"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CarrierStatementRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "recorded", "void"]
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "statementNumber": {
+            "type": ["string", "null"]
+          },
+          "accountRef": {
+            "type": ["string", "null"]
+          },
+          "truckId": {
+            "type": ["string", "null"]
+          },
+          "periodEnd": {
+            "type": "string"
+          },
+          "openingBalance": {
+            "type": "number"
+          },
+          "earnings": {
+            "type": "number"
+          },
+          "deductions": {
+            "type": "number",
+            "description": "Below zero, but for more given back than taken off"
+          },
+          "netPay": {
+            "type": "number"
+          },
+          "closingBalance": {
+            "type": "number"
+          },
+          "paidOn": {
+            "type": ["string", "null"]
+          },
+          "paymentReference": {
+            "type": ["string", "null"]
+          },
+          "escrowBalance": {
+            "type": ["number", "null"]
+          },
+          "ytdEarnings": {
+            "type": ["number", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "documentId": {
+            "type": ["string", "null"]
+          },
+          "historyOnly": {
+            "type": "boolean"
+          },
+          "paymentId": {
+            "type": ["string", "null"],
+            "description": "The payment recording it made"
+          },
+          "recorded": {
+            "type": ["object", "null"],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": ["at", "by"]
+          },
+          "voided": {
+            "type": ["object", "null"],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["at", "by", "reason"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "customerId",
+          "customerName",
+          "statementNumber",
+          "accountRef",
+          "truckId",
+          "periodEnd",
+          "openingBalance",
+          "earnings",
+          "deductions",
+          "netPay",
+          "closingBalance",
+          "paidOn",
+          "paymentReference",
+          "escrowBalance",
+          "ytdEarnings",
+          "notes",
+          "documentId",
+          "historyOnly",
+          "paymentId",
+          "recorded",
+          "voided",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "CarrierStatementLoad": {
+        "type": "object",
+        "properties": {
+          "loadId": {
+            "type": "string"
+          },
+          "loadNumber": {
+            "type": "string"
+          },
+          "customerRef": {
+            "type": ["string", "null"]
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "deliveredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Of a TONU, when it was cancelled; of an administrative load, when it was entered"
+          },
+          "quoted": {
+            "type": "number"
+          },
+          "paid": {
+            "type": ["number", "null"]
+          },
+          "difference": {
+            "type": ["number", "null"]
+          },
+          "state": {
+            "type": "string",
+            "enum": ["paid", "short", "over", "missing"]
+          },
+          "expectedBy": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Of one missing: 15 days after delivery"
+          },
+          "statementIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "loadId",
+          "loadNumber",
+          "customerRef",
+          "customerId",
+          "customerName",
+          "deliveredAt",
+          "quoted",
+          "paid",
+          "difference",
+          "state",
+          "expectedBy",
+          "statementIds"
+        ]
+      },
+      "CarrierStatement": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CarrierStatementRow"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": ["earning", "deduction"]
+                    },
+                    "category": {
+                      "type": ["string", "null"],
+                      "enum": [
+                        "linehaul",
+                        "fuel_surcharge",
+                        "detention",
+                        "layover",
+                        "lumper",
+                        "stop_off",
+                        "tonu",
+                        "accessorial",
+                        "other",
+                        "fuel",
+                        "toll",
+                        "scale",
+                        "parking",
+                        "repair",
+                        "parts",
+                        "supplies",
+                        "permit",
+                        "insurance",
+                        "wash",
+                        "fuel_tax",
+                        "escrow",
+                        "advance",
+                        "loan",
+                        null
+                      ]
+                    },
+                    "categorySource": {
+                      "type": ["string", "null"],
+                      "enum": ["given", "remembered", "guessed", null],
+                      "description": "given; remembered: as this carrier's last such line; guessed: from the description"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "number"
+                    },
+                    "occurredOn": {
+                      "type": ["string", "null"]
+                    },
+                    "freightBill": {
+                      "type": ["string", "null"]
+                    },
+                    "loadId": {
+                      "type": ["string", "null"]
+                    },
+                    "loadNumber": {
+                      "type": ["string", "null"]
+                    },
+                    "truckId": {
+                      "type": ["string", "null"]
+                    },
+                    "gross": {
+                      "type": ["number", "null"]
+                    },
+                    "percent": {
+                      "type": ["number", "null"]
+                    },
+                    "originalBalance": {
+                      "type": ["number", "null"]
+                    },
+                    "remainingBalance": {
+                      "type": ["number", "null"]
+                    },
+                    "expenses": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "expenseId": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "made": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": ["expenseId", "amount", "made"]
+                      },
+                      "description": "Behind a deduction; made: by recording the statement"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "category",
+                    "categorySource",
+                    "description",
+                    "amount",
+                    "occurredOn",
+                    "freightBill",
+                    "loadId",
+                    "loadNumber",
+                    "truckId",
+                    "gross",
+                    "percent",
+                    "originalBalance",
+                    "remainingBalance",
+                    "expenses"
+                  ]
+                }
+              },
+              "loads": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "loadId": {
+                      "type": "string"
+                    },
+                    "loadNumber": {
+                      "type": "string"
+                    },
+                    "treatment": {
+                      "type": ["string", "null"],
+                      "enum": ["apply", "settle", "extra", "counted", null],
+                      "description": "What is done with its money; null: someone must choose (treatment_needed), or history only"
+                    },
+                    "chosen": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": ["string", "null"],
+                      "enum": [
+                        "rate_dispute",
+                        "accessorial_denied",
+                        "detention_denied",
+                        "lumper_not_reimbursed",
+                        "late_delivery",
+                        "damage_claim",
+                        "quick_pay_discount",
+                        "missing_documents",
+                        "other",
+                        null
+                      ]
+                    },
+                    "note": {
+                      "type": ["string", "null"]
+                    },
+                    "quoted": {
+                      "type": "number",
+                      "description": "The load's revenue lines"
+                    },
+                    "paid": {
+                      "type": "number",
+                      "description": "By this statement"
+                    },
+                    "paidInAll": {
+                      "type": "number",
+                      "description": "With every other recorded statement"
+                    },
+                    "difference": {
+                      "type": "number",
+                      "description": "paidInAll - quoted"
+                    },
+                    "applied": {
+                      "type": "number"
+                    },
+                    "onAccount": {
+                      "type": "number"
+                    },
+                    "shortPaid": {
+                      "type": "number"
+                    },
+                    "extra": {
+                      "type": "number"
+                    },
+                    "counted": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "loadId",
+                    "loadNumber",
+                    "treatment",
+                    "chosen",
+                    "reason",
+                    "note",
+                    "quoted",
+                    "paid",
+                    "paidInAll",
+                    "difference",
+                    "applied",
+                    "onAccount",
+                    "shortPaid",
+                    "extra",
+                    "counted"
+                  ]
+                }
+              },
+              "effects": {
+                "type": "object",
+                "properties": {
+                  "applied": {
+                    "type": "number",
+                    "description": "Pays invoices"
+                  },
+                  "onAccount": {
+                    "type": "number",
+                    "description": "Waits for an invoice, as the carrier's credit"
+                  },
+                  "shortPaid": {
+                    "type": "number",
+                    "description": "Written off as short pays"
+                  },
+                  "otherIncome": {
+                    "type": "number"
+                  },
+                  "counted": {
+                    "type": "number",
+                    "description": "In payments recorded before"
+                  },
+                  "expensesNamed": {
+                    "type": "number"
+                  },
+                  "expensesMade": {
+                    "type": "number"
+                  },
+                  "costsRefunded": {
+                    "type": "number"
+                  },
+                  "escrow": {
+                    "type": "number"
+                  },
+                  "advances": {
+                    "type": "number"
+                  },
+                  "loans": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "applied",
+                  "onAccount",
+                  "shortPaid",
+                  "otherIncome",
+                  "counted",
+                  "expensesNamed",
+                  "expensesMade",
+                  "costsRefunded",
+                  "escrow",
+                  "advances",
+                  "loans"
+                ],
+                "description": "What recording it does, or did. Each is 0 for history only"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CarrierStatementCheck"
+                }
+              }
+            },
+            "required": ["lines", "loads", "effects", "checks"]
+          }
+        ]
+      },
+      "CarrierStatementCheck": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "does_not_add_up",
+              "category_missing",
+              "not_over_yet",
+              "treatment_needed",
+              "settle_unclear",
+              "load_of_another",
+              "expenses_exceed_line",
+              "expense_unavailable",
+              "opening_balance_differs",
+              "remaining_balance_differs",
+              "share_differs",
+              "load_not_found",
+              "paid_short",
+              "paid_over",
+              "not_invoiced",
+              "payment_maybe_counted",
+              "expense_maybe_counted",
+              "line_repeated"
+            ],
+            "description": "does_not_add_up: opening balance + lines is not net pay + closing balance, by amount. category_missing. not_over_yet: its last day is ahead. treatment_needed: the load's invoice took money that no earlier statement accounts for, maybe this same payment; choose counted, extra or, if it still owes, apply. settle_unclear: what the load is short can't be told from money on account or on a shared invoice; choose apply and write it off on the invoice. load_of_another: the load is another customer's now. expenses_exceed_line: the expenses named come to more, by amount. expense_unavailable: one of them is void, undecided or counted elsewhere. opening_balance_differs: from what the last statement closed with. remaining_balance_differs: from the last statement's less this line. share_differs: the amount is not percent of gross. load_not_found: no load has the freight bill. paid_short, paid_over: than the load's revenue, over all statements. not_invoiced: the money waits on account. payment_maybe_counted: a payment of just this much, entered apart, is on no invoice. expense_maybe_counted: expenses not named look like this line. line_repeated: on an earlier statement too"
+          },
+          "blocks": {
+            "type": "boolean",
+            "description": "It can't be recorded until this is put right"
+          },
+          "lineId": {
+            "type": ["string", "null"]
+          },
+          "loadId": {
+            "type": ["string", "null"]
+          },
+          "amount": {
+            "type": ["number", "null"]
+          },
+          "expenseIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["code", "blocks", "lineId", "loadId", "amount", "expenseIds"]
+      },
+      "CarrierStatementPreview": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500000,
+            "description": "Copied from a spreadsheet, or CSV. The first row names the columns: amount or net, and any of description, freight bill, date, category, kind, gross, percent, original balance, remaining balance"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarrierStatementLineInput"
+            },
+            "maxItems": 500
+          }
+        },
+        "required": ["customerId"],
+        "additionalProperties": false
+      },
+      "CarrierStatementLineInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["earning", "deduction"],
+            "description": "Left out: from the category, the carrier's last such line, or the amount's sign"
+          },
+          "category": {
+            "type": ["string", "null"],
+            "enum": [
+              "linehaul",
+              "fuel_surcharge",
+              "detention",
+              "layover",
+              "lumper",
+              "stop_off",
+              "tonu",
+              "accessorial",
+              "other",
+              "fuel",
+              "toll",
+              "scale",
+              "parking",
+              "repair",
+              "parts",
+              "supplies",
+              "permit",
+              "insurance",
+              "wash",
+              "fuel_tax",
+              "escrow",
+              "advance",
+              "loan",
+              null
+            ],
+            "description": "An earning's is a revenue line type; a deduction's an expense category, or escrow, advance or loan. Left out: as the carrier's last recorded line with this description, else a guess"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "amount": {
+            "type": "number",
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "What it does to the net pay: below zero is taken off"
+          },
+          "occurredOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The day printed on the line, YYYY-MM-DD"
+          },
+          "freightBill": {
+            "type": ["string", "null"],
+            "maxLength": 100,
+            "description": "The carrier's number for the load"
+          },
+          "loadId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "Left out: the load the freight bill names. Null: no load"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "gross": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "The load's rate, when printed"
+          },
+          "percent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Your share of gross, when printed"
+          },
+          "originalBalance": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "What it was at first, of something taken off over time"
+          },
+          "remainingBalance": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "What is left of it after this line"
+          },
+          "expenseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 100,
+            "description": "Expenses entered already that this deduction paid. Recording makes one for the rest"
+          }
+        },
+        "required": ["description", "amount"],
+        "additionalProperties": false
+      },
+      "CarrierStatementCreate": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The carrier"
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day it covers, YYYY-MM-DD"
+          },
+          "netPay": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9999999.99,
+            "description": "What the carrier sent: opening balance + lines - closing balance"
+          },
+          "statementNumber": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "accountRef": {
+            "type": ["string", "null"],
+            "maxLength": 100,
+            "description": "The contractor or unit number of the account. Give it when a carrier keeps several for you"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "Its costs go to this truck"
+          },
+          "openingBalance": {
+            "type": "number",
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "Carried from the last statement; below zero: you owed the carrier"
+          },
+          "closingBalance": {
+            "type": "number",
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "Carried to the next statement"
+          },
+          "paidOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The day the money came, YYYY-MM-DD"
+          },
+          "paymentReference": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "escrowBalance": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "As printed"
+          },
+          "ytdEarnings": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "As printed"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "documentId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The statement itself, uploaded"
+          },
+          "historyOnly": {
+            "type": "boolean",
+            "description": "Only to compare: recording it makes no payment, expense or entry in the books"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarrierStatementLineInput"
+            },
+            "maxItems": 500,
+            "description": "All of them, in order"
+          },
+          "loads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "loadId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "treatment": {
+                  "type": "string",
+                  "enum": ["apply", "settle", "extra", "counted"],
+                  "description": "apply: pays the load's invoice; what is short stays owed. settle: the same, and what is short is written off as a short pay. extra: income of its own. counted: this payment is recorded already"
+                },
+                "reason": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "rate_dispute",
+                    "accessorial_denied",
+                    "detention_denied",
+                    "lumper_not_reimbursed",
+                    "late_delivery",
+                    "damage_claim",
+                    "quick_pay_discount",
+                    "missing_documents",
+                    "other",
+                    null
+                  ],
+                  "description": "Of a short pay (settle). Left out: rate_dispute"
+                },
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 1000
+                }
+              },
+              "required": ["loadId", "treatment"],
+              "additionalProperties": false
+            },
+            "maxItems": 500,
+            "description": "What to do with a load's money, where it isn't what the server would do. All choices"
+          }
+        },
+        "required": ["customerId", "periodEnd", "netPay"],
+        "additionalProperties": false
+      },
+      "CarrierStatementUpdate": {
+        "type": "object",
+        "properties": {
+          "periodEnd": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day it covers, YYYY-MM-DD"
+          },
+          "netPay": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 9999999.99,
+            "description": "What the carrier sent: opening balance + lines - closing balance"
+          },
+          "statementNumber": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "accountRef": {
+            "type": ["string", "null"],
+            "maxLength": 100,
+            "description": "The contractor or unit number of the account. Give it when a carrier keeps several for you"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "Its costs go to this truck"
+          },
+          "openingBalance": {
+            "type": "number",
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "Carried from the last statement; below zero: you owed the carrier"
+          },
+          "closingBalance": {
+            "type": "number",
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "Carried to the next statement"
+          },
+          "paidOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The day the money came, YYYY-MM-DD"
+          },
+          "paymentReference": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "escrowBalance": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "As printed"
+          },
+          "ytdEarnings": {
+            "type": ["number", "null"],
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
+            "description": "As printed"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "documentId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The statement itself, uploaded"
+          },
+          "historyOnly": {
+            "type": "boolean",
+            "description": "Only to compare: recording it makes no payment, expense or entry in the books"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarrierStatementLineInput"
+            },
+            "maxItems": 500,
+            "description": "All of them, in order"
+          },
+          "loads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "loadId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "treatment": {
+                  "type": "string",
+                  "enum": ["apply", "settle", "extra", "counted"],
+                  "description": "apply: pays the load's invoice; what is short stays owed. settle: the same, and what is short is written off as a short pay. extra: income of its own. counted: this payment is recorded already"
+                },
+                "reason": {
+                  "type": ["string", "null"],
+                  "enum": [
+                    "rate_dispute",
+                    "accessorial_denied",
+                    "detention_denied",
+                    "lumper_not_reimbursed",
+                    "late_delivery",
+                    "damage_claim",
+                    "quick_pay_discount",
+                    "missing_documents",
+                    "other",
+                    null
+                  ],
+                  "description": "Of a short pay (settle). Left out: rate_dispute"
+                },
+                "note": {
+                  "type": ["string", "null"],
+                  "maxLength": 1000
+                }
+              },
+              "required": ["loadId", "treatment"],
+              "additionalProperties": false
+            },
+            "maxItems": 500,
+            "description": "What to do with a load's money, where it isn't what the server would do. All choices"
           }
         },
         "additionalProperties": false
@@ -27575,6 +28503,7 @@
               "load_ready_to_invoice",
               "invoice_overdue",
               "invoice_short_paid",
+              "load_not_on_statement",
               "maintenance_overdue",
               "maintenance_due_soon",
               "defect_open",
@@ -27632,6 +28561,7 @@
                 "invoices.adjust",
                 "invoices.addCollectionNote",
                 "payments.create",
+                "carrierStatements.create",
                 "maintenance.create",
                 "maintenance.update",
                 "maintenance.complete",
@@ -68535,7 +69465,7 @@
             }
           },
           "409": {
-            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, payment-on-statement (it came with a carrier's statement: void that)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -68949,7 +69879,7 @@
             }
           },
           "409": {
-            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, payment-on-statement (it came with a carrier's statement: void that)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -69425,7 +70355,7 @@
             }
           },
           "409": {
-            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, payment-on-statement (it came with a carrier's statement: void that)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -69664,7 +70594,7 @@
             }
           },
           "409": {
-            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, payment-on-statement (it came with a carrier's statement: void that)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -70494,7 +71424,7 @@
             }
           },
           "409": {
-            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded",
+            "description": "invoice-void, invoice-overpaid (more than the invoice owes), payment-overapplied (more than the payment has left), payment-customer-mismatch (an invoice of another customer), payment-void, payment-refunded, payment-on-statement (it came with a carrier's statement: void that)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -72152,6 +73082,2057 @@
         ],
         "x-required-scopes": ["olliefms:revenue-settlements:read"],
         "x-feature": "receivables"
+      }
+    },
+    "/v1/carrier-statements": {
+      "get": {
+        "operationId": "carrierStatements.list",
+        "summary": "List statements from carriers, oldest first",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["periodEnd", "-periodEnd", "customerName", "-customerName", "netPay", "-netPay"],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "customerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Statements with a line for this load"
+            },
+            "required": false,
+            "description": "Statements with a line for this load",
+            "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["draft", "recorded", "void"]
+              },
+              "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)"
+            },
+            "required": false,
+            "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)",
+            "style": "form",
+            "explode": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day on or after, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Last day on or after, YYYY-MM-DD",
+            "name": "periodFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day on or before, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Last day on or before, YYYY-MM-DD",
+            "name": "periodTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true"],
+              "description": "Recorded, with net pay whose day is not entered"
+            },
+            "required": false,
+            "description": "Recorded, with net pay whose day is not entered",
+            "name": "unpaid",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "In the statement number, payment reference, freight bills or descriptions"
+            },
+            "required": false,
+            "description": "In the statement number, payment reference, freight bills or descriptions",
+            "name": "q",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of statements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CarrierStatementRow"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "carrier_statements"
+      },
+      "post": {
+        "operationId": "carrierStatements.create",
+        "summary": "Enter a carrier's statement, as a draft",
+        "description": "Nothing comes of it until it is recorded. Accepts Idempotency-Key.",
+        "tags": ["carrier statements"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarrierStatementCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The draft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such customer (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is here already (carrier-statement-exists)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A record named can't be used (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "carrier_statements",
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/carrier-statements/loads": {
+      "get": {
+        "operationId": "carrierStatements.loads",
+        "summary": "What each load was to pay, and what statements paid",
+        "description": "Loads of carriers that have a recorded statement: those on one, and those delivered since that no statement, nor any other payment, has paid (missing).",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "deliveredAt",
+                "-deliveredAt",
+                "loadNumber",
+                "-loadNumber",
+                "difference",
+                "-difference"
+              ],
+              "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "Sort by this field, with - in front the other way round. Records without a value come last, equal ones oldest first, and numbers in text count as numbers (9 before 10). The answer repeats it. A cursor goes on in the order it came from.",
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "customerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["paid", "short", "over", "missing"]
+              },
+              "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)"
+            },
+            "required": false,
+            "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)",
+            "style": "form",
+            "explode": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Delivered on or after, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Delivered on or after, YYYY-MM-DD",
+            "name": "deliveredFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Delivered on or before, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Delivered on or before, YYYY-MM-DD",
+            "name": "deliveredTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "In the load or customer number"
+            },
+            "required": false,
+            "description": "In the load or customer number",
+            "name": "q",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of loads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CarrierStatementLoad"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
+                    },
+                    "sort": {
+                      "type": "string",
+                      "description": "The sort asked for, when one was"
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "carrier_statements"
+      }
+    },
+    "/v1/carrier-statements/{id}": {
+      "get": {
+        "operationId": "carrierStatements.get",
+        "summary": "One statement, with its checks and what recording it does",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The statement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such statement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "carrier_statements"
+      },
+      "patch": {
+        "operationId": "carrierStatements.update",
+        "summary": "Change a statement",
+        "description": "A draft: anything; lines and loads replace all of them. A recorded one: only paidOn, paymentReference, escrowBalance, ytdEarnings, notes and documentId. Accepts Idempotency-Key.",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarrierStatementUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The statement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such statement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is recorded or void (carrier-statement-state), or another is the same (carrier-statement-exists)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A record named can't be used (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "carrier_statements",
+        "x-idempotent": true
+      },
+      "delete": {
+        "operationId": "carrierStatements.delete",
+        "summary": "Delete a draft",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such statement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is recorded: void it instead (carrier-statement-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "carrier_statements",
+        "x-taken-while-off": true
+      }
+    },
+    "/v1/carrier-statements/preview": {
+      "post": {
+        "operationId": "carrierStatements.preview",
+        "summary": "Read a statement's lines without keeping them",
+        "description": "Each line as it would be kept: its load found by the freight bill, its category remembered or guessed. Send them, corrected, as a statement's lines.",
+        "tags": ["carrier statements"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarrierStatementPreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The lines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["earning", "deduction"]
+                          },
+                          "category": {
+                            "type": ["string", "null"],
+                            "enum": [
+                              "linehaul",
+                              "fuel_surcharge",
+                              "detention",
+                              "layover",
+                              "lumper",
+                              "stop_off",
+                              "tonu",
+                              "accessorial",
+                              "other",
+                              "fuel",
+                              "toll",
+                              "scale",
+                              "parking",
+                              "repair",
+                              "parts",
+                              "supplies",
+                              "permit",
+                              "insurance",
+                              "wash",
+                              "fuel_tax",
+                              "escrow",
+                              "advance",
+                              "loan",
+                              null
+                            ]
+                          },
+                          "categorySource": {
+                            "type": ["string", "null"],
+                            "enum": ["given", "remembered", "guessed", null],
+                            "description": "given; remembered: as this carrier's last such line; guessed: from the description"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "amount": {
+                            "type": "number"
+                          },
+                          "occurredOn": {
+                            "type": ["string", "null"]
+                          },
+                          "freightBill": {
+                            "type": ["string", "null"]
+                          },
+                          "loadId": {
+                            "type": ["string", "null"]
+                          },
+                          "loadNumber": {
+                            "type": ["string", "null"]
+                          },
+                          "truckId": {
+                            "type": ["string", "null"]
+                          },
+                          "gross": {
+                            "type": ["number", "null"]
+                          },
+                          "percent": {
+                            "type": ["number", "null"]
+                          },
+                          "originalBalance": {
+                            "type": ["number", "null"]
+                          },
+                          "remainingBalance": {
+                            "type": ["number", "null"]
+                          },
+                          "candidates": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "loadId": {
+                                  "type": "string"
+                                },
+                                "loadNumber": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["loadId", "loadNumber"]
+                            },
+                            "description": "Several loads the freight bill fits; loadId is then null"
+                          },
+                          "expenseIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "category",
+                          "categorySource",
+                          "description",
+                          "amount",
+                          "occurredOn",
+                          "freightBill",
+                          "loadId",
+                          "loadNumber",
+                          "truckId",
+                          "gross",
+                          "percent",
+                          "originalBalance",
+                          "remainingBalance",
+                          "candidates",
+                          "expenseIds"
+                        ]
+                      }
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "row": {
+                            "type": "integer"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["row", "reason"]
+                      },
+                      "description": "Rows of text that could not be read"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["lines", "skipped", "total"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such customer (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A load named is not this carrier's (link-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:read"],
+        "x-feature": "carrier_statements"
+      }
+    },
+    "/v1/carrier-statements/{id}/record": {
+      "post": {
+        "operationId": "carrierStatements.record",
+        "summary": "Record a draft",
+        "description": "Does what its effects say, at once: one payment for the invoices it pays and the credit it leaves, and an approved expense for each cost not entered already. A statement for history only does none of it. Void it to take all of it back. Accepts Idempotency-Key.",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The recorded statement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such statement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is not a draft (carrier-statement-state), or something must be put right first (carrier-statement-blocked, with the checks)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "carrier_statements",
+        "x-idempotent": true
+      }
+    },
+    "/v1/carrier-statements/{id}/void": {
+      "post": {
+        "operationId": "carrierStatements.void",
+        "summary": "Void a recorded statement",
+        "description": "Its payment and the expenses it made are voided with it; those it named stay. Accepts Idempotency-Key.",
+        "tags": ["carrier statements"],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 400
+                  }
+                },
+                "required": ["reason"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The voided statement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CarrierStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such statement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is a draft (carrier-statement-state), or part of its payment was refunded (payment-refunded)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:revenue-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-feature": "carrier_statements",
+        "x-taken-while-off": true,
+        "x-idempotent": true
       }
     },
     "/v1/factors": {
@@ -112457,6 +115438,7 @@
                 "unbilled",
                 "driver_clearing",
                 "driver_advances",
+                "carrier_clearing",
                 "ap",
                 "customer_credit",
                 "driver_payable",
@@ -112465,6 +115447,8 @@
                 "factor",
                 "bank",
                 "company_paid",
+                "carrier_escrow",
+                "carrier_loan",
                 "driver_loans",
                 "opening_equity",
                 "retained_earnings",
@@ -112833,6 +115817,7 @@
                 "factor_entry",
                 "bill",
                 "bill_payment",
+                "carrier_statement",
                 "accounting_close"
               ]
             },
@@ -117721,7 +120706,7 @@
       "get": {
         "tags": ["accounting"],
         "operationId": "accounting.listUnbilledExpenses",
-        "summary": "Company expenses on no bill yet, newest first",
+        "summary": "Company expenses on no bill or carrier statement yet, newest first",
         "description": "What a fuel card's or a shop's bill can be made of.",
         "parameters": [
           {
@@ -127718,6 +130703,7 @@
                 "load_ready_to_invoice",
                 "invoice_overdue",
                 "invoice_short_paid",
+                "load_not_on_statement",
                 "maintenance_overdue",
                 "maintenance_due_soon",
                 "defect_open",

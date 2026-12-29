@@ -85,7 +85,7 @@ The account's `balance` is what was paid in less what was charged.
 
 **Tolls entered as one sum before.** `PUT /v1/tolls/expenses/{expenseId}` with an
 `importId` or `chargeIds` puts them under that expense when they come to its
-amount and none is disputed or to check. They can't be taken off again while they are the only paper
+amount and none is disputed or has a flag that waits, with or without a vehicle. They can't be taken off again while they are the only paper
 behind a deduction.
 
 ## Who may do what

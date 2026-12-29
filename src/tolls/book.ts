@@ -291,7 +291,8 @@ export async function attachTolls(
         or(disputed, toCheck),
       ),
     );
-  if (waits?.n) throw tollState(`${waits.n} of these tolls are disputed or still to check`);
+  if (waits?.n)
+    throw tollState(`${waits.n} of these tolls are disputed, or have a flag that nobody has looked at`);
   const amount = rows.reduce((n, r) => n + cents(r.amount), 0);
   if (amount !== cents(e.amount)) {
     throw tollState(`These tolls come to ${dollars(amount)}, the expense to ${e.amount}`, {

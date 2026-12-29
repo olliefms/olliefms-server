@@ -162,6 +162,12 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
 
   // Expenses and books
   expense: { about: "Expenses" },
+  toll_account: { about: "Accounts with toll companies" },
+  toll_tag: { about: "Transponders" },
+  toll_tag_span: { about: "Which truck or trailer a transponder was in, and when" },
+  toll_import: { about: "Toll files and statements taken in" },
+  toll_charge: { about: "Tolls, plaza by plaza; expense_id is the expense that counts one" },
+  toll_payment: { about: "Money paid into prepaid toll accounts" },
   vendor: { about: "Vendors" },
   bill: { about: "Bills to pay" },
   bill_line: { about: "The lines of a bill" },

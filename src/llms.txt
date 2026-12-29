@@ -1049,6 +1049,17 @@ someone else raises `expense.reviewed` to the submitter. `maintenanceId` (`expen
 record an expense pays for; the expense must be on its truck or trailer (filled in when left out; 422
 `link-unavailable` otherwise); filter `maintenanceId`.
 
+Tolls plaza by plaza (`expenses:read` to read, `expenses:write` to change): a charge is detail behind a `toll` expense and moves no
+money itself. Steps for a statement: POST /v1/tolls/accounts/{id}/import-preview `{csv, format?}` and look at what was read; the
+same to /imports (a file sent twice adds nothing); GET /v1/tolls/charges?status=unmatched and ?status=to_check; PATCH
+/v1/tolls/charges/{id} `{truckId?, review: ok|disputed, reviewNote?}` as the person says, never on your own guess; POST
+/v1/tolls/book `{importId?, dryRun: true}`, show it, then without `dryRun`: one submitted expense per trip. 409 `toll-state` with
+`expenseIds`: those tolls may be entered already as one sum, so ask; PUT /v1/tolls/expenses/{id} `{importId}` puts them under it.
+Payments into a prepaid account are not costs: never enter one as an expense. Transponders: /v1/tolls/tags, whose `vehicles` is
+the dated list of what each was in. GET /v1/tolls/totals?from&to&groupBy (plaza, agency, truck, trailer, driver, trip, tag, account,
+month). A driver (`expenses:read:self`) reads only their own charges. Changing the amount, day, driver, vehicle or trip of an expense made
+from tolls is 409 `expense-state`.
+
 ## Driver settlements
 
 A settlement statement is a driver's pay for a period. GET /v1/settlements (cursor pages, newest first; filters

@@ -82,6 +82,7 @@ const ROUTES: ReadonlyArray<readonly [path: string, feature: Feature]> = [
   ["/v1/customers/*/statements", "receivables"],
   ["/v1/invoices", "invoicing"],
   ["/v1/expenses", "expenses"],
+  ["/v1/tolls", "expenses"],
   ["/v1/settlements", "driver_pay"],
   ["/v1/settings/minimum-pay", "driver_pay"],
   ["/v1/drivers/*/minimum-pay", "driver_pay"],

@@ -1269,7 +1269,7 @@ Invariants:
 
 - **TR13.** Since migration 0041 each actual time has a source (`arrival_source`, `departure_source`: `manual` or `geofence`, set exactly when the time is; CHECK `trip_stop_actual_sources`). A person's write sets `manual`; clearing a time sets `geofence_paused`, which only `PATCH …/stops/{stopId}` `geofencePaused: false` (`stops:write`) clears. The geofence (section 30) writes only through `applyGeofenceTimes`, as the system, under the same locks as any trip write: only on a dispatched or in-transit trip, only the current stop (the first neither departed nor skipped), only when not paused, only into empty times, and a departure only after an arrival and not before it; anything else writes nothing, so a repeated job is harmless. A delivery it causes auto-dispatches like any other, with `dispatched_by` the delivered trip's dispatcher. Its `trip.updated` has actor `system` and `payload.source: "geofence"`.
 - **TR15.** A trip on an approved settlement statement's line (section 41, ST-I3) is not reopened (`DELETE …/completion`), reinstated, or its cancellation or pay (TR17) changed: 409 `settled` until the statement is reopened.
-- **TR14.** `runningLateMinutes` is never stored: on every read, a stop not arrived at or skipped whose `eta` is past its appointment window's end (or its start) by more than its grace shows the minutes, all of them counted from the appointment. The grace is the first set of `arrival_grace_minutes` on the load stop, the load and the customer, else 0 (migration 0117; `src/trips/lateness.ts`, docs/design/arrival-grace.md), read as it is now; `lateMinutes` goes by it too, and is null where arrival and departure are the same moment. `etaOpensAt` and `facilityIssues` (F7) likewise, from the facility's hours as they are now. Dispatch adds a warning for each `facilityIssues` entry.
+- **TR14.** `runningLateMinutes` is never stored: on every read, a stop not arrived at or skipped whose `eta` is past its appointment window's end (or its start) by more than its grace shows the minutes, all of them counted from the appointment. The grace is the first set of `arrival_grace_minutes` on the load stop, the load and the customer, else 0 (migration 0118; `src/trips/lateness.ts`, docs/design/arrival-grace.md), read as it is now; `lateMinutes` goes by it too, and is null where arrival and departure are the same moment. `etaOpensAt` and `facilityIssues` (F7) likewise, from the facility's hours as they are now. Dispatch adds a warning for each `facilityIssues` entry.
 - **TR17.** `PATCH /v1/trips/{id}/pay` (`pay:write`; `correctTripPay`) changes `loaded_miles`, `deadhead_miles`, pay rates (the trip's or one driver's) and paid hours of a completed or cancelled trip, and nothing else: its status, completion and cancellation stay. `was` gives each value as the caller read it; one that differs from the stored value refuses the whole write (409 `trip-pay-changed`), unless the stored value is already the one asked for. Miles and the trip's rates are refused while an approved statement counts any driver's pay for the trip, a driver's own rates and hours only while one counts that driver's (409 `settled`). New loaded miles are also refused while an approved statement paid percent pay for another live trip carrying one of its loads (`assertSharesNotSettled`), whose share they decide. An open trip answers 409 `trip-state`.
 - **TR16.** A trip's span is worked out when read, never stored (`inWindow`, `src/trips/search.ts`): the earliest to the latest time of its stops not skipped. A stop reached counts from its arrival to its departure (while there, to its appointment if later), one not reached from the earlier to the later of its ETA and appointment. A dispatched or in-transit trip takes in now, even before its first stop is due; a trip with no times has no span. `maybeEndingFrom` narrows the search by index and must name every column the span's end reads. The list's window needs the stops shown (`showsListedStops`), and without them its text search leaves the stops out.
 - **TR18.** A trip's stop carries what it takes to serve it, for whoever reads the stop: the facility's address, coordinates (else its polygon's centre), `driverInstructions` and `forDrivers` contacts (name, role and phone), and the load stop's `appointmentKind`, `serviceType` and `reference`. Without `loads:read` the reference is null on a skipped stop and on a cancelled trip. None of it is in the trip's events. Decisions: docs/design/driver-stop-details.md.
@@ -2407,3 +2407,31 @@ Since migration 0116 (decisions CX1 to CX14, docs/design/carrier-statements.md; 
 - **CX-I5.** `opening_adjustment` is the opening balance less the closing balance of the recorded statement before it on the same account, history left out. Recording and voiding rewrite it for the whole account.
 - **CX-I6.** The balance of the `carrier_clearing` account is, for each statement counted, `opening_adjustment` + lines, less the net pay of those paid.
 - **CX-I7.** On the cash basis a statement, its payment and the expenses it made post on `paid_on`, or on `period_end` when the net pay is 0, and not at all before there is such a day.
+
+## 65. Tolls
+
+Since migration 0117 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is no truck and no trailer; *to check* is a flag of `TOLL_HOLDS` and no `review`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/tolls/accounts/{id}/imports` | Matched, unmatched or to check |
+| Unbooked | a tag's vehicles change, or `POST /v1/tolls/match` | matched again, flags judged again |
+| Unbooked | the same line in a later file, by its id, with another amount | that amount, judged again |
+| Booked | the same | unchanged, counted in the file's `differs` |
+| Unbooked | `PATCH /v1/tolls/charges/{id}` naming a vehicle, driver or trip | `matched_by` `person`; later matching leaves them |
+| Any | the same with `review` `ok` | no longer held back |
+| `ok` | its vehicle, driver, trip or amount changes, or a new flag that holds it | `review` null: held back again if flagged |
+| Unbooked, or attached | the same with `review` `disputed` | held back |
+| Matched, not held back | `POST /v1/tolls/book` | Booked: a submitted `toll` expense per group |
+| Matched | the same, where a toll expense without charges may be the same tolls | refused, 409 `toll-state`, unless `evenIfEntered` |
+| Unbooked, not held back | `PUT /v1/tolls/expenses/{id}`, coming to its amount | Booked, `attached` |
+| Attached | `DELETE /v1/tolls/expenses/{id}` | Unbooked |
+| Attached | the same, when they are the only paper behind a pay effect, or a statement counts the expense | refused, 409 `toll-state` or `settled` |
+| Booked | its expense is deleted or voided | Unbooked |
+| Unbooked | `DELETE /v1/tolls/imports/{id}` | (gone); amounts that file changed go back |
+
+- **TL-I1.** A charge moves no money. The expense does, and its amount is the sum of the charges under it: a change of amount, category or payer is 409 `expense-state`, and so is one of day, driver, vehicle or trip unless they were attached.
+- **TL-I2.** A line is in an account once (`toll_charge_once`, by its fingerprint). Lines alike in one file are numbered, not merged.
+- **TL-I3.** A tag is in one vehicle at a time (`checkSpans`), and in one account (`toll_tag_key_unique`).
+- **TL-I4.** Charges under an expense count as its document in a review that changes pay.
+- **TL-I5.** `flags` and `confirmed` are stored, since the positions they were judged by are pruned.

@@ -48,6 +48,7 @@ export * from "./settlement.js";
 export * from "./tenant.js";
 export * from "./terminal.js";
 export * from "./theme.js";
+export * from "./toll.js";
 export * from "./tracking.js";
 export * from "./trip.js";
 export * from "./tripPlan.js";

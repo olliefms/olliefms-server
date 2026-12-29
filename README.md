@@ -1025,6 +1025,16 @@ catalog (fuel and tolls are expense categories); remove them from an external
 identity provider's role mappings. The admin guide:
 [docs/operations/expenses.md](docs/operations/expenses.md).
 
+### Tolls plaza by plaza
+
+A toll company's CSV file (Bestpass, PrePass, an E-ZPass agency) becomes toll
+charges (`/v1/tolls`), each matched to its truck, driver and trip by transponder,
+plate or unit number, and checked for duplicates and against where the truck was.
+What looks wrong waits for a person; the rest becomes one toll expense per trip.
+Whoever records expenses handles tolls. No setting and no outside service;
+migration 0117 adds the tables. The admin guide:
+[docs/operations/tolls.md](docs/operations/tolls.md).
+
 ## Driver settlements
 
 A settlement statement (`/v1/settlements`) is what a driver is paid for a pay

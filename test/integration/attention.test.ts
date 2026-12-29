@@ -7,6 +7,8 @@ import {
   maintenanceDefect,
   position,
   principal,
+  settlement,
+  settlementLine,
   trip as tripTable,
 } from "../../src/db/schema/index.js";
 import type { Role } from "../../src/idp/roles.js";
@@ -470,6 +472,86 @@ describe("trips", () => {
   });
 });
 
+describe("miles nobody has", () => {
+  it("asks for a delivered trip's missing miles until they are entered, or its pay is settled", async () => {
+    const load = await delivered();
+    const trip = (await ok<{ items: Rec[] }>(send(as.owner, "GET", `/v1/trips?loadId=${load.id}`))).items[0];
+    const id = trip?.id as string;
+    const without = (loadedMiles: string | null, deliveredAt = new Date(ago(4))) =>
+      t.db
+        .update(tripTable)
+        .set({ loadedMiles, deadheadMiles: null, deliveredAt })
+        .where(eq(tripTable.id, id));
+    await without(null);
+    expect(await one(as.dispatcher, id, "trip_miles_missing")).toMatchObject({
+      section: "trips",
+      urgency: "soon",
+      facts: { missingMiles: ["loaded", "deadhead"] },
+      operations: ["trips.update"],
+    });
+    await without("450");
+    expect(await one(as.dispatcher, id, "trip_miles_missing")).toMatchObject({
+      facts: { missingMiles: ["deadhead"] },
+    });
+    // Whoever can't enter them isn't asked.
+    expect(await one(as.driver, id, "trip_miles_missing")).toBeUndefined();
+    expect(await one(as.billing, id, "trip_miles_missing")).toBeUndefined();
+    // Its miles may still be on their way.
+    await without("450", new Date(ago(0.5)));
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeUndefined();
+    // Longer ago than the figures reach.
+    await t.db
+      .update(tripTable)
+      .set({ startedAt: new Date(ago(24 * 200)), dispatchedAt: new Date(ago(24 * 201)) })
+      .where(eq(tripTable.id, id));
+    await without("450", new Date(ago(24 * 183)));
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeUndefined();
+    await without("450");
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeDefined();
+    // Closed, its miles are for whoever corrects pay.
+    await ok(send(as.owner, "PUT", `/v1/trips/${id}/completion`));
+    expect(await one(as.owner, id, "trip_miles_missing")).toMatchObject({ operations: ["trips.correctPay"] });
+    await ok(send(as.owner, "DELETE", `/v1/trips/${id}/completion`));
+    // Once an approved statement counts the trip, its miles can't change any more.
+    const [who] = await t.db.select().from(principal).where(eq(principal.username, "at-owner"));
+    const [row] = await t.db.select().from(tripTable).where(eq(tripTable.id, id));
+    const by = who?.id as string;
+    const driverId = row?.driverId as string;
+    const [paid] = await t.db
+      .insert(settlement)
+      .values({
+        driverId,
+        periodStart: day(-7),
+        periodEnd: day(0),
+        payDate: day(1),
+        settlementNumber: "ST-AT-1",
+        approvedAt: new Date(),
+        approvedBy: by,
+        earnings: "1",
+        deductions: "0",
+        netPay: "1",
+        carriedOut: "0",
+        createdBy: by,
+      })
+      .returning();
+    const settlementId = paid?.id as string;
+    await t.db.insert(settlementLine).values({
+      settlementId,
+      position: 1,
+      kind: "trip_pay",
+      driverId,
+      occurredOn: day(0),
+      description: "Trip",
+      amount: "1",
+      tripId: id,
+    });
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeUndefined();
+    await t.db.delete(settlement).where(eq(settlement.id, settlementId));
+    await ok(send(as.dispatcher, "PATCH", `/v1/trips/${id}`, { deadheadMiles: 12 }));
+    expect(await one(as.owner, id, "trip_miles_missing")).toBeUndefined();
+  });
+});
+
 describe("loads and billing", () => {
   it("shows a load with no trip once its pickup is near", async () => {
     const near = await loadFor({ pickup: ahead(1) });
@@ -563,6 +645,53 @@ describe("loads and billing", () => {
     expect(dispatchers?.operations).toEqual(["invoices.recordPayment"]);
     expect(dispatchers?.facts).not.toHaveProperty("promisedOn");
     expect(await about(as.safety, inv.id)).toEqual([]);
+  });
+});
+
+describe("expenses", () => {
+  const ofExpenses = async (h: H) =>
+    (await ok<{ sections: Rec[] }>(send(h, "GET", "/v1/attention/counts"))).sections.find(
+      (s) => s.section === "expenses",
+    )?.total;
+  const review = (id: string, body: unknown) => ok(send(as.owner, "POST", `/v1/expenses/${id}/review`, body));
+
+  it("lists one until it is reviewed, and again once it is sent back, for whoever reviews them", async () => {
+    expect(await ofExpenses(as.owner)).toBe(0);
+    const made = await ok(
+      send(as.driver, "POST", "/v1/expenses", {
+        category: "parking",
+        amount: 21.5,
+        incurredOn: day(0),
+        vendor: "Pilot",
+        paidBy: "company",
+      }),
+      201,
+    );
+    const id = made.id as string;
+    expect(await one(as.owner, id, "expense_to_review")).toMatchObject({
+      section: "expenses",
+      urgency: "today",
+      dueAt: made.createdAt,
+      subject: { type: "expense", id, label: "Pilot" },
+      related: [{ type: "driver", id: danId, label: "D driver" }],
+      facts: { category: "parking", vendor: "Pilot", cost: 21.5, incurredOn: day(0) },
+      operations: ["expenses.review"],
+    });
+    expect(await ofExpenses(as.owner)).toBe(1);
+    // Whoever doesn't review them has no such section, nor the driver whose it is.
+    for (const h of [as.driver, as.safety]) {
+      expect(await one(h, id, "expense_to_review")).toBeUndefined();
+      expect(await ofExpenses(h)).toBeUndefined();
+    }
+    await review(id, { decision: "reject", note: "Whose is it?", waiveDocuments: { reason: "Lost" } });
+    expect(await one(as.owner, id, "expense_to_review")).toBeUndefined();
+    expect(await ofExpenses(as.owner)).toBe(0);
+    const again = await ok(send(as.driver, "POST", `/v1/expenses/${id}/resubmit`, { note: "Mine" }));
+    expect(await one(as.owner, id, "expense_to_review")).toMatchObject({
+      dueAt: (again.resubmission as Rec).resubmittedAt,
+    });
+    await review(id, { decision: "approve", waiveDocuments: { reason: "Lost" } });
+    expect(await ofExpenses(as.owner)).toBe(0);
   });
 });
 

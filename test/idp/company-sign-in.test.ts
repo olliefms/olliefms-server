@@ -871,7 +871,13 @@ describe("the person's apps", () => {
     for (const userinfo of [null, { sub: "u-other", apps: sent }, { sub: dana.sub, apps: "x" }]) {
       acme.userinfo = userinfo;
       expect(await (await enter()).apps()).toBeNull();
+      expect(console.warn).toHaveBeenLastCalledWith(expect.stringContaining("no apps claim that is a list"));
     }
+    acme.userinfo = { sub: dana.sub, apps: [{ name: "Private", url: "http://a.test" }] };
+    expect(await (await enter()).apps()).toEqual([]);
+    expect(console.warn).toHaveBeenLastCalledWith(
+      expect.stringContaining("asked for apps: 1 sent, none usable"),
+    );
   });
 
   it("are read from userinfo when the ID token's claim is no list", async () => {

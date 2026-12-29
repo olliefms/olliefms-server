@@ -245,7 +245,7 @@ describe("trips", () => {
   it("sees from the hours entered that a trip can't make it, only for those who may read hours", async () => {
     const who = await newDriver();
     const trip = await crewed(await loadFor({ pickup: ahead(1), delivery: ahead(14) }), who.id);
-    expect(await about(as.dispatcher, trip.id)).toEqual([]);
+    expect(await about(as.dispatcher, trip.id)).toMatchObject([{ kind: "trip_dispatch_due" }]);
     await ok(
       send(as.dispatcher, "POST", "/v1/hos/hours", {
         driverId: who.id,
@@ -831,7 +831,7 @@ describe("maintenance and compliance", () => {
     await t.db.update(iftaProfile).set({ createdAt: new Date(ago(24 * 200)) });
     const due = (await list(as.owner)).filter((i) => i.kind === "ifta_return_due");
     for (const i of due)
-      expect(i).toMatchObject({ operations: ["ifta.returns.file"], section: "compliance" });
+      expect(i).toMatchObject({ operations: ["ifta.returns.file"], section: "fuel_tax" });
     expect(due.length).toBeGreaterThan(0);
     const quarters = due.map((i) => i.subject.id);
     expect(new Set(quarters).size).toBe(quarters.length);

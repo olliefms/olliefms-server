@@ -4,7 +4,7 @@ import { type AttentionKind, type Candidate, FIXES, type Fix } from "../../src/a
 import { progress, workSince } from "../../src/attention/store.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import type { SignedIn } from "../../src/core/auth/principal.js";
-import type { Scope } from "../../src/core/auth/scopes.js";
+import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { FIX_NEEDS, mayHaveSection, presentAttention } from "../../src/policy/attention.js";
 import type { TripStopRecord } from "../../src/trips/store.js";
 
@@ -38,8 +38,10 @@ describe("the operations that put things right", () => {
     // A driver may file papers against their own trips, but items on loads go
     // to the office only, so the policy leaves that form out.
     const own = need.own || fix === "documents.create";
+    // The one who left a tip may reword it for a day: that reviews nothing.
+    const other = fix === "facilityTips.update" ? [wire(SCOPE.stopsWriteSelf)] : [];
     const scopes = need.all.flatMap((s) => (own ? [wire(s), wire(`${s}:self` as Scope)] : [wire(s)]));
-    expect([...(published.get(fix) ?? [])].sort()).toEqual(scopes.sort());
+    expect([...(published.get(fix) ?? [])].sort()).toEqual([...scopes, ...other].sort());
   });
 });
 

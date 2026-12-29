@@ -2026,6 +2026,7 @@ Invariants:
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 - **AT-7.** A tablet's silence is judged by its last call of any kind, never by positions, and by `quietSince` (src/attention/tablets.ts) alone. An item whose `unless` names another is left out for a caller given that other one, so a silent trip and its tablet are one item.
 - **AT-8.** A `trip_late` with basis `best_case` is certain: `soonest` (src/hos/soonest.ts) never gives an arrival later than one that could happen, so a new input to it is a lower bound or stays out (no routed miles, no appointments waited for). A late plan by entered hours stands in its place, for a caller who may read hours.
+- **AT-9.** `trip_dispatch_due` is given only when nothing else is of the same trip. Bonuses to review are kept per process and tenant until an award or a program changes, ten minutes at most, so what changed on a trip shows by then. A draft statement carries no amount: it is worked out at each read.
 
 ## 52. Truck routes and calculated miles
 

@@ -50,6 +50,7 @@ const OPEN_AREAS = new Set([
   "settings",
   "settlements",
   "terminals",
+  "tolls",
   "tracking",
   "trailers",
   "trips",

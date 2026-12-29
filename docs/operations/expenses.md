@@ -17,7 +17,7 @@ needs backfilling.
   `toll`, `scale`, `lumper`, `parking`, `repair`, `parts`, `supplies`,
   `permit`, `insurance`, `wash`, `fuel_tax` (fuel tax a carrier charged a
   leased owner-operator, checked by IFTA's carrier check) or `other`. There
-  are no separate fuel or toll records; the
+  are no separate fuel or toll records of money; the
   `fuel:*` and `tolls:*` scopes the catalog once planned are gone.
 - **Amount** in US dollars, two decimals, above zero; **`incurredOn`** (the day,
   where the fleet is) and optionally **`incurredAt`** (the moment); `vendor`,
@@ -40,7 +40,10 @@ needs backfilling.
   `gasoline`), `quantity` with `unit` (`gal` or `l`), `unitPrice`, `odometer`.
   Kept for IFTA reports, which are not built yet.
 - **`source`** is `manual` for everything today; `externalRef` is unique per
-  source, ready for a later fuel card or toll transponder import.
+  source, ready for a later fuel card import.
+- **Tolls plaza by plaza.** A `toll` expense can be made from a toll company's
+  file, or broken down by one ([tolls](tolls.md)). Its amount then comes from its
+  tolls and can't be changed by hand; they also count as its paper in a review.
 - **`maintenanceId`** (office only) names the [maintenance](maintenance.md)
   record the expense pays for. The expense must be on that record's truck or
   trailer (filled in when left out); the record shows what it cost from these
@@ -204,7 +207,7 @@ select d.id, d.type, d.archived_at
 - Deleting a driver, truck, trailer, trip or load (rare: each is archived in
   normal use) clears that link on its expenses; the expenses stay.
 
-Not built yet: fuel card and toll transponder imports, IFTA reports,
+Not built yet: fuel card imports, IFTA reports,
 maintenance records (a repair will link to its expense, which stays the money
 record), other currencies, OCR. Recurring deductions, advances and escrow are
 part of [settlements](settlements.md).

@@ -2381,3 +2381,29 @@ A plan:
 - **PP-I4.** A change of who is on which plan makes no day before it payable per diem (`keepingFirstDays`): it writes `starts_on` on the driver's own terms where the new plan's differs. Switching a level on moves a first day left from earlier to its own. Days on no approved statement follow the new plan, as with a change of terms.
 - **PP-I5.** `trip_pay_snapshot.sources` has the plan's `planId` and `planName` as they were at dispatch.
 - **PP-I6.** A preview commits nothing and writes no event.
+
+## 64. Tolls
+
+Since migration 0116 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is no truck and no trailer; *to check* is a flag of `HOLDS` and no `review`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/tolls/accounts/{id}/imports` | Matched, unmatched or to check |
+| Unbooked | a tag's vehicles change, or `POST /v1/tolls/match` | matched again, flags judged again |
+| Unbooked | the same line in a later file, by its id, with another amount | that amount, judged again |
+| Booked | the same | unchanged, counted in the file's `differs` |
+| Unbooked | `PATCH /v1/tolls/charges/{id}` naming a vehicle, driver or trip | `matched_by` `person`; later matching leaves them |
+| Any | the same with `review` `ok` | no longer held back |
+| Unbooked, or attached | the same with `review` `disputed` | held back |
+| Matched, not held back | `POST /v1/tolls/book` | Booked: a submitted `toll` expense per group |
+| Matched | the same, where a toll expense without charges may be the same tolls | refused, 409 `toll-state`, unless `evenIfEntered` |
+| Unbooked | `PUT /v1/tolls/expenses/{id}`, coming to its amount | Booked, `attached` |
+| Attached | `DELETE /v1/tolls/expenses/{id}` | Unbooked |
+| Booked | its expense is deleted or voided | Unbooked |
+| Unbooked | `DELETE /v1/tolls/imports/{id}` | (gone) |
+
+- **TL-I1.** A charge moves no money. The expense does, and its amount is the sum of the charges under it: a change of amount or category is 409 `expense-state`, and so is one of day, driver, vehicle or trip unless they were attached.
+- **TL-I2.** A line is in an account once (`toll_charge_once`, by its fingerprint). Lines alike in one file are numbered, not merged.
+- **TL-I3.** A tag is in one vehicle at a time (`checkSpans`), and in one account (`toll_tag_key_unique`).
+- **TL-I4.** Charges under an expense count as its document in a review that changes pay.
+- **TL-I5.** `flags` and `confirmed` are stored, since the positions they were judged by are pruned.

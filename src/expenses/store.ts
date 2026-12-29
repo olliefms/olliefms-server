@@ -17,6 +17,7 @@ import {
   loadRateItem,
   maintenanceRecord,
   type RateItemType,
+  tollCharge,
   trailer,
   trailerHitch,
   trip,
@@ -331,6 +332,22 @@ async function liveDocumentCount(tx: Pick<Tx, "select">, expenseId: string): Pro
   return row?.n ?? 0;
 }
 
+// The tolls an expense is made of, if any (src/tolls/).
+async function tollsUnder(tx: Pick<Tx, "select">, expenseId: string): Promise<"booked" | "attached" | null> {
+  const [row] = await tx
+    .select({ attached: tollCharge.attached })
+    .from(tollCharge)
+    .where(eq(tollCharge.expenseId, expenseId))
+    .limit(1);
+  return row ? (row.attached ? "attached" : "booked") : null;
+}
+// What its tolls decide: never the amount without them, and for one made from
+// them, nor whose it is.
+const TOLLS_DECIDE = {
+  attached: ["category", "amount"],
+  booked: ["category", "amount", "incurredOn", "driverId", "truckId", "trailerId", "tripId"],
+} as const;
+
 // Replace the expense's receipts with these documents. Each must be one the
 // caller can read and not archived; links other writers made to documents
 // still listed stay as they are.
@@ -553,6 +570,14 @@ export async function updateExpense(
   if (changed.some((k) => k !== "notes"))
     await assertNotSettled(tx, { expenseId: id }, "This expense can't change");
   if (changed.some((k) => !KEEPS_REVIEW.has(k))) await assertNotBilled(tx, id, "This expense can't change");
+  const tolls = before.category === "toll" ? await tollsUnder(tx, id) : null;
+  if (tolls && changed.some((k) => (TOLLS_DECIDE[tolls] as readonly string[]).includes(k))) {
+    throw expenseState(
+      tolls === "booked"
+        ? "This expense was made from its tolls: delete or void it, put the tolls right and book them again"
+        : "This expense has tolls under it that come to its amount: take them off first",
+    );
+  }
   const merged = { ...before, ...next } as ExpenseRow;
   const today = await dayOf(tx, now);
   if (merged.incurredOn > today) throw badInput("incurredOn", "an expense is not dated in the future");
@@ -665,7 +690,8 @@ export async function reviewExpense(
     approvedAmount: approved === null ? null : (approved / 100).toFixed(2),
   });
   let waived: string | null = null;
-  if (effect && (await liveDocumentCount(tx, id)) === 0) {
+  // Tolls listed plaza by plaza are the paper behind a charge for them.
+  if (effect && (await liveDocumentCount(tx, id)) === 0 && !(await tollsUnder(tx, id))) {
     if (!input.waiveDocuments) {
       throw new Problem(
         409,

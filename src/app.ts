@@ -129,6 +129,7 @@ import { mountTerminalRoutes } from "./terminals/routes.js";
 import { THEME_BODY_MAX } from "./themes/check.js";
 import { THEME_PATH } from "./themes/paths.js";
 import { mountThemeFiles, mountThemeRoutes } from "./themes/routes.js";
+import { mountTollRoutes } from "./tolls/routes.js";
 import {
   mountTrackingRoutes,
   TRACKING_JSON_PATH,
@@ -632,6 +633,7 @@ export function buildApp(given: AppDeps) {
   mountReceivablesRoutes(app, bound);
   mountFactoringRoutes(app, bound);
   mountExpenseRoutes(app, bound);
+  mountTollRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountPerDiemRoutes(app, bound);
   mountMinimumPayRoutes(app, bound);

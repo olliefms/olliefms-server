@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { momentOf, readTolls, TollCsvError, tagKeyOf, tollMarks } from "../../src/tolls/csv.js";
+
+const NY = "America/New_York";
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+
+describe("toll files", () => {
+  it("reads an E-ZPass statement: money out below zero, times apart, tags and plates in one column", () => {
+    const { charges, payments } = readTolls(
+      [
+        "Posting Date,Transaction Date,Tag/Plate Number,Agency,Activity,Entry Time,Entry Plaza,Exit Time,Exit Plaza,Class,Amount,Balance",
+        '12/05/2026,12/03/2026,00412345678,PTC,TOLL,23:50:10,"New Stanton, PA",01:15:20,Carlisle,5L,($62.40),$137.60',
+        "12/05/2026,12/04/2026,TN 77K1234,NJTP,TOLL,-,-,08:05:00,Interchange 7A,5,($21.05),$116.55",
+        "12/05/2026,12/04/2026,,,CC REPLENISHMENT,,,,,,$200.00,$316.55",
+        "12/06/2026,12/06/2026,,,Monthly service fee,,,,,,($1.00),$315.55",
+        "12/07/2026,12/06/2026,00412345678,PTC,ADJUSTMENT,,,09:00:00,Carlisle,5L,$10.00,$325.55",
+        ",,,,Total,,,,,,($74.45),",
+      ].join("\n"),
+      NY,
+    );
+    expect(charges.map((c) => [c.kind, c.cents, c.exitPlaza])).toEqual([
+      ["toll", 6240, "Carlisle"],
+      ["toll", 2105, "Interchange 7A"],
+      ["fee", 100, null],
+      ["toll", -1000, "Carlisle"],
+    ]);
+    expect(charges[0]).toMatchObject({
+      tagNumber: "00412345678",
+      plate: null,
+      agency: "PTC",
+      entryPlaza: "New Stanton, PA",
+      occurredOn: "2026-12-03",
+      postedOn: "2026-12-05",
+      vehicleClass: "5L",
+    });
+    expect(iso(charges[0]?.occurredAt ?? null)).toBe("2026-12-03T06:15:20.000Z");
+    // It went in the evening before it came out.
+    expect(iso(charges[0]?.enteredAt ?? null)).toBe("2026-12-03T04:50:10.000Z");
+    expect(charges[1]).toMatchObject({ tagNumber: null, plate: "77K1234", plateState: "TN" });
+    expect(payments).toEqual([
+      { cents: 20000, paidOn: "2026-12-04", reference: null, note: "CC REPLENISHMENT" },
+    ]);
+  });
+
+  it("reads Bestpass's fields: moments with offsets, coordinates, a fee beside the toll", () => {
+    const { charges } = readTolls(
+      [
+        "transactionId,exitDate,tollPostDate,unit,licensePlate,licenseState,deviceNumber,agency,entryPlazaName,exitPlazaName,chargeAmount,feeAmount,latitude,longitude",
+        "981,2026-12-01T04:43:17.437+00:00,2026-12-02T00:00:00+00:00,101,77K1234,TN,0041234,ISTHA,,Plaza 9,14.55,0.35,41.98,-87.87",
+      ].join("\n"),
+      "America/Chicago",
+    );
+    expect(charges).toHaveLength(2);
+    expect(charges[0]).toMatchObject({
+      kind: "toll",
+      cents: 1455,
+      reference: "981",
+      unitNumber: "101",
+      tagNumber: "0041234",
+      plate: "77K1234",
+      occurredOn: "2026-11-30",
+      lat: 41.98,
+      lng: -87.87,
+    });
+    expect(charges[1]).toMatchObject({ kind: "fee", cents: 35, reference: "981" });
+  });
+
+  it("reads columns it is told, by heading or number, and dates as told", () => {
+    const text = "Truck 9;03/12/2026 16:05;12,50\nTruck 9;04/12/2026 16:05;8,00\n";
+    const { charges } = readTolls(text, NY, { columns: { unit: 1, date: 2, amount: 3 }, dates: "dmy" });
+    expect(charges.map((c) => [c.occurredOn, c.cents, c.unitNumber])).toEqual([
+      ["2026-12-03", 1250, "Truck 9"],
+      ["2026-12-04", 800, "Truck 9"],
+    ]);
+    expect(() => readTolls("a,b\n1,2\n", NY)).toThrow(TollCsvError);
+    expect(() => readTolls("Date,Tag,Amount\n99/99/2026,1,2\n", NY)).toThrow(/Row 2/);
+  });
+
+  it("reads times of day with and without AM and PM", () => {
+    const at = (d: string, t = "") => iso(momentOf(d, t, NY)?.at ?? null);
+    expect(at("12/03/2026 12:05 AM")).toBe("2026-12-03T05:05:00.000Z");
+    expect(at("12/03/2026", "1:05:09 PM")).toBe("2026-12-03T18:05:09.000Z");
+    expect(at("12/03/2026", "12/04/2026 1:05 PM")).toBe("2026-12-04T18:05:00.000Z");
+    expect(at("2026-12-03T13:05:00-06:00")).toBe("2026-12-03T19:05:00.000Z");
+    expect(at("12/03/2026")).toBeNull();
+    expect(momentOf("soon", "", NY)).toBeNull();
+  });
+
+  it("marks a toll the same in any file, and two alike apart", () => {
+    const of = (rows: string[]) =>
+      tollMarks(readTolls(["Date,Tag,Exit Plaza,Amount", ...rows].join("\n"), NY).charges);
+    const twice = of(["12/03/2026 10:00:10,00412345678,A,5.00", "12/03/2026 10:00:40,00412345678,A,5.00"]);
+    expect(new Set(twice).size).toBe(2);
+    // Another export: no seconds, the tag without its zeros, the plaza in capitals.
+    expect(of(["12/03/2026 10:00,412345678,a,5.00"])).toEqual([twice[0]]);
+    expect(tagKeyOf("004 123-45")).toBe("412345");
+    const known = (amount: string) =>
+      tollMarks(readTolls(`Transaction ID,Date,Tag,Amount\n7,12/03/2026,12345678,${amount}`, NY).charges);
+    expect(known("5.00")).toEqual(known("4.50"));
+  });
+});

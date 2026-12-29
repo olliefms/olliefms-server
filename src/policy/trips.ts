@@ -18,10 +18,11 @@ import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { NO_PAY_RATES, type PayRates, payRatesOf } from "../pay/rates.js";
 import type { ReviewedSuggestion } from "../routing/legs.js";
+import { type ArrivalGrace, arrivedLate } from "../trips/lateness.js";
 import type { TripOrigin } from "../trips/origin.js";
 import type { PlanChange, ToConfirm } from "../trips/planChanges.js";
 import type { DriverStanding } from "../trips/plans.js";
-import { closedAtEta, stopIssues } from "../trips/site.js";
+import { closedAtEta, runningLateMinutes, stopIssues } from "../trips/site.js";
 import type { TripDriver, TripRecord, TripStopRecord } from "../trips/store.js";
 import { canReadFacility, type FacilityAddress } from "./facilities.js";
 import { fields, internal, present } from "./present.js";
@@ -79,6 +80,8 @@ export type TripStopView = {
   geofencePaused: boolean;
   lateMinutes: number | null;
   runningLateMinutes: number | null;
+  // The office's to know: a driver told of it might aim for it.
+  arrivalGrace: ArrivalGrace | null;
   etaOpensAt: string | null;
   facilityHours: FacilityHours | null;
   appointmentRequired: boolean | null;
@@ -528,13 +531,6 @@ function hourlyPay(
 // when that is skipped or the trip cancelled, and another may carry it.
 function stopView(s: TripStopRecord, office: boolean, carried: boolean): TripStopView {
   const at = (d: Date | null) => (d ? formatInZone(d, s.zone) : null);
-  // Late: minutes after the window's end (or the set time) the truck arrived.
-  const due = s.plannedEnd ?? s.plannedStart;
-  const late = minutesBetween(due, s.actualArrival);
-  // Running late: not there yet, and the ETA is past the window's end (or the
-  // set time). Worked out on every read; nothing stores it.
-  const etaLate = s.actualArrival || s.skippedAt ? null : minutesBetween(due, s.eta);
-  const runningLate = etaLate !== null && etaLate > 0 ? etaLate : null;
   const opens = closedAtEta(s);
   return {
     id: s.id,
@@ -584,8 +580,9 @@ function stopView(s: TripStopRecord, office: boolean, carried: boolean): TripSto
     arrivalSource: s.arrivalSource,
     departureSource: s.departureSource,
     geofencePaused: s.geofencePaused,
-    lateMinutes: late === null ? null : Math.max(0, late),
-    runningLateMinutes: runningLate,
+    lateMinutes: arrivedLate(s),
+    runningLateMinutes: runningLateMinutes(s) || null,
+    arrivalGrace: office ? s.grace : null,
     etaOpensAt: opens === null ? null : at(new Date(opens)),
     facilityHours: s.site.hours,
     appointmentRequired: s.site.appointmentRequired,

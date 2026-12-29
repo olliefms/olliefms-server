@@ -240,6 +240,29 @@ describe("trips", () => {
     expect(await one(as.dispatcher, trip.id, "trip_late")).toBeUndefined();
   });
 
+  it("says nothing within a load's grace, and counts from the appointment once past it", async () => {
+    const load = await loadFor({ pickup: ago(2) });
+    const grace = (arrivalGraceMinutes: number) =>
+      ok(send(as.dispatcher, "PATCH", `/v1/loads/${load.id}`, { arrivalGraceMinutes }));
+    await grace(180);
+    const trip = await crewed(load, danId);
+    await dispatch(trip);
+    expect(await one(as.dispatcher, trip.id, "trip_late")).toBeUndefined();
+    // An ETA past the grace is late, by all of it.
+    await stop(trip, 0, { eta: ahead(2) });
+    const late = await one(as.dispatcher, trip.id, "trip_late");
+    expect(late?.facts.minutesLate).toBeGreaterThanOrEqual(239);
+    await stop(trip, 0, { eta: ahead(0.5) });
+    expect(await one(as.dispatcher, trip.id, "trip_late")).toBeUndefined();
+    // The driver isn't told there is one.
+    const [seen] = (await ok(send(as.driver, "GET", `/v1/trips/${trip.id}`))).stops as Rec[];
+    expect(seen).toMatchObject({ runningLateMinutes: null, arrivalGrace: null });
+    await grace(60);
+    expect(await one(as.dispatcher, trip.id, "trip_late")).toMatchObject({ facts: { basis: "passed" } });
+    await stop(trip, 0, { actualArrival: ago(0.5), actualDeparture: ago(0.4) });
+    await stop(trip, 1, { actualArrival: ago(0.3), actualDeparture: ago(0.2) });
+  });
+
   it("sees from the hours entered that a trip can't make it, only for those who may read hours", async () => {
     const who = await newDriver();
     const trip = await crewed(await loadFor({ pickup: ahead(1), delivery: ahead(14) }), who.id);

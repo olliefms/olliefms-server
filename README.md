@@ -812,7 +812,9 @@ written to the stop; they are a log and never change. When a truck stays
 inside its current stop's facility geofence, the stop records its arrival at
 the moment the truck entered, and its departure when it leaves; a time a
 person entered always wins, and clearing one keeps the geofence off that
-stop. A stop whose ETA is past its appointment shows `runningLateMinutes`. A
+stop. A stop whose ETA is past its appointment shows `runningLateMinutes`, unless it
+is within the grace a loose customer, a load or a stop was given
+(`arrivalGraceMinutes`). A
 new facility without coordinates takes its state's time zone at once when
 the state lies in one zone (`timezoneSource: state`), until geocoding gives
 the zone at its coordinates.

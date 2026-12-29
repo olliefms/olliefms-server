@@ -28,7 +28,7 @@ import {
   keyResponses,
   optionalLine,
 } from "../fleet/http.js";
-import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
+import { arrivalGrace, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import {
   orderedCursor,
@@ -80,6 +80,14 @@ import { APPOINTMENT_FORMAT } from "./time.js";
 // stop in place; cancel and reinstate. Invoices are src/invoices/routes.ts. Every
 // PATCH changes only the fields it names (issue #20).
 
+const ArrivalGraceView = z
+  .object({ minutes: z.number().int(), source: z.enum(["stop", "load", "customer"]).nullable() })
+  .openapi({
+    description:
+      "What counts for the stop, and whose it is: a truck is late only when it comes this many minutes after the " +
+      "end of the appointment. Source null: nobody set one, so 0",
+  });
+
 const Stop = z
   .object({
     id: z.string().openapi({ description: "Stable through every edit of the stop" }),
@@ -106,6 +114,10 @@ const Stop = z
       description: "Shown in place of the facility's name (Bldg 1A); a trip stop's own label wins",
     }),
     notes: z.string().nullable(),
+    arrivalGraceMinutes: z.number().int().nullable().openapi({
+      description: "This stop's own, over the load's and the customer's; null: none of its own",
+    }),
+    arrivalGrace: ArrivalGraceView,
     facilityIssues: z.array(z.enum(FACILITY_ISSUES)).openapi({ description: FACILITY_ISSUES_ARE }),
     trip: z
       .object({
@@ -241,6 +253,12 @@ const Load = z
     }),
     specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
     notes: z.string().nullable().optional().openapi({ description: "For the office only" }),
+    arrivalGraceMinutes: z
+      .number()
+      .int()
+      .nullable()
+      .optional()
+      .openapi({ description: "The load's own, over the customer's; null: none of its own" }),
     tags: z.array(z.string()).optional(),
     deliveredAt: z.string().datetime().nullable().optional().openapi({
       description:
@@ -317,6 +335,9 @@ const stopFields = {
   reference: optionalLine(100),
   label: optionalLine(100),
   notes: multiLine(10_000).nullable(),
+  arrivalGraceMinutes: arrivalGrace.openapi({
+    description: "Minutes after the appointment a truck may come and not be late; 0: none. Null: the load's",
+  }),
 };
 
 const NewStop = z
@@ -331,6 +352,7 @@ const NewStop = z
     reference: stopFields.reference.optional(),
     label: stopFields.label.optional(),
     notes: stopFields.notes.optional(),
+    arrivalGraceMinutes: stopFields.arrivalGraceMinutes.optional(),
   })
   .strict()
   .openapi("LoadStopCreate");
@@ -346,6 +368,7 @@ const StopEditFields = {
   reference: stopFields.reference.optional(),
   label: stopFields.label.optional(),
   notes: stopFields.notes.optional(),
+  arrivalGraceMinutes: stopFields.arrivalGraceMinutes.optional(),
 };
 
 const StopPatch = z.object(StopEditFields).strict().openapi("LoadStopPatch");
@@ -429,6 +452,11 @@ const loadFields = {
   hazmat: z.boolean(),
   specialInstructions: multiLine(10_000).nullable(),
   notes: multiLine(10_000).nullable(),
+  arrivalGraceMinutes: arrivalGrace.openapi({
+    description:
+      "Minutes after its appointments a truck may come and not be late; 0: none. Null: the customer's. Can be " +
+      "changed on an invoiced load too",
+  }),
   tags,
   rateItems: z.array(RateItemIn).max(100).openapi({
     description: "The whole list, replacing any before. Needs rates:write as well (403 insufficient_scope).",
@@ -452,6 +480,7 @@ const CreateBody = z
     hazmat: loadFields.hazmat.optional(),
     specialInstructions: loadFields.specialInstructions.optional(),
     notes: loadFields.notes.optional(),
+    arrivalGraceMinutes: loadFields.arrivalGraceMinutes.optional(),
     tags: loadFields.tags.optional(),
     stops: z.array(NewStop).max(50).optional(),
     rateItems: loadFields.rateItems.optional(),
@@ -480,6 +509,7 @@ const PatchBody = z
     hazmat: loadFields.hazmat.optional(),
     specialInstructions: loadFields.specialInstructions.optional(),
     notes: loadFields.notes.optional(),
+    arrivalGraceMinutes: loadFields.arrivalGraceMinutes.optional(),
     tags: loadFields.tags.optional(),
     stops: z
       .array(StopListEntry)

@@ -172,7 +172,10 @@ async function haul(driverId: string, day: string, miles: number, o: { late?: nu
   for (const [i, s] of (trip.stops as Rec[]).entries())
     await t.db
       .update(tripStop)
-      .set({ actualArrival: i ? ended : began, actualDeparture: i ? ended : began })
+      .set({
+        actualArrival: i ? ended : began,
+        actualDeparture: new Date((i ? ended : began).getTime() + 60_000),
+      })
       .where(eq(tripStop.id, s.id));
   return { ...trip, loadId: load.id, delivery: (trip.stops as Rec[])[1]?.id as string, ended };
 }
@@ -243,6 +246,12 @@ describe("a bonus from the trips to the pay statement", () => {
     // Pickup and delivery of two trips, one delivery late.
     expect(onTime).toMatchObject({ value: 75, good: 3, of: 4 });
     expect(onTime.against).toMatchObject([{ tripId: late.id, stopId: late.delivery, late: 45 }]);
+    // Within the load's own grace it isn't late, whatever the program allows.
+    const grace = (arrivalGraceMinutes: number | null) =>
+      ok(send(owner, "PATCH", `/v1/loads/${late.loadId}`, { arrivalGraceMinutes }));
+    await grace(60);
+    expect((await review(prog.id)).items.find((i) => i.key === LAST)?.result.amount).toBe(140);
+    await grace(null);
   });
 
   it("leaves out a stop the office excused", async () => {

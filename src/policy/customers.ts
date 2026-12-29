@@ -37,6 +37,7 @@ export type CustomerView = {
   notes: string | null;
   requiredDocuments: string[];
   podFromBol: boolean;
+  arrivalGraceMinutes: number | null;
   invoiceDelivery: {
     method: string | null;
     effectiveMethod: string;
@@ -65,6 +66,7 @@ const ALL = fields<CustomerView>()(
   "notes",
   "requiredDocuments",
   "podFromBol",
+  "arrivalGraceMinutes",
   "invoiceDelivery",
   "archived",
   "archivedAt",
@@ -115,6 +117,7 @@ function viewOf(row: CustomerRow, exposure: Exposure | undefined): CustomerView 
     notes: row.notes,
     requiredDocuments: row.requiredDocuments,
     podFromBol: row.podFromBol,
+    arrivalGraceMinutes: row.arrivalGraceMinutes,
     invoiceDelivery: {
       method: row.invoiceDeliveryMethod,
       effectiveMethod: row.invoiceDeliveryMethod ?? (row.invoiceEmails.length ? "email" : "portal"),

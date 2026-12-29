@@ -120,7 +120,7 @@ export function certaintiesOf(
     const due = s.unscheduled ? null : (s.plannedEnd ?? s.plannedStart);
     if (!due) return [];
     const lateBy = Math.min(...latest.map((x) => soonest(x, s.directions.at))) - due.getTime();
-    if (lateBy < lateMinutes * MINUTE) return [];
+    if (lateBy < lateMinutes * MINUTE || lateBy <= s.grace.minutes * MINUTE) return [];
     return [{ stopId: s.id, lateBy, seen: latest.some((x) => x.fix) }];
   });
 }

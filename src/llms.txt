@@ -617,6 +617,10 @@ no delete. `requiredDocuments` (document types, any but `other`, each once) are 
 before it is invoiced; `podFromBol: true` lets a BOL stand in for the POD. A new customer that names neither takes
 the fleet default: GET /v1/settings/required-documents (`customers:read`) and PUT (`customers:write`)
 `{requiredDocuments, podFromBol}`; changing it leaves existing customers alone and writes `document_defaults.updated`.
+`arrivalGraceMinutes` (0 to 10080, or null) is for a customer whose appointments are loose: its trucks are late only when
+they come more than that after the appointment. A load or a load stop may set its own (the stop's counts first, then the
+load's, then the customer's; 0 is strict, null goes to the next). Enter the appointment as the rate confirmation gives it
+and set a grace, rather than widen the window. It counts for past loads at once.
 
 ## Loads
 
@@ -630,7 +634,7 @@ YYYY-MM-DD the first pickup's appointment falls between in the stop's time zone,
 `loads:read`. With `loads:read:self` instead (drivers, truck devices) they answer only loads a trip of the caller's,
 not cancelled, carries on a stop not skipped, and only `{id, loadNumber, specialInstructions}` of each; the list
 then takes no filter but paging and `order` (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
-equipmentType?, miles?, specialInstructions?, notes?, tags?, stops?, rateItems?}` and PATCH /v1/loads/{id} need
+equipmentType?, miles?, specialInstructions?, notes?, arrivalGraceMinutes?, tags?, stops?, rateItems?}` and PATCH /v1/loads/{id} need
 `loads:write` (owner, fleet manager, dispatcher). Without `loadNumber` the next `LD-<year>-<n>` is used; a number
 is unique per customer among loads not cancelled, ignoring case (409 `load-number-taken`), so a cancelled load's
 number can be tendered again. `kind` is `freight` (the default) or `administrative` (billing with nothing to move,
@@ -736,7 +740,7 @@ Times are local to the stop or with an offset. An arrival waits for every earlie
 Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
 `appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing),
 `arrivalSource`/`departureSource` (`manual` or `geofence`), `geofencePaused`, `runningLateMinutes` (not reached yet
-and the ETA past the window's end), `etaOpensAt` (the facility is closed at the ETA: when it opens), `facilityHours`,
+and the ETA past the window's end; within the stop's grace null, as `lateMinutes` is 0), `arrivalGrace` `{minutes, source stop|load|customer|null}` (`loads:read`), `etaOpensAt` (the facility is closed at the ETA: when it opens), `facilityHours`,
 `appointmentRequired`, `facilityIssues` (`closed`: booked outside its hours; `appointment_required`: none booked; load
 stops have it too, and dispatch `warnings` repeat it), and `load`
 `{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `reference` (the pickup or delivery

@@ -8,7 +8,7 @@ import { raiseNotification } from "../notifications/raise.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { changesBetween, HOLDING, type PlanChange, type PlanChangeKind } from "./planChanges.js";
 import { type Settled, settlePlans } from "./plans.js";
-import { closedAtEta, stopIssues } from "./site.js";
+import { lateToOpen, pastDueMinutes, runningLateMinutes, stopIssues } from "./site.js";
 import type { TripRecord, TripStopRecord } from "./store.js";
 
 // The notifications a trip write raises (R25): trip.dispatched and
@@ -86,14 +86,6 @@ export function crewNotices(tx: Tx, trip: Pick<TripRecord, "id" | "tripNumber">,
   );
 }
 
-// Minutes past the appointment's end (or the set time) the ETA puts a stop not
-// reached yet; null when it has none or is reached.
-export function runningLateMinutes(s: TripStopRecord): number | null {
-  const due = s.plannedEnd ?? s.plannedStart;
-  if (!due || !s.eta || s.actualArrival || s.skippedAt) return null;
-  return Math.round((s.eta.getTime() - due.getTime()) / 60_000);
-}
-
 // What dispatch says of stops their facilities won't take as booked (FD10): a
 // warning, never a refusal.
 export function facilityWarnings(t: TripRecord): string[] {
@@ -129,10 +121,10 @@ export async function tripNotices(
       before !== undefined &&
       ((before.plannedEnd ?? before.plannedStart)?.getTime() ?? null) !==
         ((s.plannedEnd ?? s.plannedStart)?.getTime() ?? null);
-    const late = runningLateMinutes(s);
+    const past = pastDueMinutes(s);
     // A few minutes late is a night late when the gate closes first (FD9).
-    const opens = late !== null && late > 0 ? closedAtEta(s) : null;
-    const isLate = late !== null && (late >= threshold || opens !== null);
+    const opens = lateToOpen(s);
+    const isLate = (runningLateMinutes(s) ?? 0) >= threshold || opens !== null;
     let flagged = s.lateNotifiedAt;
     if (flagged && moved) {
       // A new appointment: the stop may notify again at once.
@@ -164,7 +156,7 @@ export async function tripNotices(
         ...base,
         stopId: s.id,
         stopName: stopName(s),
-        lateMinutes: late,
+        lateMinutes: past,
         eta: s.eta?.toISOString() ?? null,
         opensAt: opens === null ? null : formatInZone(new Date(opens), s.zone),
         appointmentRequired: s.site.appointmentRequired === true,

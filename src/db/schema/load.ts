@@ -16,7 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { TRAILER_TYPES } from "./asset.js";
-import { customer } from "./customer.js";
+import { customer, MAX_ARRIVAL_GRACE } from "./customer.js";
 import { facility } from "./facility.js";
 import { factor } from "./factoring.js";
 import { MILES_SOURCES, milesSourceChecks } from "./miles.js";
@@ -89,6 +89,8 @@ export const load = pgTable(
     specialInstructions: text("special_instructions"),
     // For the office only.
     notes: text("notes"),
+    // Null: the customer's.
+    arrivalGraceMinutes: integer("arrival_grace_minutes"),
     // Lowercase, trimmed and distinct, in the order given.
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -114,6 +116,10 @@ export const load = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    check(
+      "load_arrival_grace_range",
+      sql`${table.arrivalGraceMinutes} between 0 and ${sql.raw(String(MAX_ARRIVAL_GRACE))}`,
+    ),
     uniqueIndex("load_customer_number_live")
       .on(table.customerId, sql`lower(${table.loadNumber})`)
       .where(sql`${table.cancelledAt} is null`),
@@ -202,6 +208,8 @@ export const loadStop = pgTable(
     // (Bldg 1A, Bldg 2A-DC). A trip stop's own label wins (issue #20).
     label: text("label"),
     notes: text("notes"),
+    // Null: the load's.
+    arrivalGraceMinutes: integer("arrival_grace_minutes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -216,6 +224,10 @@ export const loadStop = pgTable(
     index("load_stop_appointment_end_idx")
       .on(table.appointmentEnd)
       .where(sql`${table.appointmentEnd} is not null`),
+    check(
+      "load_stop_arrival_grace_range",
+      sql`${table.arrivalGraceMinutes} between 0 and ${sql.raw(String(MAX_ARRIVAL_GRACE))}`,
+    ),
     check("load_stop_position_range", sql`${table.position} >= 1`),
     check("load_stop_type_known", sql`${table.type} in (${listOf(STOP_TYPES)})`),
     check(

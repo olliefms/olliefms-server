@@ -152,16 +152,21 @@ export async function performanceOf(db: Db, days: Days, every: number, wanted: W
         loadedMiles: Number(r.loaded),
         emptyMiles: Number(r.empty),
       });
-    // On time is by the end of the appointment, to the minute, as for bonuses
-    // (src/bonuses/facts.ts). A stop with no booked time is neither.
+    // On time as src/trips/lateness.ts has it: by the end of the appointment and
+    // the stop's grace, to the minute. A stop with no booked time, or whose
+    // arrival nobody saw, is neither.
     const stops = await rowsOf(sql`
       select ${pieceAt(sql`s.actual_arrival`)} as piece, t.truck_id as truck, l.type, count(*)::int as "of",
         (count(*) filter (where s.actual_arrival
-          < coalesce(l.appointment_end, l.appointment_start) + interval '30 seconds'))::int as on_time
+          < coalesce(l.appointment_end, l.appointment_start) + interval '30 seconds'
+            + coalesce(l.arrival_grace_minutes, o.arrival_grace_minutes, c.arrival_grace_minutes, 0) * interval '1 minute'))::int as on_time
       from ${tripStop} s
       join ${trip} t on t.id = s.trip_id
       join ${loadStop} l on l.id = s.load_stop_id
+      join ${load} o on o.id = l.load_id
+      join ${customer} c on c.id = o.customer_id
       where t.cancelled_at is null and s.skipped_at is null and l.appointment_start is not null
+        and s.actual_departure is distinct from s.actual_arrival
         and s.actual_arrival >= ${first} and s.actual_arrival < ${end}
       group by 1, 2, 3`);
     for (const r of stops)

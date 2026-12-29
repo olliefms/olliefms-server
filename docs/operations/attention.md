@@ -55,6 +55,9 @@ tablet was when last heard is shown only with `devices:read`.
 "By the time left" is now within four hours, today before midnight where the
 fleet is, and soon after that.
 
+A stop within its customer's, load's or its own [grace](loads-and-customers.md#customers-with-loose-appointments)
+is not late, and `minutesLate` counts from the appointment.
+
 ### Late even if fully rested
 
 A trip is listed as `trip_late`, with `basis` `best_case`, when no driver could

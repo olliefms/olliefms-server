@@ -39,10 +39,10 @@ import { dueItems } from "../maintenance/due.js";
 import { type ComplianceItem, complianceItems } from "../notifications/jobs.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { deliveredAtOf } from "../trips/coverage.js";
-import { runningLateMinutes } from "../trips/notices.js";
+import { dueOf } from "../trips/lateness.js";
 import { grouped } from "../trips/planChanges.js";
 import { waitingTrips } from "../trips/plans.js";
-import { closedAtEta } from "../trips/site.js";
+import { lateToOpen, pastDueMinutes } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { certainlyLate } from "./certain.js";
 import { type HoursTrip, hoursShortfalls, type Shortfall } from "./hours.js";
@@ -102,7 +102,6 @@ function dayOver(day: string, zone: string): Date {
 // ---- trips ----
 
 const stopName = (s: TripStopRecord) => s.label ?? s.loadStop?.label ?? s.place.name;
-const dueOf = (s: TripStopRecord) => s.plannedEnd ?? s.plannedStart;
 
 const stopFacts = (s: TripStopRecord): Facts => {
   const at = (d: Date | null) => (d ? formatInZone(d, s.zone) : null);
@@ -302,10 +301,10 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
       const due = dueOf(s);
       if (!due) continue;
       const passed = minutesSince(due, now);
-      const running = runningLateMinutes(s);
-      const opens = running !== null && running > 0 ? closedAtEta(s) : null;
-      const minutes = Math.max(passed, running ?? 0);
-      if (minutes >= tunables.runningLateMinutes || opens !== null) return { s, due, passed, minutes, opens };
+      const opens = lateToOpen(s);
+      const minutes = Math.max(passed, pastDueMinutes(s) ?? 0);
+      if ((minutes > s.grace.minutes && minutes >= tunables.runningLateMinutes) || opens !== null)
+        return { s, due, passed, minutes, opens };
     }
     return undefined;
   };

@@ -31,9 +31,11 @@ the second.
   `tripsWithoutMiles` say how many records a figure lacks, because an average
   over half the loads is worse than none. A trip lacking either its loaded or
   its empty miles is one without miles, as for bonuses.
-- **HP7. On time is by the end of the appointment, to the minute**, as for
-  bonuses, with pickups and deliveries apart. A stop with no booked time is
-  not counted. Excuses given for a bonus don't change it: the customer
+- **HP7. On time is by the end of the appointment and the stop's
+  [grace](arrival-grace.md), to the minute**, with pickups and deliveries apart.
+  A bonus program may allow more (15 minutes when it doesn't say), so a truck in
+  at 8:04 for 8:00 can be late here and on time for the driver's bonus. A stop
+  with no booked time, or whose arrival nobody saw (AG10), is not counted. Excuses given for a bonus don't change it: the customer
   still waited.
 - **HP8. Spending is approved expenses the company carries.** What is charged
   back to a driver is left out. Driver pay is not an expense and is not in it,

@@ -24,6 +24,9 @@ export const RESERVED_DELIVERY_METHODS: readonly InvoiceDeliveryMethod[] = ["fac
 // name one. Never deleted: a customer no longer billed is archived, and an
 // archived customer gets no new loads. src/customers/store.ts is the code that
 // writes it.
+// The longest an appointment can be let slip, in minutes: a week.
+export const MAX_ARRIVAL_GRACE = 7 * 24 * 60;
+
 export const customer = pgTable(
   "customer",
   {
@@ -53,6 +56,9 @@ export const customer = pgTable(
     mcNumber: text("mc_number"),
     dotNumber: text("dot_number"),
     notes: text("notes"),
+    // Minutes past the appointment its trucks may come and not be late
+    // (src/trips/lateness.ts). Null: none. A load or a stop may set its own.
+    arrivalGraceMinutes: integer("arrival_grace_minutes"),
     // Document types every invoice for this customer needs on the load first
     // (review D3). podFromBol: a BOL stands in for a missing POD.
     requiredDocuments: text("required_documents").array().notNull().default(sql`'{}'::text[]`),
@@ -97,6 +103,10 @@ export const customer = pgTable(
     ),
     check("customer_billing_country_code", sql`${table.billingCountry} ~ '^[A-Z]{2}$'`),
     check("customer_payment_terms_range", sql`${table.paymentTermsDays} between 0 and 365`),
+    check(
+      "customer_arrival_grace_range",
+      sql`${table.arrivalGraceMinutes} between 0 and ${sql.raw(String(MAX_ARRIVAL_GRACE))}`,
+    ),
     check("customer_credit_limit_range", sql`${table.creditLimit} >= 0`),
     check("customer_mc_number_digits", sql`${table.mcNumber} ~ '^[0-9]{1,8}$'`),
     check("customer_dot_number_digits", sql`${table.dotNumber} ~ '^[0-9]{1,8}$'`),

@@ -90,6 +90,8 @@ export type LoadInvoiceRow = {
 };
 export type LoadRecord = LoadRow & {
   customerName: string;
+  // The customer's own (src/trips/lateness.ts).
+  customerGrace: number | null;
   invoice: LoadInvoiceRow | null;
   stops: StopRow[];
   rateItems: BilledRateItemRow[];
@@ -109,6 +111,7 @@ export type StopFields = {
   reference?: string | null | undefined;
   label?: string | null | undefined;
   notes?: string | null | undefined;
+  arrivalGraceMinutes?: number | null | undefined;
 };
 // Some of a stop's fields: for an existing stop, only those given change.
 export type StopEdit = { [K in keyof StopFields]?: StopFields[K] | undefined };
@@ -140,6 +143,7 @@ export type LoadInput = {
   hazmat?: boolean | undefined;
   specialInstructions?: string | null | undefined;
   notes?: string | null | undefined;
+  arrivalGraceMinutes?: number | null | undefined;
   tags?: string[] | undefined;
   stops?: StopFields[] | undefined;
   rateItems?: RateItemInput[] | undefined;
@@ -159,13 +163,14 @@ export type LoadPatch = {
   hazmat?: boolean | undefined;
   specialInstructions?: string | null | undefined;
   notes?: string | null | undefined;
+  arrivalGraceMinutes?: number | null | undefined;
   tags?: string[] | undefined;
   stops?: StopInput[] | undefined;
   rateItems?: RateItemInput[] | undefined;
 };
 
-// Fields of an invoiced load that can still change: office notes and tags.
-const OPEN_AFTER_INVOICE = new Set(["notes", "tags"]);
+// Fields of an invoiced load that can still change: what bills nothing.
+const OPEN_AFTER_INVOICE = new Set(["notes", "tags", "arrivalGraceMinutes"]);
 
 const PLAIN = [
   "loadNumber",
@@ -177,6 +182,7 @@ const PLAIN = [
   "hazmat",
   "specialInstructions",
   "notes",
+  "arrivalGraceMinutes",
 ] as const;
 
 const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
@@ -294,6 +300,7 @@ type StopValues = {
   reference: string | null;
   label: string | null;
   notes: string | null;
+  arrivalGraceMinutes: number | null;
 };
 
 const STOP_FIELDS = [
@@ -307,6 +314,7 @@ const STOP_FIELDS = [
   "reference",
   "label",
   "notes",
+  "arrivalGraceMinutes",
 ] as const;
 
 // What a stop a trip has reached keeps (writeStops).
@@ -417,6 +425,10 @@ async function stopValues(
     reference: edit.reference !== undefined ? edit.reference : (before?.reference ?? null),
     label: edit.label !== undefined ? edit.label : (before?.label ?? null),
     notes: edit.notes !== undefined ? edit.notes : (before?.notes ?? null),
+    arrivalGraceMinutes:
+      edit.arrivalGraceMinutes !== undefined
+        ? edit.arrivalGraceMinutes
+        : (before?.arrivalGraceMinutes ?? null),
   };
 }
 
@@ -696,6 +708,7 @@ export async function createLoad(
         hazmat: input.hazmat ?? false,
         specialInstructions: input.specialInstructions ?? null,
         notes: input.notes ?? null,
+        arrivalGraceMinutes: input.arrivalGraceMinutes ?? null,
         tags: input.tags ?? [],
         createdBy: actor.principalId,
       })
@@ -1012,6 +1025,7 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
 const loadColumns = {
   row: load,
   customerName: customer.name,
+  customerGrace: customer.arrivalGraceMinutes,
   invoice: {
     id: invoice.id,
     invoiceNumber: invoice.invoiceNumber,
@@ -1021,7 +1035,12 @@ const loadColumns = {
   },
 };
 
-type LoadJoinRow = { row: LoadRow; customerName: string; invoice: LoadInvoiceRow | null };
+type LoadJoinRow = {
+  row: LoadRow;
+  customerName: string;
+  customerGrace: number | null;
+  invoice: LoadInvoiceRow | null;
+};
 
 async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promise<LoadRecord[]> {
   if (!rows.length) return [];
@@ -1059,9 +1078,10 @@ async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promis
     db,
     rows.filter((r) => r.row.kind === "freight").map((r) => r.row.id),
   );
-  return rows.map(({ row, customerName, invoice: bill }) => ({
+  return rows.map(({ row, customerName, customerGrace, invoice: bill }) => ({
     ...row,
     customerName,
+    customerGrace,
     invoice: bill,
     deliveredAt: delivered.get(row.id) ?? null,
     stops: stops

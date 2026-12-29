@@ -1,4 +1,5 @@
 import { z } from "@hono/zod-openapi";
+import { MAX_ARRIVAL_GRACE } from "../db/schema/index.js";
 
 // Field shapes the domain routes share.
 
@@ -54,6 +55,9 @@ export const problemResponse = (description: string) => ({
     },
   },
 });
+
+// How long after an appointment a truck may come and not be late.
+export const arrivalGrace = z.number().int().min(0).max(MAX_ARRIVAL_GRACE).nullable();
 
 // list filter: archived records are left out unless asked for.
 export const archivedFilter = z

@@ -24,6 +24,7 @@ import { payBases } from "../payPlans/resolve.js";
 import { payOf } from "../policy/trips.js";
 import { tenantPaySchedule } from "../settlements/compute.js";
 import type { PaySchedule } from "../settlements/schedule.js";
+import { arrivalSeen, graceMinutes, minutesLate } from "../trips/lateness.js";
 import { findTrips } from "../trips/store.js";
 import {
   type BonusRules,
@@ -162,6 +163,7 @@ type Stop = {
   type: string;
   name: string;
   planned: Date | null;
+  grace: number;
   arrival: Date | null;
   departure: Date | null;
 };
@@ -178,11 +180,14 @@ async function stopsOf(db: Db, tripIds: string[]): Promise<Map<string, Stop[]>> 
         name: sql<string>`coalesce(${tripStop.label}, ${loadStop.label}, ${facility.name})`,
         start: loadStop.appointmentStart,
         end: loadStop.appointmentEnd,
+        grace: graceMinutes,
         arrival: tripStop.actualArrival,
         departure: tripStop.actualDeparture,
       })
       .from(tripStop)
       .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+      .innerJoin(load, eq(load.id, loadStop.loadId))
+      .innerJoin(customer, eq(customer.id, load.customerId))
       .innerJoin(facility, eq(facility.id, loadStop.facilityId))
       .where(and(inArray(tripStop.tripId, ids), isNull(tripStop.skippedAt)))
       .orderBy(tripStop.tripId, tripStop.position);
@@ -337,12 +342,12 @@ export async function factsOf(
         miles: t.loaded === null || t.deadhead === null ? null : Number(t.loaded) + Number(t.deadhead),
         loads: deliveries.size,
         stops: mine.flatMap((s) =>
-          s.planned && s.arrival
+          s.planned && s.arrival && arrivalSeen({ actualArrival: s.arrival, actualDeparture: s.departure })
             ? [
                 {
                   id: s.id,
                   name: s.name,
-                  lateMinutes: Math.max(0, Math.round((s.arrival.getTime() - s.planned.getTime()) / 60_000)),
+                  lateMinutes: minutesLate(s.planned, s.arrival, s.grace),
                   excused: excuses.get(`on_time:${s.id}`) ?? null,
                 },
               ]

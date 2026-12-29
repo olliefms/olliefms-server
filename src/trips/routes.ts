@@ -195,10 +195,16 @@ const TripStop = z
     actualArrival: at,
     actualDeparture: at,
     skipped: z.boolean(),
-    lateMinutes: z.number().int().nullable().openapi({
-      description:
-        "Minutes the arrival came after the appointment (its window's end); 0 on time; null when either is missing",
-    }),
+    lateMinutes: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({
+        description:
+          "Minutes the arrival came after the appointment (its window's end); 0 on time, which is up to the stop's arrivalGrace " +
+          "after it; null when either is missing, or the arrival is the very moment of the departure, as on stops " +
+          "moved from v2 where only that was known",
+      }),
     dwellMinutes: z.number().int().nullable().openapi({ description: "From arrival to departure" }),
     arrivalSource: z.enum(ACTUAL_SOURCES).nullable().openapi({
       description: "Who set actualArrival: a person (manual) or the facility's geofence; null without one",
@@ -213,8 +219,16 @@ const TripStop = z
     }),
     runningLateMinutes: z.number().int().nullable().openapi({
       description:
-        "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise",
+        "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise, and while it is within the stop's arrivalGrace",
     }),
+    arrivalGrace: z
+      .object({ minutes: z.number().int(), source: z.enum(["stop", "load", "customer"]).nullable() })
+      .nullable()
+      .openapi({
+        description:
+          "How many minutes after the appointment a truck is still not late, and whose grace that is (source null: " +
+          "nobody set one). Set on the load, its stop or the customer. With loads:read only; null otherwise.",
+      }),
     etaOpensAt: at.openapi({
       description:
         "Not reached yet, and the facility's hours have it closed at the ETA: when it next opens. Null when it is " +

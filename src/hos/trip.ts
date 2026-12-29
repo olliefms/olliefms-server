@@ -401,7 +401,7 @@ function noteHours(spoken: Spoken[], result: PlanResult, prefix: string, warn: (
         message: `${prefix}${s.name} is booked for ${dayAndTime(s.start, zone)}, when it is closed`,
       });
     }
-    if (due !== null && !made && s.site.appointmentRequired) {
+    if (r.lateBy > 0 && s.site.appointmentRequired) {
       warn({
         code: "rebook",
         message: `${prefix}${s.name} takes trucks by appointment only; one that comes late may need a new one`,
@@ -680,6 +680,7 @@ function stopsLeft(
       opens,
       // Whether a stop already reached was late is known, not planned.
       due: s.actualArrival ? null : due,
+      grace: s.grace.minutes * MINUTE,
       ...(hours && !s.actualArrival ? { hours } : {}),
     };
   });

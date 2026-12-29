@@ -8422,6 +8422,10 @@
             "type": "boolean",
             "description": "A BOL stands in for a missing POD"
           },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "description": "How long after an appointment this customer's trucks may come and not be late, unless the load or the stop sets its own. Null: no grace"
+          },
           "invoiceDelivery": {
             "type": "object",
             "properties": {
@@ -8485,6 +8489,7 @@
           "notes",
           "requiredDocuments",
           "podFromBol",
+          "arrivalGraceMinutes",
           "invoiceDelivery",
           "archived",
           "archivedAt",
@@ -8609,6 +8614,12 @@
           },
           "podFromBol": {
             "type": "boolean"
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "For a customer whose appointments are loose. Counts for all its loads that set none of their own, past ones too; bonuses already approved stay as they are. Null: no grace"
           },
           "invoiceDelivery": {
             "type": "object",
@@ -8759,6 +8770,12 @@
           },
           "podFromBol": {
             "type": "boolean"
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "For a customer whose appointments are loose. Counts for all its loads that set none of their own, past ones too; bonuses already approved stay as they are. Null: no grace"
           },
           "invoiceDelivery": {
             "type": "object",
@@ -8930,6 +8947,10 @@
           "notes": {
             "type": ["string", "null"],
             "description": "For the office only"
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "description": "The load's own, over the customer's; null: none of its own"
           },
           "tags": {
             "type": "array",
@@ -9112,6 +9133,24 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "description": "This stop's own, over the load's and the customer's; null: none of its own"
+          },
+          "arrivalGrace": {
+            "type": "object",
+            "properties": {
+              "minutes": {
+                "type": "integer"
+              },
+              "source": {
+                "type": ["string", "null"],
+                "enum": ["stop", "load", "customer", null]
+              }
+            },
+            "required": ["minutes", "source"],
+            "description": "What counts for the stop, and whose it is: a truck is late only when it comes this many minutes after the end of the appointment. Source null: nobody set one, so 0"
+          },
           "facilityIssues": {
             "type": "array",
             "items": {
@@ -9154,6 +9193,8 @@
           "reference",
           "label",
           "notes",
+          "arrivalGraceMinutes",
+          "arrivalGrace",
           "facilityIssues",
           "trip"
         ]
@@ -9489,6 +9530,12 @@
             "type": ["string", "null"],
             "maxLength": 10000
           },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Minutes after its appointments a truck may come and not be late; 0: none. Null: the customer's. Can be changed on an invoiced load too"
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -9567,6 +9614,12 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Minutes after the appointment a truck may come and not be late; 0: none. Null: the load's"
           }
         },
         "required": ["type", "facilityId"],
@@ -9679,6 +9732,12 @@
             "type": ["string", "null"],
             "maxLength": 10000
           },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Minutes after its appointments a truck may come and not be late; 0: none. Null: the customer's. Can be changed on an invoiced load too"
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -9762,6 +9821,12 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Minutes after the appointment a truck may come and not be late; 0: none. Null: the load's"
           }
         },
         "additionalProperties": false
@@ -9850,6 +9915,12 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "arrivalGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10080,
+            "description": "Minutes after the appointment a truck may come and not be late; 0: none. Null: the load's"
           }
         },
         "additionalProperties": false
@@ -27597,7 +27668,7 @@
           },
           "lateMinutes": {
             "type": ["integer", "null"],
-            "description": "Minutes the arrival came after the appointment (its window's end); 0 on time; null when either is missing"
+            "description": "Minutes the arrival came after the appointment (its window's end); 0 on time, which is up to the stop's arrivalGrace after it; null when either is missing, or the arrival is the very moment of the departure, as on stops moved from v2 where only that was known"
           },
           "dwellMinutes": {
             "type": ["integer", "null"],
@@ -27619,7 +27690,21 @@
           },
           "runningLateMinutes": {
             "type": ["integer", "null"],
-            "description": "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise"
+            "description": "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise, and while it is within the stop's arrivalGrace"
+          },
+          "arrivalGrace": {
+            "type": ["object", "null"],
+            "properties": {
+              "minutes": {
+                "type": "integer"
+              },
+              "source": {
+                "type": ["string", "null"],
+                "enum": ["stop", "load", "customer", null]
+              }
+            },
+            "required": ["minutes", "source"],
+            "description": "How many minutes after the appointment a truck is still not late, and whose grace that is (source null: nobody set one). Set on the load, its stop or the customer. With loads:read only; null otherwise."
           },
           "etaOpensAt": {
             "type": ["string", "null"],
@@ -27675,6 +27760,7 @@
           "departureSource",
           "geofencePaused",
           "runningLateMinutes",
+          "arrivalGrace",
           "etaOpensAt",
           "facilityHours",
           "appointmentRequired",

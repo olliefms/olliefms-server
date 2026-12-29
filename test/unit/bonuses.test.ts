@@ -403,13 +403,14 @@ describe("periods and versions", () => {
   it("follow a driver's pay schedule, and are named by their days", () => {
     const weekly = { frequency: "weekly", anchor: "2026-12-06", payDayOffsetDays: 5 } as const;
     const runs = { from: "2026-12-09", to: null };
+    const cut = null;
     const on = (day: string) => ({ from: day, to: day });
     // Without a schedule: weeks from Sunday. The first is cut to the program's days.
     for (const s of [weekly, null])
       expect(payPeriodsIn(s, { from: "2026-12-01", to: "2026-12-20" }, runs, [])).toEqual([
-        { from: "2026-12-09", to: "2026-12-12" },
-        { from: "2026-12-13", to: "2026-12-19" },
-        { from: "2026-12-20", to: "2026-12-26" },
+        { from: "2026-12-09", to: "2026-12-12", cut: { days: 4, of: 7 } },
+        { from: "2026-12-13", to: "2026-12-19", cut },
+        { from: "2026-12-20", to: "2026-12-26", cut },
       ]);
     expect(payPeriodsIn(weekly, on("2026-12-30"), { ...runs, to: "2026-12-29" }, [])).toEqual([]);
     expect(periodName("pay_period", { from: "2026-12-20", to: "2026-12-26" })).toBe("Dec 20 to 26, 2026");
@@ -423,17 +424,28 @@ describe("periods and versions", () => {
     ];
     const runs = { from: "2026-01-01", to: null };
     const asked = { from: "2026-12-01", to: "2026-12-31" };
+    const cut = null;
     const now = (s: Parameters<typeof payPeriodsIn>[0]) => payPeriodsIn(s, asked, runs, decided);
     expect(now({ frequency: "weekly", anchor: "2026-12-07", payDayOffsetDays: 0 })).toEqual([
-      { from: "2026-11-30", to: "2026-12-05" },
-      { from: "2026-12-20", to: "2026-12-20" },
-      { from: "2026-12-21", to: "2026-12-27" },
-      { from: "2026-12-28", to: "2027-01-03" },
+      { from: "2026-11-30", to: "2026-12-05", cut: { days: 6, of: 7 } },
+      { from: "2026-12-20", to: "2026-12-20", cut: { days: 1, of: 7 } },
+      { from: "2026-12-21", to: "2026-12-27", cut },
+      { from: "2026-12-28", to: "2027-01-03", cut },
     ]);
     expect(now({ frequency: "monthly", payDayOffsetDays: 0 })).toEqual([
-      { from: "2026-12-01", to: "2026-12-05" },
-      { from: "2026-12-20", to: "2026-12-31" },
+      { from: "2026-12-01", to: "2026-12-05", cut: { days: 5, of: 31 } },
+      { from: "2026-12-20", to: "2026-12-31", cut: { days: 12, of: 31 } },
     ]);
+  });
+  it("pay a set amount and the most for the part of a period that is left", () => {
+    const part = (r: Given) => score(given(r), facts(), ANN, NOV, { days: 3, of: 7 });
+    const base = { basis: "amount", rate: 70 } as const;
+    expect(part({ base })).toMatchObject({ amount: 30, base: { quantity: 0.4286 }, cut: { days: 3, of: 7 } });
+    expect(part({ base: { basis: "per_mile", rate: 0.05 } }).amount).toBe(50);
+    expect(part({ base: { basis: "per_mile", rate: 0.05 }, maxAmount: 35 })).toMatchObject({
+      amount: 15,
+      capped: true,
+    });
   });
   it("take the latest rules begun by the period's first day", () => {
     const v = [

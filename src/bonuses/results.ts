@@ -7,6 +7,7 @@ import { listPrograms, type Program } from "./programs.js";
 import {
   type BonusResult,
   type BonusRules,
+  type Cut,
   daysBetween,
   employedOn,
   eventsOf,
@@ -34,8 +35,8 @@ export type Due<P extends Runs = Program> = Span & {
   program: P;
   driver: CrewMember;
   key: string;
-  // Those it was worked out by. Null: paid by the event.
-  rules: BonusRules | null;
+  // Those it was worked out by.
+  rules: BonusRules;
   result: BonusResult;
 };
 type Asked<P extends Runs> = { program: P; span: Span };
@@ -150,7 +151,7 @@ async function workOutEvents<P extends Runs>(
           )
         : [];
       for (const e of [...plain, ...more])
-        out.push({ program, driver, key: e.key, from: e.day, to: e.day, rules: null, result: e.result });
+        out.push({ program, driver, key: e.key, from: e.day, to: e.day, rules: e.rules, result: e.result });
     }
   return out;
 }
@@ -163,14 +164,16 @@ async function workOutPeriods<P extends Runs>(
   decided: ReadonlySet<string>,
 ): Promise<Due<P>[]> {
   const awards = await decidedPeriods(db, asked, crew);
-  const jobs: Array<Omit<Due<P>, "result" | "rules"> & { rules: BonusRules; employed: boolean }> = [];
+  const jobs: Array<Omit<Due<P>, "result"> & { cut: Cut | null; employed: boolean }> = [];
   for (const { program, span } of asked) {
     const { period } = program;
     if (period === "event") continue;
     const calendar =
       period === "pay_period"
         ? []
-        : periodsIn(period, later(span.from, program.startsOn), earlier(span.to, program.endsOn));
+        : periodsIn(period, later(span.from, program.startsOn), earlier(span.to, program.endsOn)).map(
+            (p) => ({ ...p, cut: null }),
+          );
     for (const driver of crew) {
       const done = awards.get(`${program.id}:${driver.id}`) ?? [];
       const periods =
@@ -184,7 +187,7 @@ async function workOutPeriods<P extends Runs>(
               ),
               ...done
                 .filter((a) => decided.has(idOf(program.id, driver.id, a.key)))
-                .map((a) => ({ from: a.fromDay, to: a.toDay }))
+                .map((a) => ({ from: a.fromDay, to: a.toDay, cut: a.result.cut ?? null }))
                 .filter((s) => overlaps(s, span)),
             ]
           : calendar;
@@ -206,9 +209,9 @@ async function workOutPeriods<P extends Runs>(
   if (!jobs.length) return [];
   const needs = needsOfRules(jobs.map((j) => j.rules));
   const facts = await factsOf(db, crew, around(jobs), needs, now);
-  return jobs.map(({ employed, ...j }) => {
+  return jobs.map(({ employed, cut, ...j }) => {
     const span = { from: j.from, to: j.to };
-    const result = score(j.rules, factsIn(facts.get(j.driver.id) ?? NO_FACTS, span), j.driver, span);
+    const result = score(j.rules, factsIn(facts.get(j.driver.id) ?? NO_FACTS, span), j.driver, span, cut);
     return { ...j, result: employed ? result : withoutPay(result) };
   });
 }
@@ -336,13 +339,13 @@ export async function bonusNow(
     for (const key of new Set(wanted.map((w) => w.key))) {
       const from = /^period:(\d{4}-\d{2}-\d{2})$/.exec(key)?.[1];
       if (!from || Number.isNaN(Date.parse(from))) continue;
+      if (from < program.startsOn || from > day) continue;
       if (program.period === "pay_period") {
         asked.push({ program, span: { from, to: from } });
         continue;
       }
       const period = periodAt(program.period, from);
-      if (period.from === from && period.to < day && from >= program.startsOn)
-        asked.push({ program, span: period });
+      if (period.from === from && period.to < day) asked.push({ program, span: period });
     }
   const ids = new Set(wanted.map((w) => idOf(program.id, w.driverId, w.key)));
   const due: Due[] = [];

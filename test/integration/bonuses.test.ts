@@ -973,6 +973,78 @@ describe("a bonus every pay period", () => {
     ]);
   });
 
+  it("pays a set amount once over a change of schedule, and by the schedule of who pays", async () => {
+    const own = async (paySchedule: Record<string, unknown>) =>
+      ok(send(owner, "POST", "/v1/pay-plans", { name: `Own ${++n}`, copyFrom: plan.id, paySchedule }), 201);
+    const [weeks, fortnights] = [await own(weekly), await own({ ...weekly, frequency: "biweekly" })];
+    const boss = await newDriver({ classification: "owner_operator", payPlanId: weeks.id });
+    const hired = await newDriver({ settlesThroughDriverId: boss.id, payPlanId: fortnights.id });
+    for (const day of [plus(last.from, -6), plus(last.from, 1)]) await haul(hired.id, day, 100);
+    const flat = await program(
+      { who: { driverIds: [hired.id] }, base: { basis: "amount", rate: 70 } },
+      { period: "pay_period", startsOn: plus(last.from, -7) },
+    );
+    const of = async () =>
+      (await review(flat.id)).items.map((i) => [i.from, i.to, i.result.amount, i.result.cut]).sort();
+    const before = plus(last.from, -7);
+    expect(await of()).toEqual([
+      [before, plus(before, 6), 70, null],
+      [last.from, last.to, 70, null],
+    ]);
+    const award = await ok(
+      decide("approved", [{ programId: flat.id, driverId: hired.id, key: `period:${last.from}`, seen: 70 }]),
+    );
+    // By their own plan now: two weeks at a time, from the week that was paid.
+    await ok(send(owner, "PATCH", `/v1/drivers/${hired.id}`, { settlesThroughDriverId: null }));
+    expect(await of()).toEqual([[before, plus(before, 6), 35, { days: 7, of: 14 }]]);
+    // Undone, those days belong to the fortnight that holds them.
+    await ok(
+      send(owner, "POST", `/v1/bonus-awards/${award.items[0].id}/undo`, { reason: "Paid by the fortnight" }),
+    );
+    expect(await of()).toEqual([[before, plus(before, 6), 35, { days: 7, of: 14 }]]);
+    // A key that names no such day is a mistake of the caller.
+    for (const key of ["period:9999-12-31", "period:0000-01-01", "period:x"])
+      await refused(
+        decide("approved", [{ programId: flat.id, driverId: hired.id, key, seen: 70 }]),
+        400,
+        "validation",
+      );
+  });
+
+  it("tells a driver the rules of a bonus still to come", async () => {
+    const event = { on: "hired", installments: [{ days: 30, amount: 500 }] };
+    const who = await newDriver({ hiredOn: today });
+    const prog = await program(
+      { who: { driverIds: [who.id] }, event },
+      { period: "event", startsOn: month(0) },
+    );
+    const { current } = await ok(send(owner, "GET", `/v1/drivers/${who.id}/bonuses`));
+    expect((current as Rec[]).find((c) => c.program.id === prog.id)).toMatchObject({
+      from: plus(today, 30),
+      rules: { event, who: { driverIds: null } },
+    });
+  });
+
+  it("shows each driver's own periods when they are paid by different schedules", async () => {
+    const monthly = await ok(
+      send(owner, "POST", "/v1/pay-plans", {
+        name: `Monthly ${++n}`,
+        copyFrom: plan.id,
+        paySchedule: { frequency: "monthly", payDayOffsetDays: 0 },
+      }),
+      201,
+    );
+    const who = await newDriver({ payPlanId: monthly.id });
+    const both = await program(
+      { who: { driverIds: [who.id, bob.id] }, base: { basis: "amount", rate: 70 } },
+      { period: "pay_period", startsOn: month(-1) },
+    );
+    const out = await ok(send(owner, "GET", `/v1/bonus-programs/${both.id}/results?on=${lastOf(-1)}`));
+    const mine = (out.items as Rec[]).filter((i) => i.driverId === who.id);
+    expect(mine[0]).toMatchObject({ from: month(-1), to: lastOf(-1), result: { cut: null } });
+    expect((out.items as Rec[]).some((i) => i.driverId === bob.id && i.from !== month(-1))).toBe(true);
+  });
+
   it("takes new rules for periods that begin from tomorrow, and any first and last day", async () => {
     const base = { basis: "per_mile", rate: 0.06 };
     const out = await ok(

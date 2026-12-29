@@ -9,8 +9,9 @@ BN23 in [bonuses.md](../design/bonuses.md).
 Nothing is paid until a company sets up a program and approves what it comes to. Bonuses
 are part of the `driver_pay` [feature](feature-switches.md); the safety record and driver
 measures are always there. There is no environment variable. Upgrading runs the migration
-`bonuses`, which only adds tables; `pay_period_bonuses` (0115) then allows pay-period programs. Set the
-first of those up once every copy of the server runs the new version: an older one can't read them. The `compliance:*` [scopes](../scopes.md) now also cover
+`bonuses`, which only adds tables; `pay_period_bonuses` (0115) then allows pay-period programs. Set up
+the first program with a `pay_period`, or with `days` on a must, once every copy of the server runs the
+new version: an older one can't read the first, and leaves the `days` out. The `compliance:*` [scopes](../scopes.md) now also cover
 the safety record and driver measures: look at who holds them in an external identity
 provider.
 
@@ -91,13 +92,20 @@ whoever had no preventable accident in 90 days:
 
 **`pay_period`** is each driver's own, by the schedule of their pay plan or the company; without
 one, the week from Sunday to Saturday. A driver who settles through another goes by that
-driver's. `startsOn` and `endsOn` can be any day, and a period is cut to them: begin on the
-first day of a period so that a set amount isn't paid for half a week.
+driver's. `startsOn` and `endsOn` can be any day, and a period is cut to them. For a cut
+period, set amounts and `maxAmount` are for its share of the days (`result.cut`): 3 days of a $70 week
+pay $30.
 
 Approve the week's bonuses before its statements. One approved later goes on the next
-statement. After a change of pay schedule, the weeks not decided yet are counted by the new
-one, and days already decided are left out, so a first period can be short. Approve the
-old ones before you change it.
+statement. 
+**Finish the last weeks before you change something.** What isn't decided yet goes by how things are now:
+
+- *Another pay schedule:* open weeks are counted anew by it. Days already decided are left out, so a
+  period can be cut, and a week that earned nothing is counted again as part of the new ones. Goals such
+  as "at least 2,500 miles" aren't lowered for a cut period.
+- *A driver joins the fleet or plan:* the review offers their earlier weeks too, up to 100 days back.
+  Decline those from before they came.
+- *A driver leaves it:* weeks not approved yet are gone from the review. Approve them first.
 
 **`days`** counts that many days up to the period's last day, from 1 to 1096, and never fewer
 than the period. It is for what comes from the safety record: `preventable_accidents`,
@@ -110,8 +118,9 @@ once for each number of days, such as none in 90 and at most one in 365.
 - Records from before the program began count.
 - A record nobody has decided holds up every period that looks back at it. Decide it, or pay by
   hand with a reason.
-- Correct or void a record, and every decided period that looked back at it comes up again as
-  `changed`.
+- Correct or void a record, and the periods that looked back at it come up again: decided ones as
+  `changed`, and those it cost the driver to review. The review goes 100 days back; ask with `from` for
+  older ones.
 
 ### What can be measured
 
@@ -159,7 +168,7 @@ would have cost. It saves nothing.
 ### Changing or ending one
 
 `PATCH /v1/bonus-programs/{id}`. New rules count from the next period (for events, from
-tomorrow; for pay periods, for those that begin from tomorrow), so what drivers are working towards stays as they were told; `next` shows them
+tomorrow; for pay periods, for those that begin from tomorrow, so `rules` are those of periods that begin today), so what drivers are working towards stays as they were told; `next` shows them
 until then. `endsOn` is the last day of a period (any day for pay periods and events), today or later. Installments promised
 before a program ended still come due. A program set up by mistake can be deleted while
 none of its bonuses were decided.

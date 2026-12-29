@@ -40,6 +40,7 @@ import {
 import { awardsIn, type Due, review, workOutBonuses } from "./results.js";
 import {
   type BonusRules,
+  employedOn,
   faultsOf,
   meant,
   payPeriodAt,
@@ -524,7 +525,9 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   // another are shown with their own periods that touch it.
   const frameOf = async (p: Program, crew: CrewMember[], on: string): Promise<Span> => {
     const who = (rulesOn(p.versions, on) ?? p.versions[0])?.rules.who;
-    const spans = crew.filter((d) => who && meant(who, d)).map((d) => payPeriodAt(d.schedule, on));
+    const spans = crew
+      .filter((d) => who && meant(who, d) && employedOn(d, on))
+      .map((d) => payPeriodAt(d.schedule, on));
     const [one] = spans;
     return one && spans.every((s) => s.from === one.from && s.to === one.to)
       ? one
@@ -744,5 +747,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 }
 
-const withoutNames = (r: BonusRules | null): BonusRules | null =>
-  r ? { ...r, who: { ...r.who, driverIds: null, fleetIds: null, payPlanIds: null } } : null;
+const withoutNames = (r: BonusRules): BonusRules => ({
+  ...r,
+  who: { ...r.who, driverIds: null, fleetIds: null, payPlanIds: null },
+});

@@ -93,6 +93,7 @@ export const awardViewOf = (a: AwardRow) => ({
 // What was added to results later is missing from those stored before.
 const wholeResult = (r: BonusResult): BonusResult => ({
   ...r,
+  cut: r.cut ?? null,
   musts: r.musts.map((m) => ({ ...m, days: m.days ?? null, clearOn: m.clearOn ?? null })),
   measured: r.measured.map((m) => ({ ...m, days: m.days ?? null })),
 });

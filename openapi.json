@@ -15736,6 +15736,19 @@
               "required": ["measure", "days", "value", "good", "of", "against", "excused"]
             }
           },
+          "cut": {
+            "type": ["object", "null"],
+            "properties": {
+              "days": {
+                "type": "integer"
+              },
+              "of": {
+                "type": "integer"
+              }
+            },
+            "required": ["days", "of"],
+            "description": "Only so many days of a pay period count, for the program began or ended in it or the others were decided before a change of pay schedule: set amounts and maxAmount are for that part. null: a whole period"
+          },
           "capped": {
             "type": "boolean"
           },
@@ -15771,6 +15784,7 @@
           "base",
           "extras",
           "measured",
+          "cut",
           "capped",
           "noTrips",
           "notEmployed",
@@ -15789,7 +15803,7 @@
           },
           "quantity": {
             "type": "number",
-            "description": "Miles, or dollars of trip pay; 1 for a set amount"
+            "description": "Miles, or dollars of trip pay; for a set amount 1, or the part of a pay period that counts (cut)"
           },
           "amount": {
             "type": "number"

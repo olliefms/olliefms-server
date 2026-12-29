@@ -85,7 +85,9 @@ weekly safety bonus on top of it):
   period is cut to it.
 - **BN20. No day is paid twice when a schedule changes.** Pay periods are worked out from the
   schedule of today. What was decided keeps its days, and the new periods are cut by them.
-  The other way, keeping every schedule a driver ever had, needs a history that pay plans
+  A set amount and the highest amount are for the
+  share of the days that are left, or a change of schedule would pay them again for each
+  piece. The other way, keeping every schedule a driver ever had, needs a history that pay plans
   don't have.
 - **BN21. A must can look back,** such as no preventable accident in 90 days up to the
   period's last. It is part of the rule, and the standing is worked out from the safety record:
@@ -106,4 +108,5 @@ date it stops counting, in the app, and the date moves by itself when the record
 - Overtime. A promised bonus raises the overtime rate of a driver who is owed overtime (29
   CFR 778.209); the statement names the period so that payroll can work it out.
 - What a driver was classified as, or which fleet they were in, in an earlier month isn't kept. A bonus not decided yet
-  goes by what they are now.
+  goes by what they are now, as minimum pay does. By the week this matters more, so the guide says
+  to finish the last weeks before moving a driver.

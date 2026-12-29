@@ -117,31 +117,39 @@ export const payPeriodAt = (schedule: PaySchedule | null, day: string): Span => 
   const p = periodOf(schedule ?? WEEKLY, day);
   return { from: p.start, to: p.end };
 };
+// A pay period of which only some days count: so many of so many.
+export type Cut = { days: number; of: number };
 export const overlaps = (a: Span, b: Span) => a.from <= b.to && b.from <= a.to;
 // A driver's pay periods that touch some days, cut to the days a program runs
 // and by the periods decided already: after a change of schedule the new
-// periods cross the old ones, and no day may be paid twice.
+// periods cross the old ones, and no day may be paid twice. A set amount is then
+// paid for the days that are left.
 export function payPeriodsIn(
   schedule: PaySchedule | null,
   asked: Span,
   runs: { from: string; to: string | null },
   decided: readonly Span[],
-): Span[] {
-  const out: Span[] = [];
+): Array<Span & { cut: Cut | null }> {
+  const out: Array<Span & { cut: Cut | null }> = [];
   const done = [...decided].sort((a, b) => a.from.localeCompare(b.from));
   for (
     let p = payPeriodAt(schedule, asked.from);
     p.from <= asked.to;
     p = payPeriodAt(schedule, plusDays(p.to, 1))
   ) {
+    const of = daysBetween(p.from, p.to) + 1;
+    const add = (s: Span) => {
+      const days = daysBetween(s.from, s.to) + 1;
+      out.push({ ...s, cut: days < of ? { days, of } : null });
+    };
     let from = p.from < runs.from ? runs.from : p.from;
     const to = runs.to !== null && runs.to < p.to ? runs.to : p.to;
     for (const d of done) {
       if (d.to < from || d.from > to) continue;
-      if (d.from > from) out.push({ from, to: plusDays(d.from, -1) });
+      if (d.from > from) add({ from, to: plusDays(d.from, -1) });
       from = plusDays(d.to, 1);
     }
-    if (from <= to) out.push({ from, to });
+    if (from <= to) add({ from, to });
   }
   return out.filter((s) => overlaps(s, asked));
 }
@@ -287,7 +295,8 @@ export type Measured = {
 export type BonusPart = {
   basis: BonusBasis;
   rate: number;
-  // Miles, or dollars of trip pay; 1 for a set amount.
+  // Miles, or dollars of trip pay; for a set amount 1, or the part of the
+  // period that counts.
   quantity: number;
   amount: number;
 };
@@ -315,6 +324,8 @@ export type BonusResult = {
     next: { goal: number; basis: BonusBasis; rate: number } | null;
   }>;
   measured: Measured[];
+  // Part of a pay period: set amounts and the highest amount are for its share.
+  cut: Cut | null;
   // The program's highest amount cut it.
   capped: boolean;
   // No trip in the period: nothing is paid for it.
@@ -546,7 +557,14 @@ const once = (list: Waiting[]) => {
 };
 
 // What a driver's period comes to. The facts are the period's own.
-export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): BonusResult {
+export function score(
+  r: BonusRules,
+  f: DriverFacts,
+  d: Employee,
+  span: Span,
+  cut: Cut | null = null,
+): BonusResult {
+  const share = (n: number) => (cut ? cents((n * cut.days) / cut.of) : n);
   const waiting: Waiting[] = [];
   const found = new Map<string, Found>();
   const get = (m: Measure, days: number | null = null) => {
@@ -580,7 +598,7 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
   // What a part of the bonus is counted by.
   const closed = f.trips.filter((t) => !t.open);
   const quantityOf = (basis: BonusBasis): number => {
-    if (basis === "amount") return 1;
+    if (basis === "amount") return cut ? Math.round((cut.days / cut.of) * 1e4) / 1e4 : 1;
     for (const t of f.trips)
       if (t.open) waiting.push({ for: "trip_open", tripId: t.id, tripNumber: t.number });
     let n = 0;
@@ -602,7 +620,10 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
       basis,
       rate,
       quantity,
-      amount: cents(basis === "percent" ? (quantity * rate) / 100 : quantity * rate),
+      amount:
+        basis === "amount"
+          ? share(rate)
+          : cents(basis === "percent" ? (quantity * rate) / 100 : quantity * rate),
     };
   };
 
@@ -629,8 +650,9 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
   });
 
   const sum = cents((base?.amount ?? 0) + extras.reduce((n, e) => n + (e.part?.amount ?? 0), 0));
-  const capped = r.maxAmount !== null && sum > r.maxAmount;
-  const soFar = capped ? (r.maxAmount as number) : sum;
+  const most = r.maxAmount === null ? null : share(r.maxAmount);
+  const capped = most !== null && sum > most;
+  const soFar = capped ? most : sum;
   // A must that is missed for good ends it: nothing is left to wait for.
   const wait = failed ? [] : once(waiting);
   return {
@@ -641,6 +663,7 @@ export function score(r: BonusRules, f: DriverFacts, d: Employee, span: Span): B
     base,
     extras,
     measured: [...found.values()].map(({ waiting: _, exact: __, counted: ___, ...m }) => m),
+    cut,
     capped,
     noTrips,
     notEmployed: false,
@@ -670,7 +693,8 @@ export const factsIn = (f: DriverFacts, s: Span): DriverFacts => {
 
 // ---- events ----
 
-export type BonusEvent = { key: string; day: string; result: BonusResult };
+// rules: those it is paid by.
+export type BonusEvent = { key: string; day: string; rules: BonusRules; result: BonusResult };
 export const eventResult = (
   amount: number | null,
   event: NonNullable<BonusResult["event"]>,
@@ -683,6 +707,7 @@ export const eventResult = (
   base: null,
   extras: [],
   measured: [],
+  cut: null,
   capped: false,
   noTrips: false,
   notEmployed: false,
@@ -712,7 +737,7 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
   const within = (day: string) => day >= span.from && day <= span.to;
   const ruleOn = (day: string) => {
     const rules = rulesOn(a.versions, day)?.rules;
-    return rules?.event ? { who: rules.who, event: rules.event } : undefined;
+    return rules?.event ? { who: rules.who, event: rules.event, rules } : undefined;
   };
   const may = (who: BonusRules["who"], day: string) =>
     employedOn(d, day) &&
@@ -735,6 +760,7 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
     out.push({
       key: `inspection:${s.id}`,
       day: s.day,
+      rules: rule.rules,
       result: waiting.length
         ? eventResult(null, about, waiting)
         : eventResult(e.levels.find((l) => l.level === s.level)?.amount ?? e.amount, about),
@@ -752,6 +778,7 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
       out.push({
         key: `years:${n}`,
         day,
+        rules: rule.rules,
         result: eventResult(amount, { on: "anniversary", day, about: String(n) }),
       });
     }
@@ -769,6 +796,7 @@ export function eventsOf(a: EventsAsked): BonusEvent[] {
       out.push({
         key: on === "hired" ? `hired:${i.days}` : `referral:${hire.id}:${i.days}`,
         day,
+        rules: rule.rules,
         result: eventResult(i.amount, { on, day, about: on === "hired" ? String(i.days) : hire.name }),
       });
     }

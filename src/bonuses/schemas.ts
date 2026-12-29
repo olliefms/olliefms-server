@@ -345,7 +345,10 @@ const Part = z
   .object({
     basis: z.enum(BONUS_BASES),
     rate: z.number(),
-    quantity: z.number().openapi({ description: "Miles, or dollars of trip pay; 1 for a set amount" }),
+    quantity: z.number().openapi({
+      description:
+        "Miles, or dollars of trip pay; for a set amount 1, or the part of a pay period that counts (cut)",
+    }),
     amount: z.number(),
   })
   .openapi("BonusPart");
@@ -415,6 +418,14 @@ export const Result = z
         excused: z.array(Item).openapi({ description: "What was left out" }),
       }),
     ),
+    cut: z
+      .object({ days: z.number().int(), of: z.number().int() })
+      .nullable()
+      .openapi({
+        description:
+          "Only so many days of a pay period count, for the program began or ended in it or the others were decided " +
+          "before a change of pay schedule: set amounts and maxAmount are for that part. null: a whole period",
+      }),
     capped: z.boolean(),
     noTrips: z.boolean().openapi({ description: "No trip in the period, so nothing is paid for it" }),
     notEmployed: z.boolean().openapi({

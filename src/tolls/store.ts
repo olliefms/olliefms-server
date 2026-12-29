@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, ilike, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
@@ -714,8 +714,8 @@ export type ChargeQuery = {
   trailerId?: string | undefined;
   driverId?: string | undefined;
   tripId?: string | undefined;
-  // open: no expense counts it; unmatched: no vehicle known; to_check: something
-  // looks wrong and nobody has said; disputed.
+  // open: no expense counts it; unmatched and to_check: what it waits for (below);
+  // disputed, in an expense or not.
   status?: "open" | "booked" | "unmatched" | "to_check" | "disputed" | undefined;
   flag?: TollFlag | undefined;
   from?: string | undefined;
@@ -732,7 +732,15 @@ const ownedBy = (driverId: string) =>
 const ofFlags = (flags: readonly TollFlag[]) =>
   sql`array[${sql.raw(flags.map((f) => `'${f}'`).join(", "))}]::text[]`;
 export const toCheck = sql`(${tollCharge.review} is null and ${tollCharge.flags} && ${ofFlags(TOLL_HOLDS)})`;
-const noVehicle = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
+export const disputed = sql`(${tollCharge.review} is not distinct from 'disputed')`;
+// No vehicle known, though the account's own fee names none and needs none.
+export const unmatched = sql`(${tollCharge.truckId} is null and ${tollCharge.trailerId} is null
+  and not (${tollCharge.kind} = 'fee' and ${tollCharge.tagKey} is null and ${tollCharge.plate} is null
+    and ${tollCharge.unitNumber} is null))`;
+// What an open toll waits for, one thing at a time, so that the lists and the
+// counts agree: disputed first, then its vehicle, then a look.
+export const waitsUnmatched = sql`(not ${disputed} and ${unmatched})`;
+export const waitsToCheck = sql`(not ${disputed} and not ${unmatched} and ${toCheck})`;
 
 export function chargeFilters(q: ChargeQuery): SQL | undefined {
   const like = q.q ? `%${q.q.replace(/[\\%_]/g, "\\$&")}%` : undefined;
@@ -747,9 +755,9 @@ export function chargeFilters(q: ChargeQuery): SQL | undefined {
     q.tripId ? eq(tollCharge.tripId, q.tripId) : undefined,
     q.status === "open" ? unbooked : undefined,
     q.status === "booked" ? sql`not ${unbooked}` : undefined,
-    q.status === "unmatched" ? and(noVehicle, unbooked) : undefined,
-    q.status === "to_check" ? toCheck : undefined,
-    q.status === "disputed" ? eq(tollCharge.review, "disputed") : undefined,
+    q.status === "unmatched" ? and(unbooked, waitsUnmatched) : undefined,
+    q.status === "to_check" ? and(unbooked, waitsToCheck) : undefined,
+    q.status === "disputed" ? disputed : undefined,
     q.flag ? sql`${tollCharge.flags} @> ${ofFlags([q.flag])}` : undefined,
     q.from ? gte(tollCharge.occurredOn, q.from) : undefined,
     q.to ? lte(tollCharge.occurredOn, q.to) : undefined,
@@ -920,8 +928,8 @@ export async function matchAgain(
   await rematch(tx, ids);
   const [left] = await tx
     .select({
-      unmatched: sql<number>`(count(*) filter (where ${noVehicle}))::int`,
-      toCheck: sql<number>`(count(*) filter (where ${toCheck}))::int`,
+      unmatched: sql<number>`(count(*) filter (where ${waitsUnmatched}))::int`,
+      toCheck: sql<number>`(count(*) filter (where ${waitsToCheck}))::int`,
     })
     .from(tollCharge)
     .where(filters);

@@ -358,6 +358,32 @@ describe("tolls", () => {
     await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
   });
 
+  it("lists each waiting toll once, as booking counts them", async () => {
+    const twice = (exitPlaza: string, tagNumber: string) => [
+      { amount: 5, occurredAt: minutes(200), exitPlaza, tagNumber },
+      { amount: 5, occurredAt: minutes(203), exitPlaza, tagNumber },
+    ];
+    const file = await bring([
+      { amount: 2, occurredAt: minutes(200), exitPlaza: "Account fee", kind: "fee" },
+      { amount: 2, occurredAt: minutes(200), exitPlaza: "Lost tag", kind: "fee", tagNumber: "98900002" },
+      ...twice("Nobody", "98900001"),
+      ...twice("Known", "41000001"),
+      { amount: 7, occurredAt: minutes(210), exitPlaza: "Argued", tagNumber: "98900001" },
+    ]);
+    const argued = (await charges(`importId=${file.id}`)).find((c) => c.exitPlaza === "Argued");
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${argued?.id}`, { review: "disputed" }));
+    const listed = async (status: string) => await charges(`importId=${file.id}&status=${status}`);
+    expect(await listed("unmatched")).toHaveLength(3);
+    expect((await listed("to_check")).map((c) => c.exitPlaza)).toEqual(["Known"]);
+    expect(await listed("disputed")).toHaveLength(1);
+    const trial = await book({ importId: file.id, dryRun: true });
+    expect(trial.left).toEqual({ unmatched: 3, toCheck: 1, disputed: 1, credits: 0 });
+    const again = await ok(send(owner, "POST", "/v1/tolls/match", {}));
+    expect(again.unmatched).toBe((await charges("status=unmatched")).length);
+    expect(again.toCheck).toBe((await charges("status=to_check")).length);
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
   it("puts tolls under a sum entered before, and won't count it twice", async () => {
     const sum = await ok(
       send(owner, "POST", "/v1/expenses", {

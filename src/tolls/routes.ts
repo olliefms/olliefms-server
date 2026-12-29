@@ -417,8 +417,9 @@ const ChargeQuery = listParamsSchema.extend({
     .optional()
     .openapi({
       description:
-        "open: in no expense yet. booked: in one. unmatched: open, and no vehicle known. to_check: something may be " +
-        "wrong and nobody has said. With expenses:read:self only open and booked are taken",
+        "open: in no expense yet. booked: in one. unmatched: open, and no vehicle known; not the " +
+        "account's own fees. to_check: open, its vehicle known, and something may be wrong. A disputed toll is in " +
+        "neither, so these two hold what tolls.book counts in left. disputed: in an expense or not. With expenses:read:self only open and booked are taken",
     }),
   flag: z.enum(TOLL_FLAGS).optional(),
   from: day.optional(),

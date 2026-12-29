@@ -56,7 +56,9 @@ are kept until their file is taken out, are part of the
 3. **Look at what's left**: `GET /v1/tolls/charges?status=unmatched` (no vehicle
    known) and `?status=to_check` (something looks wrong). `PATCH
    /v1/tolls/charges/{id}` with a `truckId`, or `review` `ok` or `disputed` with a
-   `reviewNote`.
+   `reviewNote`. A toll waits in one list at a time: under `disputed` first, then
+   until its vehicle is known, then to be checked. The account's own fees need no
+   vehicle.
 
    | Flag | Means | Waits |
    | --- | --- | --- |

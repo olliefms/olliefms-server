@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { expense, tollAccount, tollCharge } from "../db/schema/index.js";
 import { createExpense, type ExpenseWriter, liveDocumentCount, payEffectOf } from "../expenses/store.js";
@@ -10,6 +10,7 @@ import { type ChargeRow, unbooked } from "./match.js";
 import {
   type ChargeQuery,
   chargeFilters,
+  disputed,
   dollars,
   emit,
   lockTolls,
@@ -17,6 +18,9 @@ import {
   toCheck,
   tollState,
   unavailable,
+  unmatched,
+  waitsToCheck,
+  waitsUnmatched,
 } from "./store.js";
 
 // Tolls into expenses (decisions TL8 to TL10). The expense is the money: it is
@@ -60,13 +64,6 @@ const keyOf = (c: ChargeRow) =>
 
 const whoseOf = (c: ChargeRow) => JSON.stringify([c.accountId, c.truckId, c.trailerId, c.driverId]);
 
-const nobodys = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
-// The account's own fee names no vehicle, and needs none.
-const accountFee = sql`(${tollCharge.kind} = 'fee' and ${tollCharge.tagKey} is null and ${tollCharge.plate} is null
-  and ${tollCharge.unitNumber} is null)`;
-const unmatched = sql`(${nobodys} and not ${accountFee})`;
-const disputed = sql`(${tollCharge.review} is not distinct from 'disputed')`;
-
 const plusDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -82,8 +79,8 @@ export async function bookTolls(
   const [left] = await tx
     .select({
       disputed: sql<number>`(count(*) filter (where ${disputed}))::int`,
-      unmatched: sql<number>`(count(*) filter (where not ${disputed} and ${unmatched}))::int`,
-      toCheck: sql<number>`(count(*) filter (where not ${disputed} and not ${unmatched} and ${toCheck}))::int`,
+      unmatched: sql<number>`(count(*) filter (where ${waitsUnmatched}))::int`,
+      toCheck: sql<number>`(count(*) filter (where ${waitsToCheck}))::int`,
     })
     .from(tollCharge)
     .where(open);

@@ -38,10 +38,10 @@ are kept until their file is taken out, are part of the
 
 1. **Look first.** `POST /v1/tolls/accounts/{id}/import-preview` with the file's
    text as `csv` shows what was read. If the headings aren't known, name them, or
-   give column numbers from 1:
+   give column numbers from 1 where there is no heading:
 
    ```json
-   { "csv": "…", "format": { "columns": { "date": "Txn Dt", "amount": "Amt", "tag": 4 }, "dates": "mdy" } }
+   { "csv": "…", "format": { "columns": { "date": "Txn Dt", "amount": "Amt", "tag": "Device" }, "dates": "mdy" } }
    ```
 
    Columns are `date`, `time`, `enteredAt`, `posted`, `amount`, `fee`, `agency`,
@@ -50,6 +50,9 @@ are kept until their file is taken out, are part of the
 2. **Take it in**: the same to `…/imports`. The format is kept for the next file.
    Give `amountDue` and compare it with `total`. At most 5,000 tolls a file. The
    same file again adds nothing.
+   Some files write tolls below zero. That is worked out from the first file and
+   remembered; one too short to tell is refused until you give `"negative"` true or
+   false in `format`.
 3. **Look at what's left**: `GET /v1/tolls/charges?status=unmatched` (no vehicle
    known) and `?status=to_check` (something looks wrong). `PATCH
    /v1/tolls/charges/{id}` with a `truckId`, or `review` `ok` or `disputed` with a
@@ -66,7 +69,9 @@ are kept until their file is taken out, are part of the
 4. **Make expenses**: `POST /v1/tolls/book` (`"dryRun": true` first, to see them).
    One for each trip; without a trip, one for each vehicle, driver and month. They
    are submitted for [review](expenses.md#life-of-an-expense). `left` says what
-   was not booked and why.
+   was not booked and why. Money back (`credits`) comes off the largest expense
+   being made for the same vehicle and driver, and waits when there is none. To take
+   it off an expense made before, void that one and book again.
 
 `GET /v1/tolls/totals?from=…&to=…&groupBy=plaza` adds tolls up by `plaza`,
 `agency`, `truck`, `trailer`, `driver`, `trip`, `tag`, `account` or `month`.
@@ -77,7 +82,8 @@ The account's `balance` is what was paid in less what was charged.
 
 **Tolls entered as one sum before.** `PUT /v1/tolls/expenses/{expenseId}` with an
 `importId` or `chargeIds` puts them under that expense when they come to its
-amount.
+amount and none is disputed or to check. They can't be taken off again while they are the only paper
+behind a deduction.
 
 ## Who may do what
 
@@ -97,14 +103,22 @@ amount.
 - **409 `toll-tag-taken`.** The transponder is entered already, perhaps in another
   account.
 - **Wrong account or wrong columns.** `DELETE /v1/tolls/imports/{id}` takes a
-  file back out with all it added, while no expense counts any of it.
+  file back out with all it added, and puts back the amounts it changed, while no
+  expense counts any of them.
+- **A toll whose truck or driver was swapped mid-trip.** A trip only knows its truck and
+  driver of now. Tolls from before the change go to the driver who sat in the truck
+  then, and to the trip only if that is still its driver. `PATCH` the charge with a
+  `tripId` to say more.
+- **"More than 20000 tolls are open".** `POST /v1/tolls/match` takes `accountId`,
+  `from` and `to`.
 
 ## Inspecting
 
 ```sql
 -- What waits, by reason.
-select unnest(flags) as flag, count(*), sum(amount) from toll_charge
- where expense_id is null and review is null group by 1;
+select unnest(flags) as flag, count(*), sum(amount) from toll_charge c
+ where review is null and not exists
+   (select 1 from expense x where x.id = c.expense_id and x.voided_at is null) group by 1;
 
 -- Tags on statements that nobody has entered.
 select tag_number, count(*), sum(amount) from toll_charge c

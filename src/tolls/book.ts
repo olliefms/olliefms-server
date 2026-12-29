@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { expense, tollAccount, tollCharge } from "../db/schema/index.js";
-import { createExpense, type ExpenseWriter } from "../expenses/store.js";
+import { createExpense, type ExpenseWriter, liveDocumentCount, payEffectOf } from "../expenses/store.js";
 import { fleetToday } from "../fleet/common.js";
 import { cents } from "../loads/store.js";
+import { assertNotSettled } from "../settlements/lock.js";
 import { type ChargeRow, unbooked } from "./match.js";
 import {
   type ChargeQuery,
@@ -44,8 +45,6 @@ export type Booked = {
   left: { unmatched: number; toCheck: number; disputed: number; credits: number };
 };
 
-type Group = { key: string; rows: ChargeRow[] };
-
 // One expense for a trip's tolls, or for a vehicle, driver and month without a
 // trip, of one account.
 const keyOf = (c: ChargeRow) =>
@@ -57,6 +56,8 @@ const keyOf = (c: ChargeRow) =>
     c.tripId,
     c.tripId ? null : c.occurredOn.slice(0, 7),
   ]);
+
+const whoseOf = (c: ChargeRow) => JSON.stringify([c.accountId, c.truckId, c.trailerId, c.driverId]);
 
 const nobodys = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
 // The account's own fee names no vehicle, and needs none.
@@ -90,12 +91,19 @@ export async function bookTolls(
     .from(tollCharge)
     .where(and(open, sql`not ${disputed}`, sql`not ${unmatched}`, sql`not ${toCheck}`))
     .orderBy(asc(tollCharge.occurredOn), asc(tollCharge.id));
-  const groups = new Map<string, Group>();
-  for (const r of rows) {
-    const key = keyOf(r);
-    const g = groups.get(key);
-    if (g) g.rows.push(r);
-    else groups.set(key, { key, rows: [r] });
+  const byKey = new Map<string, ChargeRow[]>();
+  for (const r of rows) byKey.set(keyOf(r), [...(byKey.get(keyOf(r)) ?? []), r]);
+  const sumOf = (xs: ChargeRow[]) => xs.reduce((n, r) => n + cents(r.amount), 0);
+  const groups = [...byKey.values()].filter((g) => sumOf(g) > 0);
+  // Money back for a trip that has no more tolls comes off the dearest other
+  // expense of the same vehicle and driver; with none, it waits for one.
+  let credits = 0;
+  for (const back of [...byKey.values()].filter((g) => sumOf(g) <= 0)) {
+    const into = groups
+      .filter((g) => whoseOf(g[0] as ChargeRow) === whoseOf(back[0] as ChargeRow))
+      .sort((a, b) => sumOf(b) - sumOf(a))[0];
+    if (into && sumOf(into) + sumOf(back) > 0) into.push(...back);
+    else credits += back.length;
   }
   const names = new Map(
     (await tx.select({ id: tollAccount.id, name: tollAccount.name }).from(tollAccount)).map((a) => [
@@ -105,16 +113,10 @@ export async function bookTolls(
   );
   const today = await fleetToday(tx, now);
   const out: TollGroupBooked[] = [];
-  let credits = 0;
-  for (const g of groups.values()) {
-    const first = g.rows[0] as ChargeRow;
-    const last = g.rows.at(-1) as ChargeRow;
-    const amount = g.rows.reduce((n, r) => n + cents(r.amount), 0);
-    // Money back with nothing to take it from waits for the next tolls.
-    if (amount <= 0) {
-      credits += g.rows.length;
-      continue;
-    }
+  for (const g of groups) {
+    const first = g[0] as ChargeRow;
+    const days = g.map((r) => r.occurredOn).sort();
+    const [from, to] = [days[0] as string, days.at(-1) as string];
     out.push({
       expenseId: null,
       accountId: first.accountId,
@@ -122,11 +124,11 @@ export async function bookTolls(
       trailerId: first.trailerId,
       driverId: first.driverId,
       tripId: first.tripId,
-      from: first.occurredOn,
-      to: last.occurredOn,
-      charges: g.rows.length,
-      amount,
-      perhapsEntered: await perhapsEntered(tx, first, last),
+      from,
+      to,
+      charges: g.length,
+      amount: sumOf(g),
+      perhapsEntered: await perhapsEntered(tx, first, from, to),
     });
   }
   const doubles = out.filter((g) => g.perhapsEntered.length);
@@ -137,8 +139,7 @@ export async function bookTolls(
     );
   }
   if (!options.dryRun) {
-    const booked = [...groups.values()].filter((g) => g.rows.reduce((n, r) => n + cents(r.amount), 0) > 0);
-    for (const [i, g] of booked.entries()) {
+    for (const [i, g] of groups.entries()) {
       const said = out[i] as TollGroupBooked;
       const made = await createExpense(
         tx,
@@ -159,7 +160,7 @@ export async function bookTolls(
         now,
       );
       said.expenseId = made.id;
-      await put(tx, g.rows, made.id, false);
+      await put(tx, g, made.id, false);
     }
   }
   return {
@@ -188,7 +189,7 @@ async function put(tx: Tx, rows: ChargeRow[], expenseId: string, attached: boole
 // Company-paid toll expenses with no charges under them, of the same trip, or
 // of the same truck (or none named) from the first toll to a month after the
 // last, when a statement for it would have come.
-async function perhapsEntered(tx: Tx, first: ChargeRow, last: ChargeRow): Promise<string[]> {
+async function perhapsEntered(tx: Tx, first: ChargeRow, from: string, to: string): Promise<string[]> {
   const rows = await tx
     .select({ id: expense.id })
     .from(expense)
@@ -208,7 +209,7 @@ async function perhapsEntered(tx: Tx, first: ChargeRow, last: ChargeRow): Promis
             first.trailerId
               ? or(isNull(expense.trailerId), eq(expense.trailerId, first.trailerId))
               : isNull(expense.trailerId),
-            sql`${expense.incurredOn} between ${first.occurredOn} and ${plusDays(last.occurredOn, 35)}`,
+            sql`${expense.incurredOn} between ${from} and ${plusDays(to, 35)}`,
           ),
         ),
       ),
@@ -232,6 +233,8 @@ export async function attachTolls(
   if (!e) return undefined;
   if (e.category !== "toll") throw tollState("Only an expense of category toll has tolls under it");
   if (e.voidedAt) throw tollState("This expense is voided");
+  if (e.paidBy !== "company")
+    throw tollState("A toll account's tolls are the company's to pay, not a driver's");
   const [has] = await tx
     .select({ id: tollCharge.id })
     .from(tollCharge)
@@ -247,6 +250,19 @@ export async function attachTolls(
     throw unavailable("chargeIds", "Some are no tolls, or an expense counts them already");
   }
   if (!rows.length) throw tollState("No toll of this file is left to put under an expense");
+  const [waits] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(tollCharge)
+    .where(
+      and(
+        inArray(
+          tollCharge.id,
+          rows.map((r) => r.id),
+        ),
+        or(disputed, toCheck),
+      ),
+    );
+  if (waits?.n) throw tollState(`${waits.n} of these tolls are disputed or still to check`);
   const amount = rows.reduce((n, r) => n + cents(r.amount), 0);
   if (amount !== cents(e.amount)) {
     throw tollState(`These tolls come to ${dollars(amount)}, the expense to ${e.amount}`, {
@@ -269,10 +285,16 @@ export async function detachTolls(
   expenseId: string,
 ): Promise<{ charges: number } | undefined> {
   await lockTolls(tx);
+  const [e] = await tx.select().from(expense).where(eq(expense.id, expenseId)).for("update");
   const rows = await tx.select().from(tollCharge).where(eq(tollCharge.expenseId, expenseId));
   if (!rows.length) return undefined;
   if (rows.some((r) => !r.attached)) {
     throw tollState("This expense was made from its tolls: delete it, or void it once reviewed");
+  }
+  await assertNotSettled(tx, { expenseId }, "Its tolls can't be taken off");
+  // They may be all the paper there is behind what it does to a driver's pay.
+  if (e && payEffectOf(e) && !e.documentsWaivedReason && !(await liveDocumentCount(tx, expenseId))) {
+    throw tollState("These tolls are the paper behind a change to a driver's pay: link a receipt first");
   }
   await tx
     .update(tollCharge)

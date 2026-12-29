@@ -66,7 +66,7 @@ export type TollColumn = (typeof TOLL_COLUMNS)[number];
 export type TollCsvFormat = {
   columns?: Partial<Record<TollColumn, string | number | undefined>> | undefined;
   dates?: "mdy" | "dmy" | "ymd" | undefined;
-  // Charges are below zero in the file. Left out: whichever most of them are.
+  // Tolls are below zero in the file. Kept from the first file that shows it.
   negative?: boolean | undefined;
 };
 
@@ -131,6 +131,9 @@ export const tollTagSpan = pgTable(
   ],
 );
 
+// A known charge given another amount, in cents.
+export type TollChange = { id: string; from: number; to: number };
+
 // One file or statement taken in.
 export const tollImport = pgTable(
   "toll_import",
@@ -155,6 +158,8 @@ export const tollImport = pgTable(
     changed: integer("changed").notNull(),
     differs: integer("differs").notNull(),
     payments: integer("payments").notNull(),
+    // What it gave another amount, to put back when it is taken out.
+    changes: jsonb("changes").$type<TollChange[]>().notNull().default([]),
     createdBy: by("created_by"),
     createdAt: madeAt(),
   },
@@ -184,6 +189,14 @@ export const TOLL_FLAGS = [
   "billed_by_plate",
 ] as const;
 export type TollFlag = (typeof TOLL_FLAGS)[number];
+// Those that keep a charge from being booked until a person has looked. Billed
+// by plate is worth knowing and still owed.
+export const TOLL_HOLDS: readonly TollFlag[] = [
+  "duplicate",
+  "wrong_vehicle",
+  "truck_elsewhere",
+  "truck_parked",
+];
 
 export const TOLL_REVIEWS = ["ok", "disputed"] as const;
 export type TollReview = (typeof TOLL_REVIEWS)[number];

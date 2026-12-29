@@ -41,15 +41,16 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   account. A preview shows what was read first. A file taken in twice, or two that
   overlap, add nothing twice: a toll is known by the service's id, or by its
   minute, place, tag and amount. Tolls alike in every way are counted, never
-  merged. A new amount for a known id replaces the old one until an expense
+  merged. Whether a file writes tolls below zero is remembered from the first file that
+  shows it, and asked for when it is unclear: a wrong guess turns costs into credits. A new amount for a known id replaces the old one until an expense
   counts it; after that it is reported (`differs`).
 - **TL5. The transponder says which vehicle, then the plate, then the unit
   number.** Where two of them disagree the toll is `wrong_vehicle`. A number two
   vehicles in use share says nothing.
 - **TL6. The records say who and what for.** The truck's trip under way at that
   minute, and who sat in it. A trailer's tag counts for the truck that pulled it.
-  A toll with a day but no time is matched only where one trip or driver had the
-  truck all day. A vehicle a person names stays, whatever is matched later.
+  A toll with a day but no time is matched only to a driver who had the truck all
+  day, and to that day's only trip. A vehicle a person names stays, whatever is matched later.
 - **TL7. The truck's positions are a witness.** `truck_elsewhere`: more than 25
   miles from the plaza all along. `truck_parked`: it didn't move. A statement's
   clock can be hours off (another time zone, posted late), so three hours either
@@ -58,19 +59,21 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   that, only `truck_parked` is judged. `confirmed` means it was within 5 miles.
 - **TL8. What looks wrong waits for a person.** `duplicate`, `wrong_vehicle`,
   `truck_elsewhere` and `truck_parked` keep a toll out of expenses until somebody
-  says it is right (`ok`); `disputed` keeps it out too. `billed_by_plate` (dearer, though
+  says it is right (`ok`). That holds for the charge as they saw it: another
+  vehicle, driver, amount or doubt, and it waits again. `disputed` keeps it out too. `billed_by_plate` (dearer, though
   the truck has a transponder) is shown and holds nothing up: it is still owed.
 - **TL9. One expense a trip.** Tolls on no trip make one for each vehicle, driver
   and month. It is submitted and reviewed like any other, and an owner-operator's
   is charged to them by the usual rule. The plazas count as the paper behind a
   deduction (49 CFR 376.12(h) asks for how it was worked out). The statement itself is
-  never linked to a driver's expense: it shows other drivers' tolls.
+  never linked to a driver's expense: it shows other drivers' tolls. Money back for a
+  trip already booked comes off another expense of the same vehicle and driver.
 - **TL10. Not twice.** Where a toll expense without plazas is there already for
   the same trip, or the same truck and days, making expenses stops and names it.
   Tolls can be put under that expense instead, when they come to its amount to the
   cent, so nothing about its review or anyone's pay changes. A carrier's
   deduction is broken down the same way.
-- **TL11. An expense made from tolls follows them.** Its amount, day, driver,
+- **TL11. An expense made from tolls follows them.** Its amount, payer, day, driver,
   vehicle and trip can't be changed by hand. Deleting or voiding it frees the
   tolls to be put right and made into one again.
 - **TL12. Drivers see their own.** A driver sees the tolls behind their own

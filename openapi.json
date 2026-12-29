@@ -13510,7 +13510,7 @@
           },
           "negative": {
             "type": "boolean",
-            "description": "true: tolls are below zero in the file. Left out: whichever most of them are"
+            "description": "true: tolls are below zero in the file. Left out: as the last file, else worked out, or asked for when it is unclear"
           }
         },
         "additionalProperties": false

@@ -90,11 +90,7 @@ const Columns = z
   )
   .strict()
   .refine((c) => c.date !== undefined || c.posted !== undefined, "name the date column")
-  .refine((c) => c.amount !== undefined, "name the amount column")
-  .refine(
-    (c) => new Set(Object.values(c).flatMap((v) => (v === undefined ? [] : [typeof v]))).size === 1,
-    "name every column by its heading, or every one by its number",
-  );
+  .refine((c) => c.amount !== undefined, "name the amount column");
 const Format = z
   .object({
     columns: Columns.optional().openapi({
@@ -103,7 +99,8 @@ const Format = z
     }),
     dates: z.enum(["mdy", "dmy", "ymd"]).optional().openapi({ description: "How 01/02/2026 is read (mdy)" }),
     negative: z.boolean().optional().openapi({
-      description: "true: tolls are below zero in the file. Left out: whichever most of them are",
+      description:
+        "true: tolls are below zero in the file. Left out: as the last file, else worked out, or asked for when it is unclear",
     }),
   })
   .strict()
@@ -992,7 +989,10 @@ export function mountTollRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       file = { charges, payments: [] };
     } else {
       try {
-        file = readTolls(input.csv, zone, input.format ?? account.csvFormat ?? {});
+        file = readTolls(input.csv, zone, {
+          negative: account.csvFormat?.negative,
+          ...(input.format ?? account.csvFormat),
+        });
       } catch (err) {
         if (err instanceof TollCsvError) throw invalidField("csv", err.message);
         throw err;
@@ -1007,7 +1007,7 @@ export function mountTollRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         `A toll is dated ${latest}, which is ahead`,
       );
     }
-    return { file, format: input.format };
+    return { file, format: input.csv === undefined ? undefined : (input.format ?? account.csvFormat ?? {}) };
   };
 
   app.openapi(routes.accounts, async (c) =>

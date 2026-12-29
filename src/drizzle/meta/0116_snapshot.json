@@ -28720,6 +28720,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "changes": {
+          "name": "changes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",

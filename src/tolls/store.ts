@@ -5,6 +5,8 @@ import { lockForTenant } from "../db/locks.js";
 import {
   document,
   driver,
+  TOLL_HOLDS,
+  type TollChange,
   type TollCsvFormat,
   type TollFlag,
   type TollReview,
@@ -27,7 +29,7 @@ import { countOf, type Listed, nothingListed, type Paging } from "../http/pagina
 import { nameTaken, Problem } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { type PaymentLine, paymentMarks, type TollFile, type TollLine, tagKeyOf, tollMarks } from "./csv.js";
-import { type ChargeRow, chargesOfTags, crewFor, matchCharges, unbooked } from "./match.js";
+import { type ChargeRow, chargesOfTags, crewFor, judgeDoubles, matchCharges, unbooked } from "./match.js";
 
 // Every write to tolls but booking them (src/tolls/book.ts): accounts, tags,
 // files taken in, and what a person says of a charge. docs/STATE_MACHINES.md
@@ -378,10 +380,17 @@ export async function deleteTag(tx: Tx, actor: SignedIn, id: string): Promise<Ta
 export type Sorted = {
   charges: Array<TollLine & { fingerprint: string }>;
   payments: Array<PaymentLine & { fingerprint: string }>;
-  changes: Array<{ id: string; cents: number }>;
+  changes: TollChange[];
   counts: { added: number; known: number; changed: number; differs: number; payments: number };
   // Every charge of the file, in cents.
   total: number;
+};
+
+// Another amount is another charge to look at; a dispute goes on.
+const unlooked = {
+  review: sql`nullif(${tollCharge.review}, 'ok')`,
+  reviewedBy: sql`case when ${tollCharge.review} = 'ok' then null else ${tollCharge.reviewedBy} end`,
+  reviewedAt: sql`case when ${tollCharge.review} = 'ok' then null else ${tollCharge.reviewedAt} end`,
 };
 
 // What of a file is new to the account.
@@ -408,7 +417,7 @@ export async function sortTolls(db: Db, accountId: string, file: TollFile): Prom
     const old = there.get(fingerprint);
     if (!old) charges.push({ ...l, fingerprint });
     else if (old.cents !== l.cents) {
-      if (old.open) changes.push({ id: old.id, cents: l.cents });
+      if (old.open) changes.push({ id: old.id, from: old.cents, to: l.cents });
       else differs++;
     }
   }
@@ -482,6 +491,7 @@ export async function importTolls(
       documentId: input.documentId ?? null,
       total: dollars(sorted.total),
       ...sorted.counts,
+      changes: sorted.changes,
       createdBy: actor.principalId,
     })
     .returning();
@@ -505,7 +515,7 @@ export async function importTolls(
   for (const c of sorted.changes) {
     await tx
       .update(tollCharge)
-      .set({ amount: dollars(c.cents) })
+      .set({ amount: dollars(c.to), ...unlooked })
       .where(eq(tollCharge.id, c.id));
   }
   if (sorted.payments.length) {
@@ -520,7 +530,9 @@ export async function importTolls(
     );
   }
   if (input.format) {
-    await tx.update(tollAccount).set({ csvFormat: input.format }).where(eq(tollAccount.id, accountId));
+    // The sign of its tolls too, so that a file of credits alone is read right.
+    const format = { ...input.format, ...(file.negative === undefined ? {} : { negative: file.negative }) };
+    await tx.update(tollAccount).set({ csvFormat: format }).where(eq(tollAccount.id, accountId));
   }
   emit(tx, actor, TOLL_ACCOUNT_KIND, "imported", accountId, { importId: batch.id, ...sorted.counts });
   await rematch(tx, ids);
@@ -554,31 +566,54 @@ export async function undoImport(tx: Tx, actor: SignedIn, id: string): Promise<I
   if (held?.n) {
     throw tollState(`${held.n} of its tolls are part of an expense; delete or void those expenses first`);
   }
-  // Those called a duplicate of one that goes are judged again.
+  // Amounts it changed go back, unless a later file changed them again.
+  const changed = row.changes.length
+    ? await tx
+        .select({ id: tollCharge.id, amount: tollCharge.amount, open: sql<boolean>`${unbooked}` })
+        .from(tollCharge)
+        .where(
+          inArray(
+            tollCharge.id,
+            row.changes.map((c) => c.id),
+          ),
+        )
+    : [];
+  const now = new Map(changed.map((c) => [c.id, c]));
+  const back = row.changes.filter((c) => {
+    const there = now.get(c.id);
+    return there && cents(there.amount) === c.to;
+  });
+  if (back.some((c) => !now.get(c.id)?.open)) {
+    throw tollState(
+      "It changed the amount of tolls that are part of an expense since; delete or void those expenses first",
+    );
+  }
   const gone = await tx
     .delete(tollCharge)
     .where(eq(tollCharge.importId, id))
     .returning({ on: tollCharge.occurredOn });
+  for (const c of back) {
+    await tx
+      .update(tollCharge)
+      .set({ amount: dollars(c.from), ...unlooked })
+      .where(eq(tollCharge.id, c.id));
+  }
   await tx.delete(tollPayment).where(eq(tollPayment.importId, id));
   await tx.delete(tollImport).where(eq(tollImport.id, id));
-  emit(tx, actor, TOLL_ACCOUNT_KIND, "import_undone", row.accountId, { importId: id, removed: gone.length });
-  if (gone.length) {
-    const days = gone.map((g) => g.on).sort();
-    const doubles = await tx
-      .select({ id: tollCharge.id })
-      .from(tollCharge)
-      .where(
-        and(
-          unbooked,
-          sql`'duplicate' = any(${tollCharge.flags})`,
-          sql`${tollCharge.occurredOn} between ${days[0]}::date - 1 and ${days.at(-1)}::date + 1`,
-        ),
-      );
-    await rematch(
-      tx,
-      doubles.map((d) => d.id),
-    );
-  }
+  emit(tx, actor, TOLL_ACCOUNT_KIND, "import_undone", row.accountId, {
+    importId: id,
+    removed: gone.length,
+    restored: back.length,
+  });
+  // Those called a duplicate of one that goes are judged again.
+  await judgeDoubles(
+    tx,
+    gone.map((g) => g.on),
+  );
+  await rematch(
+    tx,
+    back.map((c) => c.id),
+  );
   return row;
 }
 
@@ -681,12 +716,9 @@ const ownedBy = (driverId: string) =>
   sql`coalesce((select x.driver_id from expense x where x.id = ${tollCharge}.expense_id and x.voided_at is null),
     ${tollCharge}.driver_id) = ${driverId}`;
 
-// What holds a charge back until a person has looked. Billed by plate is worth
-// knowing and still owed.
-export const HOLDS: readonly TollFlag[] = ["duplicate", "wrong_vehicle", "truck_elsewhere", "truck_parked"];
 const ofFlags = (flags: readonly TollFlag[]) =>
   sql`array[${sql.raw(flags.map((f) => `'${f}'`).join(", "))}]::text[]`;
-export const toCheck = sql`(${tollCharge.review} is null and ${tollCharge.flags} && ${ofFlags(HOLDS)})`;
+export const toCheck = sql`(${tollCharge.review} is null and ${tollCharge.flags} && ${ofFlags(TOLL_HOLDS)})`;
 const noVehicle = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
 
 export function chargeFilters(q: ChargeQuery): SQL | undefined {
@@ -816,17 +848,20 @@ export async function updateCharge(
       matchedBy: "person",
     });
   } else if (input.rematch) set.matchedBy = null;
-  if (input.review !== undefined) {
-    Object.assign(
-      set,
-      input.review === null
-        ? { review: null, reviewedBy: null, reviewedAt: null }
-        : { review: input.review, reviewedBy: actor.principalId, reviewedAt: new Date() },
-    );
-  }
-  if (input.reviewNote !== undefined) set.reviewNote = input.reviewNote;
+  // Someone else's now: what was found right of it before says nothing.
+  if (whose.length && before.review === "ok") Object.assign(set, unlooked);
   if (Object.keys(set).length) await tx.update(tollCharge).set(set).where(eq(tollCharge.id, id));
   if (whose.length || input.rematch) await matchCharges(tx, [id], zone);
+  // Last, so that it is said of the charge as it now stands.
+  const said: Partial<typeof tollCharge.$inferInsert> = {
+    ...(input.review === undefined
+      ? {}
+      : input.review === null
+        ? { review: null, reviewedBy: null, reviewedAt: null }
+        : { review: input.review, reviewedBy: actor.principalId, reviewedAt: new Date() }),
+    ...(input.reviewNote === undefined ? {} : { reviewNote: input.reviewNote }),
+  };
+  if (Object.keys(said).length) await tx.update(tollCharge).set(said).where(eq(tollCharge.id, id));
   const after = (await findCharge(tx, id)) as ChargeRecord;
   const changed = [
     ...(["truckId", "trailerId", "driverId", "tripId", "matchedBy", "review", "reviewNote"] as const).filter(
@@ -840,6 +875,9 @@ export async function updateCharge(
   return after;
 }
 
+// One request holds up the others' writes to tolls while it runs.
+export const MAX_MATCHED = 20_000;
+
 // Works out again whose the open charges are: a plate, the roster or a trip was
 // put right since, or the truck's positions came in late.
 export async function matchAgain(
@@ -848,7 +886,16 @@ export async function matchAgain(
 ): Promise<{ looked: number; unmatched: number; toCheck: number }> {
   await lockTolls(tx);
   const filters = and(chargeFilters({ ...q, status: "open" }));
-  const ids = (await tx.select({ id: tollCharge.id }).from(tollCharge).where(filters)).map((r) => r.id);
+  const ids = (
+    await tx
+      .select({ id: tollCharge.id })
+      .from(tollCharge)
+      .where(filters)
+      .limit(MAX_MATCHED + 1)
+  ).map((r) => r.id);
+  if (ids.length > MAX_MATCHED) {
+    throw tollState(`More than ${MAX_MATCHED} tolls are open; give an account, or from and to`);
+  }
   await rematch(tx, ids);
   const [left] = await tx
     .select({

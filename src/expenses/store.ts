@@ -323,7 +323,7 @@ function checkFuel(row: Pick<ExpenseRow, "category" | "fuelType" | "quantity" | 
 
 // ---- documents (E7) ----
 
-async function liveDocumentCount(tx: Pick<Tx, "select">, expenseId: string): Promise<number> {
+export async function liveDocumentCount(tx: Pick<Tx, "select">, expenseId: string): Promise<number> {
   const [row] = await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(documentLink)
@@ -344,8 +344,8 @@ async function tollsUnder(tx: Pick<Tx, "select">, expenseId: string): Promise<"b
 // What its tolls decide: never the amount without them, and for one made from
 // them, nor whose it is.
 const TOLLS_DECIDE = {
-  attached: ["category", "amount"],
-  booked: ["category", "amount", "incurredOn", "driverId", "truckId", "trailerId", "tripId"],
+  attached: ["category", "amount", "paidBy"],
+  booked: ["category", "amount", "paidBy", "incurredOn", "driverId", "truckId", "trailerId", "tripId"],
 } as const;
 
 // Replace the expense's receipts with these documents. Each must be one the

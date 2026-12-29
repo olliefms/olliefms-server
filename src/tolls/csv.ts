@@ -29,9 +29,14 @@ export type TollLine = {
   lat: number | null;
   lng: number | null;
 };
-// Money paid into the account, in cents above zero.
+// Money paid into the account, in cents; below zero: taken back out.
 export type PaymentLine = { cents: number; paidOn: string; reference: string | null; note: string | null };
-export type TollFile = { charges: TollLine[]; payments: PaymentLine[] };
+export type TollFile = {
+  charges: TollLine[];
+  payments: PaymentLine[];
+  // Whether tolls are below zero in it, to remember for the account's next file.
+  negative?: boolean | undefined;
+};
 
 export class TollCsvError extends Error {}
 export const MAX_TOLLS = 5000;
@@ -229,6 +234,10 @@ const isTag = (s: string) => /^[A-Z]{0,4}\d{8,}$/.test(plateKeyOf(s));
 // "TN 1234AB", "NY-AB12345": the plate's state in front of it.
 const STATED = /^([A-Za-z]{2})[\s-]+([A-Za-z0-9][A-Za-z0-9 -]*)$/;
 
+// What files write in a cell with nothing to say.
+const NOTHING = /^(-+|\u2013|\u2014|n\/?a)$/i;
+const TOTAL = /^\W*(grand|sub|total|summary|statement|balance|page|end|report)/i;
+const RETURNED = /return|revers|refund|declin|charge.?back|nsf|void/i;
 const PAID_IN = /replenish|top.?up|(^|\W)(pre.?payment|payment|deposit)(\W|$)/i;
 const FEE = /(^|\W)(fees?|service charge|penalty|statement charge)(\W|$)/i;
 
@@ -269,6 +278,12 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     }
   }
   const c: Columns = columns ?? {};
+  const heading = (f: TollColumn) =>
+    start > 0 && c[f] !== undefined ? plain((rows[start - 1] as string[])[c[f]] ?? "") : "";
+  // Under "tag/plate" whatever is no tag is a plate. Under "transponder" only
+  // what has letters in it, and only when plates have no column of their own.
+  const eitherOne = /plate/.test(heading("tag"));
+  const isPlate = (s: string) => !isTag(s) && (eitherOne || (c.plate === undefined && /[A-Za-z]/.test(s)));
   type Raw = {
     row: number;
     type: string;
@@ -279,12 +294,16 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
   const raw: Raw[] = [];
   for (let i = start; i < rows.length; i++) {
     const r = rows[i] as string[];
-    const cell = (f: TollColumn) => (c[f] === undefined ? "" : (r[c[f]] ?? "").trim());
+    const cell = (f: TollColumn) => {
+      const text = c[f] === undefined ? "" : (r[c[f]] ?? "").trim();
+      return NOTHING.test(text) ? "" : text;
+    };
     const wrong = (what: string) => new TollCsvError(`Row ${i + 1}: ${what}`);
     const dated = cell("date") || cell("posted");
     // A subtotal, a note or a blank line has no date or no amount.
     if (!/\d/.test(dated) || (cell("amount") === "" && cell("fee") === "")) continue;
     const when = momentOf(dated, cell("date") ? cell("time") : "", zone, format.dates);
+    if (!when && TOTAL.test(dated)) continue;
     if (!when) throw wrong(`"${dated.slice(0, 40)}" is not a date`);
     const money = (f: "amount" | "fee") => {
       if (cell(f) === "") return 0;
@@ -298,7 +317,7 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     let tagNumber = word("tag", 60);
     let plate = word("plate", 30);
     let plateState = word("plateState", 3)?.toUpperCase() ?? null;
-    if (tagNumber && !isTag(tagNumber) && !plate && !(c.tag !== undefined && given?.tag !== undefined)) {
+    if (tagNumber && !plate && isPlate(tagNumber)) {
       [plate, tagNumber] = [tagNumber, null];
     }
     const stated = plate && !plateState ? STATED.exec(plate) : null;
@@ -343,29 +362,59 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     }
   }
   if (!raw.length) throw new TollCsvError("The file has no lines with a date and an amount");
-  const paidIn = (r: Raw) => PAID_IN.test(r.type) && !r.line.exitPlaza;
-  const tolls = raw.filter((r) => !paidIn(r));
-  const below = tolls.filter((r) => r.cents < 0).length;
-  const negative = format.negative ?? below * 2 > tolls.length;
+  // "Transaction #" may only number a file's rows, and says nothing in the next.
+  if (/(number|#)$/.test(heading("id")) && given?.id === undefined) {
+    if (raw.every((r) => /^\d{0,5}$/.test(r.line.reference ?? "")))
+      for (const r of raw) r.line.reference = null;
+  }
+  const isFee = (r: Raw) => FEE.test(r.type) && !r.line.exitPlaza;
+  const paidIn = (r: Raw) => PAID_IN.test(r.type) && !isFee(r) && !r.line.exitPlaza;
+  const sign =
+    format.negative === undefined
+      ? signOf(
+          raw.filter((r) => !paidIn(r)).map((r) => r.cents || r.fee),
+          raw.filter(paidIn),
+        )
+      : { negative: format.negative, sure: true };
+  const { negative } = sign;
   const cost = (n: number) => (negative ? -n : n) || 0;
   const charges: TollLine[] = [];
   const payments: PaymentLine[] = [];
   for (const r of raw) {
     if (paidIn(r)) {
       payments.push({
-        cents: Math.abs(r.cents),
+        cents: RETURNED.test(r.type) ? -Math.abs(r.cents) : negative ? r.cents : Math.abs(r.cents),
         paidOn: r.line.occurredOn,
         reference: r.line.reference,
         note: clean(r.type, 200) || null,
       });
       continue;
     }
-    const kind = FEE.test(r.type) && !r.line.exitPlaza ? "fee" : "toll";
+    const kind = isFee(r) ? "fee" : "toll";
     if (r.cents !== 0) charges.push({ kind, cents: cost(r.cents), ...r.line });
     // A fee beside a toll goes the toll's way, unless it says otherwise itself.
     if (r.fee !== 0) charges.push({ kind: "fee", cents: cost(r.fee), ...r.line });
   }
-  return { charges, payments };
+  return { charges, payments, negative: sign.sure ? negative : undefined };
+}
+
+// Whether a file writes tolls below zero, as a statement does, when the account
+// hasn't shown it yet. A guess the wrong way turns costs into credits, so a file
+// that leaves it open is not read, and one of a few lines settles nothing for
+// the next.
+function signOf(tolls: number[], paid: Array<{ type: string; cents: number }>) {
+  const below = tolls.filter((n) => n < 0).length;
+  if (!below) return { negative: false, sure: tolls.length >= 10 };
+  // Money paid in goes the other way from tolls. A deposit may be either's.
+  const ways = new Set(
+    paid.filter((p) => !RETURNED.test(p.type) && !/deposit/i.test(p.type)).map((p) => p.cents > 0),
+  );
+  if (ways.size === 1) return { negative: ways.has(true), sure: true };
+  if (tolls.length >= 10 && below >= tolls.length * 0.8) return { negative: true, sure: true };
+  if (tolls.length >= 10 && below <= tolls.length * 0.2) return { negative: false, sure: true };
+  throw new TollCsvError(
+    "Some amounts are below zero, and it isn't clear whether those are tolls or money back; say with format.negative",
+  );
 }
 
 // One fingerprint a line, so that a file taken in twice, or two that overlap,
@@ -377,7 +426,7 @@ export function tollMarks(lines: TollLine[]): string[] {
   return numbered(
     lines.map((l) =>
       l.reference
-        ? ["id", l.reference, l.kind, l.cents < 0]
+        ? ["id", l.reference, l.occurredOn, l.kind, l.cents < 0]
         : [
             l.kind,
             l.cents,
@@ -387,6 +436,8 @@ export function tollMarks(lines: TollLine[]): string[] {
             l.tagNumber || l.plate ? null : l.unitNumber,
             plain(l.entryPlaza ?? ""),
             plain(l.exitPlaza ?? ""),
+            // With no time, two of a day are told apart by when each was posted.
+            ...(l.occurredAt ? [] : [l.postedOn]),
           ],
     ),
   );

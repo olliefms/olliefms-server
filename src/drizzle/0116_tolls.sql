@@ -74,6 +74,7 @@ CREATE TABLE "toll_import" (
 	"changed" integer NOT NULL,
 	"differs" integer NOT NULL,
 	"payments" integer NOT NULL,
+	"changes" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"created_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );

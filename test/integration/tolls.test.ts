@@ -438,6 +438,125 @@ describe("tolls", () => {
     await expectPages(t.app, owner, `${path}/payments`);
   });
 
+  it("finds a crossing billed by tag and by plate, and looks again at what changed since", async () => {
+    await ok(send(owner, "PATCH", `/v1/trucks/${olgas.truck.id}`, { plate: "88Z 9999", plateState: "TN" }));
+    const file = await bring([
+      { amount: 60, occurredAt: minutes(200), exitPlaza: "D1", tagNumber: "0041000002" },
+      { amount: 60, occurredAt: minutes(201), exitPlaza: "D1", plate: "88Z9999", plateState: "TN" },
+      {
+        amount: 5,
+        occurredAt: minutes(210),
+        exitPlaza: "D2",
+        tagNumber: "0041000002",
+        reference: "TX-900001",
+      },
+    ]);
+    const twin = (await charges(`importId=${file.id}&flag=duplicate`))[0];
+    expect(twin).toMatchObject({ truckId: olgas.truck.id, plate: "88Z9999" });
+    expect((await book({ importId: file.id, dryRun: true })).left.toCheck).toBe(1);
+
+    // Found right as it stood; with another amount, or another truck, no longer.
+    const [d2] = await charges(`importId=${file.id}&q=D2`);
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${d2?.id}`, { review: "ok" }));
+    const wrong = await bring([
+      {
+        amount: 500,
+        occurredAt: d2?.occurredAt,
+        exitPlaza: "D2",
+        tagNumber: "0041000002",
+        reference: "TX-900001",
+      },
+    ]);
+    expect(wrong).toMatchObject({ added: 0, changed: 1 });
+    expect((await charges(`q=D2`))[0]).toMatchObject({ amount: 500, review: null });
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${twin?.id}`, { review: "ok" }));
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${twin?.id}`, { truckId: dans.truck.id }));
+    expect((await charges("q=88Z9999"))[0]).toMatchObject({ driverId: dan.id, review: null });
+
+    // Taken back out, the file puts the amount back.
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${wrong.id}`), 204);
+    expect((await charges("q=D2"))[0]).toMatchObject({ amount: 5 });
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("gives a toll with only a day to nobody when the truck changed hands that day", async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const file = await bring([{ amount: 4, occurredOn: day, exitPlaza: "Day", tagNumber: "41000001" }]);
+    // The truck was only taken today.
+    expect((await charges(`importId=${file.id}`))[0]).toMatchObject({
+      truckId: dans.truck.id,
+      driverId: null,
+      tripId: null,
+    });
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("knows a trip's truck and driver only since its last change under way", async () => {
+    const eve = await ok(send(owner, "POST", "/v1/drivers", { name: "Eve Swap" }), 201);
+    const { truck, trip } = await onTheRoad(eve.id);
+    const spare = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: "SPARE" }), 201);
+    await t.db.execute(
+      sql`update trip set dispatched_at = now() - interval '10 hours' where id = ${trip.id}`,
+    );
+    await t.db.execute(
+      sql`update truck_seat set seated_at = now() - interval '2 days' where truck_id = ${truck.id}`,
+    );
+    await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { truckId: spare.id }));
+    await tag("66600001", [{ truckId: truck.id }]);
+    await tag("66600002", [{ truckId: spare.id }]);
+    const file = await bring([
+      { amount: 1, occurredAt: minutes(-300), exitPlaza: "W1", tagNumber: "66600001" },
+      { amount: 1, occurredAt: minutes(-300), exitPlaza: "W2", tagNumber: "66600002" },
+      { amount: 1, occurredAt: minutes(5), exitPlaza: "W3", tagNumber: "66600002" },
+    ]);
+    const by = Object.fromEntries((await charges(`importId=${file.id}`)).map((c) => [c.exitPlaza, c]));
+    expect(by.W1).toMatchObject({ driverId: eve.id, tripId: null });
+    expect(by.W2).toMatchObject({ driverId: null, tripId: null });
+    expect(by.W3).toMatchObject({ tripId: trip.id });
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("takes money back off another expense of the same truck and driver", async () => {
+    const file = await bring([
+      { amount: -9, occurredAt: minutes(-30 * 24 * 60), exitPlaza: "C0", tagNumber: "41000001" },
+      { amount: 20, occurredAt: minutes(300), exitPlaza: "C1", tagNumber: "41000001" },
+    ]);
+    const [credit] = await charges(`importId=${file.id}&q=C0`);
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${credit?.id}`, { driverId: dan.id, tripId: null }));
+    const trial = await book({ importId: file.id, dryRun: true, evenIfEntered: true });
+    expect(trial).toMatchObject({ amount: 11, left: { credits: 0 } });
+    expect(trial.groups).toHaveLength(1);
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("keeps the paper behind a deduction, and the payer", async () => {
+    const sum = await ok(
+      send(owner, "POST", "/v1/expenses", {
+        category: "toll",
+        amount: 17,
+        paidBy: "company",
+        driverId: olga.id,
+      }),
+      201,
+    );
+    const file = await bring([
+      { amount: 17, occurredAt: minutes(400), exitPlaza: "K1", tagNumber: "0041000002" },
+    ]);
+    const [k] = await charges(`importId=${file.id}`);
+    const under = () => send(owner, "PUT", `/v1/tolls/expenses/${sum.id}`, { chargeIds: [k?.id] });
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${k?.id}`, { review: "disputed" }));
+    await refused(under(), 409, "toll-state");
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${k?.id}`, { review: null }));
+    await ok(under());
+    await refused(send(owner, "PATCH", `/v1/expenses/${sum.id}`, { paidBy: "driver" }), 409, "expense-state");
+    expect(
+      await ok(send(owner, "POST", `/v1/expenses/${sum.id}/review`, { decision: "approve" })),
+    ).toMatchObject({ payEffect: { kind: "deduct", amount: 17 } });
+    await refused(send(owner, "DELETE", `/v1/tolls/expenses/${sum.id}`), 409, "toll-state");
+    await ok(send(owner, "POST", `/v1/expenses/${sum.id}/void`, { reason: "test" }));
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
   it("totals by plaza, and by truck", async () => {
     const totals = (groupBy: string) =>
       ok<{ groups: Rec[]; tolls: number; crossings: number; more: boolean }>(

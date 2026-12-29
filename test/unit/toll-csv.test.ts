@@ -97,5 +97,50 @@ describe("toll files", () => {
     const known = (amount: string) =>
       tollMarks(readTolls(`Transaction ID,Date,Tag,Amount\n7,12/03/2026,12345678,${amount}`, NY).charges);
     expect(known("5.00")).toEqual(known("4.50"));
+    // Rows numbered from 1 in every file, and two crossings of a day posted apart.
+    const rowed = (day: string) =>
+      tollMarks(readTolls(`Transaction #,Date,Tag,Amount\n1,${day},12345678,5.00`, NY).charges);
+    expect(rowed("12/03/2026")).not.toEqual(rowed("12/04/2026"));
+    const posted = (day: string) =>
+      tollMarks(
+        readTolls(`Posting Date,Transaction Date,Tag,Amount\n${day},12/03/2026,12345678,5.00`, NY).charges,
+      );
+    expect(posted("12/05/2026")).not.toEqual(posted("12/09/2026"));
+  });
+
+  it("knows which way tolls and payments go, and asks when a file doesn't show it", () => {
+    const file = (rows: string[], format = {}) =>
+      readTolls(["Date,Tag,Plaza,Type,Amount", ...rows].join("\n"), NY, format);
+    const [toll, back] = ["12/03/2026,12345678,A,TOLL,-62.40", "12/04/2026,12345678,A,ADJUSTMENT,10.00"];
+    expect(() => file([toll, back])).toThrow(/format.negative/);
+    expect(() => file(["12/03/2026,12345678,A,CREDIT,-30.00"])).toThrow(/format.negative/);
+    expect(file([toll, back], { negative: true }).charges.map((c) => c.cents)).toEqual([6240, -1000]);
+    // A payment shows the way tolls don't go; one returned, a deposit and a fee don't add to it.
+    const { charges, payments, negative } = file([
+      toll,
+      "12/04/2026,-,-,PAYMENT,200.00",
+      "12/05/2026,-,-,REPLENISHMENT RETURNED,-200.00",
+      "12/05/2026,-,-,Tag deposit,-10.00",
+      "12/05/2026,-,-,Payment processing fee,-3.00",
+    ]);
+    expect(negative).toBe(true);
+    expect(payments.map((p) => p.cents)).toEqual([20000, -20000, -1000]);
+    expect(charges.map((c) => [c.kind, c.cents, c.plate])).toEqual([
+      ["toll", 6240, null],
+      ["fee", 300, null],
+    ]);
+  });
+
+  it("tells plates from tags by the heading, and skips blanks and totals", () => {
+    const one = (text: string, format = {}) => readTolls(text, NY, format).charges;
+    expect(
+      one("Date,Transponder Number,Amount\n12/03/2026,1234567,5\nTotal (1 transactions),,5"),
+    ).toMatchObject([{ tagNumber: "1234567", plate: null }]);
+    expect(
+      one("When,What,Cost\n12/03/2026,TN 77K1234,5", { columns: { date: "When", tag: "What", amount: 3 } }),
+    ).toMatchObject([{ tagNumber: null, plate: "77K1234", plateState: "TN" }]);
+    expect(one("Transaction Date,Posting Date,Tag,Amount\n-,12/05/2026,12345678,5")).toMatchObject([
+      { occurredOn: "2026-12-05" },
+    ]);
   });
 });

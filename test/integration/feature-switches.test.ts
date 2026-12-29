@@ -197,7 +197,7 @@ describe("the switches", () => {
   });
 
   it("keeps two changes at once from leaving one that does not fit", async () => {
-    await ok(set({ ifta: false }));
+    await ok(set({ ifta: false, carrier_statements: false }));
     const answers = await Promise.all([set({ ifta: true }), set({ expenses: false })]);
     expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
     await allOn();

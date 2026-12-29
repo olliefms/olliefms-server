@@ -184,6 +184,7 @@ The page gives a reference. The server's log has it, with the reason:
 | `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
 | `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
 | `went on without userinfo: …` | Userinfo failed, was too big or too slow. The person got in without the list, or was asked to connect if their address was only there |
+| `asked for apps: …` | The person got in, with no app to show. `no apps claim that is a list`: check that the provider sends `apps`, by that name, for the scope. `0 sent`: it says that this person has none. Otherwise see the rules for each entry above. No such line and no list: `appsScope` is not set, or they have not signed in with the button since |
 | `the provider refused the scope for apps` | `appsScope` is not a scope the provider knows, or not allowed for the client. People get in, without the list |
 | `the provider answered …` | The person gave up there, or the provider refused them |
 | `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |

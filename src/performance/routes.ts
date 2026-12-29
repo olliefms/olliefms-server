@@ -2,12 +2,10 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { withQueryTimeLimit } from "../db/timeLimit.js";
 import { featuresOff } from "../features/store.js";
 import { fleetToday } from "../fleet/common.js";
 import { caller } from "../fleet/http.js";
 import { problemResponse } from "../http/fields.js";
-import { DEFAULT_LISTS } from "../http/listLimits.js";
 import { Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { figuresFor } from "../policy/performance.js";
@@ -43,7 +41,9 @@ const OnTimeBody = z
 const WorkBody = z
   .object({
     trips: count("Trips delivered, not cancelled"),
-    tripsWithoutMiles: count("Of those, the ones with no miles entered or calculated"),
+    tripsWithoutMiles: count(
+      "Of those, the ones whose loaded or empty miles nobody entered and nothing calculated",
+    ),
     loadedMiles: miles("Loaded miles of the trips delivered"),
     emptyMiles: miles("Their empty miles"),
     pickups: OnTimeBody,
@@ -52,9 +52,11 @@ const WorkBody = z
   .openapi("PerformanceWork");
 const RevenueBody = z
   .object({
-    total: money("Every revenue line of these loads, invoiced or not"),
+    total: money(
+      "Every revenue line of these loads, invoiced or not. Of a TONU not invoiced yet, only the fee",
+    ),
     loads: count("Loads delivered, with administrative loads and trucks ordered and not used"),
-    loadsWithoutRevenue: count("Of those, the ones with no revenue line yet"),
+    loadsWithoutRevenue: count("Of those, the ones with no revenue line yet, or a TONU with no fee"),
   })
   .openapi("PerformanceRevenue");
 const SpendingBody = z
@@ -125,7 +127,7 @@ const getRoute = classifyRoute(
       "Trips, miles, on-time stops, revenue and spending, beside the same number of days before, in parts for a " +
       "chart, by truck and for the biggest customers. Worked out at each call. A trip counts on the day it was " +
       "delivered, a stop on the day the truck arrived, a load's revenue on the day the load was delivered (an " +
-      "administrative load's and a TONU's on its invoice's day, else the day it was entered or cancelled), an " +
+      "administrative load's and a TONU's on its invoice's day, else the day it was entered or cancelled; so does an invoiced load with no delivery recorded), an " +
       "expense on the day it was incurred. Each group of figures is given only with the scopes it names.",
     middleware: [requireScope(...SCOPES)],
     request: { query: Query },
@@ -133,6 +135,7 @@ const getRoute = classifyRoute(
       200: { description: "The figures", content: { "application/json": { schema: PerformanceBody } } },
       400: problemResponse("Days that are out of order, too many or not over yet (validation)"),
       422: problemResponse("Too much to add up in time: ask for fewer days (list-too-slow)"),
+      429: problemResponse("The company is reading many long lists at once (rate-limited)"),
     },
   }),
   { kind: "scoped", scopes: SCOPES },
@@ -147,7 +150,6 @@ const spendingBody = (s: Spending) => ({
 });
 
 export function mountPerformanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
-  const limit = (deps.config.lists ?? DEFAULT_LISTS).timeoutMs;
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const q = c.req.valid("query");
@@ -162,8 +164,11 @@ export function mountPerformanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
     if (Math.ceil(length / q.every) > MAX_PIECES)
       throw bad(`Ask for at most ${MAX_PIECES} parts: a larger every, or fewer days`);
     const wanted = figuresFor(p, await featuresOff(deps.db));
-    const read = () => performanceOf(deps.db, { from, to }, q.every, wanted);
-    const found = await (limit ? withQueryTimeLimit(limit, read) : read());
+    // All of one moment. Limited as a list is (src/http/listLimits.ts).
+    const found = await deps.db.transaction((tx) => performanceOf(tx, { from, to }, q.every, wanted), {
+      isolationLevel: "repeatable read",
+      accessMode: "read only",
+    });
     const part = (days: { from: string; to: string }, first: number, last = first) => {
       const of = <T>(all: T[] | null) => all?.slice(first, last + 1);
       const work: Work[] | undefined = of(found.work);

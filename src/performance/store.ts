@@ -24,7 +24,9 @@ import { cents } from "../loads/store.js";
 // - A stop counts on the day the truck arrived.
 // - A load's revenue counts on the day the load was delivered; an
 //   administrative load's and a TONU's on the day of its invoice, or without
-//   one the day it was entered or cancelled.
+//   one the day it was entered or cancelled. An invoiced load nobody recorded a
+//   delivery of, such as one moved from another system, counts on its invoice's
+//   day too.
 // - An expense counts on the day it was incurred, once it is approved, and only
 //   when the company carries it.
 
@@ -137,7 +139,7 @@ export async function performanceOf(db: Db, days: Days, every: number, wanted: W
     };
     const trips = await rowsOf(sql`
       select ${pieceAt(sql`t.delivered_at`)} as piece, t.truck_id as truck, count(*)::int as trips,
-        (count(*) filter (where t.loaded_miles is null and t.deadhead_miles is null))::int as bare,
+        (count(*) filter (where t.loaded_miles is null or t.deadhead_miles is null))::int as bare,
         coalesce(sum(t.loaded_miles), 0)::float8 as loaded, coalesce(sum(t.deadhead_miles), 0)::float8 as empty
       from ${trip} t
       where t.cancelled_at is null and t.delivered_at >= ${first} and t.delivered_at < ${end}
@@ -209,23 +211,37 @@ export async function performanceOf(db: Db, days: Days, every: number, wanted: W
         select load_id, max(at) as at from left_at group by load_id having bool_and(at is not null)
       ),
       counted as (
-        select o.id, o.customer_id, ${pieceAt(sql`d.at`)} as piece
+        select o.id, o.customer_id, ${pieceAt(sql`d.at`)} as piece, false as fee_only
         from delivered d join ${load} o on o.id = d.load_id
         where o.cancelled_at is null and o.kind = 'freight' and d.at >= ${first} and d.at < ${end}
         union all
         select o.id, o.customer_id,
           case when i.id is null then ${pieceAt(sql`coalesce(o.cancelled_at, o.created_at)`)}
-            else ${pieceOn(sql`i.invoiced_on`)} end
+            else ${pieceOn(sql`i.invoiced_on`)} end,
+          -- The lines booked stay on a TONU until the fee takes their place.
+          o.cancelled_at is not null and i.id is null
         from ${load} o left join ${invoice} i on i.id = o.invoice_id
         where ((o.kind = 'administrative' and o.cancelled_at is null) or o.cancel_reason = 'tonu')
           and case when i.id is null
             then coalesce(o.cancelled_at, o.created_at) >= ${first} and coalesce(o.cancelled_at, o.created_at) < ${end}
             else i.invoiced_on >= ${previous.from}::date and i.invoiced_on < ${after}::date end
+        union all
+        select o.id, o.customer_id, ${pieceOn(sql`i.invoiced_on`)}, false
+        from ${invoice} i join ${load} o on o.invoice_id = i.id
+        where o.kind = 'freight' and o.cancelled_at is null
+          and i.invoiced_on >= ${previous.from}::date and i.invoiced_on < ${after}::date
+          and coalesce((
+            select bool_or(not exists (
+              select 1 from ${tripStop} s join ${trip} t on t.id = s.trip_id and t.cancelled_at is null
+              where s.load_stop_id = l.id and s.skipped_at is null and s.actual_departure is not null))
+            from ${loadStop} l where l.load_id = o.id and l.type = 'delivery'), true)
       )
       select c.piece, c.customer_id as customer, count(*)::int as loads,
         (count(*) filter (where r.total is null))::int as bare, coalesce(sum(r.total), 0)::text as total
       from counted c
-      left join lateral (select sum(amount) as total from ${loadRateItem} where load_id = c.id) r on true
+      left join lateral (
+        select sum(amount) as total from ${loadRateItem}
+        where load_id = c.id and (not c.fee_only or type = 'tonu')) r on true
       group by 1, 2`);
     const byCustomer = new Map<string, Revenue>();
     for (const r of rows) {

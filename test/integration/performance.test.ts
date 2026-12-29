@@ -1,6 +1,10 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { load as loadTable, trip as tripTable } from "../../src/db/schema/index.js";
+import {
+  load as loadTable,
+  tripStop as tripStopTable,
+  trip as tripTable,
+} from "../../src/db/schema/index.js";
 import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -246,6 +250,49 @@ describe("GET /v1/performance", () => {
     );
     expect((await read(as.owner, "from=2026-04-01&to=2026-04-30")).current.revenue?.total).toBe(250);
     expect((await read(as.owner, "from=2026-05-05&to=2026-05-05")).current.revenue?.total).toBe(150);
+  });
+
+  it("counts only the fee of a truck ordered and not used, until it is invoiced", async () => {
+    const { id } = await ok(
+      send(as.owner, "POST", "/v1/loads", {
+        customerId: acme,
+        stops: [
+          { type: "pickup", facilityId: dallas, appointmentStart: "2026-07-10T15:00:00Z" },
+          { type: "delivery", facilityId: memphis, appointmentStart: "2026-07-11T15:00:00Z" },
+        ],
+        rateItems: [{ type: "linehaul", amount: 5000 }],
+      }),
+      201,
+    );
+    await ok(send(as.owner, "PUT", `/v1/loads/${id}/cancellation`, { reason: "tonu" }));
+    await t.db
+      .update(loadTable)
+      .set({ cancelledAt: sql`'2026-07-10T16:00:00Z'` })
+      .where(eq(loadTable.id, id));
+    const july = async () => (await read(as.owner, "from=2026-07-01&to=2026-07-31")).current.revenue;
+    expect(await july()).toEqual({ total: 0, loads: 1, loadsWithoutRevenue: 1 });
+    await ok(send(as.owner, "PATCH", `/v1/loads/${id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
+    expect(await july()).toEqual({ total: 250, loads: 1, loadsWithoutRevenue: 0 });
+  });
+
+  it("counts an invoiced load with no delivery recorded, and miles that are half known", async () => {
+    const august = () => read(as.owner, "from=2026-08-01&to=2026-08-31");
+    const { load, trip } = await run({
+      pickup: "2026-08-03T15:00:00Z",
+      delivery: "2026-08-04T15:00:00Z",
+      rate: 777,
+    });
+    await ok(send(as.owner, "POST", "/v1/invoices", { loadId: load.id, invoicedOn: "2026-08-20" }), 201);
+    expect((await august()).current.revenue).toEqual({ total: 777, loads: 1, loadsWithoutRevenue: 0 });
+    await t.db
+      .update(tripTable)
+      .set({ loadedMiles: null, loadedMilesSource: null })
+      .where(eq(tripTable.id, trip.id));
+    expect((await august()).current.work).toMatchObject({ trips: 1, tripsWithoutMiles: 1, emptyMiles: 50 });
+    // As a load moved from v2 without its trip.
+    await t.db.delete(tripStopTable).where(eq(tripStopTable.tripId, trip.id));
+    const { current } = await read(as.owner, "from=2026-08-20&to=2026-08-20");
+    expect(current.revenue).toEqual({ total: 777, loads: 1, loadsWithoutRevenue: 0 });
   });
 
   it("adds up approved expenses the company carries", async () => {

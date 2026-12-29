@@ -22,10 +22,15 @@ the second.
   it was delivered. A stop on the day the truck arrived. A load's revenue on
   the day the load was delivered, invoiced or not: when work was done, not when
   somebody got to the paperwork. An administrative load's and a TONU's on the
-  day of its invoice, or without one the day it was entered or cancelled.
+  day of its invoice, or without one the day it was entered or cancelled. An
+  invoiced load with no delivery recorded, such as one moved from v2 without its
+  trip, counts on its invoice's day: it was plainly earned. Of a TONU not yet
+  invoiced only the fee counts, as in the books, since the lines booked stay on
+  the load until the fee takes their place.
 - **HP6. What is missing is counted, not hidden.** `loadsWithoutRevenue` and
   `tripsWithoutMiles` say how many records a figure lacks, because an average
-  over half the loads is worse than none.
+  over half the loads is worse than none. A trip lacking either its loaded or
+  its empty miles is one without miles, as for bonuses.
 - **HP7. On time is by the end of the appointment, to the minute**, as for
   bonuses, with pickups and deliveries apart. A stop with no booked time is
   not counted. Excuses given for a bonus don't change it: the customer
@@ -43,8 +48,9 @@ the second.
 - **HP10. Every truck is listed**, those that did nothing included: an idle
   truck is what an owner most wants to see, and a list of the busy ones hides
   it. Customers are the ten with the most revenue.
-- **HP11. The time limit of lists holds here too** (`LIST_TIMEOUT_SECONDS` for
-  each query), at most 366 days and 100 parts.
+- **HP11. Limited as a list is** ([list-limits.md](list-limits.md)): each query
+  in time, and how many a company runs at once, because many people open their
+  home page at the same hour. At most 366 days and 100 parts.
 
 ## What it costs
 

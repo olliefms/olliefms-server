@@ -27989,7 +27989,7 @@
           },
           "tripsWithoutMiles": {
             "type": "integer",
-            "description": "Of those, the ones with no miles entered or calculated"
+            "description": "Of those, the ones whose loaded or empty miles nobody entered and nothing calculated"
           },
           "loadedMiles": {
             "type": "number",
@@ -28028,7 +28028,7 @@
         "properties": {
           "total": {
             "type": "number",
-            "description": "Every revenue line of these loads, invoiced or not, US dollars"
+            "description": "Every revenue line of these loads, invoiced or not. Of a TONU not invoiced yet, only the fee, US dollars"
           },
           "loads": {
             "type": "integer",
@@ -28036,7 +28036,7 @@
           },
           "loadsWithoutRevenue": {
             "type": "integer",
-            "description": "Of those, the ones with no revenue line yet"
+            "description": "Of those, the ones with no revenue line yet, or a TONU with no fee"
           }
         },
         "required": ["total", "loads", "loadsWithoutRevenue"],
@@ -127888,7 +127888,7 @@
         "tags": ["performance"],
         "operationId": "performance.get",
         "summary": "How the company and its fleet did over some days",
-        "description": "Trips, miles, on-time stops, revenue and spending, beside the same number of days before, in parts for a chart, by truck and for the biggest customers. Worked out at each call. A trip counts on the day it was delivered, a stop on the day the truck arrived, a load's revenue on the day the load was delivered (an administrative load's and a TONU's on its invoice's day, else the day it was entered or cancelled), an expense on the day it was incurred. Each group of figures is given only with the scopes it names.",
+        "description": "Trips, miles, on-time stops, revenue and spending, beside the same number of days before, in parts for a chart, by truck and for the biggest customers. Worked out at each call. A trip counts on the day it was delivered, a stop on the day the truck arrived, a load's revenue on the day the load was delivered (an administrative load's and a TONU's on its invoice's day, else the day it was entered or cancelled; so does an invoiced load with no delivery recorded), an expense on the day it was incurred. Each group of figures is given only with the scopes it names.",
         "parameters": [
           {
             "schema": {
@@ -128039,6 +128039,31 @@
           },
           "422": {
             "description": "Too much to add up in time: ask for fewer days (list-too-slow)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The company is reading many long lists at once (rate-limited)",
             "content": {
               "application/problem+json": {
                 "schema": {

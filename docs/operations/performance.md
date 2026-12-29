@@ -23,12 +23,15 @@ Spending is left out while the company has expenses switched off.
 ## What a figure counts
 
 - **Trips and miles**: trips delivered in those days and not cancelled, by the
-  day of delivery. `tripsWithoutMiles` are those with no miles at all.
+  day of delivery. `tripsWithoutMiles` are those
+  lacking their loaded or their empty miles.
 - **On time**: stops of loads the truck arrived at in those days, by the end of
   the appointment. Those with no booked time are left out.
 - **Revenue**: all revenue lines of the loads delivered in those days, invoiced
-  or not. A canceled load counts only as a TONU. `loadsWithoutRevenue` have no
-  line yet: enter it and the figure is right at once.
+  or not. A canceled load counts only as a TONU, with only its fee until it is
+  invoiced. An invoiced load with no delivery recorded counts on the invoice's
+  day. `loadsWithoutRevenue` have no line (or fee) yet: enter it and the figure is
+  right at once.
 - **Spending**: approved expenses the company carries, by the day they were
   incurred. What waits for review, is charged to a driver, or is driver pay is
   not in it.
@@ -43,5 +46,6 @@ last 28 whole days.
 
 Each call adds the records up again, in about a second for a fleet delivering
 a thousand loads a day and much faster for smaller ones. An app should keep an answer for
-some minutes. `LIST_TIMEOUT_SECONDS` limits each query, as for lists; one that
-takes longer is answered 422 `list-too-slow`.
+some minutes. The limits of lists hold here too ([list limits](../design/list-limits.md)):
+a query that takes longer than `LIST_TIMEOUT_SECONDS` is answered 422
+`list-too-slow`, and a company reading many at once waits its turn.

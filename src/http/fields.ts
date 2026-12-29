@@ -74,4 +74,6 @@ export function pgErrorOf(err: unknown): { code?: string; constraint?: string } 
 }
 
 export const UNIQUE_VIOLATION = "23505";
+// Stopped by statement_timeout, or by the database's administrator.
+export const QUERY_CANCELED = "57014";
 export const FOREIGN_KEY_VIOLATION = "23503";

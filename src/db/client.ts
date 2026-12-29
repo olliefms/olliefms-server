@@ -3,35 +3,45 @@ import pg from "pg";
 import { tenantScope } from "../tenancy/context.js";
 import { withCommitHooks } from "./commit.js";
 import * as schema from "./schema/index.js";
+import { queryTimeLimit } from "./timeLimit.js";
 
 export type Db = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 // What a connection is set to: app.tenant_id and app.tenant_scope, which the
-// row-level security policies of migration 0046 read.
-type Wanted = { tenant: string; scope: "" | "all" };
+// row-level security policies of migration 0046 read, and how long a query may
+// run (./timeLimit.ts), null for the database's own setting.
+type Wanted = { tenant: string; scope: "" | "all"; limit: string | null };
 
 // A connection asked for outside any tenant, with no fallback tenant set
 // (src/tenancy/context.ts), sees no rows and can insert none.
 function wanted(): Wanted {
   const s = tenantScope();
-  if (s?.kind === "system") return { tenant: "", scope: "all" };
-  if (s?.kind === "tenant") return { tenant: s.tenantId, scope: "" };
-  return { tenant: "", scope: "" };
+  const ms = queryTimeLimit();
+  const limit = ms === undefined ? null : `${ms}ms`;
+  if (s?.kind === "system") return { tenant: "", scope: "all", limit };
+  if (s?.kind === "tenant") return { tenant: s.tenantId, scope: "", limit };
+  return { tenant: "", scope: "", limit };
 }
 
 const SET_TENANT = "select set_config('app.tenant_id', $1, false), set_config('app.tenant_scope', $2, false)";
+// Null puts back what the server, the role or DATABASE_URL sets.
+const SET_LIMIT = `${SET_TENANT}, set_config('statement_timeout', $3, false)`;
 
 // What each pooled connection was last set to, so a connection handed out to
 // the same tenant again needs no extra round trip.
-const applied = new WeakMap<pg.PoolClient, string>();
+const applied = new WeakMap<pg.PoolClient, { key: string; limit: string | null }>();
 
 async function apply(client: pg.PoolClient, want: Wanted): Promise<void> {
   const key = `${want.tenant}|${want.scope}`;
-  if (applied.get(client) === key) return;
+  const had = applied.get(client);
+  const { limit } = want;
+  const sameLimit = limit === (had?.limit ?? null);
+  if (had?.key === key && sameLimit) return;
   applied.delete(client);
-  await client.query(SET_TENANT, [want.tenant, want.scope]);
-  applied.set(client, key);
+  if (sameLimit) await client.query(SET_TENANT, [want.tenant, want.scope]);
+  else await client.query(SET_LIMIT, [want.tenant, want.scope, limit]);
+  applied.set(client, { key, limit });
 }
 
 // Every connection the pool hands out is first set to the tenant of the code

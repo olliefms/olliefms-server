@@ -484,6 +484,20 @@ must carry `tenant_id` and row-level security (`docs/operations/modules.md`,
 Set `RATE_LIMIT_STORE=postgres` on a multi-instance server so the per-network
 limits hold across instances; buckets are per tenant either way.
 
+### Long lists
+
+An instance has 10 database connections for all its companies. Two settings of
+the instance keep one company's long lists from taking them all:
+
+| Setting | Default | |
+|---|---|---|
+| `LIST_TIMEOUT_SECONDS` | 10 (0 to 600) | How long one query of a list may run before Postgres stops it: 422 `list-too-slow`. 0 leaves it to the database's own `statement_timeout`. |
+| `LISTS_AT_ONCE` | 4 (1 to 100) | Lists one company reads at once on an instance. More wait their turn, and after 8 seconds are answered 429 with `Retry-After`. |
+
+A company with very many records whose lists are stopped needs a higher limit
+or a faster database. Reports, writes, exports, imports and jobs are not
+limited. Why: `docs/design/list-limits.md`.
+
 ## Looking at it
 
 ```sql

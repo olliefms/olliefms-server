@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { withoutQueryTimeLimit } from "../db/timeLimit.js";
 
 export const EVENTS_CHANNEL = "olliefms_events";
 export const NOTIFICATIONS_CHANNEL = "olliefms_notifications";
@@ -93,10 +94,12 @@ export async function startListener(
       // The callback is async. A rejection here used to be unhandled, and Node
       // exits on that. The client resumes from Last-Event-ID.
       // then() catches a sync throw as well as a rejected promise.
+      // pg calls back in the context that opened the connection, which may
+      // have been a list's: its time limit is not ours.
       void Promise.resolve()
         .then(() => {
           const { id, tenantId } = parsePayload(msg.payload as string);
-          return onId(id, tenantId);
+          return withoutQueryTimeLimit(() => onId(id, tenantId));
         })
         .catch((err: unknown) => {
           console.error("events listener failed to handle notification", err);

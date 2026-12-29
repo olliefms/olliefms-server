@@ -4,7 +4,9 @@ import type { ZodIssue } from "zod";
 import type { InvalidTokenReason } from "../core/auth/issuer.js";
 import { toWire } from "../core/auth/prefix.js";
 import type { Scope } from "../core/auth/scopes.js";
+import { queryTimeLimit } from "../db/timeLimit.js";
 import { bearerChallenge } from "./challenges.js";
+import { pgErrorOf, QUERY_CANCELED } from "./fields.js";
 
 const BASE = "https://olliefms.org/problems/";
 
@@ -190,6 +192,15 @@ export const featureOff = (feature: string) =>
     `Your company has switched ${feature} off. Its records can still be read; an administrator can switch it on again.`,
     { feature },
   );
+// A list's query reached LIST_TIMEOUT_SECONDS. Not a 503 or 504, which clients
+// send again by themselves: the same request would only take as long again.
+export const listTooSlow = () =>
+  new Problem(
+    422,
+    "list-too-slow",
+    "List Too Slow",
+    "This list took too long to read. Narrow it with a filter or a shorter time span, or leave out total or sort.",
+  );
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
@@ -344,6 +355,8 @@ export function problemHandler(err: unknown, c: Context) {
     }
     return new Problem(err.status, "request-error", "Request Error").respond(c);
   }
+  if (queryTimeLimit() !== undefined && pgErrorOf(err).code === QUERY_CANCELED)
+    return listTooSlow().respond(c);
   console.error(err);
   return new Problem(500, "internal", "Internal Server Error").respond(c);
 }

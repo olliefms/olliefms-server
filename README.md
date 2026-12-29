@@ -87,7 +87,7 @@ connection of an instance (it has 10). `LIST_TIMEOUT_SECONDS` (default 10, 0 to
 600, 0 for no limit) is how long one query of a list may run: a longer one is
 stopped and answered 422 `list-too-slow`. `LISTS_AT_ONCE` (default 4, 1 to 100)
 is how many lists one company reads at once on an instance: more wait their
-turn, and one that waits 15 seconds is answered 429 with `Retry-After`. Raise
+turn, and one that waits 8 seconds is answered 429 with `Retry-After`. Raise
 the time if a large company's lists are stopped; it replaces a
 `statement_timeout` of the database or its role for lists only. Reports,
 single records, writes, exports, imports, migrations and jobs are not limited

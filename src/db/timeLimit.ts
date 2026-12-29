@@ -11,3 +11,7 @@ export const queryTimeLimit = (): number | undefined => storage.getStore();
 
 export const withQueryTimeLimit = <T>(ms: number, fn: () => Promise<T>): Promise<T> =>
   storage.run(ms, async () => await fn());
+
+// For work that outlives the request that began it or that others wait for
+// too: a list's limit is not theirs.
+export const withoutQueryTimeLimit = <T>(fn: () => T): T => storage.exit(fn);

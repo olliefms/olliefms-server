@@ -15,23 +15,30 @@ such requests from one company made everybody else on the instance wait.
 - **LL2. A company reads 4 lists at once on an instance** (`LISTS_AT_ONCE`);
   more wait their turn, first come, first served. The time limit alone would
   not do: ten lists of 6 seconds are all under it. Ordinary lists take
-  milliseconds, so nobody notices the turns. A list that waited 15 seconds is
-  answered 429 with `Retry-After`.
+  milliseconds, so nobody notices the turns. A list that waited 8 seconds is
+  answered 429 with `Retry-After`, and one whose caller left gives up its
+  place. Waiting, a page and its total stay under 30 seconds together, when
+  our SDK would give up and ask again.
 - **LL3. A stopped list is a 422 `list-too-slow`** that says what to do:
   filter, shorten the span, leave out `total` or `sort`. Not a 503 or 504,
   which our own SDK and many others send again by themselves, making it worse.
 - **LL4. Lists only.** They are the GET routes that take a `cursor`, found in
   the API document, so a new list and a module's list are limited without
-  anybody remembering to. Single records, reports, writes, exports, imports,
+  anybody remembering to. A one-company server has the same limits, and can
+  raise or turn them off. Single records, reports, writes, exports, imports,
   migrations and jobs keep the database's own setting.
 - **LL5. The pool sets the limit** when it hands out a connection, as it sets
   the tenant, and puts the database's own setting back when the next holder has
   none (`src/db/timeLimit.ts`). No store function passes it along, and no
-  connection carries it to a write.
+  connection carries it to the next request. The three lists that also save
+  or lock something small (notifications, webhooks, sign-in clients) are
+  limited with it: one short transaction, all or nothing. Work a list starts
+  but shares with others, such as trip plans, is not limited.
 - **LL6. `offset` has no maximum.** Skipping costs at most what sorting the
   whole list does, and the time limit covers both.
 
-What this doesn't do: several companies reading long lists at the same moment
+What this doesn't do: a caller without the scope for a list waits its turn
+before the 403, a turn is for the company and not the person, and several companies reading long lists at the same moment
 can still fill an instance, for as long as the limit. More instances, or a
 separate pool for lists, would be next.
 

@@ -10,10 +10,10 @@ import { tooManyRequests } from "./problems.js";
 // company reads only so many lists at once on a server, the others in turn.
 
 // Takes turns by key: at most `most` at once, the rest first come, first
-// served. A wait longer than waitMs gives up.
+// served. A wait longer than waitMs gives up, and so does a caller who left.
 export function turns(most: number, waitMs: number) {
   const lanes = new Map<string, { running: number; waiting: Array<() => void> }>();
-  return async function take(key: string): Promise<(() => void) | undefined> {
+  return async function take(key: string, gone?: AbortSignal): Promise<(() => void) | undefined> {
     const lane = lanes.get(key) ?? { running: 0, waiting: [] };
     lanes.set(key, lane);
     // Whoever is next takes over the turn, so running stays as it is.
@@ -27,21 +27,28 @@ export function turns(most: number, waitMs: number) {
       return leave;
     }
     return new Promise((resolve) => {
-      const mine = () => {
+      const settle = (turn: (() => void) | undefined) => {
         clearTimeout(timer);
-        resolve(leave);
+        gone?.removeEventListener("abort", giveUp);
+        resolve(turn);
       };
-      const timer = setTimeout(() => {
+      const mine = () => settle(leave);
+      const giveUp = () => {
         lane.waiting.splice(lane.waiting.indexOf(mine), 1);
-        resolve(undefined);
-      }, waitMs);
+        settle(undefined);
+      };
+      const timer = setTimeout(giveUp, waitMs);
       lane.waiting.push(mine);
+      if (gone?.aborted) giveUp();
+      else gone?.addEventListener("abort", giveUp, { once: true });
     });
   };
 }
 
-// How long a list waits for its turn before it is told to come back.
-const WAIT_MS = 15_000;
+// How long a list waits for its turn before it is told to come back. With a
+// page and its total at 10 seconds each it stays under the 30 seconds after
+// which our SDK gives up and asks again.
+const WAIT_MS = 8_000;
 export const DEFAULT_LISTS = { timeoutMs: 10_000, atOnce: 4 };
 
 type Document = { paths?: object };
@@ -61,7 +68,7 @@ export function listLimits(
     if (c.get("principal").kind === "anonymous") return next();
     if (!matchedRoutes(c).some((r) => lists.has(r.path))) return next();
     // Many a company's lists end in milliseconds, so waiting is rare.
-    const leave = await take(currentTenantId() ?? "");
+    const leave = await take(currentTenantId() ?? "", c.req.raw.signal);
     if (!leave)
       throw tooManyRequests(
         "Your company is reading many long lists at once. Try again in a few seconds.",

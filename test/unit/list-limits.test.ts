@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { queryTimeLimit, withoutQueryTimeLimit, withQueryTimeLimit } from "../../src/db/timeLimit.js";
 import { turns } from "../../src/http/listLimits.js";
 
 const soon = () => new Promise((r) => setTimeout(r, 5));
+
+describe("the time limit", () => {
+  it("is not carried into work begun without it", async () => {
+    await withQueryTimeLimit(5, async () => {
+      expect(queryTimeLimit()).toBe(5);
+      const shared = await withoutQueryTimeLimit(async () => {
+        await soon();
+        return queryTimeLimit();
+      });
+      expect(shared).toBeUndefined();
+      expect(queryTimeLimit()).toBe(5);
+    });
+  });
+});
 
 describe("turns", () => {
   it("lets a few in at once and the others in order", async () => {
@@ -26,6 +41,20 @@ describe("turns", () => {
     second?.();
     expect(await fourth).toBeTypeOf("function");
     (await third)?.();
+  });
+
+  it("gives up the place of a caller who left", async () => {
+    const take = turns(1, 1000);
+    const first = await take("a");
+    const caller = new AbortController();
+    const second = take("a", caller.signal);
+    const third = take("a");
+    caller.abort();
+    expect(await second).toBeUndefined();
+    expect(await take("a", AbortSignal.abort())).toBeUndefined();
+    first?.();
+    (await third)?.();
+    expect(await take("a")).toBeTypeOf("function");
   });
 
   it("gives up after the wait and keeps the count right", async () => {

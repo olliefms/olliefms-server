@@ -1,6 +1,7 @@
 import { inArray, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { driver, driverHours } from "../db/schema/index.js";
+import { withoutQueryTimeLimit } from "../db/timeLimit.js";
 import { planTrip } from "../hos/trip.js";
 import { Problem } from "../http/problems.js";
 import { currentTenantId } from "../tenancy/context.js";
@@ -101,18 +102,21 @@ function planOnce(db: Pick<Tx, "select" | "execute">, key: string, seen: string,
   const name = `${key} ${seen}`;
   const already = working.get(name);
   if (already) return already;
-  const job = inTurn(async () => {
-    // Planned as of its turn, which may come well after it was asked for.
-    const at = Date.now();
-    const answer = await shortfallOf(db, tripId, new Date(at));
-    kept.delete(key);
-    kept.set(key, { seen, at, fresh: at + FRESH_MS * (1 + Math.random() / 5), answer });
-    for (const oldest of kept.keys()) {
-      if (kept.size <= MAX_KEPT) break;
-      kept.delete(oldest);
-    }
-    return answer;
-  }).finally(() => working.delete(name));
+  // Shared with requests that are no list, so without a list's time limit.
+  const job = withoutQueryTimeLimit(() =>
+    inTurn(async () => {
+      // Planned as of its turn, which may come well after it was asked for.
+      const at = Date.now();
+      const answer = await shortfallOf(db, tripId, new Date(at));
+      kept.delete(key);
+      kept.set(key, { seen, at, fresh: at + FRESH_MS * (1 + Math.random() / 5), answer });
+      for (const oldest of kept.keys()) {
+        if (kept.size <= MAX_KEPT) break;
+        kept.delete(oldest);
+      }
+      return answer;
+    }),
+  ).finally(() => working.delete(name));
   working.set(name, job);
   return job;
 }

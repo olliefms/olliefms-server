@@ -48,7 +48,7 @@ without `rates:read`, a trip's `start` and `end` without its stops, all but `loa
 
 A list whose query runs too long (10 seconds unless the server says otherwise) is stopped: 422 `list-too-slow`. Don't
 send it again as it was: add a filter or a shorter `from` and `to`, or leave out `total` or `sort`. A company reads only
-a few lists at once and the others wait their turn; after 15 seconds of waiting the answer is 429 `too-many-requests`
+a few lists at once and the others wait their turn; after 8 seconds of waiting the answer is 429 `too-many-requests`
 with `Retry-After`. So read lists one after another rather than many at once.
 
 ## Built-in accounts (built-in mode only)
@@ -141,7 +141,7 @@ server register accounts on first use; the token then needs at least one scope w
 `principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider (its
 keys, or its userinfo endpoint while registering a new account): keep the token and retry after `Retry-After`
 seconds. 429 means the client's network sent too many requests of one kind, or you wrote too fast (over 300 writes
-a minute, 1,200 for a service account; reads are free): wait `Retry-After` seconds and retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
+a minute, 1,200 for a service account; reads don't count), or your company is reading too many long lists at once: wait `Retry-After` seconds and retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
 network's recent `invalid_client` and `invalid_grant` answers used up their own allowance), the browser pages as an
 HTML page, and device unlock as problem+json `too-many-requests`. Cache an access token until its `exp` rather than
 fetching one per call. An event stream opened with an access token ends when the token expires, and opening one with a token

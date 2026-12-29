@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
+import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
@@ -21,8 +22,9 @@ import {
 import { address } from "../http/address.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, nothingListed, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, nothingListed, page } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadInvoice, canReadInvoicePdf, canReadInvoices, presentInvoice } from "../policy/invoices.js";
 import { clearPayments, payInFull } from "../receivables/store.js";
@@ -261,6 +263,7 @@ const PaymentBody = z
   .openapi("InvoicePayment");
 
 const ListQuery = listParamsSchema.extend({
+  sort: sortParam(["invoiceNumber", "customerName", "invoicedOn", "dueOn", "balance"]),
   status: z.enum(INVOICE_STATUSES).optional(),
   kind: z.enum(INVOICE_KINDS).optional(),
   supplementsId: idField
@@ -289,12 +292,13 @@ const listRoute = classifyRoute(
     tags: ["invoices"],
     operationId: "invoices.list",
     summary: "List invoices, oldest first",
+    description: "sort by balance needs rates:read (403 insufficient_scope).",
     middleware: [requireScope(SCOPE.loadsRead)],
     request: { query: ListQuery },
     responses: {
       200: {
         description: "Invoices",
-        content: json(pageSchema(Invoice)),
+        content: json(sortedPageSchema(Invoice)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
@@ -560,8 +564,21 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, status, kind, supplementsId, overdue, customerId, loadId, q } =
-      c.req.valid("query");
+    const {
+      limit,
+      offset,
+      total,
+      cursor,
+      sort,
+      status,
+      kind,
+      supplementsId,
+      overdue,
+      customerId,
+      loadId,
+      q,
+    } = c.req.valid("query");
+    if (sort?.endsWith("balance")) assertStillHolds(p, SCOPE.ratesRead, c.get("scopePrefix"));
     const today = await fleetToday(deps.db, new Date());
     const rows = canReadInvoices(p)
       ? await listInvoices(deps.db, {
@@ -575,9 +592,9 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
           loadId,
           q,
           ...(overdue ? { overdueOn: today } : {}),
-          ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+          ...placeOf({ cursor, sort }),
         })
-      : nothingListed({ limit, total });
+      : nothingListed({ limit, total, sort: sort && { name: sort } });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentInvoice(p, row, today) as InvoiceBody), ...more }, 200);
   });

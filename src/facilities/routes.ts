@@ -8,9 +8,10 @@ import type { Tx } from "../db/client.js";
 import { type FacilityContact, STOP_TYPES, TIMEZONE_SOURCES, WEEKDAYS } from "../db/schema/index.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadFacility, presentFacility } from "../policy/facilities.js";
@@ -365,6 +366,7 @@ const PatchBody = z
   .openapi("FacilityPatch");
 
 const ListQuery = listParamsSchema.extend({
+  sort: sortParam(["name", "city"]),
   archived: archivedFilter,
   q: singleLine(200)
     .optional()
@@ -404,7 +406,7 @@ const listRoute = classifyRoute(
         description: "Facilities",
         content: {
           "application/json": {
-            schema: pageSchema(Facility),
+            schema: sortedPageSchema(Facility),
           },
         },
       },
@@ -566,7 +568,7 @@ const contactsOf = (list: z.infer<typeof contacts> | undefined): FacilityContact
 export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, archived, q, state, tag } = c.req.valid("query");
+    const { limit, offset, total, cursor, sort, archived, q, state, tag } = c.req.valid("query");
     const rows = await listFacilities(deps.db, {
       limit,
       offset,
@@ -575,7 +577,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       q,
       state,
       tag,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentFacility(p, row) as FacilityBody), ...more }, 200);

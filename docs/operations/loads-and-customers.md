@@ -264,6 +264,9 @@ journal itself stores them, so anyone with database access sees them.
   `docs/operations/trips.md`; trips' ETAs count only for a caller with
   `trips:read` and `stops:read`).
 - The latest loads first: `GET /v1/loads?order=newest` (by when they were made).
+- Sorted by a column: `sort=loadNumber`, `customerName`, `firstAppointment`,
+  `lastAppointment` or `rateTotal` (needs `rates:read`), with `-` in front the
+  other way round. It replaces `order`.
 - A load by what you know of it: `GET /v1/loads?q=<text>`, over the load number,
   the customer's reference and name, the trip number, and stop references,
   labels and places.

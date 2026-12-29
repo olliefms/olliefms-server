@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { driver, principal, settlement, truckSeat } from "../db/schema/index.js";
@@ -15,6 +15,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
+import { byDay, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { assertPlanOpen, planForNew } from "../payPlans/store.js";
 import { keepingFirstDays } from "../perDiem/terms.js";
@@ -380,17 +381,24 @@ const paidBy = (planId: string) => sql`coalesce(driver.pay_plan_id,
   (select f.pay_plan_id from fleet f where f.id = driver.fleet_id),
   (select p.id from pay_plan p where p.is_default)) = ${planId}`;
 
+// What the list can be sorted by (src/http/sorting.ts).
+const DRIVER_SORTS = {
+  name: [naturally(driver.name)],
+  licenseExpiresOn: [byDay(driver.licenseExpiresOn)],
+  medicalCardExpiresOn: [byDay(driver.medicalCardExpiresOn)],
+};
+
 export async function listDrivers(
   db: Pick<Tx, "select">,
-  q: Paging & {
-    after?: string | undefined;
-    archived: "false" | "true" | "any";
-    q?: string | undefined;
-    terminalId?: string | undefined;
-    fleetId?: string | undefined;
-    payPlanId?: string | undefined;
-    classification?: string | undefined;
-  },
+  q: Paging &
+    Place & {
+      archived: "false" | "true" | "any";
+      q?: string | undefined;
+      terminalId?: string | undefined;
+      fleetId?: string | undefined;
+      payPlanId?: string | undefined;
+      classification?: string | undefined;
+    },
 ): Promise<Listed<DriverWithSeat>> {
   const filters = and(
     q.archived === "false" ? isNull(driver.archivedAt) : undefined,
@@ -401,16 +409,18 @@ export async function listDrivers(
     q.payPlanId ? paidBy(q.payPlanId) : undefined,
     q.classification ? eq(driver.classification, q.classification) : undefined,
   );
+  const by = sorting(driver.id, DRIVER_SORTS, q);
   const rows = await db
-    .select({ row: driver, truckId: currentTruck })
+    .select({ row: driver, truckId: currentTruck, key: by.key })
     .from(driver)
-    .where(and(filters, q.after ? gt(driver.id, q.after) : undefined))
-    .orderBy(asc(driver.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
   return {
     rows: rows.map((r) => ({ ...r.row, truckId: r.truckId })),
     total: await countOf(db, q, driver, filters),
+    ...sortedBy(q, rows),
   };
 }
 

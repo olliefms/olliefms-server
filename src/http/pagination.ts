@@ -39,7 +39,13 @@ export type Paging = { limit: number; offset?: number | undefined; total?: boole
 
 // One page of a list, one row more than limit when there is more, and how
 // many records the whole list has when that was asked.
-export type Listed<T> = { rows: T[]; total?: number | undefined };
+export type Listed<T> = {
+  rows: T[];
+  total?: number | undefined;
+  // How they were sorted, when a field was asked for (./sorting.ts): each
+  // row's place in that order.
+  sort?: { name: string; keys: Array<Array<string | null>> } | undefined;
+};
 
 export const cursorPageSchema = <T extends z.ZodTypeAny>(item: T) =>
   z.object({ items: z.array(item), nextCursor: z.string().nullable() });
@@ -66,7 +72,11 @@ export async function countOf(
 }
 
 // For a caller who may see nothing on the list.
-export const nothingListed = (q: Paging): Listed<never> => ({ rows: [], total: q.total ? 0 : undefined });
+export const nothingListed = (q: Paging & { sort?: { name: string } | undefined }): Listed<never> => ({
+  rows: [],
+  total: q.total ? 0 : undefined,
+  ...(q.sort ? { sort: { name: q.sort.name, keys: [] } } : {}),
+});
 
 export function encodeCursor(obj: Record<string, unknown>): string {
   return Buffer.from(JSON.stringify(obj)).toString("base64url");
@@ -80,7 +90,8 @@ export function decodeCursor<T = Record<string, unknown>>(s: string): T {
   }
 }
 
-const idCursorSchema = z.object({ id: z.string().regex(UUID_RE) });
+// A sorted page's cursor names its sort, and is no place in a list by id.
+const idCursorSchema = z.object({ id: z.string().regex(UUID_RE), sort: z.undefined().optional() });
 
 // For a list ordered by a uuid id.
 export function decodeIdCursor(s: string): { id: string } {
@@ -92,12 +103,20 @@ export function decodeIdCursor(s: string): { id: string } {
 }
 
 export function page<T>(
-  { rows, total }: Listed<T>,
+  { rows, total, sort }: Listed<T>,
   limit: number,
   toCursor: (row: T) => Record<string, unknown>,
 ) {
   const items = rows.slice(0, limit);
   const last = items.at(-1);
-  const nextCursor = rows.length > limit && last ? encodeCursor(toCursor(last)) : null;
-  return { items, nextCursor, ...(total === undefined ? {} : { total }) };
+  const place = last && toCursor(last);
+  // A sorted list's cursor is the record's id and its place in the sort.
+  const cursor = place && sort ? { id: place.id, sort: sort.name, key: sort.keys[items.length - 1] } : place;
+  const nextCursor = rows.length > limit && cursor ? encodeCursor(cursor) : null;
+  return {
+    items,
+    nextCursor,
+    ...(total === undefined ? {} : { total }),
+    ...(sort ? { sort: sort.name } : {}),
+  };
 }

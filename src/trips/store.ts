@@ -1,14 +1,11 @@
 import {
   and,
   asc,
-  desc,
   eq,
   exists,
-  gt,
   inArray,
   isNotNull,
   isNull,
-  lt,
   ne,
   notInArray,
   or,
@@ -63,7 +60,7 @@ import { featureOn, featuresOff } from "../features/store.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND, TRIP_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import type { ListOrder, TimeWindow } from "../http/listFilters.js";
+import type { TimeWindow } from "../http/listFilters.js";
 import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import {
   assetUnavailable,
@@ -82,6 +79,7 @@ import {
   tripNumberTaken,
   tripState,
 } from "../http/problems.js";
+import { byInstant, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
@@ -640,20 +638,19 @@ export async function findTrip(db: Pick<Tx, "select">, id: string): Promise<Trip
   return (await withChildren(db, rows))[0];
 }
 
-export type TripListQuery = Paging & {
-  after?: string | undefined;
-  order?: ListOrder | undefined;
-  statuses?: TripStatus[] | undefined;
-  window?: TimeWindow | undefined;
-  // Text to find; stops: also in what only the trip's stops show.
-  search?: { text: string; stops: boolean } | undefined;
-  driverId?: string | undefined;
-  truckId?: string | undefined;
-  loadId?: string | undefined;
-  fleetId?: string | undefined;
-  // Only the trips of this driver or truck (own reach), or none.
-  owner?: { driverId: string } | { truckId: string } | "none" | undefined;
-};
+export type TripListQuery = Paging &
+  Place & {
+    statuses?: TripStatus[] | undefined;
+    window?: TimeWindow | undefined;
+    // Text to find; stops: also in what only the trip's stops show.
+    search?: { text: string; stops: boolean } | undefined;
+    driverId?: string | undefined;
+    truckId?: string | undefined;
+    loadId?: string | undefined;
+    fleetId?: string | undefined;
+    // Only the trips of this driver or truck (own reach), or none.
+    owner?: { driverId: string } | { truckId: string } | "none" | undefined;
+  };
 
 const carriesLoad = (db: Pick<Tx, "select">, loadId: string | SQL) =>
   exists(
@@ -673,9 +670,23 @@ const inFleet = (db: Pick<Tx, "select">, fleetId: string) => {
   return or(inArray(trip.driverId, crew), inArray(trip.coDriverId, crew), inArray(trip.truckId, units));
 };
 
+// When the truck reached a trip's first or last stop, or else is to: by its
+// appointment, or its ETA where it has none. A skipped stop doesn't count.
+const timeAt = (
+  way: SQL,
+) => sql`(select coalesce(ts.actual_arrival, ts.appointment_start, ls.appointment_start, ts.eta)
+  from ${tripStop} ts left join ${loadStop} ls on ls.id = ts.load_stop_id
+  where ts.trip_id = ${trip}.id and ts.skipped_at is null order by ts.position ${way} limit 1)`;
+
+// What the list can be sorted by (src/http/sorting.ts).
+const TRIP_SORTS = {
+  tripNumber: [naturally(trip.tripNumber)],
+  start: [byInstant(timeAt(sql`asc`))],
+  end: [byInstant(timeAt(sql`desc`))],
+};
+
 export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<Listed<TripRecord>> {
   if (q.owner === "none") return nothingListed(q);
-  const newest = q.order === "newest";
   const owner = q.owner
     ? "driverId" in q.owner
       ? ofDriver(q.owner.driverId)
@@ -691,14 +702,22 @@ export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promi
     q.window ? inWindow(q.window, new Date()) : undefined,
     q.search ? tripMatches(q.search.text, q.search.stops) : undefined,
   );
+  const by = sorting(trip.id, TRIP_SORTS, q);
   const rows = await db
-    .select()
+    .select({ row: trip, key: by.key })
     .from(trip)
-    .where(and(filters, q.after ? (newest ? lt : gt)(trip.id, q.after) : undefined))
-    .orderBy(newest ? desc(trip.id) : asc(trip.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withChildren(db, rows), total: await countOf(db, q, trip, filters) };
+  return {
+    rows: await withChildren(
+      db,
+      rows.map((r) => r.row),
+    ),
+    total: await countOf(db, q, trip, filters),
+    ...sortedBy(q, rows),
+  };
 }
 
 // ---- checks ----

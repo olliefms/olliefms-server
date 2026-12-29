@@ -28,6 +28,7 @@ import { lockFleet } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
+import { byAmount, byDay, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { daysToClose, FROM_PAY } from "../perDiem/statement.js";
 import {
@@ -222,12 +223,20 @@ export async function findSettlement(
   return row ? recordOf(db, row) : undefined;
 }
 
-export type SettlementQuery = Paging & {
-  after?: string | undefined;
-  driverId?: string | undefined;
-  status?: "draft" | "approved" | "paid" | undefined;
-  // A driver's own: approved and paid only.
-  own?: string | "none" | undefined;
+export type SettlementQuery = Paging &
+  Place & {
+    driverId?: string | undefined;
+    status?: "draft" | "approved" | "paid" | undefined;
+    // A driver's own: approved and paid only.
+    own?: string | "none" | undefined;
+  };
+
+// What the list can be sorted by (src/http/sorting.ts).
+const SETTLEMENT_SORTS = {
+  payDate: [byDay(settlement.payDate)],
+  driverName: [naturally(sql`(select d.name from ${driver} d where d.id = ${settlement}.driver_id)`)],
+  // A draft has none stored: it is worked out as it is read.
+  netPay: [byAmount(settlement.netPay)],
 };
 
 export async function listSettlements(
@@ -240,16 +249,18 @@ export async function listSettlements(
     q.driverId ? eq(settlement.driverId, q.driverId) : undefined,
     q.status ? eq(settlement.status, q.status) : undefined,
   );
+  const by = sorting(settlement.id, SETTLEMENT_SORTS, { ...q, order: "newest" });
   const rows = await db
-    .select()
+    .select({ row: settlement, key: by.key })
     .from(settlement)
-    .where(and(filters, q.after ? lt(settlement.id, q.after) : undefined))
-    .orderBy(desc(settlement.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
   return {
-    rows: await Promise.all(rows.map((r) => recordOf(db, r))),
+    rows: await Promise.all(rows.map((r) => recordOf(db, r.row))),
     total: await countOf(db, q, settlement, filters),
+    ...sortedBy(q, rows),
   };
 }
 

@@ -35,6 +35,17 @@ page by its number; with `cursor` it is a 400. To read a whole list use the curs
 an offset finds. Events, positions, facility tips, an account's ledger and suggested bank matches ignore `total` and
 `offset`.
 
+Ten lists take `sort`, a field's name, or with `-` in front the other way round: trucks and trailers `unitNumber`,
+`inspectionDueOn`, `registrationExpiresOn`; drivers `name`, `licenseExpiresOn`, `medicalCardExpiresOn`; customers `name`;
+facilities `name`, `city` (then state); loads `loadNumber`, `customerName`, `firstAppointment`, `lastAppointment` (of the
+first and last stop), `rateTotal`; trips `tripNumber`, `start`, `end` (the first and last stop not skipped: when reached,
+else its appointment, else its ETA); invoices `invoiceNumber`, `customerName` (as billed), `invoicedOn`, `dueOn`,
+`balance`; settlements `payDate`, `driverName`, `netPay` (drafts last); inspections `inspectedAt`. Text sorts ignoring
+case with its numbers as numbers (9 before 10), records without a value come last either way, equal ones oldest first.
+It replaces `order`, works with the filters, `offset` and `cursor` (400 invalid-cursor for a cursor from another order),
+and the answer repeats it as `sort`. An unknown field is a 400; one the caller isn't shown (`rateTotal` and `balance`
+without `rates:read`, a trip's `start` and `end` without its stops, all but `loadNumber` with `loads:read:self`) a 403.
+
 ## Built-in accounts (built-in mode only)
 
 /v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
@@ -526,7 +537,7 @@ PUT /v1/trucks/{id}/roster `{driverIds}` seats drivers in a truck: none, one or 
 roster: a driver seated in another truck moves here, and one left out is unseated. PUT /v1/trucks/{id}/trailers
 `{trailerIds, dropFacilityId?}` sets the trailers it pulls, front to back, up to three, the same way; a trailer left
 out is dropped, at `dropFacilityId` when given (an active facility, else 409 `facility-unavailable`), and a trailer
-not hooked shows `droppedAt` and `droppedFacilityId` from its last drop. Both bodies take `effectiveAt?`, an
+not hooked shows `droppedAt`, `droppedFacilityId` and, with `facilities:read`, `droppedFacility {id, name, city, state}` from its last drop. Both bodies take `effectiveAt?`, an
 ISO time when a change entered late took effect: up to 7 days back (400 beyond, or in the future), and never before
 the last change recorded for the truck or anyone or anything named (409 `roster-history-conflict`). Both need `assets:write` and
 answer with the truck, whose `driverIds` and `trailerIds` are what is seated and hooked now (a trailer's `truckId`

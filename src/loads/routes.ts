@@ -31,7 +31,6 @@ import {
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import {
-  decodeOrderedCursor,
   orderedCursor,
   orderParam,
   statusesParam,
@@ -40,8 +39,9 @@ import {
   windowOf,
   windowParams,
 } from "../http/listFilters.js";
-import { listParamsSchema, page, pageSchema } from "../http/pagination.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
 import { canReadPositions } from "../policy/positions.js";
@@ -549,6 +549,7 @@ const ListQuery = listParamsSchema
         "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom",
     }),
     order: orderParam,
+    sort: sortParam(["loadNumber", "customerName", "firstAppointment", "lastAppointment", "rateTotal"]),
   })
   .refine(windowInOrder, WINDOW_ORDER)
   .refine((q) => !q.pickupFrom || !q.pickupTo || q.pickupFrom <= q.pickupTo, {
@@ -590,12 +591,13 @@ const listRoute = classifyRoute(
     responses: {
       200: {
         description: "Loads",
-        content: json(pageSchema(Load)),
+        content: json(sortedPageSchema(Load)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
-        "A filter other than paging and order with loads:read:self only (insufficient_scope naming loads:read): which " +
-          "loads match would show fields the caller does not see",
+        "A filter other than paging and order, or a sort other than loadNumber, with loads:read:self only " +
+          "(insufficient_scope naming loads:read): which loads match, or their order, would show fields the caller " +
+          "does not see. Also sort=rateTotal without rates:read",
       ),
     },
   }),
@@ -881,6 +883,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       from,
       to,
       order,
+      sort,
     } = c.req.valid("query");
     const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
       loadReach(p),
@@ -895,16 +898,19 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     // filter on anything else would tell it the rest by what matches.
     if (
       carrier !== undefined &&
-      [status, customerId, facilityId, tag, q, pickupFrom, pickupTo, from, to].some((f) => f !== undefined)
+      ([status, customerId, facilityId, tag, q, pickupFrom, pickupTo, from, to].some(
+        (f) => f !== undefined,
+      ) ||
+        (sort && !sort.endsWith("loadNumber")))
     ) {
       throw insufficientScope(SCOPE.loadsRead, c.get("scopePrefix"));
     }
+    if (sort?.endsWith("rateTotal")) assertStillHolds(p, SCOPE.ratesRead, c.get("scopePrefix"));
     const window = windowOf({ from, to });
     const rows = await listLoads(deps.db, {
       limit,
       offset,
       total,
-      order,
       statuses: status,
       window: window && { ...window, etas: tripReach(p).kind === "all" && showsListedStops(p) },
       customerId,
@@ -914,7 +920,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       pickupFrom,
       pickupTo,
       carrier,
-      ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
+      ...placeOf({ cursor, sort, order }),
     });
     const { items, ...more } = page(rows, limit, (row) => orderedCursor(row.id, order));
     const suggested = await suggestions(p, items);

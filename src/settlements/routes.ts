@@ -22,6 +22,7 @@ import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { countNow } from "../perDiem/count.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -564,10 +565,11 @@ const listSettlementsRoute = classifyRoute(
       query: listParamsSchema.extend({
         driverId: idField.optional(),
         status: z.enum(SETTLEMENT_STATUSES).optional(),
+        sort: sortParam(["payDate", "driverName", "netPay"]),
       }),
     },
     responses: {
-      200: ok("Statements", pageSchema(Settlement)),
+      200: ok("Statements", sortedPageSchema(Settlement)),
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
@@ -1096,7 +1098,7 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
       driverId: q.driverId,
       status: q.status,
       own: settlementListFilter(p),
-      ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
+      ...placeOf({ cursor: q.cursor, sort: q.sort }),
     });
     const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((r) => presentSettlement(p, r) as SettlementBody), ...more }, 200);

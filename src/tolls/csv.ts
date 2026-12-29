@@ -237,7 +237,7 @@ const STATED = /^([A-Za-z]{2})[\s-]+([A-Za-z0-9][A-Za-z0-9 -]*)$/;
 // What files write in a cell with nothing to say.
 const NOTHING = /^(-+|\u2013|\u2014|n\/?a)$/i;
 const TOTAL = /^\W*(grand|sub|total|summary|statement|balance|page|end|report)/i;
-const RETURNED = /return|revers|refund|declin|charge.?back|nsf|void/i;
+const RETURNED = /return|revers|refund|declin|charge.?back|\bnsf\b|\bvoid/i;
 const PAID_IN = /replenish|top.?up|(^|\W)(pre.?payment|payment|deposit)(\W|$)/i;
 const FEE = /(^|\W)(fees?|service charge|penalty|statement charge)(\W|$)/i;
 
@@ -283,7 +283,11 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
   // Under "tag/plate" whatever is no tag is a plate. Under "transponder" only
   // what has letters in it, and only when plates have no column of their own.
   const eitherOne = /plate/.test(heading("tag"));
-  const isPlate = (s: string) => !isTag(s) && (eitherOne || (c.plate === undefined && /[A-Za-z]/.test(s)));
+  const isPlate = (s: string) =>
+    !isTag(s) &&
+    (eitherOne ||
+      // A column somebody named is believed, but for a plate with its state in front.
+      (c.plate === undefined && (given?.tag === undefined ? /[A-Za-z]/.test(s) : STATED.test(s))));
   type Raw = {
     row: number;
     type: string;
@@ -378,12 +382,15 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
       : { negative: format.negative, sure: true };
   const { negative } = sign;
   const cost = (n: number) => (negative ? -n : n) || 0;
+  // Payments that all go one way are all paid in, whichever way that is.
+  const bothWays = waysOf(raw.filter(paidIn)).size > 1;
+  const asWritten = (r: Raw) => negative && (bothWays || /deposit/i.test(r.type));
   const charges: TollLine[] = [];
   const payments: PaymentLine[] = [];
   for (const r of raw) {
     if (paidIn(r)) {
       payments.push({
-        cents: RETURNED.test(r.type) ? -Math.abs(r.cents) : negative ? r.cents : Math.abs(r.cents),
+        cents: RETURNED.test(r.type) ? -Math.abs(r.cents) : asWritten(r) ? r.cents : Math.abs(r.cents),
         paidOn: r.line.occurredOn,
         reference: r.line.reference,
         note: clean(r.type, 200) || null,
@@ -398,20 +405,25 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
   return { charges, payments, negative: sign.sure ? negative : undefined };
 }
 
+const waysOf = (paid: Array<{ type: string; cents: number }>) =>
+  // Those that say which way they go; a deposit may be either's.
+  new Set(paid.filter((p) => !RETURNED.test(p.type) && !/deposit/i.test(p.type)).map((p) => p.cents > 0));
+
 // Whether a file writes tolls below zero, as a statement does, when the account
 // hasn't shown it yet. A guess the wrong way turns costs into credits, so a file
 // that leaves it open is not read, and one of a few lines settles nothing for
 // the next.
 function signOf(tolls: number[], paid: Array<{ type: string; cents: number }>) {
   const below = tolls.filter((n) => n < 0).length;
-  if (!below) return { negative: false, sure: tolls.length >= 10 };
-  // Money paid in goes the other way from tolls. A deposit may be either's.
-  const ways = new Set(
-    paid.filter((p) => !RETURNED.test(p.type) && !/deposit/i.test(p.type)).map((p) => p.cents > 0),
-  );
-  if (ways.size === 1) return { negative: ways.has(true), sure: true };
-  if (tolls.length >= 10 && below >= tolls.length * 0.8) return { negative: true, sure: true };
-  if (tolls.length >= 10 && below <= tolls.length * 0.2) return { negative: false, sure: true };
+  const many = tolls.length >= 10;
+  if (!below) return { negative: false, sure: many };
+  // Payments that go the other way from most tolls bear them out. Those that go
+  // the same way say nothing: some files write everything above zero.
+  const ways = waysOf(paid);
+  const most = below * 2 > tolls.length;
+  if (ways.size === 1 && ways.has(most) && below * 2 !== tolls.length) return { negative: most, sure: true };
+  if (many && below >= tolls.length * 0.8) return { negative: true, sure: true };
+  if (many && below <= tolls.length * 0.2) return { negative: false, sure: true };
   throw new TollCsvError(
     "Some amounts are below zero, and it isn't clear whether those are tolls or money back; say with format.negative",
   );

@@ -70,7 +70,8 @@ are kept until their file is taken out, are part of the
    One for each trip; without a trip, one for each vehicle, driver and month. They
    are submitted for [review](expenses.md#life-of-an-expense). `left` says what
    was not booked and why. Money back (`credits`) comes off the largest expense
-   being made for the same vehicle and driver, and waits when there is none. To take
+   being made for the same vehicle and driver, and waits when there is none. Money back for a toll that is disputed or to
+   check waits with that toll. To take
    it off an expense made before, void that one and book again.
 
 `GET /v1/tolls/totals?from=…&to=…&groupBy=plaza` adds tolls up by `plaza`,

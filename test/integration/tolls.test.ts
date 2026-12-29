@@ -276,6 +276,8 @@ describe("tolls", () => {
     // Left out until someone has looked; naming the truck settles it.
     const trial = await book({ importId: file.id, dryRun: true });
     expect(trial.left).toMatchObject({ unmatched: 1, toCheck: 1 });
+    const named = await ok(send(owner, "PATCH", `/v1/tolls/charges/${by.P5?.id}`, { driverId: olga.id }));
+    expect(named).toMatchObject({ driverId: olga.id, flags: ["wrong_vehicle"] });
     const fixed = await ok(
       send(owner, "PATCH", `/v1/tolls/charges/${by.P5?.id}`, { truckId: olgas.truck.id }),
     );
@@ -348,6 +350,10 @@ describe("tolls", () => {
         .sort(),
     ).toEqual([[], ["duplicate"]]);
     expect(await charges(`importId=${file.id}&status=to_check`)).toHaveLength(3);
+    expect(await charges("flag=truck_parked")).toHaveLength(1);
+    // Positions are pruned in time; what they said stays.
+    await t.db.delete(position).where(eq(position.truckId, truck.id));
+    await ok(send(owner, "POST", "/v1/tolls/match", {}));
     expect(await charges("flag=truck_parked")).toHaveLength(1);
     await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
   });
@@ -527,6 +533,50 @@ describe("tolls", () => {
     expect(trial).toMatchObject({ amount: 11, left: { credits: 0 } });
     expect(trial.groups).toHaveLength(1);
     await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("flags the open one when the same crossing is booked already", async () => {
+    const late = await bring([
+      { amount: 61, occurredAt: minutes(501), exitPlaza: "B1", plate: "99Q111", plateState: "TN" },
+    ]);
+    const first = await bring([
+      { amount: 61, occurredAt: minutes(500), exitPlaza: "B1", tagNumber: "0041000002" },
+    ]);
+    const made = await book({ importId: first.id, evenIfEntered: true });
+    await ok(send(owner, "PATCH", `/v1/trucks/${olgas.truck.id}`, { plate: "99Q 111", plateState: "TN" }));
+    await ok(send(owner, "POST", "/v1/tolls/match", {}));
+    const [open] = await charges(`importId=${late.id}`);
+    expect(open?.truckId).toBe(olgas.truck.id);
+    expect(open?.flags).toContain("duplicate");
+    await ok(send(owner, "DELETE", `/v1/expenses/${made.groups[0]?.expenseId}`), 204);
+    for (const f of [late, first]) await ok(send(owner, "DELETE", `/v1/tolls/imports/${f.id}`), 204);
+  });
+
+  it("keeps the refund of a disputed toll off good ones", async () => {
+    const file = await bring([
+      { amount: 30, occurredAt: minutes(600), exitPlaza: "R1", tagNumber: "0041000002" },
+      { amount: 50, occurredAt: minutes(610), exitPlaza: "R2", tagNumber: "0041000002" },
+      { amount: -30, occurredAt: minutes(620), exitPlaza: "R1", tagNumber: "0041000002" },
+    ]);
+    const bad = (await charges(`importId=${file.id}&q=R1`)).find((c) => c.amount === 30);
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${bad?.id}`, { review: "disputed" }));
+    const trial = () => book({ importId: file.id, dryRun: true });
+    expect(await trial()).toMatchObject({ amount: 50, left: { credits: 1, disputed: 1 } });
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${bad?.id}`, { review: "ok" }));
+    expect(await trial()).toMatchObject({ amount: 50, left: { credits: 0, disputed: 0 } });
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
+  it("puts an amount back past files taken out in any order", async () => {
+    const at = minutes(700);
+    const file = (amount: number) =>
+      bring([{ amount, occurredAt: at, exitPlaza: "U9", tagNumber: "0041000002", reference: "TX-900009" }]);
+    const [one, two, three] = [await file(10), await file(100), await file(120)];
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${two.id}`), 204);
+    expect((await charges("q=U9"))[0]?.amount).toBe(120);
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${three.id}`), 204);
+    expect((await charges("q=U9"))[0]?.amount).toBe(10);
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${one.id}`), 204);
   });
 
   it("keeps the paper behind a deduction, and the payer", async () => {

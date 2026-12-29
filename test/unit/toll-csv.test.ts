@@ -131,6 +131,24 @@ describe("toll files", () => {
     ]);
   });
 
+  it("is not misled by a payment written the same way as the tolls", () => {
+    const rows = (sign: string) =>
+      Array.from({ length: 20 }, (_, i) => `12/03/2026,12345678,P${i},TOLL,${sign}10.00`);
+    const read = (lines: string[]) => readTolls(["Date,Tag,Plaza,Type,Amount", ...lines].join("\n"), NY);
+    const plus = read([
+      ...rows(""),
+      "12/04/2026,,,Funds Transfer Payment,500",
+      "12/04/2026,12345678,P1,CREDIT,-10",
+    ]);
+    expect(plus.negative).toBe(false);
+    expect(plus.charges.reduce((n, c) => n + c.cents, 0)).toBe(19000);
+    expect(plus.payments[0]?.cents).toBe(50000);
+    const minus = read([...rows("-"), "12/04/2026,,,Payment,-500"]);
+    expect(minus.negative).toBe(true);
+    expect(minus.charges.reduce((n, c) => n + c.cents, 0)).toBe(20000);
+    expect(minus.payments[0]?.cents).toBe(50000);
+  });
+
   it("tells plates from tags by the heading, and skips blanks and totals", () => {
     const one = (text: string, format = {}) => readTolls(text, NY, format).charges;
     expect(
@@ -139,6 +157,11 @@ describe("toll files", () => {
     expect(
       one("When,What,Cost\n12/03/2026,TN 77K1234,5", { columns: { date: "When", tag: "What", amount: 3 } }),
     ).toMatchObject([{ tagNumber: null, plate: "77K1234", plateState: "TN" }]);
+    expect(
+      one("When,What,Cost\n12/03/2026,TXTAG-1234567,5", {
+        columns: { date: "When", tag: "What", amount: "Cost" },
+      }),
+    ).toMatchObject([{ tagNumber: "TXTAG-1234567", plate: null }]);
     expect(one("Transaction Date,Posting Date,Tag,Amount\n-,12/05/2026,12345678,5")).toMatchObject([
       { occurredOn: "2026-12-05" },
     ]);

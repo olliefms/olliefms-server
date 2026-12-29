@@ -566,33 +566,49 @@ export async function undoImport(tx: Tx, actor: SignedIn, id: string): Promise<I
   if (held?.n) {
     throw tollState(`${held.n} of its tolls are part of an expense; delete or void those expenses first`);
   }
-  // Amounts it changed go back, unless a later file changed them again.
-  const changed = row.changes.length
-    ? await tx
-        .select({ id: tollCharge.id, amount: tollCharge.amount, open: sql<boolean>`${unbooked}` })
-        .from(tollCharge)
-        .where(
-          inArray(
-            tollCharge.id,
-            row.changes.map((c) => c.id),
-          ),
-        )
-    : [];
-  const now = new Map(changed.map((c) => [c.id, c]));
-  const back = row.changes.filter((c) => {
-    const there = now.get(c.id);
-    return there && cents(there.amount) === c.to;
-  });
-  if (back.some((c) => !now.get(c.id)?.open)) {
-    throw tollState(
-      "It changed the amount of tolls that are part of an expense since; delete or void those expenses first",
-    );
+  // Amounts it changed go back. One a later file changed again stays, and that
+  // file's own undoing then goes back past this one.
+  const back = new Map(row.changes.map((c) => [c.id, c]));
+  if (back.size) {
+    const later = await tx
+      .select({ id: tollImport.id, changes: tollImport.changes })
+      .from(tollImport)
+      .where(
+        and(
+          eq(tollImport.accountId, row.accountId),
+          gt(tollImport.id, id),
+          sql`jsonb_array_length(${tollImport.changes}) > 0`,
+        ),
+      )
+      .orderBy(asc(tollImport.id));
+    for (const l of later) {
+      let touched = false;
+      const changes = l.changes.map((c) => {
+        const mine = back.get(c.id);
+        if (!mine) return c;
+        back.delete(c.id);
+        touched = true;
+        return { ...c, from: mine.from };
+      });
+      if (touched) await tx.update(tollImport).set({ changes }).where(eq(tollImport.id, l.id));
+    }
+  }
+  if (back.size) {
+    const [counted] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(tollCharge)
+      .where(and(inArray(tollCharge.id, [...back.keys()]), sql`not ${unbooked}`));
+    if (counted?.n) {
+      throw tollState(
+        "It changed the amount of tolls that are part of an expense since; delete or void those expenses first",
+      );
+    }
   }
   const gone = await tx
     .delete(tollCharge)
     .where(eq(tollCharge.importId, id))
     .returning({ on: tollCharge.occurredOn });
-  for (const c of back) {
+  for (const c of back.values()) {
     await tx
       .update(tollCharge)
       .set({ amount: dollars(c.from), ...unlooked })
@@ -603,17 +619,14 @@ export async function undoImport(tx: Tx, actor: SignedIn, id: string): Promise<I
   emit(tx, actor, TOLL_ACCOUNT_KIND, "import_undone", row.accountId, {
     importId: id,
     removed: gone.length,
-    restored: back.length,
+    restored: back.size,
   });
   // Those called a duplicate of one that goes are judged again.
   await judgeDoubles(
     tx,
     gone.map((g) => g.on),
   );
-  await rematch(
-    tx,
-    back.map((c) => c.id),
-  );
+  await rematch(tx, [...back.keys()]);
   return row;
 }
 
@@ -847,6 +860,14 @@ export async function updateCharge(
       tripId: input.tripId === undefined ? crew.tripId : input.tripId,
       matchedBy: "person",
     });
+    // A vehicle named settles which it was; another truck was elsewhere itself.
+    const named = input.truckId !== undefined || input.trailerId !== undefined;
+    const gone: TollFlag[] = [
+      ...(named ? (["wrong_vehicle"] as const) : []),
+      ...(set.truckId !== before.truckId ? (["truck_elsewhere", "truck_parked"] as const) : []),
+    ];
+    if (gone.length) set.flags = before.flags.filter((f) => !gone.includes(f));
+    if (set.truckId !== before.truckId) set.confirmed = false;
   } else if (input.rematch) set.matchedBy = null;
   // Someone else's now: what was found right of it before says nothing.
   if (whose.length && before.review === "ok") Object.assign(set, unlooked);

@@ -67,7 +67,7 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   is charged to them by the usual rule. The plazas count as the paper behind a
   deduction (49 CFR 376.12(h) asks for how it was worked out). The statement itself is
   never linked to a driver's expense: it shows other drivers' tolls. Money back for a
-  trip already booked comes off another expense of the same vehicle and driver.
+  trip already booked comes off another expense of the same vehicle and driver; for one held back, it waits too.
 - **TL10. Not twice.** Where a toll expense without plazas is there already for
   the same trip, or the same truck and days, making expenses stops and names it.
   Tolls can be put under that expense instead, when they come to its amount to the

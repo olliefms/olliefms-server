@@ -5,6 +5,7 @@ import { createExpense, type ExpenseWriter, liveDocumentCount, payEffectOf } fro
 import { fleetToday } from "../fleet/common.js";
 import { cents } from "../loads/store.js";
 import { assertNotSettled } from "../settlements/lock.js";
+import { plateKeyOf } from "./csv.js";
 import { type ChargeRow, unbooked } from "./match.js";
 import {
   type ChargeQuery,
@@ -91,13 +92,15 @@ export async function bookTolls(
     .from(tollCharge)
     .where(and(open, sql`not ${disputed}`, sql`not ${unmatched}`, sql`not ${toCheck}`))
     .orderBy(asc(tollCharge.occurredOn), asc(tollCharge.id));
+  const waiting = await refundsOfHeld(tx, rows);
   const byKey = new Map<string, ChargeRow[]>();
-  for (const r of rows) byKey.set(keyOf(r), [...(byKey.get(keyOf(r)) ?? []), r]);
+  for (const r of rows.filter((x) => !waiting.has(x.id)))
+    byKey.set(keyOf(r), [...(byKey.get(keyOf(r)) ?? []), r]);
   const sumOf = (xs: ChargeRow[]) => xs.reduce((n, r) => n + cents(r.amount), 0);
   const groups = [...byKey.values()].filter((g) => sumOf(g) > 0);
   // Money back for a trip that has no more tolls comes off the dearest other
   // expense of the same vehicle and driver; with none, it waits for one.
-  let credits = 0;
+  let credits = waiting.size;
   for (const back of [...byKey.values()].filter((g) => sumOf(g) <= 0)) {
     const into = groups
       .filter((g) => whoseOf(g[0] as ChargeRow) === whoseOf(back[0] as ChargeRow))
@@ -172,6 +175,35 @@ export async function bookTolls(
       credits,
     },
   };
+}
+
+// Money back for a toll that is itself held back, disputed or still to check:
+// it waits with that toll, or it would come off good ones.
+async function refundsOfHeld(tx: Tx, rows: ChargeRow[]): Promise<Set<string>> {
+  const refunds = rows.filter((r) => cents(r.amount) < 0);
+  const waiting = new Set<string>();
+  if (!refunds.length) return waiting;
+  const held = await tx
+    .select()
+    .from(tollCharge)
+    .where(and(unbooked, or(disputed, toCheck), sql`${tollCharge.amount} > 0`))
+    .orderBy(asc(tollCharge.id));
+  const text = (s: string | null) => s?.trim().toLowerCase() ?? null;
+  for (const r of refunds) {
+    const i = held.findIndex(
+      (h) =>
+        h.accountId === r.accountId &&
+        cents(h.amount) === -cents(r.amount) &&
+        (r.exitPlaza === null || text(h.exitPlaza) === text(r.exitPlaza)) &&
+        ((h.tagKey !== null && h.tagKey === r.tagKey) ||
+          (h.plate !== null && r.plate !== null && plateKeyOf(h.plate) === plateKeyOf(r.plate)) ||
+          (h.truckId !== null && h.truckId === r.truckId)),
+    );
+    if (i < 0) continue;
+    held.splice(i, 1);
+    waiting.add(r.id);
+  }
+  return waiting;
 }
 
 async function put(tx: Tx, rows: ChargeRow[], expenseId: string, attached: boolean) {

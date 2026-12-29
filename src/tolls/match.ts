@@ -264,6 +264,8 @@ export async function matchCharges(tx: Tx, ids: string[], zone: string): Promise
     if (c.matchedBy !== "person" && named.some((n) => !same(n.unit, named[0]?.unit ?? chosen))) {
       flags.add("wrong_vehicle");
     }
+    // One who only named the driver or trip did not.
+    if (c.matchedBy === "person" && c.flags.includes("wrong_vehicle")) flags.add("wrong_vehicle");
     // Billed by plate though a tag was in that vehicle at the time.
     if (!c.tagKey && c.plate && c.kind === "toll" && Number(c.amount) > 0) {
       const own = spans.filter(
@@ -343,6 +345,7 @@ export async function judgeDoubles(tx: Tx, days: string[]): Promise<void> {
 }
 
 async function judgeWindow(tx: Tx, from: string, to: string): Promise<void> {
+  // One an expense counts comes first, so that the one still open is the double.
   // A day more on either side is read, not judged: its own doubles may lie outside.
   const { rows } = await tx.execute<{
     id: string;
@@ -362,7 +365,7 @@ async function judgeWindow(tx: Tx, from: string, to: string): Promise<void> {
       truck_id as truck, trailer_id as trailer, 'duplicate' = any(flags) as was, ${unbooked} as open
     from ${tollCharge}
     where occurred_on between ${from}::date - 1 and ${to}::date + 1 and kind = 'toll' and amount > 0
-    order by id`);
+    order by open, id`);
   const before = new Map<string, typeof rows>();
   const differ: Array<{ id: string; is: boolean }> = [];
   for (const c of rows) {
@@ -442,14 +445,24 @@ async function judgeByPositions(tx: Pick<Tx, "execute">, part: Judged[]): Promis
             and v.at + ${AROUND_MS} * interval '1 millisecond') q
     ) p
     where p.south is not null`);
+  const settled = new Set<number>();
   for (const r of rows) {
     const one = part[r.i] as Judged;
     if (r.nearest !== null && r.nearest <= NEAR_MILES) one.confirmed = true;
+    if (one.confirmed || r.whole) settled.add(r.i);
     if (!r.whole) continue;
     if (r.nearest !== null && r.nearest > FAR_MILES) one.flags.add("truck_elsewhere");
     else if (!one.confirmed && haversineMiles(r.south, r.west, r.north, r.east) < STILL_MILES) {
       one.flags.add("truck_parked");
     }
+  }
+  // Positions are pruned in time; what they said of this truck stands.
+  for (const { i } of asked) {
+    const one = part[i] as Judged;
+    if (settled.has(i) || one.found.truckId !== one.c.truckId) continue;
+    one.confirmed = one.c.confirmed;
+    for (const f of ["truck_elsewhere", "truck_parked"] as const)
+      if (one.c.flags.includes(f)) one.flags.add(f);
   }
 }
 

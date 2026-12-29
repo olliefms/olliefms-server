@@ -28,8 +28,8 @@ Spending is left out while the company has expenses switched off.
 - **On time**: stops of loads the truck arrived at in those days, by the end of
   the appointment and [the grace](loads-and-customers.md#customers-with-loose-appointments)
   of the customer, load or stop. Those with no booked time are left out, and
-  those arrived at and left at the very same moment: moved from v2, which knew
-  only when the truck left. A figure that looks too low often
+  those arrived at and left at the very same moment: mostly moved
+  from v2, which often knew only when the truck left. A figure that looks too low often
   means a customer whose appointments are loose: give it a grace, and past days are right
   at once.
 - **Revenue**: all revenue lines of the loads delivered in those days, invoiced

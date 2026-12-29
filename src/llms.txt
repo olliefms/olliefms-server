@@ -201,7 +201,7 @@ report, shown to the office as `health` on GET /v1/devices, beside `lastSeenAt`.
 
 A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager, billing, safety) or
 a service, never a truck device. The server raises these types, each naming the event that caused it (`causeEventId`):
-`stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES, or at all when the facility is closed by then:
+`stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES, or at all when the facility is closed by then, and past its grace:
 `opensAt`), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`version`, `change`: undispatched,
 cancelled, tonu, reassigned, stops or details, with `changes` `[{what, stopId, stopName, stopType, was, now}]`, at most ten of `changeCount`; `was` and

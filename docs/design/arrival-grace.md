@@ -34,7 +34,7 @@ strict appointment, perhaps a grace period.
   only after the grace.
 - **AG7. Plans aim for the booked time.** `leaveBy` is when to leave to
   make the appointment, not the end of the grace, which is for what goes wrong
-  on the way.
+  on the way, and of two plans that are not late the one nearer the appointments wins.
 - **AG8. It counts for the past.** The figures are worked out when asked, so
   setting a customer's grace corrects those of last month. What was decided
   stays: a bonus approved keeps its amount. A load's own can be set after it
@@ -44,11 +44,13 @@ strict appointment, perhaps a grace period.
   drivers were paid, closed trips included. A bonus program's own `graceMinutes`
   is likewise the company's promise to its drivers: a stop is on time when
   either allows it.
-- **AG10. An arrival nobody saw is neither late nor on time.** Where v2
-  knew only when a truck left, or when the trip was delivered, the import had to
-  use that as the arrival as well. Such stops, arrived and left at the very same
-  moment, are left out, those that would be on time included: a figure
-  that kept only the good ones would be too high.
+- **AG10. A stop arrived at and left at the very same moment is neither late nor
+  on time.** Where v2 knew only when a truck left, or when the trip was
+  delivered, the import had to use that as the arrival as well, so nobody knows
+  when the truck came. Such stops are left out, those that would be on time
+  included: a figure that kept only the good ones would be too high. Some known
+  arrivals go with them, since the records can't be told apart: where v2 had
+  an arrival and no departure, and where a person enters one time for both.
 
 Only the office sees a grace (`loads:read`). A driver told of it would plan on
 it, and the customer's tracking page shows the booked times and says nothing of

@@ -89,6 +89,8 @@ export type StopResult = {
   begin: number;
   depart: number;
   lateBy: number;
+  // After the appointment, a grace or not.
+  past: number;
   // Each crew member's hours on arrival.
   left: HoursLeft[];
 };
@@ -276,11 +278,15 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
     if (begin === null || begin > horizon) throw new PlanTooLong();
     if (begin > t) pass("wait", begin, null, index);
     pass("service", t + stop.service, active, index);
+    // Judged as src/trips/lateness.ts does, a gate found shut included.
+    const past = stop.due === null ? 0 : Math.max(0, arrive - stop.due);
+    const late = past > 0 && Math.max(arrive, begin) - (stop.due as number) > (stop.grace ?? 0);
     results.push({
       arrive,
       begin,
       depart: t,
-      lateBy: stop.due === null || arrive - stop.due <= (stop.grace ?? 0) ? 0 : arrive - stop.due,
+      lateBy: late ? past : 0,
+      past,
       left,
     });
   });
@@ -299,13 +305,16 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
   };
 }
 
-const lateness = (r: PlanResult) => r.stops.reduce((sum, s) => sum + s.lateBy, 0);
+const total = (r: PlanResult, of: "lateBy" | "past") => r.stops.reduce((sum, s) => sum + s[of], 0);
 
-// Less than 0 when `a` is the better plan: less late, then done sooner. To the
+// Less than 0 when `a` is the better plan: less late, then nearer its
+// appointments, then done sooner. To the
 // second: driving times are fractions, and add up a hair apart.
 const seconds = (ms: number) => Math.round(ms / 1000);
 const compare = (a: PlanResult, b: PlanResult) =>
-  seconds(lateness(a)) - seconds(lateness(b)) || seconds(a.finishAt) - seconds(b.finishAt);
+  seconds(total(a, "lateBy")) - seconds(total(b, "lateBy")) ||
+  seconds(total(a, "past")) - seconds(total(b, "past")) ||
+  seconds(a.finishAt) - seconds(b.finishAt);
 
 // How many points of a plan are looked at for a split: some days' worth.
 const MAX_POINTS = 24;
@@ -392,8 +401,7 @@ export function leaveBy(input: PlanInput, horizon: number): PlanResult | null {
     });
     try {
       const result = plan({ ...input, startAt: at, crew }, horizon);
-      const made = input.stops.every((s, i) => s.due === null || (result.stops[i]?.arrive ?? 0) <= s.due);
-      return made && (owing || !owes(result)) ? result : null;
+      return total(result, "past") === 0 && (owing || !owes(result)) ? result : null;
     } catch (err) {
       if (err instanceof PlanTooLong) return null;
       throw err;

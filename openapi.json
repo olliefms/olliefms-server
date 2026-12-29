@@ -21825,7 +21825,7 @@
           "verdict": {
             "type": "string",
             "enum": ["on_time", "late", "unknown"],
-            "description": "late: an appointment is missed. on_time: every one is made with the hours entered. unknown: nothing says late, but hours, miles or appointments are missing"
+            "description": "late: an appointment is missed, by more than the stop's arrivalGrace. on_time: every one is made with the hours entered. unknown: nothing says late, but hours, miles or appointments are missing"
           },
           "notice": {
             "type": "string"
@@ -27668,7 +27668,7 @@
           },
           "lateMinutes": {
             "type": ["integer", "null"],
-            "description": "Minutes the arrival came after the appointment (its window's end); 0 on time, which is up to the stop's arrivalGrace after it; null when either is missing, or the arrival is the very moment of the departure, as on stops moved from v2 where only that was known"
+            "description": "Minutes the arrival came after the appointment (its window's end); 0 on time, which is up to the stop's arrivalGrace after it; null when either is missing, or the arrival is the very moment of the departure, as on many stops moved from v2 where only that was known"
           },
           "dwellMinutes": {
             "type": ["integer", "null"],

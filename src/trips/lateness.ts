@@ -44,8 +44,9 @@ type Judged = {
 
 export const dueOf = (s: Pick<Judged, "plannedStart" | "plannedEnd">) => s.plannedEnd ?? s.plannedStart;
 
-// An arrival at the very moment of the departure is one nobody saw: moved from
-// v2, which often knew only when a truck left. It is neither late nor on time.
+// An arrival at the very moment of the departure is taken for one nobody saw:
+// most are moved from v2, which often knew only when a truck left. It is neither
+// late nor on time (AG10).
 export const arrivalSeen = (s: Pick<Judged, "actualArrival" | "actualDeparture">) =>
   s.actualArrival !== null && s.actualArrival.getTime() !== s.actualDeparture?.getTime();
 

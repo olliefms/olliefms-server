@@ -170,7 +170,8 @@ An invoiced load's own can still be changed, its stops' no longer.
 Why it works this way: [design/arrival-grace.md](../design/arrival-grace.md).
 Upgrade: migration 0117 adds the three empty columns and changes no row. There is
 no setting for the server, and nothing changes until a grace is set, except that
-stops moved from v2 with only a departure known are no longer counted late.
+stops with the same arrival and departure, mostly moved from v2 with only one of
+the two known, are no longer counted as late or on time.
 
 ## Day to day
 

@@ -202,7 +202,7 @@ const TripStop = z
       .openapi({
         description:
           "Minutes the arrival came after the appointment (its window's end); 0 on time, which is up to the stop's arrivalGrace " +
-          "after it; null when either is missing, or the arrival is the very moment of the departure, as on stops " +
+          "after it; null when either is missing, or the arrival is the very moment of the departure, as on many stops " +
           "moved from v2 where only that was known",
       }),
     dwellMinutes: z.number().int().nullable().openapi({ description: "From arrival to departure" }),

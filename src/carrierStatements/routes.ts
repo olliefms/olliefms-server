@@ -249,6 +249,14 @@ const Statement = Row.extend({
           "What is done with its money; null: someone must choose (treatment_needed), or history only",
       }),
       chosen: z.boolean(),
+      choice: z
+        .enum(CARRIER_LOAD_TREATMENTS)
+        .nullable()
+        .openapi({
+          description:
+            "On a draft, what was chosen in loads, also where treatment differs. Send it back to keep it. " +
+            "Null: nothing chosen, or no draft",
+        }),
       reason: z.enum(ADJUSTMENT_REASONS).nullable(),
       note: z.string().nullable(),
       quoted: z.number().openapi({ description: "The load's revenue lines" }),
@@ -378,7 +386,7 @@ const listRoute = r(
         unpaid: z
           .enum(["true"])
           .optional()
-          .openapi({ description: "Recorded, with net pay whose day is not entered" }),
+          .openapi({ description: "Recorded, with net pay whose day is not entered; history only left out" }),
         q: z.string().max(200).optional().openapi({
           description: "In the statement number, payment reference, freight bills or descriptions",
         }),

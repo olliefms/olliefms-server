@@ -11885,6 +11885,11 @@
                     "chosen": {
                       "type": "boolean"
                     },
+                    "choice": {
+                      "type": ["string", "null"],
+                      "enum": ["apply", "settle", "extra", "counted", null],
+                      "description": "On a draft, what was chosen in loads, also where treatment differs. Send it back to keep it. Null: nothing chosen, or no draft"
+                    },
                     "reason": {
                       "type": ["string", "null"],
                       "enum": [
@@ -11940,6 +11945,7 @@
                     "loadNumber",
                     "treatment",
                     "chosen",
+                    "choice",
                     "reason",
                     "note",
                     "quoted",
@@ -73213,10 +73219,10 @@
             "schema": {
               "type": "string",
               "enum": ["true"],
-              "description": "Recorded, with net pay whose day is not entered"
+              "description": "Recorded, with net pay whose day is not entered; history only left out"
             },
             "required": false,
-            "description": "Recorded, with net pay whose day is not entered",
+            "description": "Recorded, with net pay whose day is not entered; history only left out",
             "name": "unpaid",
             "in": "query"
           },

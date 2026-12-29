@@ -205,7 +205,8 @@ export async function listStatements(
     q.periodFrom ? gte(carrierStatement.periodEnd, q.periodFrom) : undefined,
     q.periodTo ? lte(carrierStatement.periodEnd, q.periodTo) : undefined,
     q.unpaid
-      ? sql`${carrierStatement.paidOn} is null and ${carrierStatement.netPay} > 0 and ${carrierStatement.status} = 'recorded'`
+      ? sql`${carrierStatement.paidOn} is null and ${carrierStatement.netPay} > 0 and ${carrierStatement.status} = 'recorded'
+          and not ${carrierStatement.historyOnly}`
       : undefined,
     q.loadId
       ? sql`exists (select 1 from carrier_statement_line l where l.statement_id = ${carrierStatement}.id and l.load_id = ${q.loadId})`

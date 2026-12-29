@@ -502,6 +502,8 @@ describe("a carrier's weekly statement", () => {
     });
     expect(s.effects).toMatchObject({ applied: 0, expensesMade: 0 });
     await record(s.id);
+    const unpaid = await ok<{ items: Rec[] }>(send("GET", `${S}?unpaid=true&limit=100`));
+    expect(unpaid.items.map((x) => x.id)).not.toContain(s.id);
     expect(await invoiceOf(old.invoiceId)).toMatchObject({ balance: 400 });
     expect(await balances()).toEqual(invoiced);
     expect(was["1240"]).toBe(invoiced["1240"]);
@@ -736,6 +738,8 @@ describe("money recorded some other way, shared invoices and the cash basis", ()
     const settle = await choose(more, l.loadId, "settle");
     expect(codes(settle)).toContain("settle_unclear");
     expect(settle.effects).toMatchObject({ shortPaid: 0 });
+    expect(settle.loads).toMatchObject([{ treatment: null, choice: "settle" }]);
+    expect(more.loads).toMatchObject([{ treatment: null, choice: null }]);
     await ok(
       send("POST", `/v1/payments/${s.paymentId}/applications`, {
         applications: [{ invoiceId: l.invoiceId, amount: 1000 }],

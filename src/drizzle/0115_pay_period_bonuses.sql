@@ -1,0 +1,2 @@
+ALTER TABLE "bonus_program" DROP CONSTRAINT "bonus_program_period_known";--> statement-breakpoint
+ALTER TABLE "bonus_program" ADD CONSTRAINT "bonus_program_period_known" CHECK ("bonus_program"."period" in ('pay_period', 'month', 'quarter', 'year', 'event'));

@@ -75,9 +75,38 @@ and a company can try a program on past months before it promises anything.
   their hire date changes. A corrected date and a second hiring look the same in the
   record, and paying twice is the worse mistake; a new sign-on bonus is added by hand.
 
+Added 2026-12-26, when Jim set up the pay of a dedicated fleet (a weekly minimum, and a
+weekly safety bonus on top of it):
+
+- **BN19. `pay_period` follows each driver's own pay schedule,** that of their pay plan or
+  the company, so a weekly bonus is on the statement of its week and a company that pays two
+  groups by different weeks needs one program. Without a schedule it is the week from Sunday
+  to Saturday, rather than nothing without a word. A program may begin and end on any day; a
+  period is cut to it.
+- **BN20. No day is paid twice when a schedule changes.** Pay periods are worked out from the
+  schedule of today. What was decided keeps its days, and the new periods are cut by them.
+  A set amount and the highest amount are for the
+  share of the days that are left, or a change of schedule would pay them again for each
+  piece. The other way, keeping every schedule a driver ever had, needs a history that pay plans
+  don't have.
+- **BN21. A must can look back,** such as no preventable accident in 90 days up to the
+  period's last. It is part of the rule, and the standing is worked out from the safety record:
+  there is no green or red switch on a driver for someone to forget. Voiding a record, or
+  finding it not preventable, clears the driver at once and shows the weeks it cost them, and
+  everyone sees the day a driver is clear again (`clearOn`). A new driver starts clear.
+- **BN22. The office still approves each week,** all drivers at once if it likes. A payment
+  without anyone looking is what BN6 is against, and an accident is often judged days later.
+- **BN23. Not by terminal.** A dedicated group is a [fleet](fleets.md) with a
+  [pay plan](pay-plans.md) of its own: the plan has the weekly minimum, and the bonus names
+  the fleet or the plan.
+
+**Where these improve on others:** a driver who lost a bonus sees which record did it and the
+date it stops counting, in the app, and the date moves by itself when the record is corrected.
+
 ## Not done
 
 - Overtime. A promised bonus raises the overtime rate of a driver who is owed overtime (29
   CFR 778.209); the statement names the period so that payroll can work it out.
 - What a driver was classified as, or which fleet they were in, in an earlier month isn't kept. A bonus not decided yet
-  goes by what they are now.
+  goes by what they are now, as minimum pay does. By the week this matters more, so the guide says
+  to finish the last weeks before moving a driver.

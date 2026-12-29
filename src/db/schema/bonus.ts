@@ -37,7 +37,7 @@ export const BONUS_CATEGORIES = [
   "sign_on",
   "other",
 ] as const;
-export const BONUS_PERIODS = ["month", "quarter", "year", "event"] as const;
+export const BONUS_PERIODS = ["pay_period", "month", "quarter", "year", "event"] as const;
 export type BonusPeriod = (typeof BONUS_PERIODS)[number];
 
 // A bonus a company pays: its name and what drivers read about it. What it
@@ -53,7 +53,8 @@ export const bonusProgram = pgTable(
     category: text("category", { enum: BONUS_CATEGORIES }).notNull(),
     // For the drivers.
     description: text("description"),
-    // How long a score is kept for; event: paid when something happens.
+    // How long a score is kept for; pay_period: as each driver is paid; event:
+    // paid when something happens.
     period: text("period", { enum: BONUS_PERIODS }).notNull(),
     startsOn: date("starts_on", { mode: "string" }).notNull(),
     // The last day; null: goes on.

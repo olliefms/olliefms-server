@@ -7,6 +7,7 @@ import {
 } from "../bonuses/awards.js";
 import { BONUS_PROGRAM_KIND, nextRules, type Program, rulesNow } from "../bonuses/programs.js";
 import { type AwardRow, computedOf } from "../bonuses/results.js";
+import type { BonusResult } from "../bonuses/rules.js";
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
@@ -89,10 +90,17 @@ export const awardViewOf = (a: AwardRow) => ({
       ? { reason: a.undoReason, at: a.undoneAt.toISOString(), by: a.undoneBy }
       : null,
 });
+// What was added to results later is missing from those stored before.
+const wholeResult = (r: BonusResult): BonusResult => ({
+  ...r,
+  cut: r.cut ?? null,
+  musts: r.musts.map((m) => ({ ...m, days: m.days ?? null, clearOn: m.clearOn ?? null })),
+  measured: r.measured.map((m) => ({ ...m, days: m.days ?? null })),
+});
 export const namedAwardViewOf = (a: NamedAward, settledOn: { id: string; number: string | null } | null) => ({
   ...awardViewOf(a),
   programName: a.programName,
   driverName: a.driverName,
-  result: a.result,
+  result: wholeResult(a.result),
   settledOn,
 });

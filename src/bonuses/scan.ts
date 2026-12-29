@@ -24,7 +24,8 @@ export async function scanBonuses(db: Db, now = new Date(), fromHour = 6): Promi
   const groups = new Map<string, Review[]>();
   for (const r of await review(db, now)) {
     if (r.status === "changed" || r.to < plusDays(day, -NEWS_DAYS)) continue;
-    const id = `${r.program.id}:${r.from}`;
+    // Pay periods of two schedules may begin on the same day.
+    const id = `${r.program.id}:${r.from}${r.program.period === "pay_period" ? `:${r.to}` : ""}`;
     groups.set(id, [...(groups.get(id) ?? []), r]);
   }
   for (const [id, items] of groups) {

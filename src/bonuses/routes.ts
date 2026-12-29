@@ -15,6 +15,7 @@ import { insufficientScope, notFound, Problem } from "../http/problems.js";
 import { awardViewOf, namedAwardViewOf, programViewOf } from "../policy/bonuses.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDriverPay } from "../policy/settlements.js";
+import { tenantPaySchedule } from "../settlements/compute.js";
 import { statementsOfAdjustments } from "../settlements/store.js";
 import {
   decide,
@@ -26,7 +27,7 @@ import {
   setReferral,
   undo,
 } from "./awards.js";
-import { crewOf, today } from "./facts.js";
+import { type CrewMember, crewOf, today } from "./facts.js";
 import {
   createProgram,
   deleteProgram,
@@ -37,7 +38,17 @@ import {
   updateProgram,
 } from "./programs.js";
 import { awardsIn, type Due, review, workOutBonuses } from "./results.js";
-import { type BonusRules, faultsOf, periodAt, plusDays, rulesOn } from "./rules.js";
+import {
+  type BonusRules,
+  employedOn,
+  faultsOf,
+  meant,
+  payPeriodAt,
+  periodAt,
+  plusDays,
+  rulesOn,
+  type Span,
+} from "./rules.js";
 import {
   AwardOut,
   DecideBody,
@@ -378,7 +389,7 @@ const putReferralRoute = classifyRoute(
 
 const noSuch = (what: string) => notFound(`${what} not found`);
 const sum = (n: number[]) => Math.round(n.reduce((a, b) => a + b, 0) * 100) / 100;
-const named = (d: Due) => ({
+const named = (d: Omit<Due, "result" | "rules">) => ({
   programId: d.program.id,
   programName: d.program.name,
   driverId: d.driver.id,
@@ -471,30 +482,35 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const faults = faultsOf(period, rules);
     if (faults.length) throw refuse(faults);
     const span =
-      period === "event" ? { from, to } : { from: periodAt(period, from).from, to: periodAt(period, to).to };
+      period === "event" || period === "pay_period"
+        ? { from, to }
+        : { from: periodAt(period, from).from, to: periodAt(period, to).to };
     // As if it had always been there.
     const program = {
-      id: "preview",
+      id: "",
       period,
       startsOn: "1900-01-01",
       endsOn: null,
       versions: [{ effectiveFrom: "1900-01-01", rules }],
     };
     const due = await workOutBonuses(deps.db, [{ program, span }], await crewOf(deps.db), new Date());
-    const periods = [...new Set(due.map((d) => (period === "event" ? from : d.from)))].sort().map((first) => {
-      const items = due.filter((d) => period === "event" || d.from === first);
-      return {
-        from: first,
-        to: period === "event" ? to : periodAt(period, first).to,
-        total: sum(items.map((d) => d.result.amount ?? 0)),
-        items: items.map((d) => ({
-          driverId: d.driver.id,
-          driverName: d.driver.name,
-          key: d.key,
-          result: d.result,
-        })),
-      };
-    });
+    const periods = [...new Set(due.map((d) => (period === "event" ? `${from}:${to}` : `${d.from}:${d.to}`)))]
+      .sort()
+      .map((s) => s.split(":") as [string, string])
+      .map(([first, last]) => {
+        const items = due.filter((d) => period === "event" || (d.from === first && d.to === last));
+        return {
+          from: first,
+          to: last,
+          total: sum(items.map((d) => d.result.amount ?? 0)),
+          items: items.map((d) => ({
+            driverId: d.driver.id,
+            driverName: d.driver.name,
+            key: d.key,
+            result: d.result,
+          })),
+        };
+      });
     return c.json(
       {
         total: sum(periods.map((x) => x.total)),
@@ -504,6 +520,19 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       200,
     );
   });
+  // The pay period to show a program's results for: of the drivers it is for,
+  // when they are all paid by one schedule, else the company's. Those paid by
+  // another are shown with their own periods that touch it.
+  const frameOf = async (p: Program, crew: CrewMember[], on: string): Promise<Span> => {
+    const who = (rulesOn(p.versions, on) ?? p.versions[0])?.rules.who;
+    const spans = crew
+      .filter((d) => who && meant(who, d) && employedOn(d, on))
+      .map((d) => payPeriodAt(d.schedule, on));
+    const [one] = spans;
+    return one && spans.every((s) => s.from === one.from && s.to === one.to)
+      ? one
+      : payPeriodAt(await tenantPaySchedule(deps.db), on);
+  };
   const program = async (given: string): Promise<Program> => {
     const found = await findProgram(deps.db, need(given, "Program"));
     if (!found) throw noSuch("Program");
@@ -536,16 +565,14 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const p = await program(c.req.valid("param").id);
     const now = await dayNow();
     const on = c.req.valid("query").on ?? now;
-    const span = periodAt(p.period === "event" ? "year" : p.period, on);
+    const crew = await crewOf(deps.db);
+    const span =
+      p.period === "pay_period"
+        ? await frameOf(p, crew, on)
+        : periodAt(p.period === "event" ? "year" : p.period, on);
     const awards = await awardsIn(deps.db, p.id, span);
     const decided = new Set(awards.map((a) => `${a.programId}:${a.driverId}:${a.key}`));
-    const due = await workOutBonuses(
-      deps.db,
-      [{ program: p, span }],
-      await crewOf(deps.db),
-      new Date(),
-      decided,
-    );
+    const due = await workOutBonuses(deps.db, [{ program: p, span }], crew, new Date(), decided);
     return c.json(
       {
         ...span,
@@ -568,7 +595,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     return c.json(
       {
         items: items.map((r) => ({
-          ...named(r as Due),
+          ...named(r),
           status: r.status,
           result: r.result,
           award: r.award && awardViewOf(r.award),
@@ -640,7 +667,10 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         if (p.startsOn > on) return [];
         if (p.period === "event")
           return [{ program: p, span: { from: plusDays(on, 1), to: plusDays(on, 366) } }];
-        return p.endsOn && p.endsOn < on ? [] : [{ program: p, span: periodAt(p.period, on) }];
+        if (p.endsOn && p.endsOn < on) return [];
+        return [
+          { program: p, span: p.period === "pay_period" ? { from: on, to: on } : periodAt(p.period, on) },
+        ];
       }),
       [who],
       now,
@@ -659,7 +689,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           from: d.from,
           to: d.to,
           // Whom else it is for is the office's.
-          rules: withoutNames(rulesOn(d.program.versions, d.from)?.rules),
+          rules: withoutNames(d.rules),
           result: d.result,
         })),
         waiting: open.map((r) => ({
@@ -717,5 +747,7 @@ export function mountBonusRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 }
 
-const withoutNames = (r: BonusRules | undefined): BonusRules | null =>
-  r ? { ...r, who: { ...r.who, driverIds: null, fleetIds: null, payPlanIds: null } } : null;
+const withoutNames = (r: BonusRules): BonusRules => ({
+  ...r,
+  who: { ...r.who, driverIds: null, fleetIds: null, payPlanIds: null },
+});

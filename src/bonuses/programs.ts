@@ -38,10 +38,11 @@ export const refuse = (faults: Fault[]) =>
   });
 const programState = (detail: string) => new Problem(409, "bonus-program-state", "Conflict", detail);
 
-// A list added later is missing from rules stored before it, and asks nothing.
+// What was added later is missing from rules stored before it, and asks nothing.
 const whole = (r: BonusRules): BonusRules => ({
   ...r,
   who: { ...r.who, payPlanIds: r.who.payPlanIds ?? null },
+  musts: r.musts.map((m) => ({ ...m, days: m.days ?? null })),
 });
 
 export async function listPrograms(db: Db, id?: string): Promise<Program[]> {
@@ -101,7 +102,7 @@ async function check(tx: Tx, period: BonusPeriod, rules: BonusRules) {
 
 function checkSpan(period: BonusPeriod, startsOn: string, endsOn: string | null) {
   const faults: Fault[] = [];
-  if (period !== "event") {
+  if (period !== "event" && period !== "pay_period") {
     if (periodAt(period, startsOn).from !== startsOn)
       faults.push({ path: "startsOn", message: `must be the first day of a ${period}` });
     if (endsOn && periodAt(period, endsOn).to !== endsOn)
@@ -150,8 +151,9 @@ export type ProgramPatch = {
 };
 
 // New rules count from the next period (for a program paid by the event, from
-// tomorrow), and a program ends with a period: what drivers are working
-// towards now stays as they were told.
+// tomorrow; by the pay period, for periods that begin from tomorrow), and a
+// calendar program ends with a period: what drivers are working towards now
+// stays as they were told.
 export async function updateProgram(
   tx: Tx,
   actor: SignedIn,
@@ -182,7 +184,7 @@ export async function updateProgram(
     await check(tx, before.period, patch.rules);
     const from = !begun
       ? before.startsOn
-      : before.period === "event"
+      : before.period === "event" || before.period === "pay_period"
         ? plusDays(day, 1)
         : plusDays(periodAt(before.period, day).to, 1);
     const last = before.versions.at(-1);

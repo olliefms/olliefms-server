@@ -28,7 +28,9 @@ At least 2,500 miles a week, missing ones paid at the driver's loaded rate:
 ```
 
 A pay plan ([pay-plans.md](pay-plans.md)) can have terms of its own, `PUT /v1/pay-plans/{id}/minimum-pay`. A
-driver's own count whole in place of their plan's, and a plan's in place of the company's.
+driver's own count whole in place of their plan's, and a plan's in place of the company's. That is how one
+dedicated fleet gets a guarantee and the rest of the company doesn't:
+[an example with a weekly bonus on top](bonuses.md#a-weekly-bonus-on-top-of-a-weekly-minimum).
 
 The rest is optional:
 

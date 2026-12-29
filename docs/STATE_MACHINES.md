@@ -2330,7 +2330,7 @@ Since migration 0111 (decisions FL1 to FL9, docs/design/fleets.md; operations: d
 
 ## 62. Bonuses: a driver's bonus for one period or event
 
-Since migration 0112 (decisions BN1 to BN18, docs/design/bonuses.md; operations: docs/operations/bonuses.md). What a bonus comes to is not stored: `src/bonuses/results.ts` works it out from the records each time. Stored is what the office decided, one `bonus_award` for a program, a driver and a `key` (`period:<first day>`, `inspection:<record>`, `years:<n>`, `hired:<days>`, `referral:<driver>:<days>`). Implicit: *under way* (the period isn't over), *waiting* (over, `result.amount` null), *to review* (over, worked out, more than 0), *decided* (an award with `undone_at` null), *changed* (decided, and it comes to something other than the award's `computed` now). Written by `src/bonuses/awards.ts` alone, one decision at a time in a tenant (an advisory lock).
+Since migration 0112, pay periods since 0115 (decisions BN1 to BN23, docs/design/bonuses.md; operations: docs/operations/bonuses.md). What a bonus comes to is not stored: `src/bonuses/results.ts` works it out from the records each time. Stored is what the office decided, one `bonus_award` for a program, a driver and a `key` (`period:<first day>`, `inspection:<record>`, `years:<n>`, `hired:<days>`, `referral:<driver>:<days>`). Implicit: *under way* (the period isn't over), *waiting* (over, `result.amount` null), *to review* (over, worked out, more than 0), *decided* (an award with `undone_at` null), *changed* (decided, and it comes to something other than the award's `computed` now). Written by `src/bonuses/awards.ts` alone, one decision at a time in a tenant (an advisory lock).
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2347,8 +2347,9 @@ Since migration 0112 (decisions BN1 to BN18, docs/design/bonuses.md; operations:
 | Decided, Changed | the same, with the adjustment on an approved statement | refused, 409 `settled` |
 
 - **BN-I1.** At most one award of a program, driver and key stands (`bonus_award_once`), so nothing is paid twice.
+- **BN-I7.** The days of two standing awards of a `pay_period` program and driver never cross: `payPeriodsIn` (`src/bonuses/rules.ts`) cuts the periods of the driver's schedule of today by `from_day` and `to_day` of what was decided. A decided one is worked out again over its own days.
 - **BN-I2.** An approved award's amount is its adjustment's: that one's amount, note and day don't change, nor is it voided, but through the award.
-- **BN-I3.** The rules of a period are those of the latest `bonus_program_version` begun by its first day, and a version never begins inside a period already under way when it was written. For an installment it is the day of hire.
+- **BN-I3.** The rules of a period are those of the latest `bonus_program_version` begun by its first day, and a version never begins inside a calendar period already under way when it was written. One of a `pay_period` program counts from the day after it was written: a period under way, which began before, keeps its rules, unless a change of pay schedule makes days of it part of a period that begins later. For an installment it is the day of hire.
 - **BN-I4.** A decided bonus is worked out for its driver whether or not the program would still mean them. Having worked here on the last day, and long enough, is asked again: without it the bonus comes to 0 (`result.notEmployed`).
 - **BN-I6.** An event's key says nothing of its day, so changing a hire date neither pays a sign-on, referral or anniversary bonus again nor asks for it to be decided again.
 - **BN-I5.** A `driver_safety_record` with no `finding` never counts against a driver, and a voided one counts for nothing.

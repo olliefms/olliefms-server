@@ -6,6 +6,7 @@ import {
   type Employee,
   eventsOf,
   faultsOf,
+  payPeriodsIn,
   periodAt,
   periodName,
   periodsIn,
@@ -88,8 +89,13 @@ const facts = (f: Partial<DriverFacts> = {}): DriverFacts => ({
   measures: [],
   ...f,
 });
-const run = (r: Partial<BonusRules>, f: Partial<DriverFacts> = {}, d = ANN, span = NOV) =>
-  score(rules(r), facts(f), d, span);
+type Given = Partial<Omit<BonusRules, "musts">> & {
+  musts?: Array<{ measure: BonusRules["musts"][number]["measure"]; goal: number; days?: number | null }>;
+};
+const given = ({ musts = [], ...r }: Given) =>
+  rules({ ...r, musts: musts.map((m) => ({ days: null, ...m })) });
+const run = (r: Given, f: Partial<DriverFacts> = {}, d = ANN, span = NOV) =>
+  score(given(r), facts(f), d, span);
 
 describe("what a bonus pays", () => {
   it("pays by the mile, a set amount or a percent of trip pay", () => {
@@ -333,6 +339,51 @@ describe("bonuses paid by the event", () => {
   });
 });
 
+describe("a must that looks back", () => {
+  const WEEK = { from: "2026-12-20", to: "2026-12-26" };
+  const base = { basis: "per_mile", rate: 0.05 } as const;
+  const musts = [{ measure: "preventable_accidents" as const, goal: 0, days: 90 }];
+  const week = (day: string, r: Given = {}, finding: SafetyFact["finding"] = "preventable") =>
+    run(
+      { base, musts, ...r },
+      { trips: [trip({ day: "2026-12-22" })], safety: [kept({ day, finding })] },
+      ANN,
+      WEEK,
+    );
+  it("counts so many days up to the period's last, and says when it is clear", () => {
+    // 90 days up to 26 December begin on 28 September.
+    expect(week("2026-09-28")).toMatchObject({
+      amount: 0,
+      musts: [{ met: false, days: 90, clearOn: "2026-12-27" }],
+      measured: [{ days: 90, value: 1, against: [{ day: "2026-09-28" }] }],
+    });
+    expect(week("2026-09-27")).toMatchObject({ amount: 50, musts: [{ met: true, clearOn: null }] });
+    // Not what happened after the period.
+    expect(week("2026-12-27").amount).toBe(50);
+  });
+  it("counts the period alone without days, and never less than it", () => {
+    const one = { measure: "preventable_accidents" as const, goal: 0 };
+    expect(week("2026-12-19", { musts: [one] }).amount).toBe(50);
+    expect(week("2026-12-20", { musts: [one] })).toMatchObject({ amount: 0, musts: [{ clearOn: null }] });
+    expect(week("2026-12-20", { musts: [{ ...one, days: 2 }] })).toMatchObject({
+      amount: 0,
+      musts: [{ clearOn: "2026-12-27" }],
+    });
+  });
+  it("waits for a record nobody decided", () => {
+    expect(week("2026-10-10", {}, null)).toMatchObject({ amount: null, waiting: [{ for: "finding" }] });
+  });
+  it("is clear once enough of the records are old", () => {
+    const safety = ["2026-10-01", "2026-12-01", "2026-11-01"].map((day) =>
+      kept({ day, kind: "violation", finding: "upheld" }),
+    );
+    const r = { base, musts: [{ measure: "violations" as const, goal: 1, days: 90 }] };
+    expect(run(r, { trips: [trip({ day: "2026-12-22" })], safety }, ANN, WEEK).musts).toMatchObject([
+      { met: false, clearOn: "2027-01-30" },
+    ]);
+  });
+});
+
 describe("periods and versions", () => {
   it("are whole calendar months, quarters and years", () => {
     expect(periodAt("month", "2028-02-10")).toEqual({ from: "2028-02-01", to: "2028-02-29" });
@@ -349,6 +400,53 @@ describe("periods and versions", () => {
     expect(reviewFrom("month", "2026-02-10")).toBe("2025-11-01");
     expect(reviewFrom("quarter", "2026-02-10")).toBe("2025-07-01");
   });
+  it("follow a driver's pay schedule, and are named by their days", () => {
+    const weekly = { frequency: "weekly", anchor: "2026-12-06", payDayOffsetDays: 5 } as const;
+    const runs = { from: "2026-12-09", to: null };
+    const cut = null;
+    const on = (day: string) => ({ from: day, to: day });
+    // Without a schedule: weeks from Sunday. The first is cut to the program's days.
+    for (const s of [weekly, null])
+      expect(payPeriodsIn(s, { from: "2026-12-01", to: "2026-12-20" }, runs, [])).toEqual([
+        { from: "2026-12-09", to: "2026-12-12", cut: { days: 4, of: 7 } },
+        { from: "2026-12-13", to: "2026-12-19", cut },
+        { from: "2026-12-20", to: "2026-12-26", cut },
+      ]);
+    expect(payPeriodsIn(weekly, on("2026-12-30"), { ...runs, to: "2026-12-29" }, [])).toEqual([]);
+    expect(periodName("pay_period", { from: "2026-12-20", to: "2026-12-26" })).toBe("Dec 20 to 26, 2026");
+    expect(periodName("pay_period", { from: "2026-12-27", to: "2027-01-02" })).toBe("Dec 27 to Jan 2, 2027");
+    expect(periodName("pay_period", on("2026-12-20"))).toBe("Dec 20, 2026");
+  });
+  it("never cover a decided day again when the schedule changes", () => {
+    const decided = [
+      { from: "2026-12-13", to: "2026-12-19" },
+      { from: "2026-12-06", to: "2026-12-12" },
+    ];
+    const runs = { from: "2026-01-01", to: null };
+    const asked = { from: "2026-12-01", to: "2026-12-31" };
+    const cut = null;
+    const now = (s: Parameters<typeof payPeriodsIn>[0]) => payPeriodsIn(s, asked, runs, decided);
+    expect(now({ frequency: "weekly", anchor: "2026-12-07", payDayOffsetDays: 0 })).toEqual([
+      { from: "2026-11-30", to: "2026-12-05", cut: { days: 6, of: 7 } },
+      { from: "2026-12-20", to: "2026-12-20", cut: { days: 1, of: 7 } },
+      { from: "2026-12-21", to: "2026-12-27", cut },
+      { from: "2026-12-28", to: "2027-01-03", cut },
+    ]);
+    expect(now({ frequency: "monthly", payDayOffsetDays: 0 })).toEqual([
+      { from: "2026-12-01", to: "2026-12-05", cut: { days: 5, of: 31 } },
+      { from: "2026-12-20", to: "2026-12-31", cut: { days: 12, of: 31 } },
+    ]);
+  });
+  it("pay a set amount and the most for the part of a period that is left", () => {
+    const part = (r: Given) => score(given(r), facts(), ANN, NOV, { days: 3, of: 7 });
+    const base = { basis: "amount", rate: 70 } as const;
+    expect(part({ base })).toMatchObject({ amount: 30, base: { quantity: 0.4286 }, cut: { days: 3, of: 7 } });
+    expect(part({ base: { basis: "per_mile", rate: 0.05 } }).amount).toBe(50);
+    expect(part({ base: { basis: "per_mile", rate: 0.05 }, maxAmount: 35 })).toMatchObject({
+      amount: 15,
+      capped: true,
+    });
+  });
   it("take the latest rules begun by the period's first day", () => {
     const v = [
       { effectiveFrom: "2026-11-01" },
@@ -361,8 +459,8 @@ describe("periods and versions", () => {
 });
 
 describe("rules that make no sense", () => {
-  const paths = (period: "month" | "event", r: Partial<BonusRules>) =>
-    faultsOf(period, rules(r)).map((f) => f.path);
+  const paths = (period: "pay_period" | "month" | "event", r: Given) =>
+    faultsOf(period, given(r)).map((f) => f.path);
   it("are refused", () => {
     expect(paths("month", {})).toEqual(["rules.base"]);
     expect(paths("event", {})).toEqual(["rules.event"]);

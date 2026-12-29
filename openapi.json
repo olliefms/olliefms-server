@@ -14804,7 +14804,7 @@
           },
           "period": {
             "type": "string",
-            "enum": ["month", "quarter", "year", "event"]
+            "enum": ["pay_period", "month", "quarter", "year", "event"]
           },
           "startsOn": {
             "type": "string"
@@ -14908,9 +14908,12 @@
                 },
                 "goal": {
                   "type": "number"
+                },
+                "days": {
+                  "type": ["integer", "null"]
                 }
               },
-              "required": ["measure", "goal"]
+              "required": ["measure", "goal", "days"]
             }
           },
           "base": {
@@ -15132,18 +15135,18 @@
           },
           "period": {
             "type": "string",
-            "enum": ["month", "quarter", "year", "event"],
-            "description": "Calendar months, quarters or years; event: paid when something happens. Never changes"
+            "enum": ["pay_period", "month", "quarter", "year", "event"],
+            "description": "Calendar months, quarters or years. pay_period: each driver's own, by the pay schedule of their pay plan or the company; without one, weeks from Sunday to Saturday. event: paid when something happens. Never changes"
           },
           "startsOn": {
             "type": "string",
             "format": "date",
-            "description": "For a month, quarter or year: its first day"
+            "description": "For a month, quarter or year: its first day. Otherwise any day"
           },
           "endsOn": {
             "type": ["string", "null"],
             "format": "date",
-            "description": "The last day; for a period, its last day"
+            "description": "The last day; for a month, quarter or year, its last day"
           },
           "rules": {
             "$ref": "#/components/schemas/BonusRules"
@@ -15223,6 +15226,13 @@
                   "type": "number",
                   "minimum": 0,
                   "maximum": 1000000
+                },
+                "days": {
+                  "type": ["integer", "null"],
+                  "minimum": 1,
+                  "maximum": 1096,
+                  "default": null,
+                  "description": "Counted over so many days up to the period's last day, such as none in 90 days, and never over less than the period. Only for what is counted from the safety record. null: over the period"
                 }
               },
               "required": ["measure", "goal"],
@@ -15596,11 +15606,19 @@
                 "goal": {
                   "type": "number"
                 },
+                "days": {
+                  "type": ["integer", "null"],
+                  "description": "Counted over so many days up to the period's last; null: over the period"
+                },
                 "met": {
                   "type": "boolean"
+                },
+                "clearOn": {
+                  "type": ["string", "null"],
+                  "description": "For one missed over so many days: the first day it is met again if nothing more happens. Periods that end from then on can be earned"
                 }
               },
-              "required": ["measure", "goal", "met"]
+              "required": ["measure", "goal", "days", "met", "clearOn"]
             }
           },
           "base": {
@@ -15686,6 +15704,10 @@
                     "safety_score"
                   ]
                 },
+                "days": {
+                  "type": ["integer", "null"],
+                  "description": "As the must has it"
+                },
                 "value": {
                   "type": ["number", "null"],
                   "description": "null: nothing to measure"
@@ -15711,8 +15733,21 @@
                   "description": "What was left out"
                 }
               },
-              "required": ["measure", "value", "good", "of", "against", "excused"]
+              "required": ["measure", "days", "value", "good", "of", "against", "excused"]
             }
+          },
+          "cut": {
+            "type": ["object", "null"],
+            "properties": {
+              "days": {
+                "type": "integer"
+              },
+              "of": {
+                "type": "integer"
+              }
+            },
+            "required": ["days", "of"],
+            "description": "Only so many days of a pay period count, for the program began or ended in it or the others were decided before a change of pay schedule: set amounts and maxAmount are for that part. null: a whole period"
           },
           "capped": {
             "type": "boolean"
@@ -15749,6 +15784,7 @@
           "base",
           "extras",
           "measured",
+          "cut",
           "capped",
           "noTrips",
           "notEmployed",
@@ -15767,7 +15803,7 @@
           },
           "quantity": {
             "type": "number",
-            "description": "Miles, or dollars of trip pay; 1 for a set amount"
+            "description": "Miles, or dollars of trip pay; for a set amount 1, or the part of a pay period that counts (cut)"
           },
           "amount": {
             "type": "number"
@@ -15813,7 +15849,7 @@
         "properties": {
           "period": {
             "type": "string",
-            "enum": ["month", "quarter", "year", "event"]
+            "enum": ["pay_period", "month", "quarter", "year", "event"]
           },
           "rules": {
             "$ref": "#/components/schemas/BonusRules"
@@ -15866,7 +15902,7 @@
                 "$ref": "#/components/schemas/BonusRules"
               },
               {
-                "description": "All of them. They count from the next period; paid by the event, from tomorrow"
+                "description": "All of them. They count from the next period; paid by the event, from tomorrow; by the pay period, for those that begin from tomorrow"
               }
             ]
           }
@@ -15877,7 +15913,8 @@
         "type": "object",
         "properties": {
           "from": {
-            "type": "string"
+            "type": "string",
+            "description": "By the pay period: that of the program's drivers when all share one, else the company's. A driver paid by another schedule has their own periods that touch it, each with its days"
           },
           "to": {
             "type": "string"
@@ -16302,7 +16339,7 @@
                     },
                     "period": {
                       "type": "string",
-                      "enum": ["month", "quarter", "year", "event"]
+                      "enum": ["pay_period", "month", "quarter", "year", "event"]
                     }
                   },
                   "required": ["id", "name", "category", "description", "period"]
@@ -16367,7 +16404,7 @@
                     },
                     "period": {
                       "type": "string",
-                      "enum": ["month", "quarter", "year", "event"]
+                      "enum": ["pay_period", "month", "quarter", "year", "event"]
                     }
                   },
                   "required": ["id", "name", "category", "description", "period"]

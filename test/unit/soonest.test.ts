@@ -48,6 +48,7 @@ const stop = (id: string, place: Place, o: Partial<TripStopRecord> & { due?: num
     actualArrival: null,
     actualDeparture: null,
     skippedAt: null,
+    grace: { minutes: 0, source: null },
     ...o,
   }) as unknown as TripStopRecord;
 const trip = (stops: TripStopRecord[], o: Partial<CertainTrip> = {}): CertainTrip => ({
@@ -145,5 +146,15 @@ describe("trips certain to be late", () => {
       late(trip([stop("p", PHOENIX, { due: 1, unscheduled: true }), stop("d", DALLAS)]), near),
     ).toBeNull();
     expect(late(trip([stop("p", PHOENIX, { due: 12 }), stop("d", DALLAS)]), near)).toBeNull();
+  });
+
+  it("leaves out a stop within its grace, and counts past it from the booked time", () => {
+    const near = fix(DALLAS, 0);
+    // 12.3 hours away, due in 10: 2.3 late.
+    const graced = (minutes: number) =>
+      trip([stop("p", PHOENIX, { due: 10, grace: { minutes, source: "customer" } }), stop("d", DALLAS)]);
+    expect(late(graced(180), near)).toBeNull();
+    expect(late(graced(120), near)).toEqual(late(graced(0), near));
+    expect(late(graced(120), near)?.[0]).toBe("p");
   });
 });

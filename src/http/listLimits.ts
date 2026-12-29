@@ -55,7 +55,7 @@ type Document = { paths?: object };
 type Operation = { parameters?: Array<{ name?: string }> };
 
 // Reads that take no cursor and still go over a great many records.
-const HEAVY = new Set(["/v1/performance"]);
+const HEAVY = new Set(["/v1/performance", "/v1/tolls/totals"]);
 
 // The lists are the GET routes that take a cursor, a module's included. The
 // document is there only once every route is mounted.

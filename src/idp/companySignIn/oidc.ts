@@ -332,6 +332,12 @@ export class Providers {
         if (wanted.apps) apps = more.apps;
       }
     }
+    const kept = appsFrom(apps);
+    // Counts only: what the list says is the person's.
+    if (input.appsAsked && !kept?.length) {
+      const why = Array.isArray(apps) ? `${apps.length} sent, none usable` : "no apps claim that is a list";
+      console.warn(`idp: company sign-in: ${tenantSlug()}: asked for apps: ${why}`);
+    }
     const email =
       typeof profile.email === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(profile.email)
         ? profile.email
@@ -353,7 +359,7 @@ export class Providers {
         .replace(/[\p{C}\s]+/gu, " ")
         .trim()
         .slice(0, 100),
-      apps: appsFrom(apps),
+      apps: kept,
     };
   }
 

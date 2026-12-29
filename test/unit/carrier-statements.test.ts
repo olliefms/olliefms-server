@@ -70,6 +70,22 @@ describe("reading a carrier's statement", () => {
     expect(skipped.map((s) => s.row)).toEqual([4, 5, 6]);
   });
 
+  it("takes a total for a total in any column", () => {
+    const table = [
+      "Freight Bill,Truck,Description,Amount",
+      "9900001,101,Linehaul,1300",
+      "Total,,,1300",
+      "Total 9900001,,,1300",
+      ",Sub-total,,1300",
+      ",,Grand total,1300",
+      "Totals:,,,1300",
+      "9900002,101,Totaled trailer claim,-5",
+    ].join("\n");
+    const { lines, skipped } = readTable(table, 500);
+    expect(lines.map((l) => l.amount)).toEqual([1300, -5]);
+    expect(skipped.map((s) => s.row)).toEqual([3, 4, 5, 6, 7]);
+  });
+
   it("reads CSV, with a kind and category of its own", () => {
     const { lines } = readTable('kind,category,description,amount\ndeduction,fuel tax,"Tax, Q3",-12.5', 500);
     expect(lines[0]).toMatchObject({

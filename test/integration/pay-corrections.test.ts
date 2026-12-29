@@ -388,10 +388,8 @@ describe("correcting a closed trip's pay", () => {
     await ok(fix(legs[0] as Rec, { deadheadMiles: 5, was: { deadheadMiles: 0 } }));
     // Nobody is asked for loaded miles that would be refused.
     const asked = async () => {
-      const { items } = await ok<{ items: Rec[] }>(
-        send(owner, "GET", "/v1/attention?kind=trip_miles_missing&limit=100"),
-      );
-      return items.find((i) => (i.subject as Rec).id === legs[0]?.id)?.facts;
+      const listed = await ok(send(owner, "GET", "/v1/attention?kind=trip_miles_missing&limit=100"));
+      return (listed.items as Rec[]).find((i) => (i.subject as Rec).id === legs[0]?.id)?.facts;
     };
     const lacking = (miles: { loadedMiles: string | null; deadheadMiles: string | null }) =>
       t.db

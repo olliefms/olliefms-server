@@ -476,6 +476,23 @@ async function drainOne(db: Db, row: Taken): Promise<void> {
   }
 }
 
+// During an upgrade, a server from before carriers' statements takes their
+// marks off the queue without posting them, and posts their payments to the
+// bank. So those of the last days are looked at again now and then; what is
+// posted already stays as it is.
+export async function markStatements(db: Pick<Tx, "execute">): Promise<void> {
+  await db.execute(sql`
+    with recent as (
+      select s.id from carrier_statement s
+      where s.recorded_at is not null and not s.history_only and s.updated_at > now() - interval '3 days'
+        and exists (select 1 from accounting_book)
+    )
+    insert into ledger_dirty (source_kind, source_id)
+    select 'carrier_statement', r.id from recent r
+    union all
+    select 'payment', p.id from payment p join recent r on r.id = p.carrier_statement_id`);
+}
+
 export async function pendingCounts(db: Pick<Tx, "select">): Promise<{ waiting: number; failed: number }> {
   const [row] = await db
     .select({

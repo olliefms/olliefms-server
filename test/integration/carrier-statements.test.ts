@@ -1,4 +1,8 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { markStatements } from "../../src/accounting/post.js";
+import { recordStatement, voidStatement } from "../../src/carrierStatements/store.js";
+import type { SignedIn } from "../../src/core/auth/principal.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { expectPages } from "../helpers/pages.js";
@@ -620,5 +624,242 @@ describe("a carrier's weekly statement", () => {
     );
     await ok(send("POST", `${S}/${on.id}/void`, { reason: "no longer leased" }, billing));
     await ok(send("PATCH", "/v1/settings/features", { carrier_statements: true }));
+  });
+});
+
+// Found by the independent review of this feature.
+describe("money recorded some other way, shared invoices and the cash basis", () => {
+  const paidByHand = (invoiceId: string, amount: number) =>
+    ok(
+      send("POST", "/v1/payments", {
+        customerId: carrier,
+        method: "ach",
+        receivedOn: ago(12),
+        amount,
+        applications: [{ invoiceId, amount }],
+      }),
+      201,
+    );
+  let n = 0;
+  // One load's money, all of it sent.
+  const pays = (freightBill: string, amount: number, more: Record<string, unknown> = {}) =>
+    enter({
+      statementNumber: `R${++n}`,
+      periodEnd: ago(9),
+      netPay: amount,
+      lines: [{ description: "Linehaul", freightBill, amount }],
+      ...more,
+    });
+  const choose = (s: Statement, loadId: string, treatment: string) =>
+    ok<Statement>(send("PATCH", `${S}/${s.id}`, { loads: [{ loadId, treatment }] }, billing));
+  const summary = async (a: string, b: string, on: string) => {
+    const loads = [await haul(a, 1000, on, false), await haul(b, 1000, on, false)];
+    const invoice = await ok(
+      send("POST", "/v1/invoices", { loadIds: loads.map((l) => l.loadId), invoicedOn: on }),
+      201,
+    );
+    return { invoiceId: invoice.id, a: loads[0]?.loadId as string, b: loads[1]?.loadId as string };
+  };
+
+  it("asks when a part-paid invoice may have had this very money", async () => {
+    const l = await haul("FB-2001", 1000, ago(20));
+    await paidByHand(l.invoiceId, 900);
+    const s = await pays("FB-2001", 900);
+    expect(codes(s)).toContain("treatment_needed");
+    expect(s.effects).toMatchObject({ applied: 0, otherIncome: 0 });
+    const counted = await choose(s, l.loadId, "counted");
+    expect(counted.checks.filter((c) => c.blocks)).toEqual([]);
+    await record(s.id);
+    // What is left can be paid by a later one without asking again.
+    const rest = await pays("FB-2001", 100, { periodEnd: ago(8) });
+    expect(rest.effects).toMatchObject({ applied: 100, otherIncome: 0 });
+    await record(rest.id);
+    expect(await invoiceOf(l.invoiceId)).toMatchObject({ status: "paid" });
+    await agree();
+  });
+
+  it("asks again when a counted statement is voided and entered again", async () => {
+    const l = await haul("FB-2002", 1000, ago(20));
+    await paidByHand(l.invoiceId, 1000);
+    const s = await choose(await pays("FB-2002", 1000), l.loadId, "counted");
+    await record(s.id);
+    const correction = await pays("FB-2002", 50, { periodEnd: ago(8) });
+    expect(correction.effects).toMatchObject({ otherIncome: 50 });
+    await record(correction.id);
+    await ok(send("POST", `${S}/${s.id}/void`, { reason: "typo" }, billing));
+    const again = await pays("FB-2002", 1000);
+    expect(codes(again)).toContain("treatment_needed");
+    expect(again.effects).toMatchObject({ otherIncome: 0 });
+    expect((await send("DELETE", `${S}/${again.id}`, undefined, billing)).status).toBe(204);
+  });
+
+  it("writes off only the load's own part of a shared invoice", async () => {
+    const i = await summary("FB-2003", "FB-2004", ago(20));
+    await record((await pays("FB-2003", 900)).id);
+    const s = await choose(await pays("FB-2003", 20, { periodEnd: ago(8) }), i.a, "settle");
+    expect(s.effects).toMatchObject({ applied: 20, shortPaid: 80, otherIncome: 0 });
+    await record(s.id);
+    expect(await invoiceOf(i.invoiceId)).toMatchObject({ balance: 1000 });
+    // A correction on the paid load is not the other load's money.
+    const more = await pays("FB-2003", 30, { periodEnd: ago(7) });
+    expect(more.effects).toMatchObject({ applied: 0, otherIncome: 30 });
+    await record(more.id);
+    const other = await pays("FB-2004", 1000, { periodEnd: ago(7) });
+    expect(other.effects).toMatchObject({ applied: 1000, otherIncome: 0 });
+    await record(other.id);
+    expect(await invoiceOf(i.invoiceId)).toMatchObject({ status: "paid" });
+    await agree();
+  });
+
+  it("doesn't guess what a load is short when other money is on the invoice", async () => {
+    const i = await summary("FB-2005", "FB-2006", ago(20));
+    await paidByHand(i.invoiceId, 900);
+    const s = await pays("FB-2005", 20);
+    expect(codes(s)).toContain("treatment_needed");
+    expect(codes(await choose(s, i.a, "settle"))).toContain("settle_unclear");
+    expect((await choose(s, i.a, "apply")).effects).toMatchObject({ applied: 20, shortPaid: 0 });
+    expect((await send("DELETE", `${S}/${s.id}`, undefined, billing)).status).toBe(204);
+  });
+
+  it("won't pay a load that is another customer's by now", async () => {
+    const l = await haul("FB-2007", 500, ago(20), false);
+    const s = await pays("FB-2007", 500);
+    const other = (await ok(send("POST", "/v1/customers", { name: "New owner" }), 201)).id;
+    await ok(send("PATCH", `/v1/loads/${l.loadId}`, { customerId: other }));
+    expect(codes(await ok<Statement>(send("GET", `${S}/${s.id}`)))).toContain("load_of_another");
+    await refused(send("POST", `${S}/${s.id}/record`, undefined, billing), 409, "carrier-statement-blocked");
+  });
+
+  it("counts on the cash basis from the day the money came", async () => {
+    await haul("FB-2008", 1000, ago(20));
+    const was = {
+      cash: await balances(today, "cash"),
+      earlier: await balances(ago(5), "cash"),
+      accrual: await balances(),
+    };
+    const s = await pays("FB-2008", 1000, {
+      netPay: 940,
+      lines: [
+        { description: "Linehaul", freightBill: "FB-2008", amount: 1000 },
+        { description: "Bonus", category: "other", kind: "earning", amount: 40 },
+        { description: "Escrow", amount: -100 },
+      ],
+    });
+    await record(s.id);
+    expect(await balances(today, "cash")).toEqual(was.cash);
+    expect(((await balances())["1240"] ?? 0) - (was.accrual["1240"] ?? 0)).toBe(940);
+    await ok(send("PATCH", `${S}/${s.id}`, { paidOn: ago(4) }, billing));
+    expect(await balances(ago(5), "cash")).toEqual(was.earlier);
+    const now = await balances(today, "cash");
+    expect((now["4000"] as number) - (was.cash["4000"] as number)).toBe(-1000);
+    expect((now["1000"] as number) - (was.cash["1000"] as number)).toBe(940);
+    expect(now["1240"] ?? 0).toBe(was.cash["1240"] ?? 0);
+    await agree();
+    // Not paid after all, then void: nothing of it is left on either basis.
+    await ok(send("PATCH", `${S}/${s.id}`, { paidOn: null }, billing));
+    expect(await balances(today, "cash")).toEqual(was.cash);
+    await ok(send("PATCH", `${S}/${s.id}`, { paidOn: ago(4) }, billing));
+    await ok(send("POST", `${S}/${s.id}/void`, { reason: "test" }, billing));
+    expect(await balances(today, "cash")).toEqual(was.cash);
+    await agree();
+  });
+
+  it("posts what an older server took off the queue during an upgrade", async () => {
+    await haul("FB-2009", 300, ago(20));
+    await balances();
+    const s = await pays("FB-2009", 300);
+    await record(s.id);
+    await t.db.execute(sql`delete from ledger_dirty`);
+    const checked = async () =>
+      (await ok<{ items: Array<{ difference: number }> }>(send("GET", `${A}/checks?asOf=${today}`))).items;
+    expect((await checked()).some((c) => c.difference !== 0)).toBe(true);
+    await markStatements(t.db);
+    expect((await checked()).every((c) => c.difference === 0)).toBe(true);
+  });
+
+  it("records, voids and invoices at once without a deadlock", async () => {
+    const actor = {
+      kind: "token",
+      label: "user",
+      clientId: "test",
+      scopes: [],
+      principalId: (await t.db.execute(sql`select id from principal limit 1`)).rows[0]?.id,
+    } as unknown as SignedIn;
+    const drafts: Statement[] = [];
+    const bareLoads: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const l = await haul(`FB-21${i}0`, 100, ago(20), i < 3);
+      if (i >= 3) bareLoads.push(l.loadId);
+      drafts.push(await pays(`FB-21${i}0`, 100, { periodEnd: ago(6 - (i % 3)) }));
+    }
+    const [a, b, ...rest] = drafts;
+    await record((a as Statement).id);
+    await record((b as Statement).id);
+    const done = await Promise.allSettled([
+      ...rest.map((s) => t.db.transaction((tx) => recordStatement(tx, actor, s.id))),
+      ...[a, b].map((s) => t.db.transaction((tx) => voidStatement(tx, actor, (s as Statement).id, "race"))),
+      ...bareLoads.map((loadId) => ok(send("POST", "/v1/invoices", { loadId, invoicedOn: ago(20) }), 201)),
+    ]);
+    expect(done.filter((d) => d.status === "rejected")).toEqual([]);
+    await agree();
+  });
+
+  it("takes income a statement gave a load with no invoice once at the month's end", async () => {
+    const on = `${ago(45).slice(0, 7)}-10`;
+    const last = new Date(Date.UTC(Number(on.slice(0, 4)), Number(on.slice(5, 7)), 0))
+      .toISOString()
+      .slice(0, 10);
+    const l = await haul("FB-2010", 1000, on, false);
+    const unbilled = async () =>
+      (await ok<{ unbilled: { amount: number } }>(send("GET", `${A}/close?through=${last}`))).unbilled.amount;
+    const was = await unbilled();
+    const s = await choose(await pays("FB-2010", 1000, { periodEnd: last }), l.loadId, "extra");
+    await record(s.id);
+    expect(was - (await unbilled())).toBe(1000);
+  });
+
+  it("says nothing would happen for history only, and refuses sums that can't be kept", async () => {
+    const s = await enter({
+      periodEnd: ago(3),
+      netPay: 90,
+      historyOnly: true,
+      lines: [
+        { description: "Bonus", kind: "earning", category: "other", amount: 100 },
+        { description: "Escrow", amount: -20 },
+        { description: "Fuel discount", kind: "deduction", category: "fuel", amount: 10 },
+      ],
+    });
+    expect(Object.values(s.effects).every((v) => v === 0)).toBe(true);
+    await refused(
+      send("POST", S, { customerId: carrier, periodEnd: ago(3), netPay: 9_999_999_999.99 }, billing),
+      400,
+      "validation",
+    );
+  });
+
+  it("stays quick with a year of long statements before it", async () => {
+    await t.db.execute(sql`
+      with made as (
+        insert into carrier_statement (id, customer_id, statement_number, period_end, net_pay, history_only,
+          created_by, recorded_at, recorded_by)
+        select gen_random_uuid(), ${carrier}, 'big' || g, ${ago(5)}::date - g * 7, 0, true, p.id, now(), p.id
+        from generate_series(1, 52) g, (select id from principal limit 1) p returning id
+      )
+      insert into carrier_statement_line (id, statement_id, position, kind, description, amount, remaining_balance)
+      select gen_random_uuid(), m.id, i, 'deduction', 'Payment plan ' || i, -1, 100 from made m, generate_series(1, 500) i`);
+    const s = await enter({
+      periodEnd: ago(3),
+      netPay: 0,
+      statementNumber: "long",
+      historyOnly: true,
+      lines: Array.from({ length: 500 }, (_, i) => ({
+        description: `New plan ${i}`,
+        amount: -1,
+        remainingBalance: 99,
+      })),
+    });
+    const at = performance.now();
+    await ok(send("GET", `${S}/${s.id}`));
+    expect(performance.now() - at).toBeLessThan(3000);
   });
 });

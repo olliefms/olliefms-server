@@ -61,7 +61,8 @@ const day = (description: string) =>
     .string()
     .date()
     .openapi({ description: `${description}, YYYY-MM-DD` });
-const MAX = 9_999_999_999.99;
+// 500 lines of it still fit the columns that hold their sum.
+const MAX = 9_999_999.99;
 const signed = (description: string) =>
   z.number().min(-MAX).max(MAX).multipleOf(0.01).openapi({ description });
 const amount = (description: string) => signed(description).min(0);
@@ -161,8 +162,10 @@ const Check = z
     code: z.enum(CHECKS).openapi({
       description:
         "does_not_add_up: opening balance + lines is not net pay + closing balance, by amount. category_missing. " +
-        "not_over_yet: its last day is ahead. treatment_needed: the load's invoice is paid already, by no " +
-        "statement; choose extra or counted. expenses_exceed_line: the expenses named come to more, by amount. " +
+        "not_over_yet: its last day is ahead. treatment_needed: the load's invoice took money that no earlier " +
+        "statement accounts for, maybe this same payment; choose counted, extra or, if it still owes, apply. " +
+        "settle_unclear: what the load is short can't be told from money on account or on a shared invoice; choose " +
+        "apply and write it off on the invoice. load_of_another: the load is another customer's now. expenses_exceed_line: the expenses named come to more, by amount. " +
         "expense_unavailable: one of them is void, undecided or counted elsewhere. opening_balance_differs: from " +
         "what the last statement closed with. remaining_balance_differs: from the last statement's less this " +
         "line. share_differs: the amount is not percent of gross. load_not_found: no load has the freight bill. " +

@@ -40,6 +40,8 @@ export const CHECKS = [
   "category_missing",
   "not_over_yet",
   "treatment_needed",
+  "settle_unclear",
+  "load_of_another",
   "expenses_exceed_line",
   "expense_unavailable",
   "opening_balance_differs",
@@ -104,11 +106,11 @@ export const loadIdsOf = (lines: LineRow[]) => [
   ...new Set(lines.flatMap((l) => (l.kind === "earning" && l.loadId ? [l.loadId] : []))),
 ];
 
-// The live invoices of these loads that still owe something, or did.
+// The live invoices of these loads, the oldest first.
 export async function invoicesOf(db: Pick<Tx, "select">, loadIds: string[]) {
   if (!loadIds.length) return [];
   return db
-    .select({ loadId: invoiceLoad.loadId, id: invoice.id, balance: invoice.balance, on: invoice.invoicedOn })
+    .select({ loadId: invoiceLoad.loadId, id: invoice.id, balance: invoice.balance, total: invoice.total })
     .from(invoiceLoad)
     .innerJoin(invoice, eq(invoice.id, invoiceLoad.invoiceId))
     .where(and(inArray(invoiceLoad.loadId, loadIds), isNull(invoice.voidedAt)))
@@ -123,12 +125,13 @@ async function loadFacts(db: Db, loadIds: string[], statementId: string) {
         .select({
           id: load.id,
           number: load.loadNumber,
+          customerId: load.customerId,
           total: sql<string>`coalesce(sum(${loadRateItem.amount}), 0)`,
         })
         .from(load)
         .leftJoin(loadRateItem, eq(loadRateItem.loadId, load.id))
         .where(inArray(load.id, loadIds))
-        .groupBy(load.id, load.loadNumber)
+        .groupBy(load.id)
     ).map((r) => [r.id, r]),
   );
   const before = new Map(
@@ -143,6 +146,36 @@ async function loadFacts(db: Db, loadIds: string[], statementId: string) {
       )
     ).map((r) => [r.load_id, cents(r.paid)]),
   );
+  return { quoted, before };
+}
+
+type InvoiceFacts = {
+  id: string;
+  balance: number;
+  // More than one load is on it.
+  shared: boolean;
+  // Less what statements put on it, by load.
+  due: Map<string, number>;
+  // What lowered its balance is all from statements, so `due` is certain.
+  certain: boolean;
+};
+
+// Where these loads' invoices stand: what each load still owes on each, as far
+// as statements tell, and money recorded some other way.
+async function moneyFacts(db: Db, d: StatementRecord, loadIds: string[]) {
+  const ours = await invoicesOf(db, loadIds);
+  // The other loads on those invoices, and their invoices.
+  const all = new Set(loadIds);
+  if (ours.length) {
+    const on = await db
+      .select({ loadId: invoiceLoad.loadId })
+      .from(invoiceLoad)
+      .where(inArray(invoiceLoad.invoiceId, [...new Set(ours.map((i) => i.id))]));
+    for (const l of on) all.add(l.loadId);
+  }
+  const ids = [...all];
+  const invoices = await invoicesOf(db, ids);
+  const invoiceIds = [...new Set(invoices.map((i) => i.id))];
   const billed = await db
     .select({
       loadId: invoiceLine.loadId,
@@ -150,9 +183,107 @@ async function loadFacts(db: Db, loadIds: string[], statementId: string) {
       amount: sql<string>`sum(${invoiceLine.amount})`,
     })
     .from(invoiceLine)
-    .where(inArray(invoiceLine.loadId, loadIds))
+    .where(inArray(invoiceLine.loadId, ids))
     .groupBy(invoiceLine.loadId, invoiceLine.invoiceId);
-  return { quoted, before, billed };
+  const hand = new Map(
+    (
+      await rowsOf<{ invoice_id: string; n: string }>(
+        db,
+        sql`select a.invoice_id, sum(a.amount)::text as n
+          from payment_application a join payment p on p.id = a.payment_id
+          where a.invoice_id = any(${sql.param(invoiceIds)}::uuid[]) and a.reversed_at is null
+            and p.voided_at is null and p.carrier_statement_id is null
+          group by a.invoice_id`,
+      )
+    ).map((r) => [r.invoice_id, cents(r.n)]),
+  );
+  const earlier = sql`s.period_end <= ${d.periodEnd}::date`;
+  const statements = new Map(
+    (
+      await rowsOf<{ load_id: string; put: string; seen: string; covered: boolean; waiting: boolean }>(
+        db,
+        sql`select x.load_id, sum(x.put)::text as put, sum(x.seen)::text as seen,
+            bool_or(x.covered) as covered, bool_or(x.waiting) as waiting
+          from (
+            select c.load_id, c.applied + c.on_account + c.short_paid as put,
+              case when ${earlier} then c.counted else 0 end as seen,
+              ${earlier} and c.applied + c.on_account + c.counted > 0 as covered,
+              c.on_account > 0 and exists (select 1 from payment p
+                where p.carrier_statement_id = s.id and p.voided_at is null and p.amount
+                  > coalesce((select sum(a.amount) from payment_application a
+                      where a.payment_id = p.id and a.reversed_at is null), 0)
+                  + coalesce((select sum(r.amount) from payment_refund r
+                      where r.payment_id = p.id and r.reversed_at is null), 0)) as waiting
+            from carrier_statement_load c join carrier_statement s on s.id = c.statement_id
+            where c.load_id = any(${sql.param(ids)}::uuid[]) and s.status = 'recorded'
+              and not s.history_only and s.id <> ${d.id}
+            union all
+            select l.load_id, 0, sum(l.amount), sum(l.amount) > 0, false
+            from carrier_statement_line l join carrier_statement s on s.id = l.statement_id
+            where l.load_id = any(${sql.param(ids)}::uuid[]) and l.kind = 'earning'
+              and s.status = 'recorded' and s.history_only and s.id <> ${d.id} and ${earlier}
+            group by l.load_id
+          ) x group by x.load_id`,
+      )
+    ).map((r) => [
+      r.load_id,
+      { put: cents(r.put), seen: cents(r.seen), covered: r.covered, waiting: r.waiting },
+    ]),
+  );
+
+  const facts = new Map<string, InvoiceFacts>();
+  const downBy = new Map(invoices.map((i) => [i.id, cents(i.total) - cents(i.balance)]));
+  const from = new Map<string, number>();
+  for (const loadId of ids) {
+    const mine = invoices.filter((i) => i.loadId === loadId);
+    const shares = mine.map((i) =>
+      cents(billed.find((b) => b.loadId === loadId && b.invoiceId === i.id)?.amount ?? 0),
+    );
+    // First where money came in, then the oldest: a statement's credit may
+    // still wait to be applied.
+    let left = statements.get(loadId)?.put ?? 0;
+    const put = mine.map((i, k) => {
+      const n = Math.max(0, Math.min(left, shares[k] as number, downBy.get(i.id) as number));
+      left -= n;
+      return n;
+    });
+    for (const [k, i] of mine.entries()) {
+      const more = Math.max(0, Math.min(left, (shares[k] as number) - (put[k] as number)));
+      left -= more;
+      const n = (put[k] as number) + more;
+      const f = facts.get(i.id) ?? {
+        id: i.id,
+        balance: cents(i.balance),
+        shared: false,
+        due: new Map<string, number>(),
+        certain: false,
+      };
+      f.shared = f.due.size > 0;
+      f.due.set(loadId, (shares[k] as number) - n);
+      facts.set(i.id, f);
+      from.set(i.id, (from.get(i.id) ?? 0) + n);
+    }
+  }
+  for (const f of facts.values()) f.certain = from.get(f.id) === downBy.get(f.id);
+  const of = (loadId: string) =>
+    invoices.filter((i) => i.loadId === loadId).map((i) => facts.get(i.id) as InvoiceFacts);
+  return {
+    invoicesOf: of,
+    // An earlier statement paid for the load: more money is a correction.
+    covered: (loadId: string) => statements.get(loadId)?.covered ?? false,
+    // A statement's money for the load is still on account.
+    waiting: (loadId: string) => statements.get(loadId)?.waiting ?? false,
+    // Its invoices took money recorded some other way that no earlier
+    // statement has spoken of: this one may be the same money.
+    maybeTwice: (loadId: string) => {
+      const mine = of(loadId);
+      const others = new Set(mine.flatMap((f) => [...f.due.keys()]));
+      return (
+        sum(mine.map((f) => hand.get(f.id) ?? 0)) >
+        sum([...others].map((id) => statements.get(id)?.seen ?? 0))
+      );
+    },
+  };
 }
 
 export async function planOf(db: Db, d: StatementRecord, today: string): Promise<Plan> {
@@ -174,10 +305,12 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
   const loadIds = loadIdsOf(d.lines);
   const loads: LoadOutcome[] = [];
   if (loadIds.length) {
-    const { quoted, before, billed } = await loadFacts(db, loadIds, d.id);
-    const invoices = draft && money ? await invoicesOf(db, loadIds) : [];
+    const { quoted, before } = await loadFacts(db, loadIds, d.id);
+    const books = draft && money ? await moneyFacts(db, d, loadIds) : null;
     // A summary invoice's balance is shared by its loads.
-    const owed = new Map(invoices.map((i) => [i.id, cents(i.balance)]));
+    const owed = new Map(
+      loadIds.flatMap((id) => (books?.invoicesOf(id) ?? []).map((f) => [f.id, f.balance] as const)),
+    );
     for (const loadId of loadIds) {
       const facts = quoted.get(loadId);
       const paid = sum(
@@ -201,10 +334,15 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
         counted: cents(kept?.counted ?? 0),
         invoices: [],
       };
-      if (draft && money) {
-        const mine = invoices.filter((i) => i.loadId === loadId);
-        const open = mine.filter((i) => (owed.get(i.id) ?? 0) > 0);
+      if (draft && facts && facts.customerId !== d.customerId) say("load_of_another", true, { loadId });
+      if (books) {
+        const mine = books.invoicesOf(loadId);
+        const open = mine.filter((f) => (owed.get(f.id) ?? 0) > 0);
         const choice = kept?.treatment;
+        const ask = (code: "treatment_needed" | "settle_unclear") => {
+          out.treatment = null;
+          say(code, true, { loadId, amount: paid });
+        };
         if (choice === "counted") out.counted = paid;
         else if (choice === "extra" || paid <= 0) {
           out.extra = paid;
@@ -213,34 +351,42 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
           out.onAccount = paid;
           out.treatment = choice ?? "apply";
           say("not_invoiced", false, { loadId, amount: paid });
-        } else if (!open.length) {
+        } else if (books.maybeTwice(loadId) && (!choice || !open.length)) ask("treatment_needed");
+        else if (!open.length) {
           // Paid already. By an earlier statement, this is a later correction;
           // by anything else, it may be the same money again.
-          if (before.has(loadId)) {
+          if (books.covered(loadId)) {
             out.extra = paid;
             out.treatment = "extra";
-          } else {
-            out.treatment = null;
-            say("treatment_needed", true, { loadId, amount: paid });
-          }
+          } else ask("treatment_needed");
+        } else if (
+          choice === "settle" &&
+          (books.waiting(loadId) || open.some((f) => f.shared && !f.certain))
+        ) {
+          // What is short would be a guess, and another load's money may go.
+          ask("settle_unclear");
         } else {
           let left = paid;
-          for (const i of open) {
-            const balance = owed.get(i.id) as number;
-            const share = cents(
-              billed.find((b) => b.loadId === loadId && b.invoiceId === i.id)?.amount ?? i.balance,
-            );
-            const due = Math.max(0, Math.min(balance, share));
+          const parts: LoadOutcome["invoices"] = [];
+          for (const f of open) {
+            const balance = owed.get(f.id) as number;
+            const due = f.shared ? Math.max(0, Math.min(balance, f.due.get(loadId) ?? 0)) : balance;
             const applied = Math.min(left, due);
             const shortPaid = choice === "settle" ? due - applied : 0;
             left -= applied;
-            owed.set(i.id, balance - applied - shortPaid);
-            if (applied || shortPaid) out.invoices.push({ invoiceId: i.id, applied, shortPaid });
+            if (applied || shortPaid) parts.push({ invoiceId: f.id, applied, shortPaid });
           }
-          out.applied = paid - left;
-          out.extra = left;
-          out.shortPaid = sum(out.invoices.map((i) => i.shortPaid));
-          out.treatment = choice ?? "apply";
+          if (left > 0 && !choice && open.some((f) => f.shared && !f.certain)) ask("treatment_needed");
+          else {
+            for (const x of parts) {
+              owed.set(x.invoiceId, (owed.get(x.invoiceId) as number) - x.applied - x.shortPaid);
+            }
+            out.invoices = parts;
+            out.applied = paid - left;
+            out.extra = left;
+            out.shortPaid = sum(parts.map((x) => x.shortPaid));
+            out.treatment = choice ?? "apply";
+          }
         }
       }
       loads.push(out);
@@ -385,23 +531,26 @@ async function compareWithEarlier(db: Db, d: StatementRecord, say: Say) {
         and (l.remaining_balance is not null or l.occurred_on = any(${sql.param(dated.map((l) => l.occurredOn))}::date[]))
       order by s.period_end desc, s.id desc, l.position desc`,
   );
+  // The words are read once each: there may be tens of thousands of lines.
+  const left = new Map<string, number>();
+  const seen = new Set<string>();
+  const key = (on: string | null, n: number, words: string, bill: string | null) =>
+    JSON.stringify([on, n, words, bill ?? ""]);
+  for (const b of before) {
+    const words = sameWords(b.words);
+    if (b.account && b.remaining !== null && !left.has(words)) left.set(words, cents(b.remaining));
+    if (b.occurred_on !== null) seen.add(key(b.occurred_on, cents(b.amount), words, b.freight_bill));
+  }
   for (const l of running) {
-    const was = before.find(
-      (b) => b.account && b.remaining !== null && sameWords(b.words) === sameWords(l.description),
-    );
-    if (!was) continue;
-    const differs = cents(l.remainingBalance as string) - (cents(was.remaining as string) + cents(l.amount));
+    const was = left.get(sameWords(l.description));
+    if (was === undefined) continue;
+    const differs = cents(l.remainingBalance as string) - (was + cents(l.amount));
     if (differs !== 0) say("remaining_balance_differs", false, { lineId: l.id, amount: differs });
   }
   for (const l of dated) {
-    const again = before.some(
-      (b) =>
-        b.occurred_on === l.occurredOn &&
-        cents(b.amount) === cents(l.amount) &&
-        sameWords(b.words) === sameWords(l.description) &&
-        (b.freight_bill ?? "") === (l.freightBill ?? ""),
-    );
-    if (again) say("line_repeated", false, { lineId: l.id, amount: cents(l.amount) });
+    if (seen.has(key(l.occurredOn, cents(l.amount), sameWords(l.description), l.freightBill))) {
+      say("line_repeated", false, { lineId: l.id, amount: cents(l.amount) });
+    }
   }
 }
 
@@ -426,7 +575,22 @@ export type Effects = {
   loans: number;
 };
 
+const NOTHING: Effects = {
+  applied: 0,
+  onAccount: 0,
+  shortPaid: 0,
+  otherIncome: 0,
+  counted: 0,
+  expensesNamed: 0,
+  expensesMade: 0,
+  costsRefunded: 0,
+  escrow: 0,
+  advances: 0,
+  loans: 0,
+};
+
 export function effectsOf(d: StatementRecord, plan: Plan): Effects {
+  if (d.historyOnly) return NOTHING;
   const held = (category: string) =>
     -sum(
       d.lines.filter((l) => l.kind === "deduction" && l.category === category).map((l) => cents(l.amount)),

@@ -269,8 +269,9 @@ All under `/v1/accounting/reports`, on either basis (`basis=accrual|cash`):
   balance.
 
 On the cash basis revenue counts when a payment is applied to an invoice,
-driver pay and reimbursed costs when the statement is paid, and costs the
-company paid when they were incurred.
+driver pay and reimbursed costs when the statement is paid, costs the company
+paid when they were incurred, and a [carrier's statement](carrier-statements.md)
+when the carrier's money came.
 
 `GET /v1/accounting/checks?asOf=` works out receivables, payables, customer
 credit, advances, expenses to settle, driver pay, escrow and factoring again from their

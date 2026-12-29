@@ -5,6 +5,8 @@ import { lockForTenant } from "../db/locks.js";
 import {
   accountingBook,
   accountingClose,
+  carrierStatement,
+  carrierStatementLoad,
   invoice,
   invoiceLine,
   load,
@@ -124,7 +126,33 @@ export async function unbilledRevenue(db: Read, book: BookRow, through: string):
       cents: cents(r.amount),
     });
   }
-  return out;
+  await lessStatements(db, out, through, zone);
+  return out.filter((l) => l.cents !== 0);
+}
+
+// What a carrier's statement already took as income for a load with no
+// invoice is not earned a second time.
+async function lessStatements(db: Read, lines: UnbilledLine[], through: string, zone: string) {
+  if (!lines.length) return;
+  const rows = await db
+    .select({ loadId: carrierStatementLoad.loadId, extra: sql<string>`sum(${carrierStatementLoad.extra})` })
+    .from(carrierStatementLoad)
+    .innerJoin(carrierStatement, eq(carrierStatement.id, carrierStatementLoad.statementId))
+    .where(
+      and(
+        sql`${carrierStatementLoad.loadId} = any(${sql.param([...new Set(lines.map((l) => l.loadId))])}::uuid[])`,
+        sql`${carrierStatementLoad.extra} > 0 and ${carrierStatement.recordedAt} is not null`,
+        sql`${carrierStatement.periodEnd} <= ${through}::date`,
+        sql`(${carrierStatement.voidedAt} is null or ${carrierStatement.voidedAt} >= ${dayEnd(through, zone)})`,
+      ),
+    )
+    .groupBy(carrierStatementLoad.loadId);
+  const taken = new Map(rows.map((r) => [r.loadId, cents(r.extra)]));
+  for (const l of lines) {
+    const n = Math.max(0, Math.min(l.cents, taken.get(l.loadId) ?? 0));
+    l.cents -= n;
+    taken.set(l.loadId, (taken.get(l.loadId) ?? 0) - n);
+  }
 }
 
 export type UnsettledTrip = {

@@ -12031,6 +12031,8 @@
               "category_missing",
               "not_over_yet",
               "treatment_needed",
+              "settle_unclear",
+              "load_of_another",
               "expenses_exceed_line",
               "expense_unavailable",
               "opening_balance_differs",
@@ -12043,7 +12045,7 @@
               "expense_maybe_counted",
               "line_repeated"
             ],
-            "description": "does_not_add_up: opening balance + lines is not net pay + closing balance, by amount. category_missing. not_over_yet: its last day is ahead. treatment_needed: the load's invoice is paid already, by no statement; choose extra or counted. expenses_exceed_line: the expenses named come to more, by amount. expense_unavailable: one of them is void, undecided or counted elsewhere. opening_balance_differs: from what the last statement closed with. remaining_balance_differs: from the last statement's less this line. share_differs: the amount is not percent of gross. load_not_found: no load has the freight bill. paid_short, paid_over: than the load's revenue, over all statements. not_invoiced: the money waits on account. expense_maybe_counted: expenses not named look like this line. line_repeated: on an earlier statement too"
+            "description": "does_not_add_up: opening balance + lines is not net pay + closing balance, by amount. category_missing. not_over_yet: its last day is ahead. treatment_needed: the load's invoice took money that no earlier statement accounts for, maybe this same payment; choose counted, extra or, if it still owes, apply. settle_unclear: what the load is short can't be told from money on account or on a shared invoice; choose apply and write it off on the invoice. load_of_another: the load is another customer's now. expenses_exceed_line: the expenses named come to more, by amount. expense_unavailable: one of them is void, undecided or counted elsewhere. opening_balance_differs: from what the last statement closed with. remaining_balance_differs: from the last statement's less this line. share_differs: the amount is not percent of gross. load_not_found: no load has the freight bill. paid_short, paid_over: than the load's revenue, over all statements. not_invoiced: the money waits on account. expense_maybe_counted: expenses not named look like this line. line_repeated: on an earlier statement too"
           },
           "blocks": {
             "type": "boolean",
@@ -12135,8 +12137,8 @@
           },
           "amount": {
             "type": "number",
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "What it does to the net pay: below zero is taken off"
           },
           "occurredOn": {
@@ -12160,8 +12162,8 @@
           },
           "gross": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "The load's rate, when printed"
           },
           "percent": {
@@ -12172,14 +12174,14 @@
           },
           "originalBalance": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "What it was at first, of something taken off over time"
           },
           "remainingBalance": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "What is left of it after this line"
           },
           "expenseIds": {
@@ -12211,7 +12213,7 @@
           "netPay": {
             "type": "number",
             "minimum": 0,
-            "maximum": 9999999999.99,
+            "maximum": 9999999.99,
             "description": "What the carrier sent: opening balance + lines - closing balance"
           },
           "statementNumber": {
@@ -12230,14 +12232,14 @@
           },
           "openingBalance": {
             "type": "number",
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "Carried from the last statement; below zero: you owed the carrier"
           },
           "closingBalance": {
             "type": "number",
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "Carried to the next statement"
           },
           "paidOn": {
@@ -12251,14 +12253,14 @@
           },
           "escrowBalance": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "As printed"
           },
           "ytdEarnings": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "As printed"
           },
           "notes": {
@@ -12338,7 +12340,7 @@
           "netPay": {
             "type": "number",
             "minimum": 0,
-            "maximum": 9999999999.99,
+            "maximum": 9999999.99,
             "description": "What the carrier sent: opening balance + lines - closing balance"
           },
           "statementNumber": {
@@ -12357,14 +12359,14 @@
           },
           "openingBalance": {
             "type": "number",
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "Carried from the last statement; below zero: you owed the carrier"
           },
           "closingBalance": {
             "type": "number",
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "Carried to the next statement"
           },
           "paidOn": {
@@ -12378,14 +12380,14 @@
           },
           "escrowBalance": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "As printed"
           },
           "ytdEarnings": {
             "type": ["number", "null"],
-            "minimum": -9999999999.99,
-            "maximum": 9999999999.99,
+            "minimum": -9999999.99,
+            "maximum": 9999999.99,
             "description": "As printed"
           },
           "notes": {

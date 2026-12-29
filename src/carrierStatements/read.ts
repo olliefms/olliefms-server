@@ -252,11 +252,12 @@ const HEADINGS: ReadonlyArray<readonly [RegExp, Column]> = [
   [/original/, "originalBalance"],
   [/remaining/, "remainingBalance"],
   [/date/, "occurredOn"],
-  [/freight\s*bill|\bfb\b|load|pro\b|reference|order/, "freightBill"],
-  [/desc|item|charge type|transaction/, "description"],
+  [/^net\b/, "amount"],
   [/%|percent|share/, "percent"],
   [/gross|revenue/, "gross"],
-  [/^net|amount|paid|\bpay\b/, "amount"],
+  [/amount|\bpaid$|\bpay$/, "amount"],
+  [/freight\s*bill|\bfb\b|load|pro\b|reference|order/, "freightBill"],
+  [/desc|item|charge type|transaction/, "description"],
 ];
 type Column =
   | "kind"
@@ -302,8 +303,11 @@ export function readTable(text: string, most: number): PastedLines {
   if (!head) throw badInput("text", "nothing to read");
   if (rows.length > most + 1) throw badInput("text", `at most ${most} lines`);
   const split = (row: string) => (head.includes("\t") ? row.split("\t") : splitCsv(row)).map((c) => c.trim());
-  const columns = split(head).map((name) => HEADINGS.find(([re]) => re.test(name.toLowerCase()))?.[1]);
-  const at = (column: Column) => columns.indexOf(column);
+  const names = split(head).map((name) => name.toLowerCase());
+  // Beside a plain amount, the net is what counts.
+  const net = names.findIndex((name) => /^net\b/.test(name));
+  const columns = names.map((name) => HEADINGS.find(([re]) => re.test(name))?.[1]);
+  const at = (column: Column) => (column === "amount" && net >= 0 ? net : columns.indexOf(column));
   if (at("amount") < 0) {
     throw badInput("text", "the first row names the columns, one of them amount or net");
   }
@@ -313,6 +317,7 @@ export function readTable(text: string, most: number): PastedLines {
     const cell = (column: Column) => (at(column) < 0 ? "" : (cells[at(column)] ?? ""));
     const skip = (reason: string) => out.skipped.push({ row: i + 2, reason });
     const amount = readAmount(cell("amount"));
+    const percent = readAmount(cell("percent"));
     const freightBill = cell("freightBill").slice(0, 100) || null;
     const description = (cell("description") || (freightBill ? "Freight" : "")).slice(0, 200);
     const said = cell("kind").toLowerCase();
@@ -323,6 +328,7 @@ export function readTable(text: string, most: number): PastedLines {
     if (amount === null) skip("no amount");
     else if (Math.round(amount * 100) === 0) skip("comes to nothing");
     else if (!description) skip("no description or freight bill");
+    else if (percent !== null && (percent < 0 || percent > 100)) skip("the percent is not from 0 to 100");
     else if (day && !readDay(day)) skip(`not a day: ${day.slice(0, 40)}`);
     else if (/^(sub)?total\b/i.test(description)) skip("a total, not a line");
     else {
@@ -339,7 +345,7 @@ export function readTable(text: string, most: number): PastedLines {
         freightBill,
         occurredOn: readDay(day),
         gross: readAmount(cell("gross")),
-        percent: readAmount(cell("percent")),
+        percent,
         originalBalance: readAmount(cell("originalBalance")),
         remainingBalance: readAmount(cell("remainingBalance")),
         ...(kind ? { kind } : {}),

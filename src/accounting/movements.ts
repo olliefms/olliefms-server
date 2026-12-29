@@ -92,6 +92,24 @@ export const negated = (lines: MovementLine[]): MovementLine[] =>
 
 const later = (a: string, b: string) => (a > b ? a : b);
 
+// A carrier's statement, and the payment made with it, count on the accrual
+// basis from the statement's last day and on the cash basis from the day the
+// money came: null while it hasn't. One that came to nothing is never paid,
+// so its own day it is.
+const cameOn = (s: Pick<typeof carrierStatement.$inferSelect, "paidOn" | "netPay" | "periodEnd">) =>
+  s.paidOn ?? (cents(s.netPay) === 0 ? s.periodEnd : null);
+function cashFrom(from: string | null, movements: Movement[]): Movement[] {
+  return movements.flatMap((m) => {
+    if (from !== null && from <= m.on) return [m];
+    const on = (basis: "accrual" | "cash") =>
+      m.lines.filter((l) => l.basis === "both" || l.basis === basis).map((l) => ({ ...l, basis }));
+    return [
+      { ...m, lines: on("accrual") },
+      ...(from === null ? [] : [{ ...m, key: `${m.key}:cash`, on: from, lines: on("cash") }]),
+    ];
+  });
+}
+
 // Splits an amount over weights to the cent, the largest remainders first.
 export function prorate(amount: number, weights: number[]): number[] {
   const total = weights.reduce((a, b) => a + b, 0);
@@ -243,6 +261,10 @@ const payments: Loader = async (db, ids, dayOf) => {
       .filter((a) => rows.find((r) => r.id === a.paymentId)?.method === "paid_to_factor")
       .map((a) => a.invoiceId),
   );
+  const statementIds = rows.flatMap((p) => (p.carrierStatementId ? [p.carrierStatementId] : []));
+  const statements = statementIds.length
+    ? await db.select().from(carrierStatement).where(inArray(carrierStatement.id, statementIds))
+    : [];
   const out = new Map<string, Movement[]>();
   for (const p of rows) {
     const customerId = p.customerId;
@@ -318,7 +340,8 @@ const payments: Loader = async (db, ids, dayOf) => {
         });
       }
     }
-    out.set(p.id, movements);
+    const statement = statements.find((s) => s.id === p.carrierStatementId);
+    out.set(p.id, statement ? cashFrom(cameOn(statement), movements) : movements);
   }
   return out;
 };
@@ -868,7 +891,7 @@ const carrierStatements: Loader = async (db, ids, dayOf) => {
         });
       }
     }
-    out.set(s.id, movements);
+    out.set(s.id, cashFrom(cameOn(s), movements));
   }
   return out;
 };

@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import {
   type AdjustmentReason,
   type CarrierLoadTreatment,
@@ -47,8 +48,9 @@ import { badInput, type LineInput, type ReadLine, readLines } from "./read.js";
 // approved expense for each cost not entered already, all in one transaction;
 // voiding takes the same back. A recorded one's figures never change.
 //
-// Lock order: the statement, its carrier (so an account's statements follow
-// one another), then as receivables: loads, invoices, payment; then expenses.
+// Lock order: STATEMENT_LOCK (recording and voiding only, one at a time in a
+// company, for either may rewrite another statement's opening), the statement,
+// then as receivables: loads, invoices, payment; then expenses.
 
 export const CARRIER_STATEMENT_KIND = "carrier_statement" as const;
 const UNIQUE_VIOLATION = "23505";
@@ -416,6 +418,10 @@ export async function updateStatement(
       .where(eq(carrierStatement.id, id))
       .catch(once);
   }
+  if (input.paidOn !== undefined && before.status === "recorded") {
+    // On the cash basis its payment counts from that day too: posted again.
+    await tx.execute(sql`update payment set received_on = received_on where carrier_statement_id = ${id}`);
+  }
   if (input.lines) {
     const lines = await readLines(tx, before.customerId, input.lines);
     await writeLines(tx, id, lines);
@@ -453,8 +459,7 @@ export async function deleteStatement(tx: Tx, actor: SignedIn, id: string): Prom
 
 // ---- recording ----
 
-const lockCarrier = (tx: Tx, customerId: string) =>
-  tx.select({ id: customer.id }).from(customer).where(eq(customer.id, customerId)).for("no key update");
+const STATEMENT_LOCK = 0x6f6c6c6373;
 
 const blocked = (checks: StatementCheck[]) =>
   new Problem(
@@ -471,10 +476,10 @@ export async function recordStatement(
   id: string,
   now = new Date(),
 ): Promise<StatementRecord | undefined> {
+  await lockForTenant(tx, STATEMENT_LOCK);
   const row = await lockStatement(tx, id);
   if (!row) return undefined;
   if (row.status !== "draft") throw statementState(`The statement is ${row.status} already`);
-  await lockCarrier(tx, row.customerId);
   const record = await mustFind(tx, id);
   const loadIds = loadIdsOf(record.lines);
   if (!row.historyOnly) {
@@ -619,7 +624,7 @@ async function relinkOpenings(tx: Tx, of: Pick<StatementRow, "customerId" | "acc
       from carrier_statement s
       where ${sameAccount(of)} and s.status = 'recorded' and not s.history_only
     )
-    update carrier_statement s set opening_adjustment = c.adjustment
+    update carrier_statement s set opening_adjustment = c.adjustment, updated_at = now()
     from chain c where c.id = s.id and s.opening_adjustment <> c.adjustment`);
 }
 
@@ -632,11 +637,11 @@ export async function voidStatement(
   reason: string,
   now = new Date(),
 ): Promise<StatementRecord | undefined> {
+  await lockForTenant(tx, STATEMENT_LOCK);
   const row = await lockStatement(tx, id);
   if (!row) return undefined;
   if (row.status === "void") return mustFind(tx, id);
   if (row.status === "draft") throw statementState("A draft is deleted, not voided");
-  await lockCarrier(tx, row.customerId);
   const record = await mustFind(tx, id);
   await tx
     .update(carrierStatement)

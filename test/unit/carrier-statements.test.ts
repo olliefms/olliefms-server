@@ -84,4 +84,13 @@ describe("reading a carrier's statement", () => {
     expect(() => readTable("date,description\n1,2", 500)).toThrow();
     expect(() => readTable("", 500)).toThrow();
   });
+
+  it("takes the net, not another amount, and names a percent it can't be", () => {
+    expect(readTable("Desc,Load pay\nFreight,900", 10).lines).toMatchObject([{ amount: 900 }]);
+    const table = "Load,Desc,Amount,Percent,Net pay\nA100,Freight,1000,70,700\nA101,Freight,1000,700,700";
+    expect(readTable(table, 10)).toMatchObject({
+      lines: [{ freightBill: "A100", amount: 700, percent: 70 }],
+      skipped: [{ row: 3 }],
+    });
+  });
 });

@@ -51,6 +51,7 @@ Then enter it again.
 | A later correction on a load | Other income, or less of it |
 | An earning for no load | Other income |
 | A cost | An approved expense, dated the line's day. Name the ones you entered before in `expenseIds` and only the rest is made |
+| The same, naming an expense from before the books start | Leaves account 2050 off by it: put it right with a journal entry |
 | A cost given back | Lowers that cost in the books. The expense list doesn't show it |
 | `escrow` | Yours, held by the carrier: account 1250 |
 | `advance` | Pays off *Cards and unpaid purchases* (2050), where costs you paid with it are |
@@ -60,7 +61,13 @@ What the server would do with a load's money can be changed on the draft, in `lo
 
 - `settle`: pay the invoice and write off what is short, with a reason.
 - `extra`: income of its own.
-- `counted`: this payment is recorded already. Needed, or `extra`, when the invoice is paid.
+- `counted`: this payment is recorded already.
+
+The server asks (`treatment_needed`) when the load's invoice took a payment entered some
+other way, in part or in full: choose `counted` if it is this same money, `extra` if it is
+more, or `apply` if it pays what is still owed. When it can't tell how short one load of a
+shared invoice is, or a statement's money for it still waits on account, it refuses
+`settle` (`settle_unclear`): choose `apply`, and write the rest off on the invoice.
 
 ## Did every load pay?
 
@@ -84,5 +91,6 @@ itself.
 
 A recorded statement is owed by the carrier (1240) from its last day until `paidOn`; what
 is left there is the balance carried forward. `GET /v1/accounting/checks` compares it with
-the statements. The day after recording, or as soon as a report is opened, the entries are
+the statements. On the cash basis nothing of it counts before `paidOn`, so enter that day:
+a statement left unpaid is not in the year's cash income. The day after recording, or as soon as a report is opened, the entries are
 there, like those of every other record ([accounting.md](accounting.md)).

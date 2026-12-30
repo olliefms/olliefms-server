@@ -22,6 +22,7 @@ import { customer } from "./customer.js";
 import { driver } from "./driver.js";
 import { expense } from "./expense.js";
 import { facilityTip } from "./facilityTip.js";
+import { carrierLease } from "./lease.js";
 import { load, loadStop } from "./load.js";
 import { maintenanceDefect, maintenanceRecord } from "./maintenance.js";
 import { principal } from "./principal.js";
@@ -63,6 +64,10 @@ export const DOCUMENT_TYPES = [
   // factor's letter releasing it.
   "notice_of_assignment",
   "letter_of_release",
+  // A lease of the company's trucks to a carrier: the agreement, and the
+  // statement carried in the truck in its place (49 CFR 376.11(c)(2)).
+  "lease_agreement",
+  "lease_statement",
   // A picture: a defect, damage, a seal, a load as loaded.
   "photo",
   "other",
@@ -71,7 +76,15 @@ export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // What a customer may require before invoicing: every type but other.
 export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter(
-  (t) => t !== "other" && t !== "photo" && t !== "notice_of_assignment" && t !== "letter_of_release",
+  (t) =>
+    ![
+      "other",
+      "photo",
+      "notice_of_assignment",
+      "letter_of_release",
+      "lease_agreement",
+      "lease_statement",
+    ].includes(t),
 ) as [DocumentType, ...DocumentType[]];
 
 // Documents that show money: read only with rates:read as well.
@@ -79,6 +92,8 @@ export const MONEY_DOCUMENT_TYPES: readonly DocumentType[] = [
   "rate_confirmation",
   "accessorial",
   "invoice_backup",
+  // It says what the carrier pays.
+  "lease_agreement",
 ];
 
 // What a driver or truck device may upload to its own trips.
@@ -228,6 +243,8 @@ export const documentLink = pgTable(
     scaleTicketId: uuid("scale_ticket_id").references(() => scaleTicket.id, { onDelete: "cascade" }),
     // A photo with a tip about a facility: seen by every driver sent there.
     facilityTipId: uuid("facility_tip_id").references(() => facilityTip.id, { onDelete: "cascade" }),
+    // A lease to a carrier: the agreement, amendments, the statement of lease.
+    leaseId: uuid("lease_id").references(() => carrierLease.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -254,13 +271,14 @@ export const documentLink = pgTable(
     index("document_link_maintenance_idx")
       .on(table.maintenanceId)
       .where(sql`${table.maintenanceId} is not null`),
+    index("document_link_lease_idx").on(table.leaseId).where(sql`${table.leaseId} is not null`),
     uniqueIndex("document_link_once").on(
       table.documentId,
-      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId}, ${table.facilityTipId})`,
+      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId}, ${table.facilityTipId}, ${table.leaseId})`,
     ),
     check(
       "document_link_one_record",
-      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId}, ${table.facilityTipId}) = 1`,
+      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId}, ${table.facilityTipId}, ${table.leaseId}) = 1`,
     ),
   ],
 );
@@ -280,6 +298,7 @@ export const LINK_KINDS = [
   "complianceRecord",
   "scaleTicket",
   "facilityTip",
+  "lease",
 ] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 

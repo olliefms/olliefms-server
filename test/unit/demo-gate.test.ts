@@ -37,6 +37,7 @@ const OPEN_AREAS = new Set([
   "hos",
   "ifta",
   "invoices",
+  "leases",
   "loads",
   "maintenance",
   "me",

@@ -36,6 +36,8 @@
               "policy",
               "notice_of_assignment",
               "letter_of_release",
+              "lease_agreement",
+              "lease_statement",
               "photo",
               "other"
             ]
@@ -99,7 +101,8 @@
               "defect",
               "complianceRecord",
               "scaleTicket",
-              "facilityTip"
+              "facilityTip",
+              "lease"
             ]
           },
           "id": {
@@ -2925,7 +2928,7 @@
           },
           "compliance": {
             "type": "boolean",
-            "description": "Permits, filings and insurance records. Driver licences, medical cards, registrations and annual inspections are always watched. false switches it off"
+            "description": "Permits, filings, insurance records and leases to carriers. Driver licences, medical cards, registrations and annual inspections are always watched. false switches it off"
           },
           "hours_of_service": {
             "type": "boolean",
@@ -3246,7 +3249,7 @@
               "properties": {
                 "what": {
                   "type": "string",
-                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, loads_shared"
+                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, leases, loads_shared"
                 },
                 "count": {
                   "type": "integer"
@@ -7573,6 +7576,26 @@
             "type": ["boolean", "null"],
             "description": "Whether it has a sleeper berth; null when not known. Hours of service plans split no rest in a truck without one."
           },
+          "leasedTo": {
+            "type": ["object", "null"],
+            "properties": {
+              "leaseId": {
+                "type": "string"
+              },
+              "carrierId": {
+                "type": "string"
+              },
+              "carrierName": {
+                "type": "string"
+              },
+              "endsOn": {
+                "type": ["string", "null"],
+                "description": "Its last day on the lease, when one is set"
+              }
+            },
+            "required": ["leaseId", "carrierId", "carrierName", "endsOn"],
+            "description": "The carrier it is leased to today (GET /v1/leases); null: none"
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -7616,6 +7639,7 @@
           "axles",
           "registeredWeightLbs",
           "sleeperBerth",
+          "leasedTo",
           "driverIds",
           "trailerIds"
         ]
@@ -8386,6 +8410,52 @@
             "type": ["string", "null"],
             "description": "USDOT number, digits only"
           },
+          "carrier": {
+            "type": ["object", "null"],
+            "properties": {
+              "legalName": {
+                "type": ["string", "null"],
+                "description": "The name on its authority"
+              },
+              "scac": {
+                "type": ["string", "null"]
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "line1": {
+                    "type": "string"
+                  },
+                  "line2": {
+                    "type": ["string", "null"]
+                  },
+                  "city": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "postalCode": {
+                    "type": ["string", "null"]
+                  },
+                  "country": {
+                    "type": "string"
+                  }
+                },
+                "required": ["line1", "line2", "city", "state", "postalCode", "country"],
+                "description": "Where it is based"
+              },
+              "phone": {
+                "type": ["string", "null"],
+                "description": "Whom to call on the road"
+              },
+              "email": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["legalName", "scac", "address", "phone", "email"],
+            "description": "For a carrier the company is leased to (GET /v1/leases); null: none given"
+          },
           "notes": {
             "type": ["string", "null"]
           },
@@ -8417,6 +8487,8 @@
                 "policy",
                 "notice_of_assignment",
                 "letter_of_release",
+                "lease_agreement",
+                "lease_statement",
                 "photo",
                 "other"
               ]
@@ -8491,6 +8563,7 @@
           "creditLimit",
           "mcNumber",
           "dotNumber",
+          "carrier",
           "notes",
           "requiredDocuments",
           "podFromBol",
@@ -8581,6 +8654,70 @@
           "dotNumber": {
             "type": ["string", "null"],
             "maxLength": 20
+          },
+          "carrier": {
+            "type": ["object", "null"],
+            "properties": {
+              "legalName": {
+                "type": ["string", "null"],
+                "maxLength": 200
+              },
+              "scac": {
+                "type": ["string", "null"],
+                "pattern": "^[A-Za-z]{2,4}$",
+                "description": "Standard Carrier Alpha Code, stored uppercase",
+                "example": "LRGR"
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "line1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "line2": {
+                    "type": ["string", "null"],
+                    "maxLength": 200
+                  },
+                  "city": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "A state or province code, such as TN; stored uppercase"
+                  },
+                  "postalCode": {
+                    "type": ["string", "null"],
+                    "maxLength": 20
+                  },
+                  "country": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z]{2}$",
+                    "default": "US",
+                    "description": "ISO 3166-1 alpha-2; US when left out"
+                  }
+                },
+                "required": ["line1", "city", "state"],
+                "additionalProperties": false,
+                "description": "Where it is based; replaces the whole address, null removes it"
+              },
+              "phone": {
+                "type": ["string", "null"],
+                "maxLength": 40
+              },
+              "email": {
+                "type": ["string", "null"],
+                "maxLength": 254,
+                "format": "email"
+              }
+            },
+            "additionalProperties": false,
+            "description": "For a carrier the company is leased to. Its MC and DOT numbers are mcNumber and dotNumber. Only the fields given change; null clears all of them"
           },
           "notes": {
             "type": ["string", "null"],
@@ -8737,6 +8874,70 @@
           "dotNumber": {
             "type": ["string", "null"],
             "maxLength": 20
+          },
+          "carrier": {
+            "type": ["object", "null"],
+            "properties": {
+              "legalName": {
+                "type": ["string", "null"],
+                "maxLength": 200
+              },
+              "scac": {
+                "type": ["string", "null"],
+                "pattern": "^[A-Za-z]{2,4}$",
+                "description": "Standard Carrier Alpha Code, stored uppercase",
+                "example": "LRGR"
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "line1": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "line2": {
+                    "type": ["string", "null"],
+                    "maxLength": 200
+                  },
+                  "city": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "state": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "A state or province code, such as TN; stored uppercase"
+                  },
+                  "postalCode": {
+                    "type": ["string", "null"],
+                    "maxLength": 20
+                  },
+                  "country": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z]{2}$",
+                    "default": "US",
+                    "description": "ISO 3166-1 alpha-2; US when left out"
+                  }
+                },
+                "required": ["line1", "city", "state"],
+                "additionalProperties": false,
+                "description": "Where it is based; replaces the whole address, null removes it"
+              },
+              "phone": {
+                "type": ["string", "null"],
+                "maxLength": 40
+              },
+              "email": {
+                "type": ["string", "null"],
+                "maxLength": 254,
+                "format": "email"
+              }
+            },
+            "additionalProperties": false,
+            "description": "For a carrier the company is leased to. Its MC and DOT numbers are mcNumber and dotNumber. Only the fields given change; null clears all of them"
           },
           "notes": {
             "type": ["string", "null"],
@@ -21163,7 +21364,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": ["company", "truck", "trailer", "driver"]
+              "enum": ["company", "truck", "trailer", "driver", "carrier"]
             }
           },
           "carryInCab": {
@@ -21224,7 +21425,7 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["company", "truck", "trailer", "driver"]
+                "enum": ["company", "truck", "trailer", "driver", "carrier"]
               },
               "id": {
                 "type": ["string", "null"]
@@ -21452,6 +21653,11 @@
           "driverId": {
             "type": "string",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "carrierId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "A carrier the company is leased to (a customer): counts for every truck leased to it"
           },
           "name": {
             "type": ["string", "null"],
@@ -21864,7 +22070,7 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["company", "truck", "trailer", "driver"]
+                "enum": ["company", "truck", "trailer", "driver", "carrier"]
               },
               "id": {
                 "type": ["string", "null"]
@@ -22095,6 +22301,283 @@
           }
         },
         "required": ["customerId", "on", "met", "items"]
+      },
+      "Lease": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "carrier": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The customer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "legalName": {
+                "type": ["string", "null"]
+              },
+              "mcNumber": {
+                "type": ["string", "null"]
+              },
+              "dotNumber": {
+                "type": ["string", "null"]
+              },
+              "scac": {
+                "type": ["string", "null"]
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "line1": {
+                    "type": "string"
+                  },
+                  "line2": {
+                    "type": ["string", "null"]
+                  },
+                  "city": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "postalCode": {
+                    "type": ["string", "null"]
+                  },
+                  "country": {
+                    "type": "string"
+                  }
+                },
+                "required": ["line1", "line2", "city", "state", "postalCode", "country"],
+                "description": "Where it is based, else where its invoices go"
+              },
+              "phone": {
+                "type": ["string", "null"]
+              },
+              "email": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "legalName",
+              "mcNumber",
+              "dotNumber",
+              "scac",
+              "address",
+              "phone",
+              "email"
+            ]
+          },
+          "number": {
+            "type": ["string", "null"],
+            "description": "The carrier's number for it"
+          },
+          "startsOn": {
+            "type": "string"
+          },
+          "endsOn": {
+            "type": ["string", "null"],
+            "description": "The last day; null: no end agreed"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["upcoming", "active", "ending", "ended", "archived"],
+            "description": "Where the company is today: upcoming, active, ending (within the longest COMPLIANCE_NOTICE_DAYS), ended, archived"
+          },
+          "trucks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The entry, for taking it off"
+                },
+                "truckId": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                },
+                "iftaCoverage": {
+                  "type": "string",
+                  "description": "Who reports its fuel tax now (trucks.update); usually carrier for a leased truck"
+                },
+                "addedOn": {
+                  "type": "string"
+                },
+                "removedOn": {
+                  "type": ["string", "null"],
+                  "description": "Off the lease from this day"
+                }
+              },
+              "required": ["id", "truckId", "unitNumber", "iftaCoverage", "addedOn", "removedOn"]
+            },
+            "description": "Every truck it has named, earliest first; not only those on it today"
+          },
+          "agreementInCab": {
+            "type": "boolean",
+            "description": "The crew's permit book shows the lease_agreement too, and with it what the carrier pays. A lease_statement is always shown"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "carrier",
+          "number",
+          "startsOn",
+          "endsOn",
+          "status",
+          "trucks",
+          "agreementInCab",
+          "notes",
+          "documentIds",
+          "archived",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "LeaseCreate": {
+        "type": "object",
+        "properties": {
+          "carrierId": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "description": "The customer that is the carrier; it never changes"
+          },
+          "startsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day, YYYY-MM-DD"
+          },
+          "truckIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 200,
+            "description": "Trucks on it from the first day"
+          },
+          "number": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "endsOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day; null: no end agreed, YYYY-MM-DD"
+          },
+          "agreementInCab": {
+            "type": "boolean",
+            "description": "Let the crew see the agreement in their permit book, pay terms included. Turning it on needs rates:read. Default false"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 20,
+            "description": "Documents the caller can read: a lease_agreement, amendments, a lease_statement. Replaces the list"
+          }
+        },
+        "required": ["carrierId", "startsOn"],
+        "additionalProperties": false
+      },
+      "LeasePatch": {
+        "type": "object",
+        "properties": {
+          "startsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day, YYYY-MM-DD"
+          },
+          "number": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "endsOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day; null: no end agreed, YYYY-MM-DD"
+          },
+          "agreementInCab": {
+            "type": "boolean",
+            "description": "Let the crew see the agreement in their permit book, pay terms included. Turning it on needs rates:read. Default false"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "maxItems": 20,
+            "description": "Documents the caller can read: a lease_agreement, amendments, a lease_statement. Replaces the list"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LeaseTrucksAdd": {
+        "type": "object",
+        "properties": {
+          "truckIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "addedOn": {
+            "type": "string",
+            "format": "date",
+            "description": "On it from; default today, or the lease's first day when later, YYYY-MM-DD"
+          }
+        },
+        "required": ["truckIds"],
+        "additionalProperties": false
       },
       "IftaProfile": {
         "type": "object",
@@ -31254,6 +31737,8 @@
               "policy",
               "notice_of_assignment",
               "letter_of_release",
+              "lease_agreement",
+              "lease_statement",
               "photo",
               "other"
             ]
@@ -31400,6 +31885,7 @@
               "complianceRecord",
               "scaleTicket",
               "facilityTip",
+              "lease",
               "bill",
               "carrierStatement",
               "payment",
@@ -31454,6 +31940,8 @@
               "policy",
               "notice_of_assignment",
               "letter_of_release",
+              "lease_agreement",
+              "lease_statement",
               "photo",
               "other"
             ]
@@ -31522,6 +32010,110 @@
       "PermitBook": {
         "type": "object",
         "properties": {
+          "lease": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "number": {
+                "type": ["string", "null"]
+              },
+              "startsOn": {
+                "type": "string"
+              },
+              "endsOn": {
+                "type": ["string", "null"]
+              },
+              "carrier": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The customer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "legalName": {
+                    "type": ["string", "null"]
+                  },
+                  "mcNumber": {
+                    "type": ["string", "null"]
+                  },
+                  "dotNumber": {
+                    "type": ["string", "null"]
+                  },
+                  "scac": {
+                    "type": ["string", "null"]
+                  },
+                  "address": {
+                    "type": ["object", "null"],
+                    "properties": {
+                      "line1": {
+                        "type": "string"
+                      },
+                      "line2": {
+                        "type": ["string", "null"]
+                      },
+                      "city": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "postalCode": {
+                        "type": ["string", "null"]
+                      },
+                      "country": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["line1", "line2", "city", "state", "postalCode", "country"],
+                    "description": "Where it is based, else where its invoices go"
+                  },
+                  "phone": {
+                    "type": ["string", "null"]
+                  },
+                  "email": {
+                    "type": ["string", "null"]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "legalName",
+                  "mcNumber",
+                  "dotNumber",
+                  "scac",
+                  "address",
+                  "phone",
+                  "email"
+                ]
+              },
+              "documents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "pages": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["id", "type", "pages"]
+                },
+                "description": "The statement of lease, and the agreement when the office lets the crew see it"
+              }
+            },
+            "required": ["id", "number", "startsOn", "endsOn", "carrier", "documents"],
+            "description": "The carrier your truck is leased to and runs under now; null: none"
+          },
           "truck": {
             "type": ["object", "null"],
             "properties": {
@@ -31599,7 +32191,7 @@
                   "properties": {
                     "kind": {
                       "type": "string",
-                      "enum": ["company", "truck", "trailer", "driver"]
+                      "enum": ["company", "truck", "trailer", "driver", "carrier"]
                     },
                     "id": {
                       "type": ["string", "null"]
@@ -31665,7 +32257,7 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "enum": ["permit", "filing", "insurance"]
+                  "enum": ["permit", "filing", "insurance", "lease"]
                 },
                 "type": {
                   "type": "string"
@@ -31678,7 +32270,7 @@
                   "properties": {
                     "kind": {
                       "type": "string",
-                      "enum": ["company", "truck", "trailer", "driver"]
+                      "enum": ["company", "truck", "trailer", "driver", "carrier"]
                     },
                     "id": {
                       "type": ["string", "null"]
@@ -31692,10 +32284,10 @@
               },
               "required": ["kind", "type", "label", "holder"]
             },
-            "description": "Papers an inspection asks for that are not on file: cab card, IFTA licence, auto liability"
+            "description": "Papers an inspection asks for that are not on file: cab card, IFTA licence, auto liability, and for a truck leased to a carrier the lease or a statement of it"
           }
         },
-        "required": ["truck", "trailers", "drivers", "items", "missing"]
+        "required": ["lease", "truck", "trailers", "drivers", "items", "missing"]
       },
       "CompanyExport": {
         "type": "object",
@@ -62750,6 +63342,17 @@
             "description": "Only trucks owned this way",
             "name": "ownership",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Only trucks leased to this carrier today"
+            },
+            "required": false,
+            "description": "Only trucks leased to this carrier today",
+            "name": "carrierId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -65801,6 +66404,17 @@
             "description": "Text found anywhere in the name, ignoring case",
             "name": "q",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: carriers only: with carrier details, a lease or a paper of their own"
+            },
+            "required": false,
+            "description": "true: carriers only: with carrier details, a lease or a paper of their own",
+            "name": "carrier",
+            "in": "query"
           }
         ],
         "responses": {
@@ -66482,7 +67096,7 @@
             }
           },
           "409": {
-            "description": "An active customer has the name (name-taken), or idempotency-in-progress",
+            "description": "An active customer has the name (name-taken), archiving a carrier with a lease that is not over (lease-state), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -109609,10 +110223,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true: the company's own (no truck, trailer or driver)"
+              "description": "true: the company's own (no truck, trailer, driver or carrier)"
             },
             "required": false,
-            "description": "true: the company's own (no truck, trailer or driver)",
+            "description": "true: the company's own (no truck, trailer, driver or carrier)",
             "name": "company",
             "in": "query"
           },
@@ -109641,6 +110255,28 @@
             },
             "required": false,
             "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Held by this carrier (a customer)"
+            },
+            "required": false,
+            "description": "Held by this carrier (a customer)",
+            "name": "carrierId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "What counts for this truck today: its own, the company's, and those of the carrier it is leased to"
+            },
+            "required": false,
+            "description": "What counts for this truck today: its own, the company's, and those of the carrier it is leased to",
+            "name": "forTruckId",
             "in": "query"
           },
           {
@@ -109817,7 +110453,7 @@
         "tags": ["compliance"],
         "operationId": "compliance.records.create",
         "summary": "Record a permit, filing or insurance policy",
-        "description": "Held by the company (name no holder), or by one truckId, trailerId or driverId, as the type allows (GET /v1/compliance/types); the holder never changes. carryInCab and enforcement default from the type. Insurance fields and coverages are for kind insurance only. Accepts Idempotency-Key.",
+        "description": "Held by the company (name no holder), or by one truckId, trailerId, driverId or carrierId, as the type allows (GET /v1/compliance/types); the holder never changes. carryInCab and enforcement default from the type. Insurance fields and coverages are for kind insurance only. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -109992,7 +110628,7 @@
             }
           },
           "422": {
-            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "description": "A truck, trailer, driver, carrier, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -110404,7 +111040,7 @@
             }
           },
           "422": {
-            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "description": "A truck, trailer, driver, carrier, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -110667,7 +111303,7 @@
             }
           },
           "422": {
-            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "description": "A truck, trailer, driver, carrier, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -111087,7 +111723,7 @@
             }
           },
           "422": {
-            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "description": "A truck, trailer, driver, carrier, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -112421,7 +113057,7 @@
         "tags": ["customers"],
         "operationId": "customers.insuranceCheck",
         "summary": "Whether the fleet's policies meet a customer's insurance requirements",
-        "description": "On a day (default today), counting the company's policies and those of the truck, trailer or driver given.",
+        "description": "On a day (default today), counting the company's policies, those of the truck, trailer or driver given, and those of the carrier the truck is leased to.",
         "parameters": [
           {
             "schema": {
@@ -112617,6 +113253,1355 @@
         ],
         "x-required-scopes": ["olliefms:compliance:read"],
         "x-feature": "compliance"
+      }
+    },
+    "/v1/leases": {
+      "get": {
+        "tags": ["leases"],
+        "operationId": "leases.list",
+        "summary": "List leases to carriers, oldest first",
+        "description": "A lease puts the company's trucks under a carrier's authority. While a truck is on one, the permits, filings and insurance held by that carrier (carrierId on a compliance record) count for it.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "carrierId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+              "description": "Leases that name this truck, over ones too"
+            },
+            "required": false,
+            "description": "Leases that name this truck, over ones too",
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["upcoming", "active", "ending", "ended", "archived"]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["false", "true", "any"],
+              "default": "false",
+              "description": "false (the default): active only; true: archived only; any: both"
+            },
+            "required": false,
+            "description": "false (the default): active only; true: archived only; any: both",
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leases",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Lease"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
+      },
+      "post": {
+        "tags": ["leases"],
+        "operationId": "leases.create",
+        "summary": "Record a lease of trucks to a carrier",
+        "description": "A truck is on one lease at a time. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck on another lease those days, or a lease that is archived or over (lease-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A customer, truck or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/leases/{id}": {
+      "get": {
+        "tags": ["leases"],
+        "operationId": "leases.get",
+        "summary": "Read one lease",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lease",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such lease (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:read"],
+        "x-feature": "compliance"
+      },
+      "patch": {
+        "tags": ["leases"],
+        "operationId": "leases.update",
+        "summary": "Change or end a lease",
+        "description": "Only the fields given change. To end it, set endsOn. archived is for one entered by mistake: it counts for nothing any more. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeasePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The lease as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such lease (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck on another lease those days, or a lease that is archived or over (lease-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A customer, truck or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
+        "x-idempotent": true
+      }
+    },
+    "/v1/leases/{id}/trucks": {
+      "post": {
+        "tags": ["leases"],
+        "operationId": "leases.addTrucks",
+        "summary": "Put trucks on a lease",
+        "description": "All of them or none. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseTrucksAdd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The lease as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such lease (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck on another lease those days, or a lease that is archived or over (lease-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A customer, truck or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
+        "x-idempotent": true
+      }
+    },
+    "/v1/leases/{id}/trucks/{entryId}/remove": {
+      "post": {
+        "tags": ["leases"],
+        "operationId": "leases.removeTruck",
+        "summary": "Take a truck off a lease, or change the day it comes off",
+        "description": "The entry stays as history, with removedOn. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "entryId",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "removedOn": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "Off it from; default today. On the day it was added, the entry goes, YYYY-MM-DD"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The lease as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such lease or entry (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck on another lease those days, or a lease that is archived or over (lease-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"],
+        "x-feature": "compliance",
+        "x-idempotent": true
       }
     },
     "/v1/ifta/profile": {
@@ -139339,6 +141324,8 @@
                 "policy",
                 "notice_of_assignment",
                 "letter_of_release",
+                "lease_agreement",
+                "lease_statement",
                 "photo",
                 "other"
               ]
@@ -140760,7 +142747,7 @@
         "tags": ["me"],
         "operationId": "me.permitBook",
         "summary": "The papers to carry in your cab",
-        "description": "For a driver, the truck they are seated in, its trailers, themselves and the company; for a truck device, its truck and crew. Permits, filings and insurance marked carryInCab that have not run out, the permits for the truck's open trips, and what is missing. Insurance shows no limits or premium.",
+        "description": "For a driver, the truck they are seated in, its trailers, themselves, the company and the carrier the truck is leased to; for a truck device, its truck and crew. Where that carrier and the company hold the same permit or filing, the carrier's is shown. Permits, filings and insurance marked carryInCab that have not run out, the permits for the truck's open trips, and what is missing. Insurance shows no limits or premium.",
         "responses": {
           "200": {
             "description": "Your permit book",

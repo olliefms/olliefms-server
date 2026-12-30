@@ -1,12 +1,20 @@
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { complianceRecord, complianceSchedule, driver, trailer, truck } from "../db/schema/index.js";
+import {
+  complianceRecord,
+  complianceSchedule,
+  customer,
+  driver,
+  trailer,
+  truck,
+} from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { complianceState } from "../http/problems.js";
-import { badInput, COMPLIANCE_KIND, checkHolder, type Holder, holderLabel, holderOf } from "./store.js";
+import { badInput } from "./links.js";
+import { COMPLIANCE_KIND, checkHolder, type Holder, holderLabel, holderOf } from "./store.js";
 
 // The units and drivers an insurance policy lists (PI16). An entry is in
 // force from addedOn through the day before removedOn; a removal keeps the
@@ -38,7 +46,9 @@ const selectEntries = (db: Pick<Tx, "select">) =>
     .from(complianceSchedule)
     .leftJoin(truck, eq(truck.id, complianceSchedule.truckId))
     .leftJoin(trailer, eq(trailer.id, complianceSchedule.trailerId))
-    .leftJoin(driver, eq(driver.id, complianceSchedule.driverId));
+    .leftJoin(driver, eq(driver.id, complianceSchedule.driverId))
+    // Never one: the shared label names a carrier too.
+    .leftJoin(customer, sql`false`);
 
 const entryOf = ({ row, holderLabel: label }: { row: ScheduleRow; holderLabel: string }): ScheduleEntry => ({
   id: row.id,
@@ -122,7 +132,7 @@ export async function addToSchedule(
       `This policy keeps no schedule of ${forDrivers ? "drivers" : "units"}; set ${forDrivers ? "schedulesDrivers" : "schedulesUnits"} first`,
     );
   }
-  if (policy.truckId || policy.trailerId || policy.driverId) {
+  if (holderOf(policy).kind !== "company") {
     throw complianceState("Only a company policy keeps a schedule");
   }
   if (forDrivers && input.statedValue != null) throw badInput("statedValue", "a driver has no stated value");

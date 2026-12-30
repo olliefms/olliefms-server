@@ -39,9 +39,10 @@ backfilling and no setting is added. Sending certificates needs email set up
     `non_trucking_liability`, `bobtail`, `trailer_interchange`,
     `reefer_breakdown`, `umbrella`, `other`.
   `other` needs a `name`.
-- **Holder.** The company (name no holder), or one truck, trailer or driver,
+- **Holder.** The company (name no holder), or one truck, trailer, driver or
+  carrier the company is [leased to](leases.md) (`carrierId`, a customer),
   as the type allows (a 2290 is a truck's, UCR the company's, a TWIC card a
-  driver's). The holder never changes; record the paper again for another.
+  driver's). A carrier's counts for every truck leased to it. The holder never changes; record the paper again for another.
 - **Details.** Number, issuer, jurisdictions (state or province codes, or `US`),
   `validFrom`, `expiresOn` (empty when it does not run out), notes and
   documents (`documentIds`: the scan, the cab card, the certificate).
@@ -119,6 +120,9 @@ has `selfPath` `/me/driver`. Push messages carry `selfPath` too.
 
 ## Reminders and dispatch
 
+For a truck leased to a carrier, that carrier's papers count too, in all of the
+below and in the permit book: see [leases.md](leases.md).
+
 - **Reminders.** The hourly `compliance.scan` job raises `compliance.expiring`
   for each record `COMPLIANCE_NOTICE_DAYS` (30, 7 and 0 by default, a tenant
   may set its own) before it runs out, unless a later record already
@@ -178,7 +182,8 @@ tunable) sets when reminders go out and the `expiring` window.
 
 ## Looking into it
 
-- What bears on a truck: `GET /v1/compliance/records?truckId=<id>&archived=any`.
+- What bears on a truck today, the company's and its carrier's included:
+  `GET /v1/compliance/records?forTruckId=<id>`. Only its own: `?truckId=<id>&archived=any`.
 - What is about to run out: `GET /v1/compliance/records?status=expiring`, or
   `?expiresBy=<date>`.
 - Why dispatch refused: the 409's `expired` list names each record

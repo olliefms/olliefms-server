@@ -1,10 +1,13 @@
 import { and, asc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import type { SignedIn } from "../core/auth/principal.js";
+import { type CarrierDetails, carrierDetailsOf } from "../customers/carrier.js";
 import type { Tx } from "../db/client.js";
 import {
   blob,
+  carrierLease,
   complianceRecord,
+  customer,
   document,
   documentLink,
   documentPage,
@@ -16,13 +19,15 @@ import {
 import type { BlobStore } from "../documents/blobStore.js";
 import { getBrand } from "../email/brand.js";
 import { AttachmentsUnbuildable, jpegOrientation, placeImage } from "../invoices/delivery.js";
+import { carrierOf } from "../leases/on.js";
 import type { OwnEquipment } from "../maintenance/defects.js";
 import { PdfWriter } from "../pdf/document.js";
 import { REQUIRED_IN, typeDef } from "./catalog.js";
 import { type Clock, type ComplianceRecordView, permitBookRecords } from "./store.js";
 
 // The permit book (decision PI13): what a crew carries in the cab for the
-// truck they are in, its trailers, themselves and the company, read at
+// truck they are in, its trailers, themselves, the company and the carrier it
+// is leased to, read at
 // /v1/me/permit-book and printed as one PDF. Reach follows the roster now,
 // never stored: a driver sees the book of the truck they are seated in, a
 // truck's device its truck's. Insurance shows no money.
@@ -56,6 +61,12 @@ const INSURANCE_DOCUMENT_TYPES = ["certificate_of_insurance"] as const;
 // does not print them.
 const PERSONAL_DOCUMENT_TYPES: readonly string[] = ["license", "medical_card"];
 
+// Of a lease: the statement carried in the truck in place of the agreement
+// (49 CFR 376.11(c)(2)), and the agreement itself, which shows what the carrier
+// pays, only when the office says so (agreementInCab).
+const LEASE_STATEMENT = "lease_statement";
+const LEASE_AGREEMENT = "lease_agreement";
+
 // Pages printed into one book at most, in bytes read from the store.
 export const BOOK_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -87,7 +98,17 @@ export type BookPage = {
   mediaType: (typeof blob.$inferSelect)["mediaType"];
   size: number;
 };
+// The lease the truck is on, and whose authority it runs under.
+export type BookLease = {
+  id: string;
+  number: string | null;
+  startsOn: string;
+  endsOn: string | null;
+  carrier: CarrierDetails;
+  documents: BookItem["documents"];
+};
 export type PermitBook = {
+  lease: BookLease | null;
   truck: { id: string; unitNumber: string } | null;
   trailers: Array<{ id: string; unitNumber: string }>;
   drivers: Array<{ id: string; name: string }>;
@@ -95,7 +116,7 @@ export type PermitBook = {
   missing: Missing[];
 };
 
-const EMPTY: PermitBook = { truck: null, trailers: [], drivers: [], items: [], missing: [] };
+const EMPTY: PermitBook = { lease: null, truck: null, trailers: [], drivers: [], items: [], missing: [] };
 
 async function openTripsOf(db: Pick<Tx, "select">, truckId: string | null) {
   if (!truckId) return [];
@@ -118,7 +139,10 @@ export async function permitBookOf(
   if (!bookReach(p)) return { book: EMPTY, pages: [] };
   const device = p.kind === "device";
   const tripIds = await openTripsOf(db, own.truckId);
-  const records = await permitBookRecords(db, { ...own, tripIds }, clock);
+  const leased = await carrierOf(db, own.truckId, clock.today);
+  const carrierId = leased?.carrierId ?? null;
+  const records = await permitBookRecords(db, { ...own, tripIds, carrierId }, clock);
+  const lease = leased ? await leaseFor(db, leased.leaseId, leased.endsOn) : null;
   const ids = records.map((r) => r.id);
   const docs = ids.length
     ? await db
@@ -193,15 +217,20 @@ export async function permitBookOf(
     .where(isNull(complianceRecord.archivedAt))
     .limit(1);
   if (keeps) {
+    // What the carrier had and let run out: the company's own doesn't stand in.
+    const lapsed = carrierId ? await lapsedOfCarrier(db, carrierId, clock.today) : new Set<string>();
     for (const e of EXPECTED) {
       if (e.holder === "truck" && !truckRow) continue;
+      const theirsRanOut = lapsed.has(`${e.kind}|${e.type}`);
       // In force today; for insurance, any policy with that coverage line.
       const held = records.some(
         (r) =>
           (!r.validFrom || r.validFrom <= clock.today) &&
           r.kind === e.kind &&
           (r.type === e.type || (r.kind === "insurance" && r.coverages.some((c) => c.type === e.type))) &&
-          (r.holder.kind === "company" || (e.holder === "truck" && r.holder.id === truckRow?.id)),
+          ((r.holder.kind === "company" && !theirsRanOut) ||
+            r.holder.kind === "carrier" ||
+            (e.holder === "truck" && r.holder.id === truckRow?.id)),
       );
       if (!held) {
         missing.push({
@@ -211,12 +240,22 @@ export async function permitBookOf(
           holder:
             e.holder === "truck" && truckRow
               ? { kind: "truck", id: truckRow.id, label: `Truck ${truckRow.unitNumber}` }
-              : { kind: "company", id: null, label: "Company" },
+              : lease
+                ? { kind: "carrier", id: lease.carrier.id, label: lease.carrier.name }
+                : { kind: "company", id: null, label: "Company" },
         });
       }
     }
   }
-  const documentIds = [...new Set(docs.map((d) => d.id))];
+  if (lease && truckRow && !lease.documents.length) {
+    missing.push({
+      kind: "lease",
+      type: LEASE_STATEMENT,
+      label: "Lease, or statement of lease",
+      holder: { kind: "truck", id: truckRow.id, label: `Truck ${truckRow.unitNumber}` },
+    });
+  }
+  const documentIds = [...new Set([...(lease?.documents ?? []), ...docs].map((d) => d.id))];
   const pages = documentIds.length
     ? await db
         .select({
@@ -231,7 +270,54 @@ export async function permitBookOf(
         .where(inArray(documentPage.documentId, documentIds))
         .orderBy(asc(documentPage.documentId), asc(documentPage.position))
     : [];
-  return { book: { truck: truckRow ?? null, trailers, drivers, items, missing }, pages };
+  return { book: { lease, truck: truckRow ?? null, trailers, drivers, items, missing }, pages };
+}
+
+// The kinds and types of paper a carrier's records of have all run out.
+async function lapsedOfCarrier(db: Pick<Tx, "select">, carrierId: string, today: string) {
+  const rows = await db
+    .select({ kind: complianceRecord.kind, type: complianceRecord.type })
+    .from(complianceRecord)
+    .where(
+      and(
+        eq(complianceRecord.carrierId, carrierId),
+        isNull(complianceRecord.archivedAt),
+        isNull(complianceRecord.tripId),
+      ),
+    )
+    .groupBy(complianceRecord.kind, complianceRecord.type)
+    .having(sql`bool_and(coalesce(${complianceRecord.expiresOn} < ${today}::date, false))`);
+  return new Set(rows.map((r) => `${r.kind}|${r.type}`));
+}
+
+async function leaseFor(db: Pick<Tx, "select">, id: string, endsOn: string | null): Promise<BookLease> {
+  const [row] = await db
+    .select({ lease: carrierLease, carrier: customer })
+    .from(carrierLease)
+    .innerJoin(customer, eq(customer.id, carrierLease.carrierId))
+    .where(eq(carrierLease.id, id));
+  if (!row) throw new Error("permit book: the lease vanished");
+  const documents = await db
+    .select({
+      id: document.id,
+      type: document.type,
+      pages: sql<number>`(select count(*)::int from document_page p where p.document_id = ${document.id})`,
+    })
+    .from(documentLink)
+    .innerJoin(document, eq(document.id, documentLink.documentId))
+    .where(
+      and(
+        eq(documentLink.leaseId, id),
+        isNull(document.archivedAt),
+        inArray(
+          document.type,
+          row.lease.agreementInCab ? [LEASE_STATEMENT, LEASE_AGREEMENT] : [LEASE_STATEMENT],
+        ),
+      ),
+    )
+    .orderBy(asc(document.id));
+  const { number, startsOn } = row.lease;
+  return { id, number, startsOn, endsOn, carrier: carrierDetailsOf(row.carrier), documents };
 }
 
 // Weight-distance states the book's permits cover, for the cover page.
@@ -255,7 +341,10 @@ export async function permitBookPdf(
   const body = await PDFDocument.create();
   const printed: Array<{ documentId: string; position: number }> = [];
   const skipped: string[] = [];
-  const labelOfDoc = new Map(book.items.flatMap((i) => i.documents.map((d) => [d.id, i.label] as const)));
+  const labelOfDoc = new Map([
+    ...(book.lease?.documents ?? []).map((d) => [d.id, "Lease"] as const),
+    ...book.items.flatMap((i) => i.documents.map((d) => [d.id, i.label] as const)),
+  ]);
   let bytesUsed = 0;
   for (const p of pages) {
     const name = `${labelOfDoc.get(p.documentId) ?? "A document"}, page ${p.position}`;
@@ -295,6 +384,7 @@ export async function permitBookPdf(
       ...book.drivers.map((d) => d.name),
     ].join(", "),
   );
+  if (book.lease) w.paragraph(leaseLine(book.lease));
   w.table(
     [
       { label: "Paper", width: 170 },
@@ -322,6 +412,28 @@ export async function permitBookPdf(
   for (const page of await out.copyPages(body, body.getPageIndices())) out.addPage(page);
   return { pdf: await out.save({ useObjectStreams: true }), printed };
 }
+
+const leaseLine = ({ carrier: c, number, startsOn, endsOn }: BookLease) =>
+  [
+    `Leased to ${c.legalName ?? c.name}`,
+    ...(c.dotNumber ? [`USDOT ${c.dotNumber}`] : []),
+    ...(c.mcNumber ? [`MC ${c.mcNumber}`] : []),
+    ...(c.address
+      ? [
+          [
+            c.address.line1,
+            c.address.line2,
+            c.address.city,
+            `${c.address.state} ${c.address.postalCode ?? ""}`.trim(),
+          ]
+            .filter(Boolean)
+            .join(", "),
+        ]
+      : []),
+    ...(c.phone ? [c.phone] : []),
+    ...(number ? [`lease ${number}`] : []),
+    `from ${startsOn}${endsOn ? ` through ${endsOn}` : ""}`,
+  ].join(", ");
 
 // Whether the caller reaches a permit book at all: a driver seated in a
 // truck or a truck's device; anyone else gets an empty book.

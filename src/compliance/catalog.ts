@@ -11,7 +11,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 // called, who may hold it, and its defaults. A fleet can name anything else
 // with type `other`.
 
-export const HOLDER_KINDS = ["company", "truck", "trailer", DRIVER_KIND] as const;
+export const HOLDER_KINDS = ["company", "truck", "trailer", DRIVER_KIND, "carrier"] as const;
 export type HolderKind = (typeof HOLDER_KINDS)[number];
 
 export type TypeDef = {
@@ -28,7 +28,10 @@ export type TypeDef = {
 
 const ANY: readonly HolderKind[] = HOLDER_KINDS;
 const UNIT: readonly HolderKind[] = ["truck"];
-const FLEET_OR_TRUCK: readonly HolderKind[] = ["company", "truck"];
+const FLEET_OR_TRUCK: readonly HolderKind[] = ["company", "truck", "carrier"];
+// Whoever's authority the trucks run under: the company, or a carrier it is
+// leased to.
+const AUTHORITY: readonly HolderKind[] = ["company", "carrier"];
 
 const PERMITS: Record<(typeof PERMIT_TYPES)[number], TypeDef> = {
   oversize_overweight: {
@@ -84,7 +87,7 @@ const PERMITS: Record<(typeof PERMIT_TYPES)[number], TypeDef> = {
   },
   intrastate_authority: {
     label: "Intrastate operating authority",
-    holders: ["company"],
+    holders: AUTHORITY,
     carryInCab: true,
     enforcement: "warn",
   },
@@ -94,7 +97,7 @@ const PERMITS: Record<(typeof PERMIT_TYPES)[number], TypeDef> = {
 };
 
 const FILINGS: Record<(typeof FILING_TYPES)[number], TypeDef> = {
-  ucr: { label: "UCR registration", holders: ["company"], carryInCab: false, enforcement: "block" },
+  ucr: { label: "UCR registration", holders: AUTHORITY, carryInCab: false, enforcement: "block" },
   ifta_license: {
     label: "IFTA license",
     holders: FLEET_OR_TRUCK,
@@ -105,11 +108,11 @@ const FILINGS: Record<(typeof FILING_TYPES)[number], TypeDef> = {
   hvut_2290: { label: "HVUT Schedule 1 (Form 2290)", holders: UNIT, carryInCab: true, enforcement: "block" },
   hazmat_registration: {
     label: "PHMSA hazmat registration",
-    holders: ["company"],
+    holders: AUTHORITY,
     carryInCab: true,
     enforcement: "warn",
   },
-  scac: { label: "SCAC code", holders: ["company"], carryInCab: false, enforcement: "warn" },
+  scac: { label: "SCAC code", holders: AUTHORITY, carryInCab: false, enforcement: "warn" },
   other: { label: "Filing", holders: ANY, carryInCab: false, enforcement: "warn" },
 };
 

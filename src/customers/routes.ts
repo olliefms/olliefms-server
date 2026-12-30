@@ -16,6 +16,7 @@ import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 import { exposureOf } from "../invoices/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadCustomer, presentCustomer, seesExposure } from "../policy/customers.js";
+import { CarrierProfile, carrierIn } from "./fields.js";
 import {
   type CustomerRow,
   createCustomer,
@@ -54,6 +55,9 @@ const Customer = z
       .openapi({ description: "What the customer owes and has booked. Answered only with rates:read" }),
     mcNumber: z.string().nullable().openapi({ description: "FMCSA docket (MC) number, digits only" }),
     dotNumber: z.string().nullable().openapi({ description: "USDOT number, digits only" }),
+    carrier: CarrierProfile.nullable().openapi({
+      description: "For a carrier the company is leased to (GET /v1/leases); null: none given",
+    }),
     notes: z.string().nullable(),
     requiredDocuments: z.array(z.enum(DOCUMENT_TYPES)).openapi({
       description:
@@ -123,6 +127,7 @@ const fieldsIn = {
     .nullable(),
   mcNumber: docketNumber("MC"),
   dotNumber: docketNumber("DOT"),
+  carrier: carrierIn.nullable(),
   notes: multiLine(10_000).nullable(),
   requiredDocuments: z
     .array(z.enum(REQUIRABLE_TYPES))
@@ -172,6 +177,7 @@ const CreateBody = z
     creditLimit: fieldsIn.creditLimit.optional(),
     mcNumber: fieldsIn.mcNumber.optional(),
     dotNumber: fieldsIn.dotNumber.optional(),
+    carrier: fieldsIn.carrier.optional(),
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
@@ -191,6 +197,7 @@ const PatchBody = z
     creditLimit: fieldsIn.creditLimit.optional(),
     mcNumber: fieldsIn.mcNumber.optional(),
     dotNumber: fieldsIn.dotNumber.optional(),
+    carrier: fieldsIn.carrier.optional(),
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
@@ -212,6 +219,11 @@ const ListQuery = listParamsSchema.extend({
   sort: sortParam(["name"]),
   archived: archivedFilter,
   q: singleLine(200).optional().openapi({ description: "Text found anywhere in the name, ignoring case" }),
+  carrier: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional()
+    .openapi({ description: "true: carriers only: with carrier details, a lease or a paper of their own" }),
 });
 const CustomerId = z.object({ id: z.string() });
 
@@ -290,7 +302,9 @@ const updateRoute = classifyRoute(
       200: { description: "The customer as it is now", content: json(Customer) },
       400: problemResponse("An invalid field (validation)"),
       404: missing,
-      409: problemResponse("An active customer has the name (name-taken), or idempotency-in-progress"),
+      409: problemResponse(
+        "An active customer has the name (name-taken), archiving a carrier with a lease that is not over (lease-state), or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -381,13 +395,14 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, offset, total, cursor, sort, archived, q } = c.req.valid("query");
+    const { limit, offset, total, cursor, sort, archived, q, carrier } = c.req.valid("query");
     const rows = await listCustomers(deps.db, {
       limit,
       offset,
       total,
       archived,
       q,
+      carrier,
       ...placeOf({ cursor, sort }),
     });
     const { items, ...more } = page(rows, limit, (row) => ({ id: row.id }));

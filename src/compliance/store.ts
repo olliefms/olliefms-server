@@ -9,7 +9,7 @@ import {
   complianceCoverage,
   complianceRecord,
   complianceSchedule,
-  document,
+  customer,
   documentLink,
   driver,
   trailer,
@@ -21,8 +21,9 @@ import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
-import { complianceState, Problem } from "../http/problems.js";
+import { complianceState } from "../http/problems.js";
 import { type HolderKind, REQUIRED_IN, typeDef } from "./catalog.js";
+import { badInput, setDocuments, unavailable } from "./links.js";
 
 // Every write to compliance records: permits, filings and insurance policies
 // (decisions PI1-PI15, docs/STATE_MACHINES.md section 44). A record's status
@@ -83,6 +84,7 @@ export type ComplianceInput = ComplianceFields & {
   truckId?: string | undefined;
   trailerId?: string | undefined;
   driverId?: string | undefined;
+  carrierId?: string | undefined;
 };
 
 export type RenewalInput = Omit<ComplianceFields, "archived" | "tripId" | "jurisdictions" | "enforcement">;
@@ -91,15 +93,6 @@ export type ComplianceWriter = {
   actor: SignedIn;
   mayAttach: (tx: Tx, documentId: string) => Promise<boolean>;
 };
-
-export const badInput = (path: string, message: string) =>
-  new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
-    errors: [{ path, message }],
-  });
-export const unavailable = (path: string, detail: string) =>
-  new Problem(422, "link-unavailable", "Unprocessable Content", detail, {
-    errors: [{ path, message: detail }],
-  });
 
 const event = (
   tx: Tx,
@@ -120,41 +113,64 @@ const money = (v: number | null | undefined) =>
   v === undefined ? undefined : v === null ? null : v.toFixed(2);
 const num = (v: string | null) => (v === null ? null : Number(v));
 
-export const holderOf = (row: Pick<ComplianceRow, "truckId" | "trailerId" | "driverId">) =>
+type HeldBy = Pick<ComplianceRow, "truckId" | "trailerId" | "driverId"> & { carrierId?: string | null };
+export const holderOf = (row: HeldBy) =>
   row.truckId
     ? { kind: "truck" as const, id: row.truckId }
     : row.trailerId
       ? { kind: "trailer" as const, id: row.trailerId }
       : row.driverId
         ? { kind: DRIVER_KIND, id: row.driverId }
-        : { kind: "company" as const, id: null };
+        : row.carrierId
+          ? { kind: "carrier" as const, id: row.carrierId }
+          : { kind: "company" as const, id: null };
+
+// The company's own: held by no truck, trailer, driver or carrier.
+export const heldByCompany = and(
+  isNull(complianceRecord.truckId),
+  isNull(complianceRecord.trailerId),
+  isNull(complianceRecord.driverId),
+  isNull(complianceRecord.carrierId),
+) as SQL;
 
 // ---- status (PI4) ----
 
 // Whether live record `s` stands for the same paper as `r` (the outer row):
 // its explicit renewal; or the same kind and type (and name for other), or for
 // insurance any policy with a coverage line of r's type (PI6), held by the
-// same holder or by the company, for no trip or r's trip.
+// same holder or by the company, for no trip or r's trip. The company's own
+// paper doesn't stand in for a carrier's: a truck leased to one runs under
+// that carrier's authority. For such a truck (`carrierId`), the carrier's
+// stands in for the company's, the truck's, the trailer's and the driver's,
+// where it is good for the same states.
 const samePaper = (
   r: string,
-) => `s.archived_at is null and s.id <> ${r}.id and (s.renewed_from_id = ${r}.id or (
+  carrierId: string | null = null,
+): SQL => sql`${sql.raw(`s.archived_at is null and s.id <> ${r}.id and (s.renewed_from_id = ${r}.id or (
     ((s.kind = ${r}.kind and s.type = ${r}.type and (${r}.type <> 'other' or lower(s.name) = lower(${r}.name)))
       or (${r}.kind = 'insurance' and s.kind = 'insurance' and ${r}.type <> 'other' and exists (
         select 1 from compliance_coverage c where c.record_id = s.id and c.type = ${r}.type)))
     and ((s.truck_id is not distinct from ${r}.truck_id and s.trailer_id is not distinct from ${r}.trailer_id
-        and s.driver_id is not distinct from ${r}.driver_id)
-      or (s.truck_id is null and s.trailer_id is null and s.driver_id is null))
-    and (s.trip_id is null or s.trip_id is not distinct from ${r}.trip_id)))`;
+        and s.driver_id is not distinct from ${r}.driver_id and s.carrier_id is not distinct from ${r}.carrier_id)
+      or (${r}.carrier_id is null
+        and s.truck_id is null and s.trailer_id is null and s.driver_id is null and s.carrier_id is null)`)}
+      ${
+        carrierId
+          ? sql`or (${sql.raw(r)}.carrier_id is null and s.carrier_id = ${carrierId}::uuid
+        and ${sql.raw(`(s.jurisdictions = '{}' or ${r}.jurisdictions = '{}' or s.jurisdictions @> ${r}.jurisdictions)`)})`
+          : sql``
+      })
+    ${sql.raw(`and (s.trip_id is null or s.trip_id is not distinct from ${r}.trip_id)))`)}`;
 
 // A later record of the same paper that runs out later or never: it
 // replaces `r` (renewed, no more reminders).
 const replacedBy = (r: string) =>
-  sql.raw(`exists (select 1 from compliance_record s where ${samePaper(r)}
-    and ${r}.expires_on is not null and (s.expires_on is null or s.expires_on > ${r}.expires_on))`);
+  sql`exists (select 1 from compliance_record s where ${samePaper(r)}
+    ${sql.raw(`and ${r}.expires_on is not null and (s.expires_on is null or s.expires_on > ${r}.expires_on)`)})`;
 
 // Another record of the same paper in force on `day`.
-const inForceElsewhere = (r: string, day: string) =>
-  sql`exists (select 1 from compliance_record s where ${sql.raw(samePaper(r))}
+const inForceElsewhere = (r: string, day: string, carrierId: string | null) =>
+  sql`exists (select 1 from compliance_record s where ${samePaper(r, carrierId)}
     and (s.valid_from is null or s.valid_from <= ${day}::date)
     and (s.expires_on is null or s.expires_on >= ${day}::date))`;
 
@@ -169,7 +185,7 @@ const statusSql = (clock: Clock) => sql<ComplianceStatus>`case
     and not ${replacedBy(R)} then 'expiring'
   else 'active' end`;
 
-export const holderLabel = sql<string>`coalesce('Truck ' || ${truck.unitNumber}, 'Trailer ' || ${trailer.unitNumber}, ${driver.name}, 'Company')`;
+export const holderLabel = sql<string>`coalesce('Truck ' || ${truck.unitNumber}, 'Trailer ' || ${trailer.unitNumber}, ${driver.name}, ${customer.name}, 'Company')`;
 
 // The longest notice window: anything inside it is expiring.
 export const noticeWindow = (noticeDays: readonly number[]) => Math.max(0, ...noticeDays);
@@ -223,7 +239,8 @@ const selectWith = (db: Pick<Tx, "select">, clock: Clock) =>
     .from(complianceRecord)
     .leftJoin(truck, eq(truck.id, complianceRecord.truckId))
     .leftJoin(trailer, eq(trailer.id, complianceRecord.trailerId))
-    .leftJoin(driver, eq(driver.id, complianceRecord.driverId));
+    .leftJoin(driver, eq(driver.id, complianceRecord.driverId))
+    .leftJoin(customer, eq(customer.id, complianceRecord.carrierId));
 
 export async function findComplianceRecord(
   db: Pick<Tx, "select">,
@@ -244,6 +261,10 @@ export type ComplianceQuery = Paging & {
   truckId?: string | undefined;
   trailerId?: string | undefined;
   driverId?: string | undefined;
+  carrierId?: string | undefined;
+  // What counts for this truck today: its own, the company's and the ones of
+  // the carrier it is leased to.
+  forTruck?: { truckId: string; carrierId: string | null } | undefined;
   tripId?: string | undefined;
   // Runs out on or before this day.
   expiresBy?: string | undefined;
@@ -262,16 +283,18 @@ export async function listComplianceRecords(
     q.kind ? eq(complianceRecord.kind, q.kind) : undefined,
     q.type ? eq(complianceRecord.type, q.type) : undefined,
     q.status ? sql`${statusSql(clock)} = ${q.status}` : undefined,
-    q.company
-      ? and(
-          isNull(complianceRecord.truckId),
-          isNull(complianceRecord.trailerId),
-          isNull(complianceRecord.driverId),
-        )
-      : undefined,
+    q.company ? heldByCompany : undefined,
     q.truckId ? eq(complianceRecord.truckId, q.truckId) : undefined,
     q.trailerId ? eq(complianceRecord.trailerId, q.trailerId) : undefined,
     q.driverId ? eq(complianceRecord.driverId, q.driverId) : undefined,
+    q.carrierId ? eq(complianceRecord.carrierId, q.carrierId) : undefined,
+    q.forTruck
+      ? or(
+          heldByCompany,
+          eq(complianceRecord.truckId, q.forTruck.truckId),
+          q.forTruck.carrierId ? eq(complianceRecord.carrierId, q.forTruck.carrierId) : undefined,
+        )
+      : undefined,
     q.tripId ? eq(complianceRecord.tripId, q.tripId) : undefined,
     q.expiresBy ? lte(complianceRecord.expiresOn, q.expiresBy) : undefined,
     archived === "false"
@@ -293,18 +316,22 @@ export async function listComplianceRecords(
 // or permits for these trips; of each paper the one that runs out last.
 export async function permitBookRecords(
   db: Pick<Tx, "select">,
-  h: { truckId: string | null; trailerIds: string[]; driverIds: string[]; tripIds: string[] },
+  h: {
+    truckId: string | null;
+    trailerIds: string[];
+    driverIds: string[];
+    tripIds: string[];
+    // The carrier the truck is leased to.
+    carrierId: string | null;
+  },
   clock: Clock,
 ): Promise<ComplianceRecordView[]> {
   const holders = [
-    and(
-      isNull(complianceRecord.truckId),
-      isNull(complianceRecord.trailerId),
-      isNull(complianceRecord.driverId),
-    ),
+    heldByCompany,
     h.truckId ? eq(complianceRecord.truckId, h.truckId) : undefined,
     h.trailerIds.length ? inArray(complianceRecord.trailerId, h.trailerIds) : undefined,
     h.driverIds.length ? inArray(complianceRecord.driverId, h.driverIds) : undefined,
+    h.carrierId ? eq(complianceRecord.carrierId, h.carrierId) : undefined,
   ].filter((c): c is SQL => c !== undefined);
   const rows = await selectWith(db, clock)
     .where(
@@ -319,7 +346,36 @@ export async function permitBookRecords(
       ),
     )
     .orderBy(asc(complianceRecord.kind), asc(complianceRecord.type), asc(complianceRecord.id));
-  return decorate(db, forBook(rows, clock.today));
+  return decorate(db, theCarriersFirst(forBook(rows, clock.today), h.carrierId, clock.today));
+}
+
+// A truck leased to a carrier runs under its authority, so where both hold the
+// same permit or filing the book shows the carrier's and not the company's: an
+// officer handed both would ask which counts. Insurance stays: the company's
+// own policy may cover what the carrier's doesn't. So does a permit for one
+// trip, and one for states the carrier's is not good for.
+function theCarriersFirst<T extends { row: ComplianceRow }>(
+  rows: T[],
+  carrierId: string | null,
+  today: string,
+): T[] {
+  if (!carrierId) return rows;
+  const paper = (r: ComplianceRow) =>
+    [r.kind, r.type, r.type === "other" ? r.name?.toLowerCase() : ""].join("|");
+  const theirs = rows.flatMap(({ row }) =>
+    row.carrierId === carrierId && !row.tripId && (row.validFrom ?? "") <= today ? [row] : [],
+  );
+  const covered = (own: ComplianceRow) =>
+    theirs.some(
+      (r) =>
+        paper(r) === paper(own) &&
+        (!r.jurisdictions.length ||
+          !own.jurisdictions.length ||
+          own.jurisdictions.every((j) => r.jurisdictions.includes(j))),
+    );
+  return rows.filter(
+    ({ row }) => row.kind === "insurance" || row.tripId || holderOf(row).kind !== "company" || !covered(row),
+  );
 }
 
 // One per paper (kind, type, name, number, holder, trip): the one in force
@@ -342,6 +398,7 @@ function forBook<T extends { row: ComplianceRow }>(rows: T[], today: string): T[
       r.row.truckId,
       r.row.trailerId,
       r.row.driverId,
+      r.row.carrierId,
       r.row.tripId,
     ].join("|");
     const held = byKey.get(key);
@@ -399,7 +456,14 @@ async function lockRow(tx: Tx, id: string): Promise<ComplianceRow | undefined> {
 // archive of it waits for this write.
 export async function checkHolder(tx: Tx, holder: { kind: HolderKind; id: string | null }) {
   if (holder.id === null) return;
-  const table = holder.kind === "truck" ? truck : holder.kind === "trailer" ? trailer : driver;
+  const table =
+    holder.kind === "truck"
+      ? truck
+      : holder.kind === "trailer"
+        ? trailer
+        : holder.kind === "carrier"
+          ? customer
+          : driver;
   const field = `${holder.kind}Id`;
   const [row] = await tx
     .select({ archivedAt: table.archivedAt })
@@ -460,33 +524,6 @@ async function setCoverages(tx: Tx, id: string, list: Coverage[]) {
   );
 }
 
-// Replace the record's documents with these: each one the caller can read,
-// not archived (the maintenance pattern).
-async function setDocuments(tx: Tx, w: ComplianceWriter, id: string, ids: string[]) {
-  const wanted = [...new Set(ids)];
-  const current = await tx
-    .select({ id: documentLink.id, documentId: documentLink.documentId })
-    .from(documentLink)
-    .where(eq(documentLink.complianceRecordId, id));
-  const have = new Set(current.map((l) => l.documentId));
-  const added = wanted.filter((d) => !have.has(d));
-  // Only a document newly linked is checked: one linked already may stay.
-  for (const docId of added) {
-    const [doc] = await tx
-      .select({ archivedAt: document.archivedAt })
-      .from(document)
-      .where(eq(document.id, docId));
-    if (!doc || doc.archivedAt !== null || !(await w.mayAttach(tx, docId))) {
-      throw unavailable("documentIds", `No document ${docId}`);
-    }
-  }
-  const gone = current.filter((l) => !wanted.includes(l.documentId)).map((l) => l.id);
-  if (gone.length) await tx.delete(documentLink).where(inArray(documentLink.id, gone));
-  if (added.length) {
-    await tx.insert(documentLink).values(added.map((documentId) => ({ documentId, complianceRecordId: id })));
-  }
-}
-
 const sameList = (a: readonly string[], b: readonly string[]) =>
   [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
 const sameCoverages = (a: Coverage[], b: Coverage[]) => JSON.stringify(a) === JSON.stringify(b);
@@ -498,12 +535,17 @@ export async function createComplianceRecord(
   clock: Clock,
   now = new Date(),
 ): Promise<ComplianceRecordView> {
-  const named = [input.truckId, input.trailerId, input.driverId].filter((v) => v !== undefined);
-  if (named.length > 1) throw badInput("truckId", "name at most one of truckId, trailerId and driverId");
+  const named = [input.truckId, input.trailerId, input.driverId, input.carrierId].filter(
+    (v) => v !== undefined,
+  );
+  if (named.length > 1) {
+    throw badInput("truckId", "name at most one of truckId, trailerId, driverId and carrierId");
+  }
   const holder = holderOf({
     truckId: input.truckId ?? null,
     trailerId: input.trailerId ?? null,
     driverId: input.driverId ?? null,
+    carrierId: input.carrierId ?? null,
   });
   const def = checkShape(input.kind, input.type, input);
   if (!def.holders.includes(holder.kind)) {
@@ -528,6 +570,7 @@ export async function createComplianceRecord(
       truckId: input.truckId ?? null,
       trailerId: input.trailerId ?? null,
       driverId: input.driverId ?? null,
+      carrierId: input.carrierId ?? null,
       carryInCab: input.carryInCab ?? def.carryInCab,
       enforcement: input.enforcement ?? def.enforcement,
       archivedAt: input.archived ? now : null,
@@ -538,7 +581,8 @@ export async function createComplianceRecord(
     .returning({ id: complianceRecord.id });
   if (!created) throw new Error("createComplianceRecord: insert returned no row");
   if (input.coverages?.length) await setCoverages(tx, created.id, input.coverages);
-  if (input.documentIds?.length) await setDocuments(tx, w, created.id, input.documentIds);
+  if (input.documentIds?.length)
+    await setDocuments(tx, w, { complianceRecordId: created.id }, input.documentIds);
   event(tx, w.actor, "created", created.id, {
     kind: input.kind,
     type: input.type,
@@ -610,7 +654,7 @@ export async function updateComplianceRecord(
     changed.push("coverages");
   }
   if (docsChanged) {
-    await setDocuments(tx, w, id, patch.documentIds as string[]);
+    await setDocuments(tx, w, { complianceRecordId: id }, patch.documentIds as string[]);
     changed.push("documentIds");
   }
   const after = (await findComplianceRecord(tx, id, clock)) as ComplianceRecordView;
@@ -679,6 +723,7 @@ export async function renewComplianceRecord(
       truckId: before.truckId,
       trailerId: before.trailerId,
       driverId: before.driverId,
+      carrierId: before.carrierId,
       tripId: before.tripId,
       enforcement: before.enforcement,
       validFrom,
@@ -693,7 +738,8 @@ export async function renewComplianceRecord(
   const coverages = input.coverages ?? was.coverages;
   if (coverages.length) await setCoverages(tx, created.id, coverages);
   await carrySchedule(tx, w.actor, before.id, created.id, validFrom ?? clock.today);
-  if (input.documentIds?.length) await setDocuments(tx, w, created.id, input.documentIds);
+  if (input.documentIds?.length)
+    await setDocuments(tx, w, { complianceRecordId: created.id }, input.documentIds);
   const holder = holderOf(before);
   // The old record now names its renewal.
   const old = (await findComplianceRecord(tx, id, clock)) as ComplianceRecordView;
@@ -773,23 +819,22 @@ export type TripCompliance = {
   truckId: string | null;
   trailerIds: string[];
   driverIds: string[];
+  // The carrier the truck is leased to, whose papers it runs under.
+  carrierId: string | null;
 };
 
 export type LapsedRecord = { kind: string; id: string; subject: string; item: string; expiresOn: string };
 
 // The records that bear on a trip: the company's own, its truck's,
-// trailers', drivers', and any permit for this trip. A permit for another
+// trailers', drivers', the carrier's it is leased to, and any permit for this trip. A permit for another
 // trip does not.
 function appliesTo(t: TripCompliance): SQL {
   const holders = [
-    and(
-      isNull(complianceRecord.truckId),
-      isNull(complianceRecord.trailerId),
-      isNull(complianceRecord.driverId),
-    ),
+    heldByCompany,
     t.truckId ? eq(complianceRecord.truckId, t.truckId) : undefined,
     t.trailerIds.length ? inArray(complianceRecord.trailerId, t.trailerIds) : undefined,
     t.driverIds.length ? inArray(complianceRecord.driverId, t.driverIds) : undefined,
+    t.carrierId ? eq(complianceRecord.carrierId, t.carrierId) : undefined,
   ].filter((c): c is SQL => c !== undefined);
   return and(
     isNull(complianceRecord.archivedAt),
@@ -803,7 +848,8 @@ const bearing = (tx: Pick<Tx, "select">) =>
     .from(complianceRecord)
     .leftJoin(truck, eq(truck.id, complianceRecord.truckId))
     .leftJoin(trailer, eq(trailer.id, complianceRecord.trailerId))
-    .leftJoin(driver, eq(driver.id, complianceRecord.driverId));
+    .leftJoin(driver, eq(driver.id, complianceRecord.driverId))
+    .leftJoin(customer, eq(customer.id, complianceRecord.carrierId));
 
 // Records that refuse dispatch: enforcement block, run out before today, and
 // nothing of the same paper for the same holder in force today.
@@ -817,7 +863,7 @@ export async function lapsedRecords(
       appliesTo(t),
       eq(complianceRecord.enforcement, "block"),
       sql`${sql.raw(R)}.expires_on < ${today}::date`,
-      sql`not ${inForceElsewhere(R, today)}`,
+      sql`not ${inForceElsewhere(R, today, t.carrierId)}`,
     ),
   );
   return dedupe(rows).map(({ row, holderLabel: subject }) => ({
@@ -840,6 +886,7 @@ function dedupe<T extends { row: ComplianceRow }>(rows: T[]): T[] {
       r.row.truckId,
       r.row.trailerId,
       r.row.driverId,
+      r.row.carrierId,
       r.row.tripId,
     ].join("|");
     const held = byKey.get(key);
@@ -869,12 +916,13 @@ export async function complianceWarnings(
   today: string,
 ): Promise<string[]> {
   const out: string[] = [];
+  // Blocking ones too: dispatch refuses by the lease of today, and this goes by
+  // the one the trip starts under.
   const ranOut = await bearing(tx).where(
     and(
       appliesTo(t),
-      eq(complianceRecord.enforcement, "warn"),
       sql`${sql.raw(R)}.expires_on < ${today}::date`,
-      sql`not ${inForceElsewhere(R, today)}`,
+      sql`not ${inForceElsewhere(R, today, t.carrierId)}`,
     ),
   );
   for (const { row, holderLabel: s } of dedupe(ranOut)) {
@@ -885,7 +933,7 @@ export async function complianceWarnings(
       and(
         appliesTo(t),
         sql`${sql.raw(R)}.expires_on >= ${today}::date and ${sql.raw(R)}.expires_on < ${w.lastDay}::date`,
-        sql`not ${inForceElsewhere(R, w.lastDay)}`,
+        sql`not ${inForceElsewhere(R, w.lastDay, t.carrierId)}`,
       ),
     );
     for (const { row, holderLabel: s } of dedupe(soon)) {
@@ -924,11 +972,11 @@ export async function complianceWarnings(
               isNull(complianceRecord.archivedAt),
               eq(complianceRecord.kind, r.kind),
               eq(complianceRecord.type, r.type),
-              isNull(complianceRecord.trailerId),
-              isNull(complianceRecord.driverId),
-              t.truckId
-                ? or(isNull(complianceRecord.truckId), eq(complianceRecord.truckId, t.truckId))
-                : isNull(complianceRecord.truckId),
+              or(
+                heldByCompany,
+                t.truckId ? eq(complianceRecord.truckId, t.truckId) : undefined,
+                t.carrierId ? eq(complianceRecord.carrierId, t.carrierId) : undefined,
+              ),
               sql`(${sql.raw(R)}.valid_from is null or ${sql.raw(R)}.valid_from <= ${day}::date)`,
               sql`(${sql.raw(R)}.expires_on is null or ${sql.raw(R)}.expires_on >= ${day}::date)`,
             ),
@@ -957,7 +1005,7 @@ export type ScanRecord = {
   type: string;
   // A name given for type other.
   name: string | null;
-  // A truck, trailer or driver by unit number or name; null: the company's.
+  // A truck, trailer, driver or carrier by unit number or name; null: the company's.
   holder: { kind: Exclude<HolderKind, "company">; id: string; label: string } | null;
 };
 
@@ -967,7 +1015,7 @@ const namedHolder = (row: ComplianceRow, label: string | null): ScanRecord["hold
 };
 
 // Live records with a date to run out on that nothing replaces yet.
-export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[]> {
+export async function recordsToScan(db: Pick<Tx, "select">, today: string): Promise<ScanRecord[]> {
   const rows = await db
     .select({
       row: complianceRecord,
@@ -975,12 +1023,15 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
       terminalId: sql<
         string | null
       >`coalesce(${truck.terminalId}, ${trailer.terminalId}, ${driver.terminalId})`,
-      holderName: sql<string | null>`coalesce(${truck.unitNumber}, ${trailer.unitNumber}, ${driver.name})`,
+      holderName: sql<
+        string | null
+      >`coalesce(${truck.unitNumber}, ${trailer.unitNumber}, ${driver.name}, ${customer.name})`,
     })
     .from(complianceRecord)
     .leftJoin(truck, eq(truck.id, complianceRecord.truckId))
     .leftJoin(trailer, eq(trailer.id, complianceRecord.trailerId))
     .leftJoin(driver, eq(driver.id, complianceRecord.driverId))
+    .leftJoin(customer, eq(customer.id, complianceRecord.carrierId))
     .where(
       and(
         isNull(complianceRecord.archivedAt),
@@ -992,6 +1043,16 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
         isNull(trailer.archivedAt),
         isNull(driver.archivedAt),
         or(isNull(driver.terminatedOn), sql`${driver.terminatedOn} > current_date`),
+        // A carrier's, while a truck is leased to it or is about to be.
+        or(
+          isNull(complianceRecord.carrierId),
+          sql`exists (select 1 from carrier_lease l
+            join carrier_lease_truck lt on lt.lease_id = l.id
+            join truck k on k.id = lt.truck_id
+            where l.carrier_id = ${sql.raw(R)}.carrier_id and l.archived_at is null and k.archived_at is null
+              and (l.ends_on is null or l.ends_on >= ${today}::date)
+              and (lt.removed_on is null or lt.removed_on > ${today}::date))`,
+        ),
         or(
           isNull(complianceRecord.tripId),
           sql`exists (select 1 from trip t where t.id = ${sql.raw(R)}.trip_id and t.status not in ('completed', 'cancelled'))`,

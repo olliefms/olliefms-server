@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import { Carrier } from "../customers/fields.js";
 import { COMPLIANCE_KINDS, documentAccess } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { servePage } from "../documents/routes.js";
@@ -25,8 +26,22 @@ const route = <T extends Parameters<typeof createRoute>[0]>(r: T) =>
   });
 
 const Holder = z.object({ kind: z.enum(HOLDER_KINDS), id: z.string().nullable(), label: z.string() });
+const Document = z.object({ id: z.string(), type: z.string(), pages: z.number().int() });
 const Book = z
   .object({
+    lease: z
+      .object({
+        id: z.string(),
+        number: z.string().nullable(),
+        startsOn: z.string(),
+        endsOn: z.string().nullable(),
+        carrier: Carrier,
+        documents: z.array(Document).openapi({
+          description: "The statement of lease, and the agreement when the office lets the crew see it",
+        }),
+      })
+      .nullable()
+      .openapi({ description: "The carrier your truck is leased to and runs under now; null: none" }),
     truck: z.object({ id: z.string(), unitNumber: z.string() }).nullable(),
     trailers: z.array(z.object({ id: z.string(), unitNumber: z.string() })),
     drivers: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -44,16 +59,22 @@ const Book = z
         validFrom: z.string().nullable(),
         expiresOn: z.string().nullable(),
         status: z.string(),
-        documents: z.array(z.object({ id: z.string(), type: z.string(), pages: z.number().int() })),
+        documents: z.array(Document),
       }),
     ),
     missing: z
       .array(
-        z.object({ kind: z.enum(COMPLIANCE_KINDS), type: z.string(), label: z.string(), holder: Holder }),
+        z.object({
+          kind: z.enum([...COMPLIANCE_KINDS, "lease"]),
+          type: z.string(),
+          label: z.string(),
+          holder: Holder,
+        }),
       )
       .openapi({
         description:
-          "Papers an inspection asks for that are not on file: cab card, IFTA licence, auto liability",
+          "Papers an inspection asks for that are not on file: cab card, IFTA licence, auto liability, and " +
+          "for a truck leased to a carrier the lease or a statement of it",
       }),
   })
   .openapi("PermitBook");
@@ -68,8 +89,9 @@ const bookRoute = route({
   operationId: "me.permitBook",
   summary: "The papers to carry in your cab",
   description:
-    "For a driver, the truck they are seated in, its trailers, themselves and the company; for a truck device, " +
-    "its truck and crew. Permits, filings and insurance marked carryInCab that have not run out, the permits " +
+    "For a driver, the truck they are seated in, its trailers, themselves, the company and the carrier the " +
+    "truck is leased to; for a truck device, its truck and crew. Where that carrier and the company hold the same " +
+    "permit or filing, the carrier's is shown. Permits, filings and insurance marked carryInCab that have not run out, the permits " +
     "for the truck's open trips, and what is missing. Insurance shows no limits or premium.",
   responses: {
     200: { description: "Your permit book", content: json(Book) },

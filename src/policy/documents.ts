@@ -309,6 +309,8 @@ const READ_BY: Record<AboutKind | "facility" | "terminal", { all: Scope; own?: S
   complianceRecord: { all: SCOPE.complianceRead },
   scaleTicket: { all: SCOPE.scaleTicketsRead, own: SCOPE.scaleTicketsReadSelf },
   facilityTip: { all: SCOPE.facilitiesRead },
+  // A lease says who its carrier is to whoever reads it (src/policy/leases.ts).
+  lease: { all: SCOPE.complianceRead },
   bill: { all: SCOPE.accountingRead },
   carrierStatement: { all: SCOPE.revenueSettlementsRead },
   payment: { all: SCOPE.revenueSettlementsRead },

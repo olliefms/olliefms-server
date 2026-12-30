@@ -189,6 +189,8 @@ type LinkRow = {
   topic: string | null;
   facility_id: string | null;
   facility: string | null;
+  lease_number: string | null;
+  lease_start: string | null;
   own: boolean;
 };
 
@@ -231,13 +233,25 @@ function aboutLink(r: LinkRow): About {
           }),
           r.compliance_number,
         ),
-        { of: unit ?? (r.driver ? { kind: DRIVER_KIND, name: r.driver } : null) },
+        {
+          of:
+            unit ??
+            (r.driver
+              ? { kind: DRIVER_KIND, name: r.driver }
+              : r.customer
+                ? { kind: "customer", name: r.customer }
+                : null),
+        },
       ),
     scaleTicket: () => it(joined(r.ticket ? `ticket ${r.ticket}` : "ticket", r.scale), { of: unit }),
     facilityTip: () =>
       it(`tip: ${spoken(r.topic)}`, {
         parentId: r.facility_id,
         of: r.facility ? { kind: "facility", name: r.facility } : null,
+      }),
+    lease: () =>
+      it(`lease ${r.lease_number ?? `from ${r.lease_start}`}`, {
+        of: r.customer ? { kind: "customer", name: r.customer } : null,
       }),
   };
   return named[r.kind]();
@@ -275,10 +289,11 @@ async function linkedTo(db: Reads, ids: string[], own: Own | undefined, out: Map
         when l.defect_id is not null then 'defect'
         when l.compliance_record_id is not null then 'complianceRecord'
         when l.scale_ticket_id is not null then 'scaleTicket'
-        when l.facility_tip_id is not null then 'facilityTip' end as kind,
+        when l.facility_tip_id is not null then 'facilityTip'
+        when l.lease_id is not null then 'lease' end as kind,
       coalesce(l.load_id, l.load_stop_id, l.trip_id, l.trip_stop_id, l.driver_id, l.truck_id, l.trailer_id,
         l.customer_id, l.expense_id, l.maintenance_id, l.defect_id, l.compliance_record_id, l.scale_ticket_id,
-        l.facility_tip_id) as id,
+        l.facility_tip_id, l.lease_id) as id,
       ld.id as load_id, ld.load_number, ls.position as load_stop,
       tp.id as trip_id, tp.trip_number, ts.position as trip_stop,
       d.name as driver, tk.unit_number as truck, tl.unit_number as trailer, c.name as customer,
@@ -288,6 +303,7 @@ async function linkedTo(db: Reads, ids: string[], own: Own | undefined, out: Map
       cr.number as compliance_number,
       ${scaleTicket.ticketNumber} as ticket, ${scaleTicket.scaleCompany} as scale,
       ft.topic, f.id as facility_id, f.name as facility,
+      cl.number as lease_number, ${day("cl.starts_on")} as lease_start,
       ${mine} as own
     from document_link l
       left join load_stop ls on ls.id = l.load_stop_id
@@ -304,7 +320,8 @@ async function linkedTo(db: Reads, ids: string[], own: Own | undefined, out: Map
       left join driver d on d.id = coalesce(l.driver_id, cr.driver_id)
       left join truck tk on tk.id = coalesce(l.truck_id, mr.truck_id, md.truck_id, cr.truck_id, ${scaleTicket.truckId})
       left join trailer tl on tl.id = coalesce(l.trailer_id, mr.trailer_id, md.trailer_id, cr.trailer_id)
-      left join customer c on c.id = l.customer_id
+      left join carrier_lease cl on cl.id = l.lease_id
+      left join customer c on c.id = coalesce(l.customer_id, cr.carrier_id, cl.carrier_id)
     where l.document_id in ${ids}
     order by l.id`);
   for (const r of rows) out.get(r.document_id)?.push(aboutLink(r));

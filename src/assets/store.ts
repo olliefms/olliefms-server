@@ -1,7 +1,17 @@
 import { and, asc, eq, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { device, driver, facility, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
+import {
+  carrierLease,
+  carrierLeaseTruck,
+  device,
+  driver,
+  facility,
+  trailer,
+  trailerHitch,
+  truck,
+  truckSeat,
+} from "../db/schema/index.js";
 import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
 import {
@@ -24,6 +34,7 @@ import {
   rosterHistoryConflict,
 } from "../http/problems.js";
 import { byDay, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
+import { type LeasedTo, leasedTo, onLease } from "../leases/on.js";
 import { openTripOf } from "../trips/inUse.js";
 
 const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
@@ -48,7 +59,12 @@ export type TruckRow = typeof truck.$inferSelect;
 export type TrailerRow = typeof trailer.$inferSelect;
 
 // A truck with who is seated in it and what is hooked to it now.
-export type TruckWithCrew = TruckRow & { driverIds: string[]; trailerIds: string[] };
+export type TruckWithCrew = TruckRow & {
+  driverIds: string[];
+  trailerIds: string[];
+  // The carrier it is leased to today, if any (src/leases/on.ts).
+  leasedTo?: LeasedTo | null;
+};
 // A trailer with the truck it is hooked to now, if any, and while it is not
 // hooked, when and where it was last dropped.
 export type DroppedFacility = { id: string; name: string; city: string; state: string };
@@ -339,7 +355,7 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
     [gone] = await tx.delete(t).where(eq(t.id, id)).returning({ id: t.id, unitNumber: t.unitNumber });
   } catch (err) {
     if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
-      const deviceNote = kind === "truck" ? ", a device" : "";
+      const deviceNote = kind === "truck" ? ", a device, a lease to a carrier" : "";
       throw assetInUse(
         `The ${label(kind)} has history (a seat, a hitch${deviceNote}, an inspection report or a trip); archive it instead`,
       );
@@ -384,11 +400,15 @@ async function hookedTo(db: Pick<Tx, "select">, trailerIds: string[]) {
 }
 
 const withCrew = async (db: Pick<Tx, "select">, rows: TruckRow[]): Promise<TruckWithCrew[]> => {
-  const crew = await crewOf(
-    db,
-    rows.map((r) => r.id),
-  );
-  return rows.map((r) => ({ ...r, ...(crew.get(r.id) ?? { driverIds: [], trailerIds: [] }) }));
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const crew = await crewOf(db, ids);
+  const leases = await leasedTo(db, ids, await fleetToday(db, new Date()));
+  return rows.map((r) => ({
+    ...r,
+    ...(crew.get(r.id) ?? { driverIds: [], trailerIds: [] }),
+    leasedTo: leases.get(r.id) ?? null,
+  }));
 };
 
 // Each trailer's latest hitch, current or ended. A backdated change never
@@ -520,9 +540,22 @@ const TRUCK_SORTS = {
 
 export async function listTrucks(
   db: Pick<Tx, "select">,
-  q: AssetListQuery & { ownership?: string | undefined },
+  q: AssetListQuery & { ownership?: string | undefined; carrierId?: string | undefined },
 ) {
-  const filters = and(assetFilter(truck, q), q.ownership ? eq(truck.ownership, q.ownership) : undefined);
+  const filters = and(
+    assetFilter(truck, q),
+    q.ownership ? eq(truck.ownership, q.ownership) : undefined,
+    q.carrierId
+      ? inArray(
+          truck.id,
+          db
+            .select({ id: carrierLeaseTruck.truckId })
+            .from(carrierLeaseTruck)
+            .innerJoin(carrierLease, eq(carrierLease.id, carrierLeaseTruck.leaseId))
+            .where(and(eq(carrierLease.carrierId, q.carrierId), onLease(await fleetToday(db, new Date())))),
+        )
+      : undefined,
+  );
   const by = sorting(truck.id, TRUCK_SORTS, q);
   const rows = await db
     .select({ row: truck, key: by.key })

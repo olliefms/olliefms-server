@@ -28,6 +28,7 @@ export * from "./ifta.js";
 export * from "./inspection.js";
 export * from "./invoiceDelivery.js";
 export * from "./job.js";
+export * from "./lease.js";
 export * from "./load.js";
 export * from "./maintenance.js";
 export * from "./miles.js";

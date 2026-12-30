@@ -16,7 +16,8 @@ import { writeEvent } from "../events/journal.js";
 import { complianceState, Problem } from "../http/problems.js";
 import { DELIVERY_MAX_BYTES } from "../invoices/delivery.js";
 import { coverageLabel, requirementsOf } from "./insurance.js";
-import { COMPLIANCE_KIND, labelOf, unavailable } from "./store.js";
+import { unavailable } from "./links.js";
+import { COMPLIANCE_KIND, labelOf } from "./store.js";
 
 // Certificates of insurance (decision PI19): send the one on file to a
 // customer or broker, or ask the policy's agent for a new one naming a
@@ -36,6 +37,10 @@ async function livePolicy(tx: Tx, id: string) {
   if (!row) return undefined;
   if (row.kind !== "insurance") throw complianceState("Only an insurance policy has a certificate");
   if (row.archivedAt) throw complianceState("The policy is archived; restore it first");
+  // The emails speak in the company's name.
+  if (row.carrierId) {
+    throw complianceState("The policy is the carrier's you are leased to; its certificates come from them");
+  }
   return row;
 }
 

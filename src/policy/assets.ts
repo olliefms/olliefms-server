@@ -5,6 +5,7 @@ import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { IftaCoverage, TrailerOwnership, TrailerType, TruckOwnership } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import type { LeasedTo } from "../leases/on.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 
@@ -43,6 +44,7 @@ export type TruckView = AssetCommon & {
   axles: number | null;
   registeredWeightLbs: number | null;
   sleeperBerth: boolean | null;
+  leasedTo: LeasedTo | null;
   driverIds: string[];
   trailerIds: string[];
 };
@@ -91,6 +93,7 @@ const TRUCK_SHOWN = fields<TruckView>()(
   "axles",
   "registeredWeightLbs",
   "sleeperBerth",
+  "leasedTo",
   "driverIds",
   "trailerIds",
 );
@@ -148,6 +151,7 @@ const truckViewOf = (row: TruckWithCrew): TruckView => ({
   axles: row.axles,
   registeredWeightLbs: row.registeredWeightLbs,
   sleeperBerth: row.sleeperBerth,
+  leasedTo: row.leasedTo ?? null,
   driverIds: row.driverIds,
   trailerIds: row.trailerIds,
 });

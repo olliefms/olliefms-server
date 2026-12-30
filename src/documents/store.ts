@@ -20,6 +20,7 @@ import {
   AUDIENCE_KINDS,
   type AudienceKind,
   blob,
+  carrierLease,
   complianceRecord,
   customer,
   type DocumentMediaType,
@@ -176,6 +177,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   complianceRecord: "complianceRecordId",
   scaleTicket: "scaleTicketId",
   facilityTip: "facilityTipId",
+  lease: "leaseId",
 };
 
 const badLink = (detail: string) =>
@@ -219,6 +221,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     complianceRecord: [complianceRecord, complianceRecord.id],
     scaleTicket: [scaleTicket, scaleTicket.id],
     facilityTip: [facilityTip, facilityTip.id],
+    lease: [carrierLease, carrierLease.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);

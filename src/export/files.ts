@@ -106,6 +106,7 @@ export async function filesOf(db: Pick<Db, "execute">, from: FileRef, through: F
           left join compliance_record cr on cr.id = l.compliance_record_id
           left join scale_ticket st on st.id = l.scale_ticket_id
           left join facility_tip ft on ft.id = l.facility_tip_id
+          left join carrier_lease cl on cl.id = l.lease_id
           left join expense e on e.id = l.expense_id
           cross join lateral (
             select 'load ' || load_number as words from load
@@ -117,7 +118,7 @@ export async function filesOf(db: Pick<Db, "execute">, from: FileRef, through: F
               where id in (l.truck_id, mr.truck_id, md.truck_id, cr.truck_id, st.truck_id, e.truck_id)
             union all select 'trailer ' || unit_number from trailer
               where id in (l.trailer_id, mr.trailer_id, md.trailer_id, cr.trailer_id, e.trailer_id)
-            union all select 'customer ' || name from customer where id = l.customer_id
+            union all select 'customer ' || name from customer where id in (l.customer_id, cr.carrier_id, cl.carrier_id)
             union all select 'facility ' || name from facility where id = ft.facility_id
           ) w
           where l.document_id = d.id and w.words is not null) as about

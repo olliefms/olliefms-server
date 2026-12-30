@@ -191,6 +191,8 @@ beforeAll(async () => {
     "Acme DC, tip: check in",
     place.id,
   );
+  const lease = await add("/v1/leases", { carrierId: acme.id, startsOn: "2026-11-01", number: "B-9" });
+  is("lease", lease.id, "Acme, lease B-9");
 });
 afterAll(async () => {
   await t?.stop();

@@ -1140,7 +1140,7 @@ the Kentucky, New York, New Mexico, Oregon and Connecticut weight-distance
 and highway-use permits, CARB Clean Truck Check, TWIC), filings (UCR, the
 IFTA licence, IRP cab cards, the 2290 Schedule 1, hazmat registration, SCAC)
 and insurance policies with their coverage lines and limits. Each is held by
-the company, a truck, a trailer or a driver, carries its scans as documents,
+the company, a truck, a trailer, a driver or a carrier the trucks are leased to, carries its scans as documents,
 and has a status worked out from its dates. Renewing one records the next
 term as a new record and keeps the old one as history. The compliance scan
 says when one is about to run out, dispatch refuses a trip while a blocking
@@ -1167,6 +1167,16 @@ kind and an `insurance` expense category; 0062 adds schedules, customer
 requirements, the load's cargo value and hazmat flag, the
 `certificate_of_insurance` document type and the `certificate` email purpose. The admin guide:
 [docs/operations/compliance.md](docs/operations/compliance.md).
+
+### Leases to a carrier
+
+A company whose trucks run under another carrier's authority records the lease
+(`/v1/leases`, with the scopes above): the carrier with its address and MC and
+DOT numbers, the trucks on it with their dates, and the signed agreement. The
+carrier's permits, filings and insurance are entered once and count for every
+truck leased to it, in the crew's permit book and at dispatch, for as long as
+the lease lasts. Migration 0119 adds the tables; there is no setting. The admin
+guide: [docs/operations/leases.md](docs/operations/leases.md).
 
 ## IFTA fuel tax
 

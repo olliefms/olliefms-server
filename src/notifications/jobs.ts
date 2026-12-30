@@ -16,12 +16,13 @@ import {
 import { scanFactoring } from "../factoring/scan.js";
 import type { Feature } from "../features/catalog.js";
 import { featureOn } from "../features/store.js";
-import { fleetZone } from "../fleet/common.js";
+import { fleetToday, fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { scanIftaDue } from "../ifta/due.js";
 import { queueIftaDistanceIfOn } from "../ifta/job.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { LEASE_KIND, leasesToScan } from "../leases/store.js";
 import { scanMaintenanceDue } from "../maintenance/due.js";
 import { queuePerDiemIfOn } from "../perDiem/count.js";
 import { scanReceivables } from "../receivables/scan.js";
@@ -155,7 +156,9 @@ export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
   const zones = new Map(
     (await db.select({ id: terminal.id, tz: terminal.timezone }).from(terminal)).map((r) => [r.id, r.tz]),
   );
-  const records = (await featureOn(db, "compliance")) ? await recordsToScan(db) : [];
+  const records = (await featureOn(db, "compliance"))
+    ? await recordsToScan(db, await fleetToday(db, new Date()))
+    : [];
   for (const r of records) {
     out.push({
       kind: COMPLIANCE_KIND,
@@ -174,13 +177,35 @@ export async function complianceItems(db: Db): Promise<ComplianceItem[]> {
   return out;
 }
 
-const pathOf = (i: ComplianceItem) =>
-  i.kind === COMPLIANCE_KIND ? `/compliance/records/${i.id}` : `/${i.kind}s/${i.id}`;
+// Leases about to end with trucks still on them. Not in complianceItems: the
+// needs-attention list has no item for one yet.
+type LeaseItem = Omit<ComplianceItem, "kind"> & { kind: typeof LEASE_KIND };
+async function leaseEnds(db: Db): Promise<LeaseItem[]> {
+  if (!(await featureOn(db, "compliance"))) return [];
+  const zone = await fleetZone(db);
+  return (await leasesToScan(db)).map((l) => ({
+    kind: LEASE_KIND,
+    id: l.id,
+    subject: l.carrierName,
+    field: "endsOn",
+    itemLabel: "Lease",
+    expiresOn: l.endsOn,
+    zone,
+    driverId: null,
+  }));
+}
+
+const pathOf = (i: ComplianceItem | LeaseItem) =>
+  i.kind === COMPLIANCE_KIND
+    ? `/compliance/records/${i.id}`
+    : i.kind === LEASE_KIND
+      ? `/compliance/leases/${i.id}`
+      : `/${i.kind}s/${i.id}`;
 
 // Raises compliance.expiring for each date that is exactly one of the notice
 // days away, once a local day per time zone, from SCAN_HOUR local time on.
 export async function scanCompliance(db: Db, config: NotificationsConfig, now = new Date()): Promise<number> {
-  const all = (await complianceItems(db)).filter((i) => i.expiresOn !== null);
+  const all = [...(await complianceItems(db)), ...(await leaseEnds(db))].filter((i) => i.expiresOn !== null);
   const noticeDays = (await tenantOverrides(db)).complianceNoticeDays ?? config.complianceNoticeDays;
   const zones = [...new Set(all.map((i) => i.zone as string))];
   let raised = 0;

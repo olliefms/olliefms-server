@@ -19,7 +19,13 @@ export type Cover = {
   limit: number | null;
 };
 
-export type Holders = { truckId: string | null; trailerIds: string[]; driverIds: string[] };
+export type Holders = {
+  truckId: string | null;
+  trailerIds: string[];
+  driverIds: string[];
+  // The carrier the truck is leased to.
+  carrierId: string | null;
+};
 
 const usd = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
@@ -41,10 +47,11 @@ export async function coversOn(
   until = day,
 ): Promise<Cover[]> {
   const held = [
-    sql`(r.truck_id is null and r.trailer_id is null and r.driver_id is null)`,
+    sql`(r.truck_id is null and r.trailer_id is null and r.driver_id is null and r.carrier_id is null)`,
     ...(h.truckId ? [sql`r.truck_id = ${h.truckId}::uuid`] : []),
     ...(h.trailerIds.length ? [sql`r.trailer_id in (${idList(h.trailerIds)})`] : []),
     ...(h.driverIds.length ? [sql`r.driver_id in (${idList(h.driverIds)})`] : []),
+    ...(h.carrierId ? [sql`r.carrier_id = ${h.carrierId}::uuid`] : []),
   ];
   const rows = await db.execute(sql`select r.id, r.kind, r.type, r.name, r.number, c.limit_amount
     from compliance_record r
@@ -69,6 +76,24 @@ export async function coversOn(
     limit: r.limit_amount === null ? null : Number(r.limit_amount),
   }));
 }
+
+// Whether the carrier has a policy of its own with this coverage in force.
+const carrierCovers = async (
+  db: Pick<Tx, "execute">,
+  carrierId: string,
+  type: CoverageType,
+  day: string,
+  until: string,
+) => {
+  const { rows } = await db.execute(sql`select 1 from compliance_record r
+    where r.kind = 'insurance' and r.archived_at is null and r.trip_id is null and r.carrier_id = ${carrierId}::uuid
+      and (r.type = ${type} or exists (
+        select 1 from compliance_coverage c where c.record_id = r.id and c.type = ${type}))
+      and (r.valid_from is null or r.valid_from <= ${day}::date)
+      and (r.expires_on is null or r.expires_on >= ${until}::date)
+    limit 1`);
+  return rows.length > 0;
+};
 
 // A raw query's rows, typed.
 const rowsOf = <T>(r: { rows: unknown[] }): T[] => r.rows as T[];
@@ -196,7 +221,12 @@ export async function insuranceWarnings(
   );
   const unitLabel = (u: { kind: string; unit_number: string }) =>
     `${u.kind === "truck" ? "Truck" : "Trailer"} ${u.unit_number}`;
-  const holders: Holders = { truckId: t.truckId, trailerIds: t.trailerIds, driverIds: t.driverIds };
+  const holders: Holders = {
+    truckId: t.truckId,
+    trailerIds: t.trailerIds,
+    driverIds: t.driverIds,
+    carrierId: t.carrierId,
+  };
 
   // Only a fleet that keeps its policies here is told what is missing.
   const [keeps] = rowsOf<{ one: number }>(
@@ -217,7 +247,7 @@ export async function insuranceWarnings(
     await tx.execute(sql`select id, kind, type, name, number, schedules_units, schedules_drivers
       from compliance_record
       where kind = 'insurance' and archived_at is null and trip_id is null
-        and truck_id is null and trailer_id is null and driver_id is null
+        and truck_id is null and trailer_id is null and driver_id is null and carrier_id is null
         and (schedules_units or schedules_drivers)
         and (valid_from is null or valid_from <= ${day}::date)
         and (expires_on is null or expires_on >= ${until}::date)
@@ -231,6 +261,13 @@ export async function insuranceWarnings(
       until,
     );
     for (const p of scheduling) {
+      // While the truck is leased to a carrier with such a policy, that one covers it.
+      if (
+        t.carrierId &&
+        p.type !== "other" &&
+        (await carrierCovers(tx, t.carrierId, p.type as CoverageType, day, until))
+      )
+        continue;
       const on = listed.get(p.id) ?? new Set<string>();
       const name = `${labelOf({ kind: "insurance", type: p.type, name: p.name })}${p.number ? ` ${p.number}` : ""}`;
       if (p.schedules_units) {
@@ -251,7 +288,7 @@ export async function insuranceWarnings(
     // Owner-operators (PI17): their own injury cover, and the truck's cover
     // when it runs off dispatch.
     for (const d of drivers.filter((d) => OWNER_OPERATOR.includes(d.classification))) {
-      const own = { truckId: null, trailerIds: [], driverIds: [d.id] };
+      const own = { truckId: null, trailerIds: [], driverIds: [d.id], carrierId: t.carrierId };
       const covered =
         (await coversOn(tx, "occupational_accident", day, own, until)).length ||
         (await coversOn(tx, "workers_comp", day, own, until)).length;
@@ -259,7 +296,7 @@ export async function insuranceWarnings(
     }
     const truckRow = units.find((u) => u.kind === "truck");
     if (truckRow && truckRow.ownership === "owner_operator") {
-      const own = { truckId: truckRow.id, trailerIds: [], driverIds: t.driverIds };
+      const own = { truckId: truckRow.id, trailerIds: [], driverIds: t.driverIds, carrierId: t.carrierId };
       const covered =
         (await coversOn(tx, "non_trucking_liability", day, own, until)).length ||
         (await coversOn(tx, "bobtail", day, own, until)).length;
@@ -309,6 +346,7 @@ export async function insuranceWarnings(
         await tx.execute(sql`select 1 as one from compliance_record
           where kind = 'filing' and type = 'hazmat_registration' and archived_at is null
             and truck_id is null and trailer_id is null and driver_id is null
+            and (carrier_id is null or carrier_id = ${t.carrierId}::uuid)
             and (valid_from is null or valid_from <= ${day}::date)
             and (expires_on is null or expires_on >= ${until}::date)
           limit 1`),

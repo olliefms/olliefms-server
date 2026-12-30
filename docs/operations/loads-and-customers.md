@@ -137,6 +137,7 @@ managers and dispatchers hold.
    invoices go to (`invoiceEmails`), and for a broker its MC number (shown on
    its invoices) and DOT number. A credit limit is optional; it is shown
    against what the customer owes and never stops a load being booked.
+   One your trucks are leased to also has `carrier` details; see [leases.md](leases.md).
    Set `requiredDocuments` (such as `["pod"]`) for a customer that needs
    paperwork with each invoice, and `podFromBol` if a signed BOL will do. The
    fleet default for new customers is at `/v1/settings/required-documents`;

@@ -95,6 +95,7 @@ import {
 } from "./http/problems.js";
 import { mountIftaRoutes } from "./ifta/routes.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
+import { mountLeaseRoutes } from "./leases/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
 import { mountMaintenanceRoutes } from "./maintenance/routes.js";
 import { mountMinimumPayRoutes } from "./minimumPay/routes.js";
@@ -643,6 +644,7 @@ export function buildApp(given: AppDeps) {
   mountSafetyRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
+  mountLeaseRoutes(app, bound);
   mountIftaRoutes(app, bound);
   mountHosRoutes(app, bound);
   mountScaleTicketRoutes(app, bound);

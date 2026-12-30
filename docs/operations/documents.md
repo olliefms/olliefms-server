@@ -252,8 +252,18 @@ upload: otherwise the files live only in the container.
   whole `links` list puts it right; the change and the old and new links are
   in its events.
 
+- **Someone uploaded a document and nobody knows where it is.** List what no
+  record uses (below), then link it to its record with `PATCH`, or archive it.
+
 ## Inspecting
 
+- Documents no record uses, newest first:
+  `GET /v1/documents?linked=false&sort=-createdAt`. A bill's or a payment's
+  scan is not among them, though it has no `links`: see `about`, and
+  `aboutHidden` for records the caller may not read
+  ([decisions](../design/document-lists.md)).
+- Documents shared with drivers: `GET /v1/documents?shared=true`.
+- By a word in the title, notes, tags or a file name: `?q=<text>`.
 - A load's documents: `GET /v1/documents?loadId=<id>`; a trip's:
   `?tripId=<id>`; a truck's permits: `?truckId=<id>&type=permit`.
 - Archived ones: `GET /v1/documents?archived=true`.

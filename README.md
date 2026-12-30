@@ -962,7 +962,9 @@ drivers, trucks, trailers and customers it is about. Files are stored once by
 their SHA-256, on local disk or in an S3-compatible bucket. A document with
 an audience is a driver resource: shown to every driver, one driver, a
 terminal's drivers, whoever is seated in a truck now, or whoever has a trailer
-hitched now, so access follows the roster. Every page served is logged.
+hitched now, so access follows the roster. Every page served is logged. The list
+says what each is about by name, and `?linked=false` finds the ones no record uses
+([decisions](docs/design/document-lists.md)).
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver or truck device |
 |---|---|---|---|---|---|---|

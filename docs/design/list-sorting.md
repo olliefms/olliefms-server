@@ -32,6 +32,7 @@ app can't sort by itself what it reads a page at a time.
 - **LS9. Ten lists have it:** trucks, trailers, drivers, customers,
   facilities, loads, trips, invoices, settlements and inspections. The fields
   are in each store's `..._SORTS` and its route's `sortParam`;
+  Documents were added on 2026-12-30 ([document-lists.md](document-lists.md)).
   `test/integration/list-sorting.test.ts` tries every one the API names.
 - **LS10. Customers don't sort by what they owe.** That is added up from
   invoices and loads for each customer shown; sorting would add it up for all

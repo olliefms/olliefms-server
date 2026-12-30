@@ -95,11 +95,13 @@ export function liveEventReader({ db, builtin }: NameSources) {
 // without trips:read anything that marks a driver counts: a driver profile, or
 // a scope over one's own records only.
 export function namesFor(p: Principal, e: NamedEventRow): ActorNames {
-  const own = p.kind !== "anonymous" && e.actorId === p.principalId;
-  const office =
-    p.kind === "token" &&
-    (hasScope(p.scopes, SCOPE.tripsRead) ||
-      (!p.driverProfileId && !p.scopes.some((s) => s.endsWith(":self"))));
-  if (!own && !office) return { actorName: null, clientName: null };
+  if (!isToldWho(p, e.actorId)) return { actorName: null, clientName: null };
   return { actorName: e.actorName ?? null, clientName: e.clientName ?? null };
 }
+
+// Whether this caller is told who the principal behind an act is.
+export const isToldWho = (p: Principal, actorId: string | null): boolean =>
+  (p.kind !== "anonymous" && actorId === p.principalId) ||
+  (p.kind === "token" &&
+    (hasScope(p.scopes, SCOPE.tripsRead) ||
+      (!p.driverProfileId && !p.scopes.some((s) => s.endsWith(":self")))));

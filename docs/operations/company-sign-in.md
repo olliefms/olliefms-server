@@ -129,16 +129,22 @@ have signed in.
 
 ### A list of the person's apps
 
-For a company whose own top bar (a chrome module) shows a menu of its apps.
+**Additional scope** on the Single sign-on page (`appsScope` in the API) is one
+scope more to request at sign-in. Most companies leave it empty. OllieFMS reads
+one thing from it: a claim `apps`, the list of apps the person has at the
+company, which the company's own top bar (a chrome module) can show as a menu.
 OllieFMS itself shows nothing of it.
 
 1. At the provider, add a scope, for example `apps`, that makes it send a claim
    `apps`, and **allow it for the OllieFMS client first**. A provider that answers
    `invalid_scope` is asked again without it, but one that shows an error page of
    its own stops people there.
-2. Send the settings again with `"appsScope": "apps"`. Do it once every
-   copy of the server runs this version. Left out of a later change, it stays,
-   unless the issuer or client ID changes; `null` ends it and deletes the lists.
+2. In the office app, open **Settings**, **Single sign-on**, press **Edit single
+   sign-on**, type the scope's name under **Additional scope** and save. Over the
+   API, send the settings again with `"appsScope": "apps"`; left out of a later
+   change, it stays, unless the issuer or client ID changes. Emptied, or `null`,
+   it ends and the lists are deleted. Do this once every copy of the server runs
+   this version.
 3. Sign in with the button in a private window. `GET /v1/me/apps` (`me:read`)
    answers the list, or `null` when none came.
 
@@ -184,8 +190,8 @@ The page gives a reference. The server's log has it, with the reason:
 | `ID token: ERR_JOSE_ALG_NOT_ALLOWED` | It signs with the client secret: give the application a signing key |
 | `ID token: ERR_JWT_CLAIM_VALIDATION_FAILED` | The token is for another client or from another issuer, or a clock is more than a minute off |
 | `went on without userinfo: …` | Userinfo failed, was too big or too slow. The person got in without the list, or was asked to connect if their address was only there |
-| `asked for apps: …` | The provider sent no app to show. This alone never stops a sign-in. `no apps claim that is a list`: with `went on without userinfo` just before it, that is why. Otherwise check that the provider sends `apps`, by that name, for the scope, in the ID token or in a userinfo whose `sub` is the ID token's. `0 sent`: it says that this person has none. Otherwise see the rules for each entry above. No such line and no list: `appsScope` is not set, the provider refused it (next row), or they have not signed in with the button since |
-| `the provider refused the scope for apps` | `appsScope` is not a scope the provider knows, or not allowed for the client. People get in, without the list |
+| `asked for apps: …` | The provider sent no app to show. This alone never stops a sign-in. `no apps claim that is a list`: with `went on without userinfo` just before it, that is why. Otherwise check that the provider sends `apps`, by that name, for the scope, in the ID token or in a userinfo whose `sub` is the ID token's. `0 sent`: it says that this person has none. Otherwise see the rules for each entry above. No such line and no list: **Additional scope** (`appsScope`) is not set, the provider refused it (next row), or they have not signed in with the button since |
+| `the provider refused the scope for apps` | **Additional scope** (`appsScope`) is not a scope the provider knows, or not allowed for the client. People get in, without the list |
 | `the provider answered …` | The person gave up there, or the provider refused them |
 | `the client secret can't be read …` | `MODULES_SECRET_KEY` is missing or another one: set it back, or enter the secret again |
 | `the provider did not ask for the fresh sign-in …` | The app wants the person to prove themselves again, and the provider let them through on an old sign-in, or doesn't say when it was (`auth_time`) |

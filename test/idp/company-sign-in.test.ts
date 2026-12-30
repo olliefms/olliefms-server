@@ -527,10 +527,10 @@ describe("signing in at the company's own server", () => {
     const back = new URL(acme.signIn(await b.leave(), dana));
     back.searchParams.delete("code");
     back.searchParams.set("error", "access_denied");
-    back.searchParams.set("error_description", "<b>call 555</b>");
+    back.searchParams.set("error_description", "<b>call the fake-help-desk</b>");
     const page = await b.send(back.href);
     expect(page.res.status).toBe(502);
-    expect(page.text).not.toContain("555");
+    expect(page.text).not.toContain("fake-help-desk");
   });
 
   it("follows a changed key, and says when the provider is down", async () => {

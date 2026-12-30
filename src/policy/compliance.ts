@@ -9,11 +9,10 @@ import type { FieldSet } from "./types.js";
 // Who may see and change permits, filings and insurance (decision PI14).
 // - compliance:read reads every record, its coverages and what it cost to
 //   hold (the premium): a safety manager works with all of it.
-// - compliance:write creates, changes, renews and archives them.
+// - compliance:write creates, changes, renews and archives them, and is
+//   answered with the record it wrote. The reads ask for compliance:read.
 // Drivers and truck devices read their own permit book through /v1/me
 // (PR 3), never these routes.
-
-export const mayReadCompliance = (p: SignedIn) => hasScope(p.scopes, SCOPE.complianceRead);
 
 export type ComplianceView = {
   id: string;
@@ -81,7 +80,7 @@ const ALL = fields<ComplianceView>()(
 const NOTHING = fields<ComplianceView>()();
 
 export const complianceFieldMask = (p: SignedIn): FieldSet<ComplianceView> =>
-  mayReadCompliance(p) ? ALL : NOTHING;
+  hasScope(p.scopes, SCOPE.complianceRead) || hasScope(p.scopes, SCOPE.complianceWrite) ? ALL : NOTHING;
 
 function viewOf(row: ComplianceRecordView): ComplianceView {
   return {

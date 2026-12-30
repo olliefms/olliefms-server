@@ -42,6 +42,9 @@ sections 44 and 66.
   open, link or upload it. The lease itself has no money in it.
 - **LE12. Dispatch looks at the days of the trip.** It refuses by the lease as it is today, warns by the
   one on the trip's first day, and says when the lease ends before the last appointment.
+  A truck whose lease is over is warned of while no auto liability policy of the company's own is in
+  force for it, since it may have no authority to run under. A warning and not a refusal: the policy may
+  only be missing here. A truck that was never leased is not asked about.
 - **LE13. No new right.** Who keeps permits (`compliance:write`) keeps leases, and who reads them reads
   leases. A role from an outside identity provider needs no change.
 - **LE14. Fuel tax is shown, not changed.** Who files for a truck (`iftaCoverage`) is on each truck of

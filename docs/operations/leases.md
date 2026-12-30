@@ -48,6 +48,8 @@ crew's permit book, at dispatch, and in insurance checks. Why it works this way:
 - **Dispatch.** A blocking paper of the carrier's that ran out refuses trips of the trucks leased to it, and no
   others. The company's own doesn't stand in for it; the carrier's does stand in for the
   company's. A warning says when the lease ends before the trip's last appointment.
+  Another says when a truck's lease is over and no auto liability policy of your own is in force for it:
+  record the policy, or put the truck on its next lease. The trip still goes out.
 - **Insurance.** Certificates of a carrier's policy are not emailed from here, since the email speaks in your
   name; ask the carrier. Its policies count for its trucks: for customers' requirements, cargo value,
   owner-operator cover and the units a policy of yours lists.

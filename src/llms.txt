@@ -964,8 +964,8 @@ treatment apply|settle|extra|counted, reason?, note?}]}` makes a draft, which ch
 send every line as printed; leave out `loadId`, `kind` and `category` to have them found by the freight bill, remembered from
 the carrier's last such line, or guessed (`categorySource`). The answer has `checks` (those with `blocks` must be put right:
 does_not_add_up, category_missing, not_over_yet, treatment_needed,
-settle_unclear, load_of_another, expenses_exceed_line, expense_unavailable), `loads` (quoted, paid,
-difference) and `effects`, what recording does. Show those to your person before POST
+settle_unclear, load_of_another, expenses_exceed_line, expense_unavailable), `loads` (quoted, paid, difference,
+`choice`: send it back as `treatment` when you replace `loads`) and `effects`, what recording does. Show those to your person before POST
 /v1/carrier-statements/{id}/record, which makes one payment for the invoices and an approved expense for each cost no
 `expenseIds` covers (409 `carrier-statement-blocked` with the checks). POST …/{id}/void `{reason}` takes all of it back. PATCH
 …/{id}: `lines` and `loads` replace all of them; once recorded only how it was paid, notes and the document change (409

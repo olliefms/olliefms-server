@@ -292,6 +292,13 @@ export function readDay(text: string): string | null {
   return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day ? day : null;
 }
 
+// "Total", "Sub-total 101", "Statement total:", but not a bill named TOTAL-77.
+const saysTotal = (text: string) => /^((grand|sub)[\s-]*)?totals?\b(?!-)|\btotals?\s*:?$/i.test(text.trim());
+// A total may stand in any column. Where a row has both a freight bill and a
+// description, only those two tell.
+const isTotal = (cells: string[], freightBill: string, description: string) =>
+  (freightBill && description ? [freightBill, description] : cells).some(saysTotal);
+
 export type PastedLines = { lines: LineInput[]; skipped: Array<{ row: number; reason: string }> };
 
 // A table copied from a spreadsheet (tabs) or a CSV file. Its first row names
@@ -326,11 +333,11 @@ export function readTable(text: string, most: number): PastedLines {
       .replace(/[\s-]+/g, "_");
     const day = cell("occurredOn");
     if (amount === null) skip("no amount");
+    else if (isTotal(cells, cell("freightBill"), cell("description"))) skip("a total, not a line");
     else if (Math.round(amount * 100) === 0) skip("comes to nothing");
     else if (!description) skip("no description or freight bill");
     else if (percent !== null && (percent < 0 || percent > 100)) skip("the percent is not from 0 to 100");
     else if (day && !readDay(day)) skip(`not a day: ${day.slice(0, 40)}`);
-    else if (/^(sub)?total\b/i.test(description)) skip("a total, not a line");
     else {
       const kind = /^(earn|rev)/.test(said)
         ? ("earning" as const)

@@ -73,6 +73,8 @@ export type LoadOutcome = {
   // The choice made, or what is done without one; null: someone must choose.
   treatment: CarrierLoadTreatment | null;
   chosen: boolean;
+  // On a draft, what someone chose, whatever comes of it.
+  choice: CarrierLoadTreatment | null;
   reason: LoadRow["reason"];
   note: string | null;
   quoted: number;
@@ -345,6 +347,7 @@ export async function planOf(db: Db, d: StatementRecord, today: string): Promise
         loadNumber: facts?.number ?? "",
         treatment: kept?.treatment ?? null,
         chosen: kept !== undefined,
+        choice: draft ? (kept?.treatment ?? null) : null,
         reason: kept?.reason ?? null,
         note: kept?.note ?? null,
         quoted: cents(facts?.total ?? 0),

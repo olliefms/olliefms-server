@@ -287,7 +287,7 @@ describe("sort", () => {
       seen++;
       for (const field of sort.schema.enum) await sorted(path, field);
     }
-    expect(seen).toBe(12);
+    expect(seen).toBe(13);
   });
 
   it("says where a dropped trailer stands to those who may read facilities", async () => {

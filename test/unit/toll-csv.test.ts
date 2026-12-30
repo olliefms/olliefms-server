@@ -101,6 +101,19 @@ describe("toll files", () => {
     const rowed = (day: string) =>
       tollMarks(readTolls(`Transaction #,Date,Tag,Amount\n1,${day},12345678,5.00`, NY).charges);
     expect(rowed("12/03/2026")).not.toEqual(rowed("12/04/2026"));
+    // Also when somebody named that column as the id, by heading or by number.
+    const named = (head: string, id: string | number, nr: string, day: string) =>
+      readTolls(`${head}${nr},${day},12345678,5.00`, NY, { columns: { id, date: 2, tag: 3, amount: 4 } })
+        .charges[0]?.reference;
+    expect(named("Nr,Date,Tag,Amount\n", "Nr", "1", "12/03/2026")).toBeNull();
+    expect(named("", 1, "00000001", "12/03/2026")).toBeNull();
+    expect(named("Nr,Date,Tag,Amount\n", "Nr", "880017", "12/03/2026")).toBe("880017");
+    expect(named("Txn ID,Date,Tag,Amount\n", "Txn ID", "17", "12/03/2026")).toBe("17");
+    // A clock put right since changes nothing about what the file says.
+    const read = (zone: string, time: string) =>
+      tollMarks(readTolls(`Date,Tag,Amount\n${time},12345678,5.00`, zone).charges);
+    expect(read("America/Chicago", "12/03/2026 23:30")).toEqual(read(NY, "12/03/2026 23:30"));
+    expect(read("America/Chicago", "12/03/2026 22:30")).not.toEqual(read(NY, "12/03/2026 23:30"));
     const posted = (day: string) =>
       tollMarks(
         readTolls(`Posting Date,Transaction Date,Tag,Amount\n${day},12/03/2026,12345678,5.00`, NY).charges,

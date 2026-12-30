@@ -501,7 +501,7 @@ export async function importTolls(
     const rows = await tx
       .insert(tollCharge)
       .values(
-        part.map(({ cents: c, ...l }) => ({
+        part.map(({ cents: c, written: _, ...l }) => ({
           ...l,
           accountId,
           importId: batch.id,

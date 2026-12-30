@@ -38,6 +38,9 @@ export type TollGroupBooked = {
   from: string;
   to: string;
   charges: number;
+  // In a trial run, to put them under an expense there already; money back from
+  // another trip may be among them.
+  chargeIds: string[] | null;
   // In cents.
   amount: number;
   // Toll expenses already there for the same trip or days, with no plazas under
@@ -71,7 +74,7 @@ export async function bookTolls(
   tx: Tx,
   w: ExpenseWriter,
   q: Pick<ChargeQuery, "accountId" | "importId" | "truckId" | "tripId" | "from" | "to">,
-  options: { dryRun: boolean; evenIfEntered: boolean },
+  options: { dryRun: boolean; evenIfEntered: boolean; expected?: number | undefined },
   now = new Date(),
 ): Promise<Booked> {
   await lockTolls(tx);
@@ -127,8 +130,15 @@ export async function bookTolls(
       from,
       to,
       charges: g.length,
+      chargeIds: options.dryRun ? g.map((r) => r.id) : null,
       amount: sumOf(g),
       perhapsEntered: await perhapsEntered(tx, first, from, to),
+    });
+  }
+  const sum = out.reduce((n, g) => n + g.amount, 0);
+  if (options.expected !== undefined && options.expected !== sum) {
+    throw tollState("The tolls to book come to another amount now; look at them again", {
+      amount: sum / 100,
     });
   }
   const doubles = out.filter((g) => g.perhapsEntered.length);

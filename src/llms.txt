@@ -1049,7 +1049,7 @@ Tolls plaza by plaza (`expenses:read` to read, `expenses:write` to change): a ch
 money itself. Steps for a statement: POST /v1/tolls/accounts/{id}/import-preview `{csv, format?}` and look at what was read; the
 same to /imports (a file sent twice adds nothing); GET /v1/tolls/charges?status=unmatched and ?status=to_check; PATCH
 /v1/tolls/charges/{id} `{truckId?, review: ok|disputed, reviewNote?}` as the person says, never on your own guess; POST
-/v1/tolls/book `{importId?, dryRun: true}`, show it, then without `dryRun`: one submitted expense per trip. 409 `toll-state` with
+/v1/tolls/book `{importId?, dryRun: true}`, show it, then without `dryRun` and with its `amount` as `expectedAmount` (409 `toll-state` when they changed: look again): one submitted expense per trip. 409 `toll-state` with
 `expenseIds`: those tolls may be entered already as one sum, so ask; PUT /v1/tolls/expenses/{id} `{importId}` puts them under it.
 Payments into a prepaid account are not costs: never enter one as an expense. Transponders: /v1/tolls/tags, whose `vehicles` is
 the dated list of what each was in. GET /v1/tolls/totals?from&to&groupBy (plaza, agency, truck, trailer, driver, trip, tag, account,

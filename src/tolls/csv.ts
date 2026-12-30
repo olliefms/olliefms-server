@@ -14,6 +14,9 @@ export type TollLine = {
   cents: number;
   occurredOn: string;
   occurredAt: Date | null;
+  // The minute as its file writes it, when it names no offset: known again even
+  // when the account's clock was put right since.
+  written?: number | undefined;
   enteredAt: Date | null;
   postedOn: string | null;
   agency: string | null;
@@ -204,7 +207,7 @@ export function momentOf(
   timeText: string,
   zone: string,
   dates?: TollCsvFormat["dates"],
-): { on: string; at: Date | null } | null {
+): { on: string; at: Date | null; written?: number } | null {
   // "10/12/2026 04:15:00 PM", or a second cell that holds a date of its own.
   const own = /\d[/-]\d/.test(timeText) ? timeText : null;
   const text = own ?? dateText;
@@ -213,7 +216,7 @@ export function momentOf(
   const clock = parseClock(text) ?? (own ? null : parseClock(timeText));
   if (!clock) return { on, at: null };
   const wall = Date.parse(`${on}T00:00:00Z`) + clock.ms;
-  if (!clock.offset) return { on, at: new Date(instantOf(wall, zone)) };
+  if (!clock.offset) return { on, at: new Date(instantOf(wall, zone)), written: Math.floor(wall / 60_000) };
   const [, sign, hh, mm] = /^([+-])(\d{2}):?(\d{2})$/.exec(clock.offset) ?? [];
   const ahead = hh ? (Number(hh) * 60 + Number(mm)) * 60_000 * (sign === "-" ? -1 : 1) : 0;
   const at = new Date(wall - ahead);
@@ -345,6 +348,7 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
       line: {
         occurredOn: when.on,
         occurredAt: when.at,
+        written: when.written,
         enteredAt,
         postedOn: cell("posted") ? (momentOf(cell("posted"), "", zone, format.dates)?.on ?? null) : null,
         agency: word("agency", 100),
@@ -366,11 +370,10 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     }
   }
   if (!raw.length) throw new TollCsvError("The file has no lines with a date and an amount");
-  // "Transaction #" may only number a file's rows, and says nothing in the next.
-  if (/(number|#)$/.test(heading("id")) && given?.id === undefined) {
-    if (raw.every((r) => /^\d{0,5}$/.test(r.line.reference ?? "")))
-      for (const r of raw) r.line.reference = null;
-  }
+  // "Transaction #", or a column somebody named, may only number a file's rows,
+  // and says nothing in the next. Taken for an id, row 1 would be row 1 again.
+  if (!/id$/.test(heading("id")) && raw.every((r) => /^0*\d{0,5}$/.test(r.line.reference ?? "")))
+    for (const r of raw) r.line.reference = null;
   const isFee = (r: Raw) => FEE.test(r.type) && !r.line.exitPlaza;
   const paidIn = (r: Raw) => PAID_IN.test(r.type) && !isFee(r) && !r.line.exitPlaza;
   const sign =
@@ -442,7 +445,11 @@ export function tollMarks(lines: TollLine[]): string[] {
         : [
             l.kind,
             l.cents,
-            l.occurredAt ? Math.floor(l.occurredAt.getTime() / 60_000) : l.occurredOn,
+            l.written !== undefined
+              ? `w${l.written}`
+              : l.occurredAt
+                ? Math.floor(l.occurredAt.getTime() / 60_000)
+                : l.occurredOn,
             l.tagNumber ? tagKeyOf(l.tagNumber) : null,
             l.plate ? plateKeyOf(l.plate) : null,
             l.tagNumber || l.plate ? null : l.unitNumber,

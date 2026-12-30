@@ -87445,7 +87445,7 @@
         "tags": ["tolls"],
         "operationId": "tolls.book",
         "summary": "Make expenses of the tolls not in one yet",
-        "description": "One expense for each trip's tolls, or for a truck, driver and month where there was no trip, submitted for review like any other (category toll, paid by the company, carried by an owner-operator or else the fleet). Left out: tolls with no vehicle, those to check until someone says ok, and disputed ones. Stops with 409 toll-state, naming expenseIds, when a toll expense with nothing under it may be the same money: put the tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. Give expectedAmount from a dry run to book only what was looked at. Accepts Idempotency-Key.",
+        "description": "One expense for each trip's tolls, or for a truck, driver and month where there was no trip, submitted for review like any other (category toll, paid by the company, carried by an owner-operator or else the fleet). Left out: tolls with no vehicle, those to check until someone says ok, and disputed ones. Stops with 409 toll-state, naming expenseIds, when a toll expense with nothing under it may be the same money: put the tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. Give expectedAmount from a dry run to stop when the tolls come to another amount by now. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {

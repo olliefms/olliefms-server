@@ -503,6 +503,47 @@ describe("tolls", () => {
     ]);
   });
 
+  it("knows the same tolls and payments from files with and without offsets", async () => {
+    const both = await ok(
+      send(owner, "POST", "/v1/tolls/accounts", { name: "Both kinds", timezone: "America/New_York" }),
+      201,
+    );
+    const path = `/v1/tolls/accounts/${both.id}`;
+    const csv = (rows: Array<[string, string]>) =>
+      ["Date,Tag,Type,Amount", ...rows.map(([d, rest]) => `${d},${rest}`)].join("\n");
+    const load = (text: string) => ok(send(owner, "POST", `${path}/imports`, { csv: text }), 201);
+    const [toll, fee, paid] = ["88800010,Toll,5.00", ",Service fee,1.00", ",Replenishment,100"];
+    const exact = "2026-12-02T04:30:00+00:00";
+    const offsets = csv([
+      [exact, toll as string],
+      [exact, toll as string],
+      [exact, fee as string],
+      [exact, paid as string],
+    ]);
+    expect(await load(offsets)).toMatchObject({ added: 3, payments: 1 });
+    await ok(send(owner, "PATCH", path, { timezone: "America/Chicago" }));
+    expect(await load(offsets)).toMatchObject({ added: 0, known: 3, payments: 0 });
+    await ok(send(owner, "PATCH", path, { timezone: "America/New_York" }));
+    const wall = "12/01/2026 23:30";
+    // Three alike in the one, two in the other: the third is new.
+    expect(
+      await load(
+        csv([
+          [wall, toll as string],
+          [wall, toll as string],
+          [wall, toll as string],
+          [wall, fee as string],
+          [wall, paid as string],
+        ]),
+      ),
+    ).toMatchObject({ added: 1, known: 3, payments: 0 });
+    await refused(
+      send(owner, "POST", `${path}/payments`, { paidOn: "2026-12-01", amount: 100 }),
+      409,
+      "toll-state",
+    );
+  });
+
   it("finds a crossing billed by tag and by plate, and looks again at what changed since", async () => {
     await ok(send(owner, "PATCH", `/v1/trucks/${olgas.truck.id}`, { plate: "88Z 9999", plateState: "TN" }));
     const file = await bring([

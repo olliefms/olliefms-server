@@ -107,13 +107,26 @@ describe("toll files", () => {
         .charges[0]?.reference;
     expect(named("Nr,Date,Tag,Amount\n", "Nr", "1", "12/03/2026")).toBeNull();
     expect(named("", 1, "00000001", "12/03/2026")).toBeNull();
-    expect(named("Nr,Date,Tag,Amount\n", "Nr", "880017", "12/03/2026")).toBe("880017");
-    expect(named("Txn ID,Date,Tag,Amount\n", "Txn ID", "17", "12/03/2026")).toBe("17");
+    expect(named("Row ID,Date,Tag,Amount\n", "Row ID", "#1", "12/03/2026")).toBeNull();
+    expect(named("Nr,Date,Tag,Amount\n", "Nr", "48213", "12/03/2026")).toBe("48213");
+    expect(named("", 1, "17", "12/03/2026")).toBe("17");
     // A clock put right since changes nothing about what the file says.
     const read = (zone: string, time: string) =>
       tollMarks(readTolls(`Date,Tag,Amount\n${time},12345678,5.00`, zone).charges);
     expect(read("America/Chicago", "12/03/2026 23:30")).toEqual(read(NY, "12/03/2026 23:30"));
     expect(read("America/Chicago", "12/03/2026 22:30")).not.toEqual(read(NY, "12/03/2026 23:30"));
+    // With an offset too, by day and by minute, and the same toll from either kind.
+    const marks = (zone: string, id: string, time: string, turned = false) =>
+      tollMarks(
+        readTolls(`Transaction ID,Date,Tag,Amount\n${id},${time},12345678,5.00`, zone).charges,
+        turned,
+      );
+    for (const id of ["ABC981", ""]) {
+      const exact = marks(NY, id, "2026-12-04T04:30:00+00:00");
+      expect(marks("America/Chicago", id, "2026-12-04T04:30:00+00:00")).toEqual(exact);
+      expect(marks(NY, id, "12/03/2026 23:30", true)).toEqual(exact);
+      expect(marks(NY, id, "2026-12-04T04:30:00+00:00", true)).toEqual(marks(NY, id, "12/03/2026 23:30"));
+    }
     const posted = (day: string) =>
       tollMarks(
         readTolls(`Posting Date,Transaction Date,Tag,Amount\n${day},12/03/2026,12345678,5.00`, NY).charges,

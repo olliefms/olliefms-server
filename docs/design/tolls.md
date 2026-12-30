@@ -40,7 +40,7 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   and the E-ZPass agencies use are known. Others are named once and kept with the
   account. A preview shows what was read first. A file taken in twice, or two that
   overlap, add nothing twice: a toll is known by the service's id, or by its
-  minute, place, tag and amount. The minute is the one the file writes, so a time
+  minute, place, tag and amount. Its time counts as the file gives it, so a time
   zone put right later doubles nothing; a column that only numbers rows is no id. Tolls alike in every way are counted, never
   merged. Whether a file writes tolls below zero is remembered from the first file that
   shows it, and asked for when it is unclear: a wrong guess turns costs into credits. A new amount for a known id replaces the old one until an expense

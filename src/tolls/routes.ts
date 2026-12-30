@@ -41,7 +41,7 @@ import {
   presentTollTag,
 } from "../policy/tolls.js";
 import { attachTolls, bookTolls, detachTolls } from "./book.js";
-import { MAX_TOLLS, readTolls, TollCsvError, type TollFile, type TollLine } from "./csv.js";
+import { exactly, MAX_TOLLS, readTolls, TollCsvError, type TollFile, type TollLine } from "./csv.js";
 import {
   addPayment,
   createAccount,
@@ -860,7 +860,7 @@ const routes = {
         "review like any other (category toll, paid by the company, carried by an owner-operator or else the fleet). " +
         "Left out: tolls with no vehicle, those to check until someone says ok, and disputed ones. Stops with 409 " +
         "toll-state, naming expenseIds, when a toll expense with nothing under it may be the same money: put the " +
-        `tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. Give expectedAmount from a dry run to book only what was looked at. ${IDEMPOTENT}`,
+        `tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. Give expectedAmount from a dry run to stop when the tolls come to another amount by now. ${IDEMPOTENT}`,
       request: { body: { content: json(BookBody), required: true } },
       responses: {
         200: ok(BookedView, "The expenses, and what was left"),
@@ -979,6 +979,7 @@ export function mountTollRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           cents: Math.round(amount * 100),
           occurredOn: occurredOn ?? localDay(occurredAt as Date, zone),
           occurredAt: occurredAt ?? null,
+          moment: occurredAt ? exactly(occurredAt, zone) : undefined,
           enteredAt: enteredAt ?? null,
           postedOn: l.postedOn ?? null,
           agency: l.agency ?? null,

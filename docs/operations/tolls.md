@@ -52,8 +52,7 @@ are kept until their file is taken out, are part of the
    same file again adds nothing, also when the account's time zone was put right
    since. Tolls already there keep the time they were read with: to put those
    right, take the file out (`DELETE /v1/tolls/imports/{id}`) and load it again. A
-   transaction number of five digits or fewer is taken for a row number and left
-   out, unless its heading ends in "ID".
+   transaction number that only counts the file's rows is left out.
    Some files write tolls below zero. That is worked out from the first file and
    remembered; one too short to tell is refused until you give `"negative"` true or
    false in `format`.
@@ -73,7 +72,7 @@ are kept until their file is taken out, are part of the
    | `billed_by_plate` | The truck has a tag, but its plate was billed: check the tag | no |
 
 4. **Make expenses**: `POST /v1/tolls/book` (`"dryRun": true` first, to see them;
-   then its `amount` as `expectedAmount`, so that nothing is booked if they changed).
+   then its `amount` as `expectedAmount`, so that nothing is booked if they come to another amount by now).
    One for each trip; without a trip, one for each vehicle, driver and month. They
    are submitted for [review](expenses.md#life-of-an-expense). `left` says what
    was not booked and why. Money back (`credits`) comes off the largest expense

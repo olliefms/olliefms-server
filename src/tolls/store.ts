@@ -393,28 +393,54 @@ const unlooked = {
   reviewedAt: sql`case when ${tollCharge.review} = 'ok' then null else ${tollCharge.reviewedAt} end`,
 };
 
+// What each line is known as: by its time as given, or else as the other kind of
+// file gave it. Nothing there is two lines at once.
+async function firstAsGiven<T>(
+  marks: string[],
+  turned: string[],
+  find: (wanted: string[]) => Promise<Map<string, T>>,
+  idOf: (known: T) => string,
+): Promise<Array<T | undefined>> {
+  const there = await find(marks);
+  const out = marks.map((m) => there.get(m));
+  const taken = new Set([...there.values()].map(idOf));
+  const missing = turned.filter((m, i) => !out[i] && m !== marks[i]);
+  if (!missing.length) return out;
+  const others = await find(missing);
+  return out.map((k, i) => {
+    if (k) return k;
+    const other = others.get(turned[i] as string);
+    return other !== undefined && !taken.has(idOf(other)) ? other : undefined;
+  });
+}
+
 // What of a file is new to the account.
 export async function sortTolls(db: Db, accountId: string, file: TollFile): Promise<Sorted> {
+  type Known = { id: string; cents: number; open: boolean };
   const marks = tollMarks(file.charges);
-  const there = new Map<string, { id: string; cents: number; open: boolean }>();
-  for (const part of chunks(marks, 5000)) {
-    const rows = await db
-      .select({
-        id: tollCharge.id,
-        f: tollCharge.fingerprint,
-        amount: tollCharge.amount,
-        open: sql<boolean>`${unbooked}`,
-      })
-      .from(tollCharge)
-      .where(and(eq(tollCharge.accountId, accountId), inArray(tollCharge.fingerprint, part)));
-    for (const r of rows) there.set(r.f, { id: r.id, cents: cents(r.amount), open: r.open });
-  }
+  const find = async (wanted: string[]) => {
+    const there = new Map<string, Known>();
+    for (const part of chunks(wanted, 5000)) {
+      const rows = await db
+        .select({
+          id: tollCharge.id,
+          f: tollCharge.fingerprint,
+          amount: tollCharge.amount,
+          open: sql<boolean>`${unbooked}`,
+        })
+        .from(tollCharge)
+        .where(and(eq(tollCharge.accountId, accountId), inArray(tollCharge.fingerprint, part)));
+      for (const r of rows) there.set(r.f, { id: r.id, cents: cents(r.amount), open: r.open });
+    }
+    return there;
+  };
+  const known = await firstAsGiven(marks, tollMarks(file.charges, true), find, (k) => k.id);
   const charges: Sorted["charges"] = [];
   const changes: Sorted["changes"] = [];
   let differs = 0;
   for (const [i, l] of file.charges.entries()) {
     const fingerprint = marks[i] as string;
-    const old = there.get(fingerprint);
+    const old = known[i];
     if (!old) charges.push({ ...l, fingerprint });
     else if (old.cents !== l.cents) {
       if (old.open) changes.push({ id: old.id, from: old.cents, to: l.cents });
@@ -422,17 +448,21 @@ export async function sortTolls(db: Db, accountId: string, file: TollFile): Prom
     }
   }
   const paid = paymentMarks(file.payments);
-  const had = new Set<string>();
-  for (const part of chunks(paid, 5000)) {
-    const rows = await db
-      .select({ f: tollPayment.fingerprint })
-      .from(tollPayment)
-      .where(and(eq(tollPayment.accountId, accountId), inArray(tollPayment.fingerprint, part)));
-    for (const r of rows) if (r.f) had.add(r.f);
-  }
+  const findPaid = async (wanted: string[]) => {
+    const had = new Map<string, string>();
+    for (const part of chunks(wanted, 5000)) {
+      const rows = await db
+        .select({ f: tollPayment.fingerprint })
+        .from(tollPayment)
+        .where(and(eq(tollPayment.accountId, accountId), inArray(tollPayment.fingerprint, part)));
+      for (const r of rows) if (r.f) had.set(r.f, r.f);
+    }
+    return had;
+  };
+  const had = await firstAsGiven(paid, paymentMarks(file.payments, true), findPaid, (f) => f);
   const payments = file.payments
     .map((p, i) => ({ ...p, fingerprint: paid[i] as string }))
-    .filter((p) => !had.has(p.fingerprint));
+    .filter((_, i) => !had[i]);
   return {
     charges,
     payments,
@@ -501,7 +531,7 @@ export async function importTolls(
     const rows = await tx
       .insert(tollCharge)
       .values(
-        part.map(({ cents: c, written: _, ...l }) => ({
+        part.map(({ cents: c, moment: _, ...l }) => ({
           ...l,
           accountId,
           importId: batch.id,
@@ -520,7 +550,7 @@ export async function importTolls(
   }
   if (sorted.payments.length) {
     await tx.insert(tollPayment).values(
-      sorted.payments.map(({ cents: c, ...p }) => ({
+      sorted.payments.map(({ cents: c, moment: _, ...p }) => ({
         ...p,
         accountId,
         importId: batch.id,
@@ -653,6 +683,22 @@ export async function addPayment(
   };
   // Marked like a file's, so a statement that lists it later doesn't add it again.
   const [fingerprint] = paymentMarks([line]);
+  const enteredAlready = () =>
+    tollState("This payment is entered already; give each its reference if there were two");
+  // One from a file with exact times is marked by those, not by this day.
+  const [same] = await tx
+    .select({ id: tollPayment.id })
+    .from(tollPayment)
+    .where(
+      and(
+        eq(tollPayment.accountId, accountId),
+        eq(tollPayment.paidOn, line.paidOn),
+        eq(tollPayment.amount, dollars(line.cents)),
+        sql`${tollPayment.reference} is not distinct from ${line.reference}`,
+      ),
+    )
+    .limit(1);
+  if (same) throw enteredAlready();
   const [row] = await named(
     () =>
       tx
@@ -668,7 +714,7 @@ export async function addPayment(
         })
         .returning(),
     "toll_payment_once",
-    () => tollState("This payment is entered already; give each its reference if there were two"),
+    enteredAlready,
   );
   if (!row) throw new Error("toll_payment insert returned no row");
   emit(tx, actor, TOLL_ACCOUNT_KIND, "paid_in", accountId, { paymentId: row.id, amount: Number(row.amount) });

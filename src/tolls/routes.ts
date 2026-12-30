@@ -41,7 +41,7 @@ import {
   presentTollTag,
 } from "../policy/tolls.js";
 import { attachTolls, bookTolls, detachTolls } from "./book.js";
-import { MAX_TOLLS, readTolls, TollCsvError, type TollFile, type TollLine } from "./csv.js";
+import { exactly, MAX_TOLLS, readTolls, TollCsvError, type TollFile, type TollLine } from "./csv.js";
 import {
   addPayment,
   createAccount,
@@ -417,8 +417,9 @@ const ChargeQuery = listParamsSchema.extend({
     .optional()
     .openapi({
       description:
-        "open: in no expense yet. booked: in one. unmatched: open, and no vehicle known. to_check: something may be " +
-        "wrong and nobody has said. With expenses:read:self only open and booked are taken",
+        "open: in no expense yet. booked: in one. unmatched: open, and no vehicle known; not the " +
+        "account's own fees. to_check: open, its vehicle known, and something may be wrong. A disputed toll is in " +
+        "neither, so these two hold what tolls.book counts in left. disputed: in an expense or not. With expenses:read:self only open and booked are taken",
     }),
   flag: z.enum(TOLL_FLAGS).optional(),
   from: day.optional(),
@@ -474,6 +475,10 @@ const BookBody = z
     evenIfEntered: z.boolean().default(false).openapi({
       description: "Also when a toll expense that may be the same tolls is there already",
     }),
+    expectedAmount: money.optional().openapi({
+      description:
+        "The amount a dry run gave. When it is another by now, nothing is made: 409 toll-state with amount",
+    }),
   })
   .strict()
   .openapi("TollBook");
@@ -490,6 +495,10 @@ const BookedView = z
         from: z.string(),
         to: z.string(),
         charges: z.number().int(),
+        chargeIds: z.array(z.string()).nullable().openapi({
+          description:
+            "The tolls it is made of, for tolls.putUnderExpense; null once booked: list them by expenseId",
+        }),
         amount: money,
         perhapsEntered: z.array(z.string()).openapi({
           description:
@@ -851,12 +860,12 @@ const routes = {
         "review like any other (category toll, paid by the company, carried by an owner-operator or else the fleet). " +
         "Left out: tolls with no vehicle, those to check until someone says ok, and disputed ones. Stops with 409 " +
         "toll-state, naming expenseIds, when a toll expense with nothing under it may be the same money: put the " +
-        `tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. ${IDEMPOTENT}`,
+        `tolls under that one instead (PUT /v1/tolls/expenses/{id}), or say evenIfEntered. Give expectedAmount from a dry run to stop when the tolls come to another amount by now. ${IDEMPOTENT}`,
       request: { body: { content: json(BookBody), required: true } },
       responses: {
         200: ok(BookedView, "The expenses, and what was left"),
         400: invalid,
-        409: state("They may be entered already"),
+        409: state("They may be entered already, or come to another amount than expectedAmount"),
         ...keyResponses,
       },
     },
@@ -970,6 +979,7 @@ export function mountTollRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           cents: Math.round(amount * 100),
           occurredOn: occurredOn ?? localDay(occurredAt as Date, zone),
           occurredAt: occurredAt ?? null,
+          moment: occurredAt ? exactly(occurredAt, zone) : undefined,
           enteredAt: enteredAt ?? null,
           postedOn: l.postedOn ?? null,
           agency: l.agency ?? null,
@@ -1196,12 +1206,13 @@ export function mountTollRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   });
 
   app.openapi(routes.book, async (c) => {
-    const { dryRun, evenIfEntered, ...q } = c.req.valid("json");
+    const { dryRun, evenIfEntered, expectedAmount, ...q } = c.req.valid("json");
     const body = await run(c, 200, async (tx, current) =>
       presentBooked(
         await bookTolls(tx, { actor: current, ownDriverId: null, mayAttach: mayAttach(current) }, q, {
           dryRun,
           evenIfEntered,
+          expected: expectedAmount === undefined ? undefined : Math.round(expectedAmount * 100),
         }),
       ),
     );

@@ -49,14 +49,21 @@ are kept until their file is taken out, are part of the
    `plateState`, `unit`, `id`, `type`, `lat` and `lng`.
 2. **Take it in**: the same to `…/imports`. The format is kept for the next file.
    Give `amountDue` and compare it with `total`. At most 5,000 tolls a file. The
-   same file again adds nothing.
+   same file again adds nothing, also when the account's time zone was put right
+   since. Tolls already there keep the time they were read with: to put those
+   right, take the file out (`DELETE /v1/tolls/imports/{id}`) and load it again. A
+   payment that a file with offsets dates near midnight may then come in twice:
+   look at the account's payments. An `id` column that only numbers the file's
+   rows is refused; leave it out.
    Some files write tolls below zero. That is worked out from the first file and
    remembered; one too short to tell is refused until you give `"negative"` true or
    false in `format`.
 3. **Look at what's left**: `GET /v1/tolls/charges?status=unmatched` (no vehicle
    known) and `?status=to_check` (something looks wrong). `PATCH
    /v1/tolls/charges/{id}` with a `truckId`, or `review` `ok` or `disputed` with a
-   `reviewNote`.
+   `reviewNote`. A toll waits in one list at a time: under `disputed` first, then
+   until its vehicle is known, then to be checked. The account's own fees need no
+   vehicle.
 
    | Flag | Means | Waits |
    | --- | --- | --- |
@@ -66,7 +73,8 @@ are kept until their file is taken out, are part of the
    | `truck_parked` | The truck didn't move for hours around it | yes |
    | `billed_by_plate` | The truck has a tag, but its plate was billed: check the tag | no |
 
-4. **Make expenses**: `POST /v1/tolls/book` (`"dryRun": true` first, to see them).
+4. **Make expenses**: `POST /v1/tolls/book` (`"dryRun": true` first, to see them;
+   then its `amount` as `expectedAmount`, so that nothing is booked if they come to another amount by now).
    One for each trip; without a trip, one for each vehicle, driver and month. They
    are submitted for [review](expenses.md#life-of-an-expense). `left` says what
    was not booked and why. Money back (`credits`) comes off the largest expense
@@ -83,7 +91,7 @@ The account's `balance` is what was paid in less what was charged.
 
 **Tolls entered as one sum before.** `PUT /v1/tolls/expenses/{expenseId}` with an
 `importId` or `chargeIds` puts them under that expense when they come to its
-amount and none is disputed or to check. They can't be taken off again while they are the only paper
+amount and none is disputed or has a flag that waits, with or without a vehicle. They can't be taken off again while they are the only paper
 behind a deduction.
 
 ## Who may do what

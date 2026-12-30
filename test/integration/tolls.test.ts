@@ -358,6 +358,32 @@ describe("tolls", () => {
     await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
   });
 
+  it("lists each waiting toll once, as booking counts them", async () => {
+    const twice = (exitPlaza: string, tagNumber: string) => [
+      { amount: 5, occurredAt: minutes(200), exitPlaza, tagNumber },
+      { amount: 5, occurredAt: minutes(203), exitPlaza, tagNumber },
+    ];
+    const file = await bring([
+      { amount: 2, occurredAt: minutes(200), exitPlaza: "Account fee", kind: "fee" },
+      { amount: 2, occurredAt: minutes(200), exitPlaza: "Lost tag", kind: "fee", tagNumber: "98900002" },
+      ...twice("Nobody", "98900001"),
+      ...twice("Known", "41000001"),
+      { amount: 7, occurredAt: minutes(210), exitPlaza: "Argued", tagNumber: "98900001" },
+    ]);
+    const argued = (await charges(`importId=${file.id}`)).find((c) => c.exitPlaza === "Argued");
+    await ok(send(owner, "PATCH", `/v1/tolls/charges/${argued?.id}`, { review: "disputed" }));
+    const listed = async (status: string) => await charges(`importId=${file.id}&status=${status}`);
+    expect(await listed("unmatched")).toHaveLength(3);
+    expect((await listed("to_check")).map((c) => c.exitPlaza)).toEqual(["Known"]);
+    expect(await listed("disputed")).toHaveLength(1);
+    const trial = await book({ importId: file.id, dryRun: true });
+    expect(trial.left).toEqual({ unmatched: 3, toCheck: 1, disputed: 1, credits: 0 });
+    const again = await ok(send(owner, "POST", "/v1/tolls/match", {}));
+    expect(again.unmatched).toBe((await charges("status=unmatched")).length);
+    expect(again.toCheck).toBe((await charges("status=to_check")).length);
+    await ok(send(owner, "DELETE", `/v1/tolls/imports/${file.id}`), 204);
+  });
+
   it("puts tolls under a sum entered before, and won't count it twice", async () => {
     const sum = await ok(
       send(owner, "POST", "/v1/expenses", {
@@ -373,8 +399,20 @@ describe("tolls", () => {
       { amount: 10, occurredAt: minutes(90), exitPlaza: "U1", tagNumber: "41000001" },
       { amount: 11, occurredAt: minutes(95), exitPlaza: "U2", tagNumber: "41000001" },
     ]);
+    const trial = await book({ importId: file.id, dryRun: true });
+    expect(trial.amount).toBe(21);
+    expect((trial.groups[0]?.chargeIds as string[] | undefined)?.toSorted()).toEqual(
+      (await charges(`importId=${file.id}`)).map((c) => c.id as string).toSorted(),
+    );
+    const other = await refused(
+      send(owner, "POST", "/v1/tolls/book", { importId: file.id, expectedAmount: 20.99 }),
+      409,
+      "toll-state",
+    );
+    expect(other).toMatchObject({ amount: 21 });
+    expect(other.expenseIds).toBeUndefined();
     const stopped = await refused(
-      send(owner, "POST", "/v1/tolls/book", { importId: file.id }),
+      send(owner, "POST", "/v1/tolls/book", { importId: file.id, expectedAmount: 21 }),
       409,
       "toll-state",
     );
@@ -407,7 +445,7 @@ describe("tolls", () => {
     const path = `/v1/tolls/accounts/${other.id}`;
     const format = { columns: { date: "Wann", amount: "Wieviel", tag: "Wer", id: "Nr", type: "Was" } };
     const csv = (amount: string) =>
-      `Nr,Wann,Wer,Was,Wieviel\n1,12/01/2026 10:00,88800001,Toll,${amount}\n2,12/02/2026,,Replenishment,100\n`;
+      `Nr,Wann,Wer,Was,Wieviel\nT-1,12/01/2026 10:00,88800001,Toll,${amount}\nT-2,12/02/2026,,Replenishment,100\n`;
     await refused(send(owner, "POST", `${path}/import-preview`, { csv: csv("5.00") }), 400, "validation");
     expect(
       await ok(send(owner, "POST", `${path}/import-preview`, { csv: csv("5.00"), format })),
@@ -442,6 +480,70 @@ describe("tolls", () => {
       "validation",
     );
     await expectPages(t.app, owner, `${path}/payments`);
+  });
+
+  it("knows a file again after the account's clock was put right", async () => {
+    const zoned = await ok(
+      send(owner, "POST", "/v1/tolls/accounts", { name: "Clock", timezone: "America/New_York" }),
+      201,
+    );
+    const path = `/v1/tolls/accounts/${zoned.id}`;
+    const csv = "Date,Tag,Exit Plaza,Amount\n12/01/2026 10:00,88800009,C1,5.00\n";
+    await ok(send(owner, "POST", `${path}/imports`, { csv }), 201);
+    await ok(send(owner, "PATCH", path, { timezone: "America/Chicago" }));
+    expect(
+      await ok(
+        send(owner, "POST", `${path}/imports`, { csv: `${csv}12/02/2026 10:00,88800009,C1,5.00\n` }),
+        201,
+      ),
+    ).toMatchObject({ added: 1, known: 1 });
+    expect((await charges(`accountId=${zoned.id}`)).map((c) => c.occurredAt)).toEqual([
+      "2026-12-02T16:00:00.000Z",
+      "2026-12-01T15:00:00.000Z",
+    ]);
+  });
+
+  it("knows the same tolls and payments from files with and without offsets", async () => {
+    const both = await ok(
+      send(owner, "POST", "/v1/tolls/accounts", { name: "Both kinds", timezone: "America/New_York" }),
+      201,
+    );
+    const path = `/v1/tolls/accounts/${both.id}`;
+    const csv = (rows: Array<[string, string]>) =>
+      ["Date,Tag,Type,Amount", ...rows.map(([d, rest]) => `${d},${rest}`)].join("\n");
+    const load = (text: string) => ok(send(owner, "POST", `${path}/imports`, { csv: text }), 201);
+    const [toll, fee, paid] = ["88800010,Toll,5.00", ",Service fee,1.00", ",Replenishment,100"];
+    const exact = "2026-12-02T04:30:00+00:00";
+    const offsets = csv([
+      [exact, toll as string],
+      [exact, toll as string],
+      [exact, fee as string],
+      [exact, paid as string],
+    ]);
+    expect(await load(offsets)).toMatchObject({ added: 3, payments: 1 });
+    await ok(send(owner, "PATCH", path, { timezone: "America/Chicago" }));
+    expect(await load(offsets)).toMatchObject({ added: 0, known: 3 });
+    await ok(send(owner, "PATCH", path, { timezone: "America/New_York" }));
+    const wall = "12/01/2026 23:30";
+    // Three alike in the one, two in the other: the third is new.
+    expect(
+      await load(
+        csv([
+          [wall, toll as string],
+          [wall, toll as string],
+          [wall, toll as string],
+          [wall, fee as string],
+          [wall, paid as string],
+        ]),
+      ),
+    ).toMatchObject({ added: 1, known: 3, payments: 0 });
+    // The next morning's is the same day by UTC, and another payment.
+    expect(await load(csv([["2026-12-02T15:00:00+00:00", paid as string]]))).toMatchObject({ payments: 1 });
+    await refused(
+      send(owner, "POST", `${path}/payments`, { paidOn: "2026-12-01", amount: 100 }),
+      409,
+      "toll-state",
+    );
   });
 
   it("finds a crossing billed by tag and by plate, and looks again at what changed since", async () => {
@@ -486,7 +588,8 @@ describe("tolls", () => {
   });
 
   it("gives a toll with only a day to nobody when the truck changed hands that day", async () => {
-    const day = new Date().toISOString().slice(0, 10);
+    // Today by the account's clock.
+    const day = new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
     const file = await bring([{ amount: 4, occurredOn: day, exitPlaza: "Day", tagNumber: "41000001" }]);
     // The truck was only taken today.
     expect((await charges(`importId=${file.id}`))[0]).toMatchObject({
@@ -658,6 +761,7 @@ describe("tolls", () => {
       "toll_account.import_undone",
       "toll_account.imported",
       "toll_account.paid_in",
+      "toll_account.updated",
       "toll_charge.updated",
       "toll_tag.created",
       "toll_tag.deleted",

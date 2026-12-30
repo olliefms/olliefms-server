@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { expense, tollAccount, tollCharge } from "../db/schema/index.js";
 import { createExpense, type ExpenseWriter, liveDocumentCount, payEffectOf } from "../expenses/store.js";
@@ -10,6 +10,7 @@ import { type ChargeRow, unbooked } from "./match.js";
 import {
   type ChargeQuery,
   chargeFilters,
+  disputed,
   dollars,
   emit,
   lockTolls,
@@ -17,6 +18,9 @@ import {
   toCheck,
   tollState,
   unavailable,
+  unmatched,
+  waitsToCheck,
+  waitsUnmatched,
 } from "./store.js";
 
 // Tolls into expenses (decisions TL8 to TL10). The expense is the money: it is
@@ -34,6 +38,9 @@ export type TollGroupBooked = {
   from: string;
   to: string;
   charges: number;
+  // In a trial run, to put them under an expense there already; money back from
+  // another trip may be among them.
+  chargeIds: string[] | null;
   // In cents.
   amount: number;
   // Toll expenses already there for the same trip or days, with no plazas under
@@ -60,13 +67,6 @@ const keyOf = (c: ChargeRow) =>
 
 const whoseOf = (c: ChargeRow) => JSON.stringify([c.accountId, c.truckId, c.trailerId, c.driverId]);
 
-const nobodys = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
-// The account's own fee names no vehicle, and needs none.
-const accountFee = sql`(${tollCharge.kind} = 'fee' and ${tollCharge.tagKey} is null and ${tollCharge.plate} is null
-  and ${tollCharge.unitNumber} is null)`;
-const unmatched = sql`(${nobodys} and not ${accountFee})`;
-const disputed = sql`(${tollCharge.review} is not distinct from 'disputed')`;
-
 const plusDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
@@ -74,7 +74,7 @@ export async function bookTolls(
   tx: Tx,
   w: ExpenseWriter,
   q: Pick<ChargeQuery, "accountId" | "importId" | "truckId" | "tripId" | "from" | "to">,
-  options: { dryRun: boolean; evenIfEntered: boolean },
+  options: { dryRun: boolean; evenIfEntered: boolean; expected?: number | undefined },
   now = new Date(),
 ): Promise<Booked> {
   await lockTolls(tx);
@@ -82,8 +82,8 @@ export async function bookTolls(
   const [left] = await tx
     .select({
       disputed: sql<number>`(count(*) filter (where ${disputed}))::int`,
-      unmatched: sql<number>`(count(*) filter (where not ${disputed} and ${unmatched}))::int`,
-      toCheck: sql<number>`(count(*) filter (where not ${disputed} and not ${unmatched} and ${toCheck}))::int`,
+      unmatched: sql<number>`(count(*) filter (where ${waitsUnmatched}))::int`,
+      toCheck: sql<number>`(count(*) filter (where ${waitsToCheck}))::int`,
     })
     .from(tollCharge)
     .where(open);
@@ -130,8 +130,15 @@ export async function bookTolls(
       from,
       to,
       charges: g.length,
+      chargeIds: options.dryRun ? g.map((r) => r.id) : null,
       amount: sumOf(g),
       perhapsEntered: await perhapsEntered(tx, first, from, to),
+    });
+  }
+  const sum = out.reduce((n, g) => n + g.amount, 0);
+  if (options.expected !== undefined && options.expected !== sum) {
+    throw tollState("The tolls to book come to another amount now; look at them again", {
+      amount: sum / 100,
     });
   }
   const doubles = out.filter((g) => g.perhapsEntered.length);
@@ -294,7 +301,8 @@ export async function attachTolls(
         or(disputed, toCheck),
       ),
     );
-  if (waits?.n) throw tollState(`${waits.n} of these tolls are disputed or still to check`);
+  if (waits?.n)
+    throw tollState(`${waits.n} of these tolls are disputed, or have a flag that nobody has looked at`);
   const amount = rows.reduce((n, r) => n + cents(r.amount), 0);
   if (amount !== cents(e.amount)) {
     throw tollState(`These tolls come to ${dollars(amount)}, the expense to ${e.amount}`, {

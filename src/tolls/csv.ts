@@ -2,11 +2,22 @@ import { createHash } from "node:crypto";
 import { BankCsvError, clean, parseCents, parseCsv, parseDay } from "../accounting/bankCsv.js";
 import type { TollChargeKind, TollColumn, TollCsvFormat } from "../db/schema/index.js";
 import { localDay } from "../ifta/distance.js";
-import { instantOf } from "../loads/time.js";
+import { instantOf, wallClockMs } from "../loads/time.js";
 
 // Reads a toll company's file (decision TL4). Pure. The headings Bestpass,
 // PrePass and the E-ZPass agencies use are found by themselves; the rest is
 // told once, and kept with the account.
+
+// The minute something happened, counted by the clock at the plaza and by UTC;
+// exact when it was given with an offset, and not worked out from that clock.
+export type Moment = { wall: number; utc: number; exact: boolean };
+const momentAt = (wall: number, utc: number, exact: boolean): Moment => ({
+  wall: Math.floor(wall / 60_000),
+  utc: Math.floor(utc / 60_000),
+  exact,
+});
+export const exactly = (at: Date, zone: string): Moment =>
+  momentAt(wallClockMs(at.getTime(), zone), at.getTime(), true);
 
 export type TollLine = {
   kind: TollChargeKind;
@@ -14,6 +25,7 @@ export type TollLine = {
   cents: number;
   occurredOn: string;
   occurredAt: Date | null;
+  moment?: Moment | undefined;
   enteredAt: Date | null;
   postedOn: string | null;
   agency: string | null;
@@ -30,7 +42,12 @@ export type TollLine = {
   lng: number | null;
 };
 // Money paid into the account, in cents; below zero: taken back out.
-export type PaymentLine = { cents: number; paidOn: string; reference: string | null; note: string | null };
+export type PaymentLine = {
+  cents: number;
+  paidOn: string;
+  reference: string | null;
+  note: string | null;
+};
 export type TollFile = {
   charges: TollLine[];
   payments: PaymentLine[];
@@ -204,7 +221,7 @@ export function momentOf(
   timeText: string,
   zone: string,
   dates?: TollCsvFormat["dates"],
-): { on: string; at: Date | null } | null {
+): { on: string; at: Date | null; moment?: Moment } | null {
   // "10/12/2026 04:15:00 PM", or a second cell that holds a date of its own.
   const own = /\d[/-]\d/.test(timeText) ? timeText : null;
   const text = own ?? dateText;
@@ -213,11 +230,14 @@ export function momentOf(
   const clock = parseClock(text) ?? (own ? null : parseClock(timeText));
   if (!clock) return { on, at: null };
   const wall = Date.parse(`${on}T00:00:00Z`) + clock.ms;
-  if (!clock.offset) return { on, at: new Date(instantOf(wall, zone)) };
+  if (!clock.offset) {
+    const ms = instantOf(wall, zone);
+    return { on, at: new Date(ms), moment: momentAt(wall, ms, false) };
+  }
   const [, sign, hh, mm] = /^([+-])(\d{2}):?(\d{2})$/.exec(clock.offset) ?? [];
   const ahead = hh ? (Number(hh) * 60 + Number(mm)) * 60_000 * (sign === "-" ? -1 : 1) : 0;
   const at = new Date(wall - ahead);
-  return { on: localDay(at, zone), at };
+  return { on: localDay(at, zone), at, moment: exactly(at, zone) };
 }
 
 // One spelling of a transponder number, for comparing.
@@ -240,6 +260,9 @@ const TOTAL = /^\W*(grand|sub|total|summary|statement|balance|page|end|report)/i
 const RETURNED = /return|revers|refund|declin|charge.?back|\bnsf\b|\bvoid/i;
 const PAID_IN = /replenish|top.?up|(^|\W)(pre.?payment|payment|deposit)(\W|$)/i;
 const FEE = /(^|\W)(fees?|service charge|penalty|statement charge)(\W|$)/i;
+
+// "1", "#1", "1." or "1.0"; anything else counts no rows.
+const rowNumber = (s: string) => Number(/^#?\s*(\d+)(?:\.0*)?$/.exec(s)?.[1] ?? Number.POSITIVE_INFINITY);
 
 const coordinate = (text: string, most: number): number | null => {
   const n = text.trim() === "" ? Number.NaN : Number(text);
@@ -345,6 +368,7 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
       line: {
         occurredOn: when.on,
         occurredAt: when.at,
+        moment: when.moment,
         enteredAt,
         postedOn: cell("posted") ? (momentOf(cell("posted"), "", zone, format.dates)?.on ?? null) : null,
         agency: word("agency", 100),
@@ -366,10 +390,18 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     }
   }
   if (!raw.length) throw new TollCsvError("The file has no lines with a date and an amount");
-  // "Transaction #" may only number a file's rows, and says nothing in the next.
-  if (/(number|#)$/.test(heading("id")) && given?.id === undefined) {
-    if (raw.every((r) => /^\d{0,5}$/.test(r.line.reference ?? "")))
-      for (const r of raw) r.line.reference = null;
+  // A column may only number a file's rows, and say nothing in the next: taken
+  // for an id, row 1 would be row 1 again. "Transaction #" is left out then, and
+  // of one somebody named they are told, or a longer file would be read otherwise.
+  const ids = raw.flatMap((r) => r.line.reference ?? []);
+  if (given?.id !== undefined) {
+    if (ids.length && ids.every((s) => rowNumber(s) <= rows.length)) {
+      throw new TollCsvError(
+        "The id column only numbers the rows of the file; leave it out of format.columns",
+      );
+    }
+  } else if (/(number|#)$/.test(heading("id")) && ids.every((s) => /^\d{0,5}$/.test(s))) {
+    for (const r of raw) r.line.reference = null;
   }
   const isFee = (r: Raw) => FEE.test(r.type) && !r.line.exitPlaza;
   const paidIn = (r: Raw) => PAID_IN.test(r.type) && !isFee(r) && !r.line.exitPlaza;
@@ -434,28 +466,42 @@ function signOf(tolls: number[], paid: Array<{ type: string; cents: number }>) {
 // the seconds another has; tolls alike in every way are told apart by their
 // order, never merged. One with an id is known by it whatever its amount, which
 // a service may still lower; money back under the same id is a line of its own.
-export function tollMarks(lines: TollLine[]): string[] {
+//
+// A time counts as it was given, by the plaza's clock or as an exact moment,
+// so that putting the account's time zone right doubles nothing. turned: as the
+// other kind of file would have given it, to find what one of those brought.
+export function tollMarks(lines: TollLine[], turned = false): string[] {
   return numbered(
-    lines.map((l) =>
-      l.reference
-        ? ["id", l.reference, l.occurredOn, l.kind, l.cents < 0]
+    lines.map((l) => {
+      const when = whenOf(l.moment, l.occurredOn, turned);
+      return l.reference
+        ? ["id", l.reference, when.day, l.kind, l.cents < 0]
         : [
             l.kind,
             l.cents,
-            l.occurredAt ? Math.floor(l.occurredAt.getTime() / 60_000) : l.occurredOn,
+            when.minute ?? when.day,
             l.tagNumber ? tagKeyOf(l.tagNumber) : null,
             l.plate ? plateKeyOf(l.plate) : null,
             l.tagNumber || l.plate ? null : l.unitNumber,
             plain(l.entryPlaza ?? ""),
             plain(l.exitPlaza ?? ""),
             // With no time, two of a day are told apart by when each was posted.
-            ...(l.occurredAt ? [] : [l.postedOn]),
-          ],
-    ),
+            ...(when.minute === null ? [l.postedOn] : []),
+          ];
+    }),
   );
 }
+// By the day alone, as a person enters one.
 export const paymentMarks = (lines: PaymentLine[]) =>
   numbered(lines.map((l) => [l.paidOn, l.cents, l.reference]));
+
+function whenOf(m: Moment | undefined, day: string, turned: boolean) {
+  if (!m) return { day, minute: null };
+  const exact = m.exact !== turned;
+  const minute = exact ? m.utc : m.wall;
+  const on = new Date(minute * 60_000).toISOString().slice(0, 10);
+  return { day: on, minute: exact ? minute : `w${minute}` };
+}
 
 function numbered(keys: unknown[][]): string[] {
   const seen = new Map<string, number>();

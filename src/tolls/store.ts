@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, ilike, inArray, lt, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
@@ -393,28 +393,54 @@ const unlooked = {
   reviewedAt: sql`case when ${tollCharge.review} = 'ok' then null else ${tollCharge.reviewedAt} end`,
 };
 
+// What each line is known as: by its time as given, or else as the other kind of
+// file gave it. Nothing there is two lines at once.
+type Known = { id: string; cents: number; open: boolean };
+async function knownAs(
+  lines: TollLine[],
+  marks: string[],
+  find: (wanted: string[]) => Promise<Map<string, Known>>,
+): Promise<Array<Known | undefined>> {
+  const there = await find(marks);
+  const out = marks.map((m) => there.get(m));
+  const taken = new Set([...there.values()].map((k) => k.id));
+  const turned = tollMarks(lines, true);
+  const missing = turned.filter((m, i) => !out[i] && m !== marks[i]);
+  if (!missing.length) return out;
+  const others = await find(missing);
+  return out.map((k, i) => {
+    if (k) return k;
+    const other = others.get(turned[i] as string);
+    return other && !taken.has(other.id) ? other : undefined;
+  });
+}
+
 // What of a file is new to the account.
 export async function sortTolls(db: Db, accountId: string, file: TollFile): Promise<Sorted> {
   const marks = tollMarks(file.charges);
-  const there = new Map<string, { id: string; cents: number; open: boolean }>();
-  for (const part of chunks(marks, 5000)) {
-    const rows = await db
-      .select({
-        id: tollCharge.id,
-        f: tollCharge.fingerprint,
-        amount: tollCharge.amount,
-        open: sql<boolean>`${unbooked}`,
-      })
-      .from(tollCharge)
-      .where(and(eq(tollCharge.accountId, accountId), inArray(tollCharge.fingerprint, part)));
-    for (const r of rows) there.set(r.f, { id: r.id, cents: cents(r.amount), open: r.open });
-  }
+  const find = async (wanted: string[]) => {
+    const there = new Map<string, Known>();
+    for (const part of chunks(wanted, 5000)) {
+      const rows = await db
+        .select({
+          id: tollCharge.id,
+          f: tollCharge.fingerprint,
+          amount: tollCharge.amount,
+          open: sql<boolean>`${unbooked}`,
+        })
+        .from(tollCharge)
+        .where(and(eq(tollCharge.accountId, accountId), inArray(tollCharge.fingerprint, part)));
+      for (const r of rows) there.set(r.f, { id: r.id, cents: cents(r.amount), open: r.open });
+    }
+    return there;
+  };
+  const known = await knownAs(file.charges, marks, find);
   const charges: Sorted["charges"] = [];
   const changes: Sorted["changes"] = [];
   let differs = 0;
   for (const [i, l] of file.charges.entries()) {
     const fingerprint = marks[i] as string;
-    const old = there.get(fingerprint);
+    const old = known[i];
     if (!old) charges.push({ ...l, fingerprint });
     else if (old.cents !== l.cents) {
       if (old.open) changes.push({ id: old.id, from: old.cents, to: l.cents });
@@ -501,7 +527,7 @@ export async function importTolls(
     const rows = await tx
       .insert(tollCharge)
       .values(
-        part.map(({ cents: c, ...l }) => ({
+        part.map(({ cents: c, moment: _, ...l }) => ({
           ...l,
           accountId,
           importId: batch.id,
@@ -714,8 +740,8 @@ export type ChargeQuery = {
   trailerId?: string | undefined;
   driverId?: string | undefined;
   tripId?: string | undefined;
-  // open: no expense counts it; unmatched: no vehicle known; to_check: something
-  // looks wrong and nobody has said; disputed.
+  // open: no expense counts it; unmatched and to_check: what it waits for (below);
+  // disputed, in an expense or not.
   status?: "open" | "booked" | "unmatched" | "to_check" | "disputed" | undefined;
   flag?: TollFlag | undefined;
   from?: string | undefined;
@@ -732,7 +758,15 @@ const ownedBy = (driverId: string) =>
 const ofFlags = (flags: readonly TollFlag[]) =>
   sql`array[${sql.raw(flags.map((f) => `'${f}'`).join(", "))}]::text[]`;
 export const toCheck = sql`(${tollCharge.review} is null and ${tollCharge.flags} && ${ofFlags(TOLL_HOLDS)})`;
-const noVehicle = and(isNull(tollCharge.truckId), isNull(tollCharge.trailerId)) as SQL;
+export const disputed = sql`(${tollCharge.review} is not distinct from 'disputed')`;
+// No vehicle known, though the account's own fee names none and needs none.
+export const unmatched = sql`(${tollCharge.truckId} is null and ${tollCharge.trailerId} is null
+  and not (${tollCharge.kind} = 'fee' and ${tollCharge.tagKey} is null and ${tollCharge.plate} is null
+    and ${tollCharge.unitNumber} is null))`;
+// What an open toll waits for, one thing at a time, so that the lists and the
+// counts agree: disputed first, then its vehicle, then a look.
+export const waitsUnmatched = sql`(not ${disputed} and ${unmatched})`;
+export const waitsToCheck = sql`(not ${disputed} and not ${unmatched} and ${toCheck})`;
 
 export function chargeFilters(q: ChargeQuery): SQL | undefined {
   const like = q.q ? `%${q.q.replace(/[\\%_]/g, "\\$&")}%` : undefined;
@@ -747,9 +781,9 @@ export function chargeFilters(q: ChargeQuery): SQL | undefined {
     q.tripId ? eq(tollCharge.tripId, q.tripId) : undefined,
     q.status === "open" ? unbooked : undefined,
     q.status === "booked" ? sql`not ${unbooked}` : undefined,
-    q.status === "unmatched" ? and(noVehicle, unbooked) : undefined,
-    q.status === "to_check" ? toCheck : undefined,
-    q.status === "disputed" ? eq(tollCharge.review, "disputed") : undefined,
+    q.status === "unmatched" ? and(unbooked, waitsUnmatched) : undefined,
+    q.status === "to_check" ? and(unbooked, waitsToCheck) : undefined,
+    q.status === "disputed" ? disputed : undefined,
     q.flag ? sql`${tollCharge.flags} @> ${ofFlags([q.flag])}` : undefined,
     q.from ? gte(tollCharge.occurredOn, q.from) : undefined,
     q.to ? lte(tollCharge.occurredOn, q.to) : undefined,
@@ -920,8 +954,8 @@ export async function matchAgain(
   await rematch(tx, ids);
   const [left] = await tx
     .select({
-      unmatched: sql<number>`(count(*) filter (where ${noVehicle}))::int`,
-      toCheck: sql<number>`(count(*) filter (where ${toCheck}))::int`,
+      unmatched: sql<number>`(count(*) filter (where ${waitsUnmatched}))::int`,
+      toCheck: sql<number>`(count(*) filter (where ${waitsToCheck}))::int`,
     })
     .from(tollCharge)
     .where(filters);

@@ -40,7 +40,8 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   and the E-ZPass agencies use are known. Others are named once and kept with the
   account. A preview shows what was read first. A file taken in twice, or two that
   overlap, add nothing twice: a toll is known by the service's id, or by its
-  minute, place, tag and amount. Tolls alike in every way are counted, never
+  minute, place, tag and amount. Its time counts as the file gives it, so a time
+  zone put right later doubles nothing; a column that only numbers rows is refused as the id. Tolls alike in every way are counted, never
   merged. Whether a file writes tolls below zero is remembered from the first file that
   shows it, and asked for when it is unclear: a wrong guess turns costs into credits. A new amount for a known id replaces the old one until an expense
   counts it; after that it is reported (`differs`).
@@ -69,7 +70,8 @@ into one. And a toll already typed in as part of a sum is not counted twice.
   never linked to a driver's expense: it shows other drivers' tolls. Money back for a
   trip already booked comes off another expense of the same vehicle and driver; for one held back, it waits too.
 - **TL10. Not twice.** Where a toll expense without plazas is there already for
-  the same trip, or the same truck and days, making expenses stops and names it.
+  the same trip, or the same truck and days, making expenses stops and names it. What was
+  seen in a dry run can be held to by its amount (`expectedAmount`).
   Tolls can be put under that expense instead, when they come to its amount to the
   cent, so nothing about its review or anyone's pay changes. A carrier's
   deduction is broken down the same way.

@@ -2411,7 +2411,7 @@ Since migration 0116 (decisions CX1 to CX14, docs/design/carrier-statements.md; 
 
 ## 65. Tolls
 
-Since migration 0117 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is no truck and no trailer; *to check* is a flag of `TOLL_HOLDS` and no `review`.
+Since migration 0117 (decisions TL1 to TL12, docs/design/tolls.md; operations: docs/operations/tolls.md). One `toll_charge` row per line of a toll company's file. All writes hold the tenant's toll lock (`lockTolls`, `src/tolls/store.ts`) before any row lock. Implicit: *booked* is an `expense_id` whose expense is not voided (`unbooked`, `src/tolls/match.ts`); *unmatched* is open, not disputed, and no truck and no trailer, except the account's own fee (`waitsUnmatched`, `src/tolls/store.ts`); *to check* is open, not unmatched, a flag of `TOLL_HOLDS` and no `review` (`waitsToCheck`).
 
 | From | Event | To |
 | --- | --- | --- |

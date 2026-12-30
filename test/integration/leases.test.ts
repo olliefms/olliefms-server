@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import { notification, principal } from "../../src/db/schema/index.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
@@ -609,6 +610,23 @@ describe("leases, the harder cases", () => {
     );
     for (const id of [ours.id, ca, tx]) {
       await ok(send(safety, "PATCH", `/v1/compliance/records/${id}`, { archived: true }));
+    }
+  });
+});
+
+describe("a caller who may write and not read", () => {
+  it("is answered with what it wrote, and reads nothing", async () => {
+    const c = await carrier("Write-only Carrier");
+    const h = (await accessTokenFor(t, "ls-owner", [SCOPE.complianceWrite])).headers;
+    const made = await ok(send(h, "POST", "/v1/leases", { carrierId: c.id, startsOn: days(0) }), 201);
+    expect(made).toMatchObject({ status: "active", carrier: { id: c.id } });
+    expect(await ok(send(h, "PATCH", `/v1/leases/${made.id}`, { number: "9" }))).toMatchObject({
+      number: "9",
+    });
+    const paper = await ok(record(h, { kind: "permit", type: "kyu", carrierId: c.id }), 201);
+    expect(paper).toMatchObject({ type: "kyu", holder: { kind: "carrier", id: c.id } });
+    for (const path of [`/v1/leases/${made.id}`, `/v1/compliance/records/${paper.id}`]) {
+      expect((await send(h, "GET", path)).status).toBe(403);
     }
   });
 });

@@ -46,7 +46,9 @@ const ALL = fields<LeaseView>()(
 );
 const NOTHING = fields<LeaseView>()();
 
-const mask = (p: SignedIn) => (hasScope(p.scopes, SCOPE.complianceRead) ? ALL : NOTHING);
+// A writer is shown what it wrote, which is all it gets: the reads ask for compliance:read.
+const mask = (p: SignedIn) =>
+  hasScope(p.scopes, SCOPE.complianceRead) || hasScope(p.scopes, SCOPE.complianceWrite) ? ALL : NOTHING;
 
 const viewOf = (row: LeaseRecord): LeaseView => ({
   id: row.id,

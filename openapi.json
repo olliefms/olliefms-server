@@ -31313,7 +31313,7 @@
           },
           "uploadedByName": {
             "type": ["string", "null"],
-            "description": "Their name now, or a tablet's truck's unit number. Null for others' uploads when the caller is a driver or a truck's tablet"
+            "description": "Their name now, or a tablet's truck's unit number, by the rule of actorName on events: no other scope is needed. Null for others' uploads when the caller is a driver or a truck's tablet"
           },
           "onBehalfOf": {
             "type": ["array", "null"],
@@ -31423,7 +31423,7 @@
           }
         },
         "required": ["kind", "id", "name", "parentId"],
-        "description": "A record it is linked to, or one that names it without a link. A factoringNotice's id is the factor's; an invoice is one it was sent with"
+        "description": "A record it is linked to, or one that names it without a link. A factoringNotice's id is the factor's, and one scan that is both the notice and the release is there twice, by two names; an invoice is one it was sent with"
       },
       "DocumentPatch": {
         "type": "object",
@@ -139269,7 +139269,7 @@
         "tags": ["documents"],
         "operationId": "documents.list",
         "summary": "List documents, oldest first unless sorted",
-        "description": "With blobs:read:self, only the caller's own: those it uploaded and those linked to its trips or the loads they carry. Money documents are left out without rates:read. A link filter (loadId, tripId, …) matches documents linked to that record itself. linked=false finds what nobody has filed yet.",
+        "description": "With blobs:read:self, only the caller's own: those it uploaded and those linked to its trips or the loads they carry. Money documents are left out without rates:read. A link filter (loadId, tripId, …) matches documents linked to that record itself. linked=false finds what nobody has filed yet; it and shared are a 403 with blobs:read:self only.",
         "parameters": [
           {
             "schema": {
@@ -139585,7 +139585,15 @@
             }
           },
           "403": {
-            "description": "linked or shared with blobs:read:self only (insufficient-scope)",
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -139602,6 +139610,15 @@
                     },
                     "detail": {
                       "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": ["type", "title", "status"]

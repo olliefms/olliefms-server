@@ -114,7 +114,8 @@ const About = z
   })
   .openapi("DocumentAbout", {
     description:
-      "A record it is linked to, or one that names it without a link. A factoringNotice's id is the factor's; " +
+      "A record it is linked to, or one that names it without a link. A factoringNotice's id is the factor's, and " +
+      "one scan that is both the notice and the release is there twice, by two names; " +
       "an invoice is one it was sent with",
   });
 
@@ -157,7 +158,7 @@ const Document = z
     }),
     uploadedByName: z.string().nullable().optional().openapi({
       description:
-        "Their name now, or a tablet's truck's unit number. Null for others' uploads when the caller is a driver or a truck's tablet",
+        "Their name now, or a tablet's truck's unit number, by the rule of actorName on events: no other scope is needed. Null for others' uploads when the caller is a driver or a truck's tablet",
     }),
     onBehalfOf: z
       .array(z.string())
@@ -285,7 +286,7 @@ const listRoute = classifyRoute(
     description:
       "With blobs:read:self, only the caller's own: those it uploaded and those linked to its trips or the " +
       "loads they carry. Money documents are left out without rates:read. A link filter (loadId, tripId, …) " +
-      "matches documents linked to that record itself. linked=false finds what nobody has filed yet.",
+      "matches documents linked to that record itself. linked=false finds what nobody has filed yet; it and shared are a 403 with blobs:read:self only.",
     middleware: [requireScope(...readScopes)],
     request: { query: ListQuery },
     responses: {
@@ -294,7 +295,6 @@ const listRoute = classifyRoute(
         content: json(sortedPageSchema(Document)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
-      403: problemResponse("linked or shared with blobs:read:self only (insufficient-scope)"),
     },
   }),
   scoped(...readScopes),

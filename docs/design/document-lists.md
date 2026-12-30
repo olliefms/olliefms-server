@@ -25,7 +25,9 @@ and nothing said what the others were about but an id.
 - **DL5. Nobody is told what they can't read, but the office is told that there
   is more.** A record whose kind the caller has no scope for is left out and
   counted in `aboutHidden`. A name inside a name follows the same rule: without
-  `drivers:read` a safety record is `accident, 2026-11-03`.
+  `drivers:read` a safety record is `accident, 2026-11-03`. The one exception is
+  `uploadedByName`, which goes by the rule of `actorName` on events: the office
+  is told who did what, whatever else it may read.
 - **DL6. A driver is told of links only.** With `blobs:read:self`, records that
   name a document are neither shown nor counted, and `linked` and `shared` are
   a 403: the answer would tell a driver that a safety record names their photo.
@@ -48,7 +50,8 @@ Prefer a kind of link (`document_link`, `LINK_KINDS`) when it can have several
 papers; it then needs its name in `aboutLink` (`src/documents/about.ts`) and
 its scope in `READ_BY` (`src/policy/documents.ts`). A column of its own needs an
 entry in `NAMING` instead. `test/integration/document-lists.test.ts` fails
-until either is there.
+until either is there. It finds foreign keys: a list of ids, as
+`invoice_delivery.document_ids` is, has to be remembered.
 
 ## What it costs
 
@@ -65,7 +68,13 @@ row-level security on, pages of 50, the test database on the same machine:
 | `q` | 0.2 s | 0.7 s |
 
 These `linked=false` times are with nothing unfiled, the slowest case: it looks at every
-document. No index would help: it asks what isn't there.
+document. No index would help: it asks what isn't there. Another filter beside it
+doesn't make it much faster (1.9 s for 40 documents with one tag).
+
+Reading any document also reads the invoice sendings, to say which invoices it
+went with: with 50,000 of them that adds about 40 ms, on `documents.get` too.
+Postgres uses no index on a list of ids under row-level security; a table of
+sent documents would be the way if a company ever sends far more.
 
 ## Compared with other products
 

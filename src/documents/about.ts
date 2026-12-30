@@ -134,7 +134,7 @@ export const NAMING: readonly Naming[] = [
     parentId: "r.account_id",
     name: words(
       sql`a.name`,
-      sql`coalesce('statement ' || r.statement_number, r.name, ${day("coalesce(r.statement_on, r.created_at::date)")})`,
+      sql`coalesce('statement ' || coalesce(r.statement_number, ${day("r.statement_on")}), r.name, 'file')`,
     ),
   },
   // Sent with it, which its sendings go on saying whatever became of the links.

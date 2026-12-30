@@ -47,7 +47,6 @@ export type PaymentLine = {
   paidOn: string;
   reference: string | null;
   note: string | null;
-  moment?: Moment | undefined;
 };
 export type TollFile = {
   charges: TollLine[];
@@ -391,10 +390,19 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
     }
   }
   if (!raw.length) throw new TollCsvError("The file has no lines with a date and an amount");
-  // "Transaction #", or a column somebody named, may only number a file's rows,
-  // and says nothing in the next. Taken for an id, row 1 would be row 1 again.
-  if (raw.every((r) => r.line.reference === null || rowNumber(r.line.reference) <= rows.length))
+  // A column may only number a file's rows, and say nothing in the next: taken
+  // for an id, row 1 would be row 1 again. "Transaction #" is left out then, and
+  // of one somebody named they are told, or a longer file would be read otherwise.
+  const ids = raw.flatMap((r) => r.line.reference ?? []);
+  if (given?.id !== undefined) {
+    if (ids.length && ids.every((s) => rowNumber(s) <= rows.length)) {
+      throw new TollCsvError(
+        "The id column only numbers the rows of the file; leave it out of format.columns",
+      );
+    }
+  } else if (/(number|#)$/.test(heading("id")) && ids.every((s) => /^\d{0,5}$/.test(s))) {
     for (const r of raw) r.line.reference = null;
+  }
   const isFee = (r: Raw) => FEE.test(r.type) && !r.line.exitPlaza;
   const paidIn = (r: Raw) => PAID_IN.test(r.type) && !isFee(r) && !r.line.exitPlaza;
   const sign =
@@ -418,7 +426,6 @@ export function readTolls(text: string, zone: string, format: TollCsvFormat = {}
         paidOn: r.line.occurredOn,
         reference: r.line.reference,
         note: clean(r.type, 200) || null,
-        moment: r.line.moment,
       });
       continue;
     }
@@ -484,8 +491,9 @@ export function tollMarks(lines: TollLine[], turned = false): string[] {
     }),
   );
 }
-export const paymentMarks = (lines: PaymentLine[], turned = false) =>
-  numbered(lines.map((l) => [whenOf(l.moment, l.paidOn, turned).day, l.cents, l.reference]));
+// By the day alone, as a person enters one.
+export const paymentMarks = (lines: PaymentLine[]) =>
+  numbered(lines.map((l) => [l.paidOn, l.cents, l.reference]));
 
 function whenOf(m: Moment | undefined, day: string, turned: boolean) {
   if (!m) return { day, minute: null };

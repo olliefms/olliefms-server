@@ -52,7 +52,9 @@ are kept until their file is taken out, are part of the
    same file again adds nothing, also when the account's time zone was put right
    since. Tolls already there keep the time they were read with: to put those
    right, take the file out (`DELETE /v1/tolls/imports/{id}`) and load it again. A
-   transaction number that only counts the file's rows is left out.
+   payment that a file with offsets dates near midnight may then come in twice:
+   look at the account's payments. An `id` column that only numbers the file's
+   rows is refused; leave it out.
    Some files write tolls below zero. That is worked out from the first file and
    remembered; one too short to tell is refused until you give `"negative"` true or
    false in `format`.

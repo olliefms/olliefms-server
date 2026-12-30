@@ -522,7 +522,7 @@ describe("tolls", () => {
     ]);
     expect(await load(offsets)).toMatchObject({ added: 3, payments: 1 });
     await ok(send(owner, "PATCH", path, { timezone: "America/Chicago" }));
-    expect(await load(offsets)).toMatchObject({ added: 0, known: 3, payments: 0 });
+    expect(await load(offsets)).toMatchObject({ added: 0, known: 3 });
     await ok(send(owner, "PATCH", path, { timezone: "America/New_York" }));
     const wall = "12/01/2026 23:30";
     // Three alike in the one, two in the other: the third is new.
@@ -537,6 +537,8 @@ describe("tolls", () => {
         ]),
       ),
     ).toMatchObject({ added: 1, known: 3, payments: 0 });
+    // The next morning's is the same day by UTC, and another payment.
+    expect(await load(csv([["2026-12-02T15:00:00+00:00", paid as string]]))).toMatchObject({ payments: 1 });
     await refused(
       send(owner, "POST", `${path}/payments`, { paidOn: "2026-12-01", amount: 100 }),
       409,

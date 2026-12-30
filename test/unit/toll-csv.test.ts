@@ -105,9 +105,9 @@ describe("toll files", () => {
     const named = (head: string, id: string | number, nr: string, day: string) =>
       readTolls(`${head}${nr},${day},12345678,5.00`, NY, { columns: { id, date: 2, tag: 3, amount: 4 } })
         .charges[0]?.reference;
-    expect(named("Nr,Date,Tag,Amount\n", "Nr", "1", "12/03/2026")).toBeNull();
-    expect(named("", 1, "00000001", "12/03/2026")).toBeNull();
-    expect(named("Row ID,Date,Tag,Amount\n", "Row ID", "#1", "12/03/2026")).toBeNull();
+    expect(() => named("Nr,Date,Tag,Amount\n", "Nr", "1", "12/03/2026")).toThrow("only numbers the rows");
+    expect(() => named("", 1, "00000001", "12/03/2026")).toThrow(TollCsvError);
+    expect(() => named("Row ID,Date,Tag,Amount\n", "Row ID", "#1", "12/03/2026")).toThrow(TollCsvError);
     expect(named("Nr,Date,Tag,Amount\n", "Nr", "48213", "12/03/2026")).toBe("48213");
     expect(named("", 1, "17", "12/03/2026")).toBe("17");
     // A clock put right since changes nothing about what the file says.

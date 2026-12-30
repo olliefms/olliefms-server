@@ -1,7 +1,7 @@
-import { and, eq, or, type SQL } from "drizzle-orm";
+import { and, eq, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
-import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { Tx } from "../db/client.js";
 import {
   type DocumentType,
@@ -15,6 +15,7 @@ import {
   maintenanceDefect,
   scaleTicket,
 } from "../db/schema/index.js";
+import { type About, type AboutKind, type DocumentNames, namesOfDocuments } from "../documents/about.js";
 import {
   type AudienceRef,
   DOCUMENT_KIND,
@@ -24,6 +25,7 @@ import {
   ownDocuments,
   tripsOfLinks,
 } from "../documents/store.js";
+import { isToldWho } from "../events/names.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { mayStillChange, personOf, tellerOf } from "../facilityTips/store.js";
 import { OWN_TICKET_WINDOW_MS } from "../scaleTickets/reach.js";
@@ -71,6 +73,19 @@ export function documentListFilter(
   if (archived && documentReadReach(p).kind !== "all") return "none";
   return documentReadFilter(db, p);
 }
+
+// A tip's photo that someone else took: the caller sees it as a driver does,
+// without who took it or what was written about it (presentDocument). The two
+// say the same, on a row and in SQL.
+const isOthersTipPhoto = (p: SignedIn, row: DocumentRecord) =>
+  documentReadReach(p).kind !== "all" &&
+  row.uploadedBy !== p.principalId &&
+  row.links.some((l) => l.kind === "facilityTip");
+export const withheldText = (p: SignedIn): SQL | undefined =>
+  documentReadReach(p).kind === "all"
+    ? undefined
+    : sql`("document"."uploaded_by" <> ${p.principalId} and exists (select 1 from document_link t
+        where t.document_id = "document"."id" and t.facility_tip_id is not null))`;
 
 export async function canReadDocument(
   db: Pick<Tx, "select">,
@@ -229,6 +244,8 @@ export type DocumentPageView = {
   sha256: string;
 };
 
+export type AboutView = { kind: AboutKind; id: string; name: string | null; parentId: string | null };
+
 export type DocumentView = {
   id: string;
   type: DocumentType;
@@ -239,8 +256,11 @@ export type DocumentView = {
   tags: string[];
   pages: DocumentPageView[];
   links: LinkRef[];
-  audience: AudienceRef[];
+  about: AboutView[];
+  aboutHidden: number;
+  audience: Array<AudienceRef & { name: string | null }>;
   uploadedBy: string | null;
+  uploadedByName: string | null;
   onBehalfOf: string[] | null;
   archivedAt: string | null;
   archivedBy: string | null;
@@ -258,8 +278,11 @@ const SHOWN = fields<DocumentView>()(
   "tags",
   "pages",
   "links",
+  "about",
+  "aboutHidden",
   "audience",
   "uploadedBy",
+  "uploadedByName",
   "onBehalfOf",
   "archivedAt",
   "archivedBy",
@@ -269,7 +292,48 @@ const SHOWN = fields<DocumentView>()(
 
 const today = (now: Date) => now.toISOString().slice(0, 10);
 
-function viewOf(row: DocumentRecord, now: Date): DocumentView {
+// Which scope reads each kind of record, and so is told its name; own: the
+// scope that is told of the caller's own.
+const READ_BY: Record<AboutKind | "facility" | "terminal", { all: Scope; own?: Scope }> = {
+  load: { all: SCOPE.loadsRead, own: SCOPE.loadsReadSelf },
+  loadStop: { all: SCOPE.loadsRead, own: SCOPE.loadsReadSelf },
+  trip: { all: SCOPE.tripsRead, own: SCOPE.tripsReadSelf },
+  tripStop: { all: SCOPE.tripsRead, own: SCOPE.tripsReadSelf },
+  driver: { all: SCOPE.driversRead },
+  truck: { all: SCOPE.assetsRead },
+  trailer: { all: SCOPE.assetsRead },
+  customer: { all: SCOPE.customersRead },
+  expense: { all: SCOPE.expensesRead, own: SCOPE.expensesReadSelf },
+  maintenance: { all: SCOPE.maintenanceRead },
+  defect: { all: SCOPE.maintenanceRead },
+  complianceRecord: { all: SCOPE.complianceRead },
+  scaleTicket: { all: SCOPE.scaleTicketsRead, own: SCOPE.scaleTicketsReadSelf },
+  facilityTip: { all: SCOPE.facilitiesRead },
+  bill: { all: SCOPE.accountingRead },
+  carrierStatement: { all: SCOPE.revenueSettlementsRead },
+  payment: { all: SCOPE.revenueSettlementsRead },
+  payAdjustment: { all: SCOPE.driverSettlementsRead },
+  safetyRecord: { all: SCOPE.complianceRead },
+  factoringNotice: { all: SCOPE.revenueSettlementsRead },
+  tollImport: { all: SCOPE.expensesRead },
+  invoice: { all: SCOPE.loadsRead },
+  facility: { all: SCOPE.facilitiesRead },
+  terminal: { all: SCOPE.terminalsRead },
+};
+const isTold = (p: SignedIn, kind: keyof typeof READ_BY, own = false) => {
+  const by = READ_BY[kind];
+  return hasScope(p.scopes, by.all) || (own && by.own !== undefined && hasScope(p.scopes, by.own));
+};
+
+function aboutViewOf(p: SignedIn, a: About): AboutView {
+  // Another record's name in this one's only where that one is told too.
+  const parts = [a.of && isTold(p, a.of.kind) ? a.of.name : null, a.name].filter((n) => n !== null);
+  return { kind: a.kind, id: a.id, name: parts.join(", ") || null, parentId: a.parentId };
+}
+
+function viewOf(p: SignedIn, row: DocumentRecord, names: DocumentNames, now: Date): DocumentView {
+  const about = names.about.get(row.id) ?? [];
+  const told = about.filter((a) => isTold(p, a.kind, a.own));
   return {
     id: row.id,
     type: row.type,
@@ -286,8 +350,14 @@ function viewOf(row: DocumentRecord, now: Date): DocumentView {
       sha256: pg.sha256,
     })),
     links: row.links,
-    audience: row.audience,
+    about: told.map((a) => aboutViewOf(p, a)),
+    aboutHidden: about.length - told.length,
+    audience: row.audience.map((a) => ({
+      ...a,
+      name: (a.kind !== "allDrivers" && isTold(p, a.kind) && names.audience.get(`${a.kind}:${a.id}`)) || null,
+    })),
     uploadedBy: row.uploadedBy,
+    uploadedByName: (isToldWho(p, row.uploadedBy) && names.people.get(row.uploadedBy)) || null,
     onBehalfOf: row.onBehalfOf,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     archivedBy: row.archivedBy,
@@ -296,19 +366,38 @@ function viewOf(row: DocumentRecord, now: Date): DocumentView {
   };
 }
 
-// Called only for a document the caller may read: all of it is shown, except
+// Called only for documents the caller may read: all of each is shown, except
 // that a driver is not told who took the photo of a tip, nor what was written about it
 // in the office or in its file name.
-export function presentDocument(p: SignedIn, row: DocumentRecord, now = new Date()) {
-  const view = viewOf(row, now);
-  const tipPhoto = row.links.some((l) => l.kind === "facilityTip");
-  if (tipPhoto && documentReadReach(p).kind !== "all" && row.uploadedBy !== p.principalId) {
-    Object.assign(view, { uploadedBy: null, onBehalfOf: null, title: null, notes: null, tags: [] });
-    view.pages = view.pages.map((pg) => ({ ...pg, filename: null }));
-    view.links = view.links.filter((l) => l.kind === "facilityTip");
-  }
-  return present(internal(view), SHOWN);
+export async function presentDocuments(
+  db: Pick<Tx, "select" | "execute">,
+  p: SignedIn,
+  rows: DocumentRecord[],
+  now = new Date(),
+) {
+  const own = reachFilter<Parameters<typeof namesOfDocuments>[2]>(documentReadReach(p), {
+    all: () => undefined,
+    nothing: () => "nobody",
+    driver: (driverId) => ({ driverId }),
+    truck: (truckId) => ({ truckId }),
+  });
+  const names = await namesOfDocuments(db, rows, own);
+  return rows.map((row) => {
+    const view = viewOf(p, row, names, now);
+    if (isOthersTipPhoto(p, row)) {
+      const hidden = { uploadedBy: null, uploadedByName: null, onBehalfOf: null, title: null, notes: null };
+      Object.assign(view, { ...hidden, tags: [] });
+      view.pages = view.pages.map((pg) => ({ ...pg, filename: null }));
+      view.links = view.links.filter((l) => l.kind === "facilityTip");
+      // Nor what else it is about: only that it goes with tips.
+      view.about = view.about.filter((a) => a.kind === "facilityTip");
+      view.aboutHidden = view.links.length - view.about.length;
+    }
+    return present(internal(view), SHOWN);
+  });
 }
+export const presentDocument = async (db: Pick<Tx, "select" | "execute">, p: SignedIn, row: DocumentRecord) =>
+  (await presentDocuments(db, p, [row]))[0];
 
 // A document's events: blobs:read sees them (money types only with
 // rates:read); an own reach sees those of the documents it wrote itself.

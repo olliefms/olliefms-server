@@ -19,8 +19,9 @@ import { authorityFor, caller, IDEMPOTENT, idField, idOf, optionalLine } from ".
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
-import { notFound, Problem } from "../http/problems.js";
+import { listParamsSchema, page } from "../http/pagination.js";
+import { insufficientScope, notFound, Problem } from "../http/problems.js";
+import { placeOf, sortedPageSchema, sortParam } from "../http/sorting.js";
 
 // A 400 validation problem, shaped as the default hook's.
 const validation = (issues: { path: (string | number | symbol)[]; message: string }[]) =>
@@ -32,18 +33,23 @@ import { classifyRoute } from "../policy/credentials.js";
 import {
   canReadDocument,
   documentListFilter,
+  documentReadReach,
   hiddenTypesFor,
   mayArchiveDocument,
   mayCreateDocument,
   mayUpdateDocument,
   presentDocument,
+  presentDocuments,
+  withheldText,
 } from "../policy/documents.js";
+import { type AboutKind, NAMING_KINDS } from "./about.js";
 import { type BlobStore, sha256Of } from "./blobStore.js";
 import { sniffMediaType } from "./sniff.js";
 import {
   archiveDocument,
   checkNewDocument,
   createDocument,
+  DOCUMENT_SORT_NAMES,
   type DocumentPatch,
   type DocumentRecord,
   findDocument,
@@ -69,7 +75,15 @@ const Link = z
   .openapi("DocumentLink", { description: "A record the document is about" });
 
 const Audience = z
-  .object({ kind: z.enum(AUDIENCE_KINDS), id: idField.optional() })
+  .object({
+    kind: z.enum(AUDIENCE_KINDS),
+    id: idField.optional(),
+    // Taken back as it was shown: a client may send the list it read.
+    name: z.string().max(1_000).nullable().optional().openapi({
+      description:
+        "Their name or unit number; null for allDrivers and for one the caller may not read. Ignored when sent",
+    }),
+  })
   .strict()
   .refine((a) => (a.kind === "allDrivers") === (a.id === undefined), {
     message: "allDrivers takes no id; every other kind needs one",
@@ -79,6 +93,29 @@ const Audience = z
     description:
       "Drivers who may read it as a resource: allDrivers, one driver, a terminal's drivers, whoever is seated " +
       "in a truck now, or whoever's truck pulls a trailer now",
+  });
+
+const About = z
+  .object({
+    kind: z.enum([...LINK_KINDS, ...NAMING_KINDS] as [AboutKind, ...AboutKind[]]),
+    id: z.string(),
+    name: z.string().nullable().openapi({
+      description: "In words: a load number, a unit number, a person's name, a vendor and its bill",
+    }),
+    parentId: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "What it is part of: a stop's load or trip, a bill's vendor, a payment's, carrier statement's or " +
+          "factoring notice's customer, a pay adjustment's or safety record's driver, a toll import's account, a " +
+          "tip's facility. Null for the rest",
+      }),
+  })
+  .openapi("DocumentAbout", {
+    description:
+      "A record it is linked to, or one that names it without a link. A factoringNotice's id is the factor's; " +
+      "an invoice is one it was sent with",
   });
 
 const tags = z
@@ -107,9 +144,20 @@ const Document = z
     tags: z.array(z.string()),
     pages: z.array(Page),
     links: z.array(Link),
+    about: z.array(About).optional().openapi({
+      description:
+        "Every record it is linked to or named by, as far as the caller may read it. With blobs:read:self, of its links only",
+    }),
+    aboutHidden: z.number().int().optional().openapi({
+      description: "How many records were left out of about because the caller may not read them",
+    }),
     audience: z.array(Audience),
     uploadedBy: z.string().nullable().openapi({
       description: "The principal that uploaded it; null on the photo of another driver's tip",
+    }),
+    uploadedByName: z.string().nullable().optional().openapi({
+      description:
+        "Their name now, or a tablet's truck's unit number. Null for others' uploads when the caller is a driver or a truck's tablet",
     }),
     onBehalfOf: z
       .array(z.string())
@@ -156,6 +204,8 @@ const PatchBody = z
   .strict()
   .openapi("DocumentPatch");
 
+const flag = z.enum(["true", "false"]).transform((v) => v === "true");
+
 const ListQuery = listParamsSchema.extend({
   type: z.enum(DOCUMENT_TYPES).optional(),
   loadId: idField.optional(),
@@ -169,7 +219,18 @@ const ListQuery = listParamsSchema.extend({
   tag: singleLine(64)
     .transform((t) => t.toLowerCase())
     .optional(),
-  q: singleLine(200).optional().openapi({ description: "Text in the title, ignoring case" }),
+  q: singleLine(200).optional().openapi({
+    description: "Text in the title, the notes, a tag or a page's file name, ignoring case",
+  }),
+  linked: flag.optional().openapi({
+    description:
+      "true: only documents some record is linked to or names (a bill, a payment, a pay adjustment, ...); " +
+      "false: only those none does. An audience doesn't count. Needs blobs:read",
+  }),
+  shared: flag.optional().openapi({
+    description: "true: only documents with an audience; false: only those without. Needs blobs:read",
+  }),
+  sort: sortParam(DOCUMENT_SORT_NAMES),
   archived: z
     .enum(["true", "false"])
     .transform((v) => v === "true")
@@ -220,19 +281,20 @@ const listRoute = classifyRoute(
     path: "/v1/documents",
     tags: ["documents"],
     operationId: "documents.list",
-    summary: "List documents, oldest first",
+    summary: "List documents, oldest first unless sorted",
     description:
       "With blobs:read:self, only the caller's own: those it uploaded and those linked to its trips or the " +
       "loads they carry. Money documents are left out without rates:read. A link filter (loadId, tripId, …) " +
-      "matches documents linked to that record itself.",
+      "matches documents linked to that record itself. linked=false finds what nobody has filed yet.",
     middleware: [requireScope(...readScopes)],
     request: { query: ListQuery },
     responses: {
       200: {
         description: "Documents",
-        content: json(pageSchema(Document)),
+        content: json(sortedPageSchema(Document)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+      403: problemResponse("linked or shared with blobs:read:self only (insufficient-scope)"),
     },
   }),
   scoped(...readScopes),
@@ -667,7 +729,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         const row = await createDocument(tx, current, input, pages, (links) =>
           mayCreateDocument(tx, current, input.type, links, input.audience ?? []),
         );
-        return { status: 201, body: presentDocument(current, row) };
+        return { status: 201, body: await presentDocument(tx, current, row) };
       },
       authority.config,
       authority.current,
@@ -682,6 +744,11 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const q = c.req.valid("query");
+    // Either would tell a driver of a record they don't see: a safety record
+    // that names their photo, who else was sent a letter.
+    if ((q.linked !== undefined || q.shared !== undefined) && documentReadReach(p).kind !== "all") {
+      throw insufficientScope(SCOPE.blobsRead, c.get("scopePrefix"));
+    }
     const rows = await listDocuments(deps.db, {
       limit: q.limit,
       offset: q.offset,
@@ -690,18 +757,21 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       link: linkFilter(q),
       tag: q.tag,
       q: q.q,
+      linked: q.linked,
+      shared: q.shared,
       archived: q.archived,
       hiddenTypes: hiddenTypesFor(p),
       own: documentListFilter(deps.db, p, q.archived ?? false),
-      ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
+      withheld: withheldText(p),
+      ...placeOf({ cursor: q.cursor, sort: q.sort }),
     });
     const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentDocument(p, row) as DocumentBody), ...more }, 200);
+    return c.json({ items: (await presentDocuments(deps.db, p, items)) as DocumentBody[], ...more }, 200);
   });
 
   app.openapi(getRoute, async (c) => {
     const { p, row } = await readable(c, idOf(c.req.valid("param").id));
-    return c.json(presentDocument(p, row) as DocumentBody, 200);
+    return c.json((await presentDocument(deps.db, p, row)) as DocumentBody, 200);
   });
 
   app.openapi(patchRoute, async (c) => {
@@ -734,7 +804,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
                 );
               });
         if (!row) throw notFound("Document not found");
-        return { status: 200, body: presentDocument(current, row) };
+        return { status: 200, body: await presentDocument(tx, current, row) };
       },
       authority.config,
       authority.current,

@@ -2,7 +2,6 @@ import {
   and,
   asc,
   eq,
-  gt,
   ilike,
   inArray,
   isNotNull,
@@ -50,10 +49,21 @@ import {
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { containing } from "../http/listFilters.js";
 import { countOf, type Listed, nothingListed, type Paging } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
+import {
+  byDay,
+  byInstant,
+  naturally,
+  type Place,
+  type SortFields,
+  sortedBy,
+  sorting,
+} from "../http/sorting.js";
 import { ownTickets } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
+import { isNamed } from "./about.js";
 import { assertBacksNoInvoice, backsInvoice, holdInvoiceEvidence } from "./evidence.js";
 
 // Every write to the document tables, and their reads. A document is one
@@ -96,15 +106,15 @@ const AUDIENCE_COLUMN = {
 } as const;
 
 const audienceKey = (a: AudienceRef) => (a.kind === "allDrivers" ? "allDrivers" : `${a.kind}:${a.id}`);
-const dedupeAudience = (list: AudienceRef[]) => {
-  const seen = new Set<string>();
-  return list.filter((a) => {
-    const key = audienceKey(a);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
+// Once each, and the id alone: a client may send back the names it was shown.
+const dedupeAudience = (list: AudienceRef[]) => [
+  ...new Map(
+    list.map((a): [string, AudienceRef] => [
+      audienceKey(a),
+      a.kind === "allDrivers" ? { kind: a.kind } : { kind: a.kind, id: a.id },
+    ]),
+  ).values(),
+];
 
 function audienceOf(row: typeof documentAudience.$inferSelect): AudienceRef {
   if (row.allDrivers) return { kind: "allDrivers" };
@@ -665,25 +675,38 @@ export function ownDocuments(
   ) as SQL;
 }
 
-export type DocumentQuery = Paging & {
-  after?: string | undefined;
-  type?: DocumentType | undefined;
-  link?: LinkRef | undefined;
-  tag?: string | undefined;
-  q?: string | undefined;
-  archived?: boolean | undefined;
-  // Leave out types (money documents for a caller without rates:read).
-  hiddenTypes?: readonly DocumentType[] | undefined;
-  // Only the caller's own documents (ownDocuments), or none.
-  own?: SQL | "none" | undefined;
-};
+export const DOCUMENT_SORT_NAMES = ["createdAt", "title", "type", "expiresOn"] as const;
 
-// Oldest first, by id.
+export type DocumentQuery = Paging &
+  Place & {
+    type?: DocumentType | undefined;
+    link?: LinkRef | undefined;
+    tag?: string | undefined;
+    // In the title, the notes, a tag or a page's file name.
+    q?: string | undefined;
+    // Whether any record names it (src/documents/about.ts), and whether it has
+    // an audience.
+    linked?: boolean | undefined;
+    shared?: boolean | undefined;
+    archived?: boolean | undefined;
+    // Leave out types (money documents for a caller without rates:read).
+    hiddenTypes?: readonly DocumentType[] | undefined;
+    // Only the caller's own documents (ownDocuments), or none.
+    own?: SQL | "none" | undefined;
+    // Documents whose title, notes, tags and file names the caller is not
+    // shown: no filter or sort goes by them.
+    withheld?: SQL | undefined;
+  };
+
+// One page, oldest first unless sorted.
 export async function listDocuments(
   db: Pick<Tx, "select">,
   q: DocumentQuery,
 ): Promise<Listed<DocumentRecord>> {
   if (q.own === "none") return nothingListed(q);
+  const shownText = q.withheld ? sql`not (${q.withheld})` : undefined;
+  const is = (wanted: boolean | undefined, condition: SQL) =>
+    wanted === undefined ? undefined : wanted ? condition : sql`not ${condition}`;
   const filters = and(
     q.own,
     q.archived ? isNotNull(document.archivedAt) : isNull(document.archivedAt),
@@ -698,17 +721,49 @@ export async function listDocuments(
             .where(eq(documentLink[COLUMN[q.link.kind] as "loadId"], q.link.id)),
         )
       : undefined,
-    q.tag ? sql`${document.tags} @> array[${q.tag}]::text[]` : undefined,
-    q.q ? ilike(document.title, `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`) : undefined,
+    is(q.linked, isNamed(sql`"document"."id"`)),
+    is(q.shared, sql`exists (select 1 from document_audience a where a.document_id = "document"."id")`),
+    q.tag ? and(sql`${document.tags} @> array[${q.tag}]::text[]`, shownText) : undefined,
+    q.q
+      ? and(
+          or(
+            ilike(document.title, containing(q.q)),
+            ilike(document.notes, containing(q.q)),
+            // One tag a line, so that no text runs over two.
+            sql`array_to_string(${document.tags}, chr(10)) ilike ${containing(q.q)}`,
+            sql`exists (select 1 from document_page g where g.document_id = "document"."id"
+              and g.filename ilike ${containing(q.q)})`,
+          ),
+          shownText,
+        )
+      : undefined,
   );
+  const sorts: SortFields<(typeof DOCUMENT_SORT_NAMES)[number]> = {
+    createdAt: [byInstant(document.createdAt)],
+    title: [
+      naturally(
+        q.withheld ? sql`case when ${q.withheld} then null else ${document.title} end` : document.title,
+      ),
+    ],
+    type: [naturally(document.type)],
+    expiresOn: [byDay(document.expiresOn)],
+  };
+  const by = sorting(document.id, sorts, q);
   const rows = await db
-    .select()
+    .select({ row: document, key: by.key })
     .from(document)
-    .where(and(filters, q.after ? gt(document.id, q.after) : undefined))
-    .orderBy(asc(document.id))
+    .where(and(filters, by.after))
+    .orderBy(...by.by)
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withChildren(db, rows), total: await countOf(db, q, document, filters) };
+  return {
+    rows: await withChildren(
+      db,
+      rows.map((r) => r.row),
+    ),
+    total: await countOf(db, q, document, filters),
+    ...sortedBy(q, rows),
+  };
 }
 
 // Whether one document is among the caller's own (ownDocuments).

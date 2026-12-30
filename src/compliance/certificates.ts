@@ -37,6 +37,10 @@ async function livePolicy(tx: Tx, id: string) {
   if (!row) return undefined;
   if (row.kind !== "insurance") throw complianceState("Only an insurance policy has a certificate");
   if (row.archivedAt) throw complianceState("The policy is archived; restore it first");
+  // The emails speak in the company's name.
+  if (row.carrierId) {
+    throw complianceState("The policy is the carrier's you are leased to; its certificates come from them");
+  }
   return row;
 }
 

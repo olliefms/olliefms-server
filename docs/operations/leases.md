@@ -27,9 +27,12 @@ crew's permit book, at dispatch, and in insurance checks. Why it works this way:
 
 - **Trucks:** `POST /v1/leases/{id}/trucks` puts them on, from today or `addedOn`.
   `POST …/trucks/{entryId}/remove` takes one off, from today or `removedOn`; taken off on the day it went
-  on, the entry goes. A truck is on one lease at a time (409 `lease-state`).
+  on, the entry goes. Send it again with another `removedOn` to change the day. A truck is on one lease at a time (409 `lease-state`).
+- **Another first day:** set `startsOn`. The trucks that were on it from the first day move along.
 - **Ending it:** set `endsOn`. The day after, the carrier's papers stop counting.
-- **Renewed:** set a later `endsOn`, or record a new lease from the day after.
+- **Renewed:** set a later `endsOn`, or record a new lease from the day after with the same trucks. Either
+  way the reminders stop.
+- **The carrier** can't be archived while a lease to it runs or is to come (409 `lease-state`).
 - **Entered by mistake:** `PATCH` `archived: true`. There is no delete, and a truck that was ever on a
   lease can be archived but not deleted.
 
@@ -37,14 +40,16 @@ crew's permit book, at dispatch, and in insurance checks. Why it works this way:
 
 - **Permit book.** The crew of a leased truck sees the carrier with its MC and DOT numbers, the statement
   of lease, and the carrier's papers marked `carryInCab`. Where the company holds the same permit or
-  filing, the carrier's is shown instead; insurance shows both. What is missing counts the carrier's
-  papers, and asks for the lease or a statement of it, which has to be on the truck
+  filing, the carrier's is shown instead, if it is good for the same states; a permit for one trip and insurance
+  are always shown. What is missing counts the carrier's
+  papers (a company's own stands in only where the carrier never had one), and asks for the lease or a statement of it, which has to be on the truck
   (49 CFR 376.11). The agreement says what the carrier pays: the crew sees it only with
   `agreementInCab: true`.
 - **Dispatch.** A blocking paper of the carrier's that ran out refuses trips of the trucks leased to it, and no
   others. The company's own doesn't stand in for it; the carrier's does stand in for the
   company's. A warning says when the lease ends before the trip's last appointment.
-- **Insurance.** The carrier's policies count for its trucks: for customers' requirements, cargo value,
+- **Insurance.** Certificates of a carrier's policy are not emailed from here, since the email speaks in your
+  name; ask the carrier. Its policies count for its trucks: for customers' requirements, cargo value,
   owner-operator cover and the units a policy of yours lists.
 - **Reminders.** `compliance.expiring` goes to `compliance:read` holders before a lease with trucks on it
   ends (`COMPLIANCE_NOTICE_DAYS`), and before a carrier's paper runs out while a truck is leased to it.
@@ -58,7 +63,9 @@ crew's permit book, at dispatch, and in insurance checks. Why it works this way:
 |---|---|---|---|---|---|---|
 | Read leases (`compliance:read`) | yes | yes | yes | no | yes | own permit book |
 | Record and change them (`compliance:write`) | yes | yes | no | no | yes | no |
-| Open or attach the agreement (also `rates:read`) | yes | yes | read | no | no | with `agreementInCab` |
+| Let the crew see the agreement (also `rates:read`) | yes | yes | no | no | no | no |
+| Open the agreement (`blobs:read` and `rates:read`) | yes | yes | yes | yes | no | with `agreementInCab` |
+| Link papers from the document's side (`blobs:write`; the agreement also `rates:read`) | yes | yes | yes | yes | not the agreement | no |
 | Carrier details on the customer (`customers:write`) | yes | yes | yes | yes | no | no |
 
 Whoever sees a lease sees the carrier's name, numbers and address, and whoever sees a truck sees whom it is
@@ -70,7 +77,9 @@ Migration 0119 (`0119_carrier_leases`) adds the tables `carrier_lease` and `carr
 tenant row-level security, columns on `customer`, `compliance_record` and `document_link`, and two document
 types. No row changes, there is no setting, and nothing works differently until a lease is recorded. While
 old and new servers run side by side, an old one takes a carrier's paper for the company's own, so
-record the first ones once all are upgraded.
+record the first ones once all are upgraded. That goes for the lease's documents most of all: an old server can't
+list a document linked to a lease, and doesn't know that a `lease_agreement` is for `rates:read` only. Before going
+back to an older version, archive those documents and unlink them.
 
 ## Looking into it
 

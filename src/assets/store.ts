@@ -355,7 +355,7 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
     [gone] = await tx.delete(t).where(eq(t.id, id)).returning({ id: t.id, unitNumber: t.unitNumber });
   } catch (err) {
     if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
-      const deviceNote = kind === "truck" ? ", a device" : "";
+      const deviceNote = kind === "truck" ? ", a device, a lease to a carrier" : "";
       throw assetInUse(
         `The ${label(kind)} has history (a seat, a hitch${deviceNote}, an inspection report or a trip); archive it instead`,
       );

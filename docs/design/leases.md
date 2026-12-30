@@ -32,11 +32,12 @@ sections 44 and 66.
   refused by a carrier's lapsed paper for its trucks alone, and other trucks don't notice.
 - **LE9. The permit book shows one of each.** Where both hold the same permit or filing, the
   crew gets the carrier's: an officer handed two would ask which one counts. Insurance shows both, since
-  a company's own policy, such as bobtail, covers what the carrier's doesn't.
+  a company's own policy, such as bobtail, covers what the carrier's doesn't, and so do a permit for one trip and one for states the carrier's
+  is not good for.
 - **LE10. The lease rides in the book.** [49 CFR 376.11(c)(2)](https://www.law.cornell.edu/cfr/text/49/376.11)
   wants a copy of the lease or a statement of it on the truck. The book asks for one when
   neither is there. The agreement says what the carrier pays, so a crew sees it only when the
-  office says so (`agreementInCab`), and otherwise the `lease_statement`.
+  office says so (`agreementInCab`, which takes `rates:read` to turn on), and otherwise the `lease_statement`.
 - **LE11. The signed agreement is a money document** (`lease_agreement`): only who may see rates may
   open, link or upload it. The lease itself has no money in it.
 - **LE12. Dispatch looks at the days of the trip.** It refuses by the lease as it is today, warns by the

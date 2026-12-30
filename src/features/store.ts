@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { refused } from "../cli/errors.js";
 import type { Db, Tx } from "../db/client.js";
 import { lockForTenant, lockForTenantShared } from "../db/locks.js";
@@ -6,6 +6,7 @@ import {
   bill,
   billPayment,
   billPaymentApplication,
+  carrierLease,
   complianceRecord,
   customerFactoring,
   escrowEntry,
@@ -134,6 +135,7 @@ export const UNFINISHED = [
   "defects_open",
   "maintenance_open",
   "compliance_records",
+  "leases",
   "loads_shared",
 ] as const;
 export type Unfinished = { what: (typeof UNFINISHED)[number]; count: number };
@@ -201,6 +203,20 @@ async function unfinished(db: Db | Tx): Promise<Partial<Record<Feature, Unfinish
   const papers = await n(
     db.select({ n: count() }).from(complianceRecord).where(isNull(complianceRecord.archivedAt)),
   );
+  const leases = await n(
+    db
+      .select({ n: count() })
+      .from(carrierLease)
+      .where(
+        and(
+          isNull(carrierLease.archivedAt),
+          or(
+            isNull(carrierLease.endsOn),
+            gte(carrierLease.endsOn, localDay(new Date(), await fleetZone(db))),
+          ),
+        ),
+      ),
+  );
   const shared = await n(db.select({ n: count() }).from(loadTracking).where(eq(loadTracking.enabled, true)));
   return {
     invoicing: some("invoices_unpaid", unpaid),
@@ -215,7 +231,7 @@ async function unfinished(db: Db | Tx): Promise<Partial<Record<Feature, Unfinish
     accounting: some("bills_unpaid", bills),
     ifta: some("returns_not_filed", returns.length),
     maintenance: [...some("defects_open", defects), ...some("maintenance_open", maintenance)],
-    compliance: some("compliance_records", papers),
+    compliance: [...some("compliance_records", papers), ...some("leases", leases)],
     tracking: some("loads_shared", shared),
   };
 }

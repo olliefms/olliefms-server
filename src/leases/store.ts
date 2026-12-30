@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, type SQL, sql } from "drizzle-orm";
 import { badInput, setDocuments, unavailable } from "../compliance/links.js";
 import type { ComplianceWriter } from "../compliance/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
@@ -255,8 +255,9 @@ export async function createLease(
 const PLAIN = ["number", "startsOn", "endsOn", "agreementInCab", "notes"] as const;
 const sameIds = (a: string[], b: string[]) => [...new Set(a)].sort().join() === [...new Set(b)].sort().join();
 
+// Not "for update": a document being linked to it at the same moment need not wait.
 async function lockLease(tx: Tx, id: string): Promise<LeaseRow | undefined> {
-  const [row] = await tx.select().from(carrierLease).where(eq(carrierLease.id, id)).for("update");
+  const [row] = await tx.select().from(carrierLease).where(eq(carrierLease.id, id)).for("no key update");
   return row;
 }
 
@@ -295,6 +296,20 @@ export async function updateLease(
     .update(carrierLease)
     .set({ ...set, updatedAt: now })
     .where(eq(carrierLease.id, id));
+  // Trucks on it from its first day stay on it from its first day.
+  if (set.startsOn) {
+    const startsOn = set.startsOn as string;
+    await tx
+      .update(carrierLeaseTruck)
+      .set({ addedOn: startsOn })
+      .where(
+        and(
+          eq(carrierLeaseTruck.leaseId, id),
+          eq(carrierLeaseTruck.addedOn, before.startsOn),
+          or(isNull(carrierLeaseTruck.removedOn), gt(carrierLeaseTruck.removedOn, startsOn)),
+        ),
+      );
+  }
   await assertAlone(tx, id);
   const after = (await findLease(tx, id, clock)) as LeaseRecord;
   event(tx, w.actor, "updated", id, changePayload(LEASE_KIND, was, after, changed));
@@ -326,7 +341,8 @@ export async function addTrucks(
   return findLease(tx, id, clock);
 }
 
-// Takes a truck off from removedOn. On the day it was added, it was never on.
+// Takes a truck off from removedOn, or on another day than was said before. On
+// the day it was added, it was never on.
 export async function removeTruck(
   tx: Tx,
   actor: SignedIn,
@@ -343,7 +359,12 @@ export async function removeTruck(
     .from(carrierLeaseTruck)
     .where(and(eq(carrierLeaseTruck.id, entryId), eq(carrierLeaseTruck.leaseId, id)));
   if (!entry) return undefined;
-  if (entry.removedOn) throw leaseState(`Already taken off on ${entry.removedOn}`);
+  if (
+    entry.removedOn &&
+    (removedOn === undefined ? entry.removedOn <= clock.today : removedOn === entry.removedOn)
+  ) {
+    throw leaseState(`Already taken off on ${entry.removedOn}`);
+  }
   // One that is yet to go on is taken off as if it never was.
   const day = removedOn ?? (clock.today > entry.addedOn ? clock.today : entry.addedOn);
   if (day < entry.addedOn) throw badInput("removedOn", `must be on or after addedOn (${entry.addedOn})`);
@@ -353,13 +374,16 @@ export async function removeTruck(
     await tx.update(carrierLeaseTruck).set({ removedOn: day }).where(eq(carrierLeaseTruck.id, entryId));
   }
   await tx.update(carrierLease).set({ updatedAt: new Date() }).where(eq(carrierLease.id, id));
+  // A later day than before may be one it is on another lease.
+  await assertAlone(tx, id);
   event(tx, actor, "truck_removed", id, { truckId: entry.truckId, addedOn: entry.addedOn, removedOn: day });
   return findLease(tx, id, clock);
 }
 
 // ---- the daily scan ----
 
-// Leases that trucks are on and that have a last day, for a reminder.
+// Leases that trucks are on and that have a last day, for a reminder. One that
+// a lease to the same carrier follows the next day has been renewed.
 export async function leasesToScan(
   db: Pick<Tx, "select">,
 ): Promise<Array<{ id: string; carrierName: string; endsOn: string }>> {
@@ -373,7 +397,14 @@ export async function leasesToScan(
         isNotNull(carrierLease.endsOn),
         sql`exists (select 1 from carrier_lease_truck t join truck k on k.id = t.truck_id
           where t.lease_id = "carrier_lease"."id" and k.archived_at is null
-            and (t.removed_on is null or t.removed_on > "carrier_lease"."ends_on"))`,
+            and (t.removed_on is null or t.removed_on > "carrier_lease"."ends_on")
+            and not exists (select 1 from carrier_lease nl join carrier_lease_truck nt on nt.lease_id = nl.id
+              where nt.truck_id = t.truck_id and nl.carrier_id = "carrier_lease"."carrier_id"
+                and nl.archived_at is null
+                and nl.starts_on <= "carrier_lease"."ends_on" + 1
+                and (nl.ends_on is null or nl.ends_on > "carrier_lease"."ends_on")
+                and nt.added_on <= "carrier_lease"."ends_on" + 1
+                and (nt.removed_on is null or nt.removed_on > "carrier_lease"."ends_on" + 1)))`,
       ),
     );
   return rows.map((r) => ({ ...r, endsOn: r.endsOn as string }));

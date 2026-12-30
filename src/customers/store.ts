@@ -1,7 +1,8 @@
-import { and, eq, ilike, isNotNull, isNull, not, sql } from "drizzle-orm";
+import { and, eq, gte, ilike, isNotNull, isNull, not, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
+  carrierLease,
   customer,
   getTenantSetting,
   type InvoiceDeliveryMethod,
@@ -9,10 +10,11 @@ import {
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetToday } from "../fleet/common.js";
 import type { Address } from "../http/address.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
-import { customerUnavailable, nameTaken } from "../http/problems.js";
+import { customerUnavailable, leaseState, nameTaken } from "../http/problems.js";
 import { naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { type CarrierProfileInput, carrierColumns, carrierProfileOf } from "./carrier.js";
 
@@ -261,6 +263,7 @@ export async function updateCustomer(
     if (any) changed.push("invoiceDelivery");
   }
   if (patch.archived !== undefined && patch.archived !== (before.archivedAt !== null)) {
+    if (patch.archived) await assertNotLeasedTo(tx, id, now);
     next.archivedAt = patch.archived ? now : null;
     changed.push("archived");
   }
@@ -269,6 +272,25 @@ export async function updateCustomer(
   if (!row) throw new Error("updateCustomer: update returned no row");
   customerEvent(tx, actor, "updated", row.id, changePayload(CUSTOMER_KIND, before, row, changed));
   return row;
+}
+
+// A carrier's papers can't be renewed once it is archived, so it stays while
+// a lease to it runs or is to come. The caller holds its row lock, which a new
+// lease waits for.
+async function assertNotLeasedTo(tx: Tx, id: string, now: Date) {
+  const today = await fleetToday(tx, now);
+  const [lease] = await tx
+    .select({ id: carrierLease.id })
+    .from(carrierLease)
+    .where(
+      and(
+        eq(carrierLease.carrierId, id),
+        isNull(carrierLease.archivedAt),
+        or(isNull(carrierLease.endsOn), gte(carrierLease.endsOn, today)),
+      ),
+    )
+    .limit(1);
+  if (lease) throw leaseState("You have a lease to this carrier; end it first");
 }
 
 // The customer a load is to be billed to: it must exist and, for a load

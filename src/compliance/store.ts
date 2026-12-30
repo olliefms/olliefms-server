@@ -141,7 +141,8 @@ export const heldByCompany = and(
 // same holder or by the company, for no trip or r's trip. The company's own
 // paper doesn't stand in for a carrier's: a truck leased to one runs under
 // that carrier's authority. For such a truck (`carrierId`), the carrier's
-// stands in for the company's, the truck's, the trailer's and the driver's.
+// stands in for the company's, the truck's, the trailer's and the driver's,
+// where it is good for the same states.
 const samePaper = (
   r: string,
   carrierId: string | null = null,
@@ -153,7 +154,12 @@ const samePaper = (
         and s.driver_id is not distinct from ${r}.driver_id and s.carrier_id is not distinct from ${r}.carrier_id)
       or (${r}.carrier_id is null
         and s.truck_id is null and s.trailer_id is null and s.driver_id is null and s.carrier_id is null)`)}
-      ${carrierId ? sql`or (${sql.raw(r)}.carrier_id is null and s.carrier_id = ${carrierId}::uuid)` : sql``})
+      ${
+        carrierId
+          ? sql`or (${sql.raw(r)}.carrier_id is null and s.carrier_id = ${carrierId}::uuid
+        and ${sql.raw(`(s.jurisdictions = '{}' or ${r}.jurisdictions = '{}' or s.jurisdictions @> ${r}.jurisdictions)`)})`
+          : sql``
+      })
     ${sql.raw(`and (s.trip_id is null or s.trip_id is not distinct from ${r}.trip_id)))`)}`;
 
 // A later record of the same paper that runs out later or never: it
@@ -340,21 +346,35 @@ export async function permitBookRecords(
       ),
     )
     .orderBy(asc(complianceRecord.kind), asc(complianceRecord.type), asc(complianceRecord.id));
-  return decorate(db, theCarriersFirst(forBook(rows, clock.today), clock.today));
+  return decorate(db, theCarriersFirst(forBook(rows, clock.today), h.carrierId, clock.today));
 }
 
 // A truck leased to a carrier runs under its authority, so where both hold the
 // same permit or filing the book shows the carrier's and not the company's: an
 // officer handed both would ask which counts. Insurance stays: the company's
-// own policy may cover what the carrier's doesn't.
-function theCarriersFirst<T extends { row: ComplianceRow }>(rows: T[], today: string): T[] {
+// own policy may cover what the carrier's doesn't. So does a permit for one
+// trip, and one for states the carrier's is not good for.
+function theCarriersFirst<T extends { row: ComplianceRow }>(
+  rows: T[],
+  carrierId: string | null,
+  today: string,
+): T[] {
+  if (!carrierId) return rows;
   const paper = (r: ComplianceRow) =>
     [r.kind, r.type, r.type === "other" ? r.name?.toLowerCase() : ""].join("|");
-  const carriers = new Set(
-    rows.filter((r) => r.row.carrierId && (r.row.validFrom ?? "") <= today).map((r) => paper(r.row)),
+  const theirs = rows.flatMap(({ row }) =>
+    row.carrierId === carrierId && !row.tripId && (row.validFrom ?? "") <= today ? [row] : [],
   );
+  const covered = (own: ComplianceRow) =>
+    theirs.some(
+      (r) =>
+        paper(r) === paper(own) &&
+        (!r.jurisdictions.length ||
+          !own.jurisdictions.length ||
+          own.jurisdictions.every((j) => r.jurisdictions.includes(j))),
+    );
   return rows.filter(
-    ({ row }) => row.kind === "insurance" || holderOf(row).kind !== "company" || !carriers.has(paper(row)),
+    ({ row }) => row.kind === "insurance" || row.tripId || holderOf(row).kind !== "company" || !covered(row),
   );
 }
 
@@ -896,10 +916,11 @@ export async function complianceWarnings(
   today: string,
 ): Promise<string[]> {
   const out: string[] = [];
+  // Blocking ones too: dispatch refuses by the lease of today, and this goes by
+  // the one the trip starts under.
   const ranOut = await bearing(tx).where(
     and(
       appliesTo(t),
-      eq(complianceRecord.enforcement, "warn"),
       sql`${sql.raw(R)}.expires_on < ${today}::date`,
       sql`not ${inForceElsewhere(R, today, t.carrierId)}`,
     ),

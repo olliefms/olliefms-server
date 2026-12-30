@@ -302,7 +302,9 @@ const updateRoute = classifyRoute(
       200: { description: "The customer as it is now", content: json(Customer) },
       400: problemResponse("An invalid field (validation)"),
       404: missing,
-      409: problemResponse("An active customer has the name (name-taken), or idempotency-in-progress"),
+      409: problemResponse(
+        "An active customer has the name (name-taken), archiving a carrier with a lease that is not over (lease-state), or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),

@@ -81,6 +81,7 @@ import {
   tripState,
 } from "../http/problems.js";
 import { byInstant, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
+import { addDays } from "../invoices/store.js";
 import { carrierOf, type LeasedTo } from "../leases/on.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
@@ -1035,7 +1036,7 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   // counted on the carrier's authority.
   const held = lease ?? (await carrierOf(tx, row.truckId, today));
   const leaving =
-    held?.endsOn && held.endsOn < lastDay && !(await sameCarrierOn(tx, row.truckId, lastDay, held))
+    held?.endsOn && held.endsOn < lastDay && !(await followed(tx, row.truckId, lastDay, held))
       ? [
           `Truck ${row.truck?.unitNumber ?? ""}: its lease to ${held.carrierName} ends on ${held.endsOn}, before the last appointment`,
         ]
@@ -1043,9 +1044,17 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   return [...expiring, ...overdue, ...records, ...insurance, ...leaving];
 }
 
-// Whether a lease that follows keeps the truck with the same carrier.
-const sameCarrierOn = async (tx: Tx, truckId: string | null, day: string, lease: LeasedTo) =>
-  (await carrierOf(tx, truckId, day))?.carrierId === lease.carrierId;
+// Whether leases that follow on without a gap keep the truck with the same
+// carrier through `day`.
+async function followed(tx: Tx, truckId: string | null, day: string, lease: LeasedTo): Promise<boolean> {
+  let at: LeasedTo = lease;
+  while (at.endsOn && at.endsOn < day) {
+    const next = await carrierOf(tx, truckId, addDays(at.endsOn, 1));
+    if (next?.carrierId !== lease.carrierId) return false;
+    at = next;
+  }
+  return true;
+}
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose
 // own chain leads back to this trip.

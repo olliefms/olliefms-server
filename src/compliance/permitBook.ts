@@ -217,15 +217,18 @@ export async function permitBookOf(
     .where(isNull(complianceRecord.archivedAt))
     .limit(1);
   if (keeps) {
+    // What the carrier had and let run out: the company's own doesn't stand in.
+    const lapsed = carrierId ? await lapsedOfCarrier(db, carrierId, clock.today) : new Set<string>();
     for (const e of EXPECTED) {
       if (e.holder === "truck" && !truckRow) continue;
+      const theirsRanOut = lapsed.has(`${e.kind}|${e.type}`);
       // In force today; for insurance, any policy with that coverage line.
       const held = records.some(
         (r) =>
           (!r.validFrom || r.validFrom <= clock.today) &&
           r.kind === e.kind &&
           (r.type === e.type || (r.kind === "insurance" && r.coverages.some((c) => c.type === e.type))) &&
-          (r.holder.kind === "company" ||
+          ((r.holder.kind === "company" && !theirsRanOut) ||
             r.holder.kind === "carrier" ||
             (e.holder === "truck" && r.holder.id === truckRow?.id)),
       );
@@ -268,6 +271,23 @@ export async function permitBookOf(
         .orderBy(asc(documentPage.documentId), asc(documentPage.position))
     : [];
   return { book: { lease, truck: truckRow ?? null, trailers, drivers, items, missing }, pages };
+}
+
+// The kinds and types of paper a carrier's records of have all run out.
+async function lapsedOfCarrier(db: Pick<Tx, "select">, carrierId: string, today: string) {
+  const rows = await db
+    .select({ kind: complianceRecord.kind, type: complianceRecord.type })
+    .from(complianceRecord)
+    .where(
+      and(
+        eq(complianceRecord.carrierId, carrierId),
+        isNull(complianceRecord.archivedAt),
+        isNull(complianceRecord.tripId),
+      ),
+    )
+    .groupBy(complianceRecord.kind, complianceRecord.type)
+    .having(sql`bool_and(coalesce(${complianceRecord.expiresOn} < ${today}::date, false))`);
+  return new Set(rows.map((r) => `${r.kind}|${r.type}`));
 }
 
 async function leaseFor(db: Pick<Tx, "select">, id: string, endsOn: string | null): Promise<BookLease> {

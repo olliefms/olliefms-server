@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { complianceClock, writerOf } from "../compliance/routes.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { Carrier } from "../customers/fields.js";
 import type { Tx } from "../db/client.js";
@@ -18,7 +18,7 @@ import {
 import { archivedFilter, multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { presentLease } from "../policy/leases.js";
 import {
@@ -89,7 +89,8 @@ const shapes = {
   number: optionalLine(100).optional(),
   endsOn: day("The last day; null: no end agreed").nullable().optional(),
   agreementInCab: z.boolean().optional().openapi({
-    description: "Let the crew see the agreement in their permit book, pay terms included. Default false",
+    description:
+      "Let the crew see the agreement in their permit book, pay terms included. Turning it on needs rates:read. Default false",
   }),
   notes: multiLine(10_000).nullable().optional(),
   documentIds: z.array(idField).max(20).optional().openapi({
@@ -147,6 +148,9 @@ const link = problemResponse(
   "A customer, truck or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
 );
 const written = {
+  403: problemResponse(
+    "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
+  ),
   400: problemResponse("An invalid field (validation)"),
   409: state,
   ...keyResponses,
@@ -224,7 +228,7 @@ const removeRoute = route(
     method: "post",
     path: "/v1/leases/{id}/trucks/{entryId}/remove",
     operationId: "leases.removeTruck",
-    summary: "Take a truck off a lease",
+    summary: "Take a truck off a lease, or change the day it comes off",
     description: `The entry stays as history, with removedOn. ${IDEMPOTENT}`,
     request: {
       params: z.object({ id: z.string(), entryId: z.string() }),
@@ -242,6 +246,10 @@ const removeRoute = route(
 );
 
 type Body = z.infer<typeof Lease>;
+// The agreement says what the carrier pays, so only who may see that shows it to a crew.
+const mayShowAgreement = (c: Context<PrincipalEnv>, p: SignedIn) => {
+  if (!covers(p.scopes, SCOPE.ratesRead)) throw insufficientScope(SCOPE.ratesRead, c.get("scopePrefix"));
+};
 const noSuchLease = () => notFound("Lease not found");
 
 export function mountLeaseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
@@ -296,7 +304,10 @@ export function mountLeaseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   app.openapi(createLeaseRoute, async (c) => {
     const input = c.req.valid("json");
     return c.json(
-      await run(c, 201, (tx, current, clock) => createLease(tx, writerOf(current), input, clock)),
+      await run(c, 201, (tx, current, clock) => {
+        if (input.agreementInCab) mayShowAgreement(c, current);
+        return createLease(tx, writerOf(current), input, clock);
+      }),
       201,
     );
   });
@@ -305,9 +316,13 @@ export function mountLeaseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const id = idOf(c.req.valid("param").id);
     const patch = c.req.valid("json");
     return c.json(
-      await run(c, 200, async (tx, current, clock) =>
-        id ? updateLease(tx, writerOf(current), id, patch, clock) : undefined,
-      ),
+      await run(c, 200, async (tx, current, clock) => {
+        if (!id) return undefined;
+        if (patch.agreementInCab && !(await findLease(tx, id, clock))?.agreementInCab) {
+          mayShowAgreement(c, current);
+        }
+        return updateLease(tx, writerOf(current), id, patch, clock);
+      }),
       200,
     );
   });

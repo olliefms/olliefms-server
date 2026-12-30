@@ -2456,6 +2456,7 @@ Status is derived when read (`statusSql`), never stored, on the fleet's today:
 | (none) | `POST /v1/leases` (`compliance:write`) | by its dates |
 | any | `PATCH` `startsOn`, `endsOn` | by its dates, or refused (LE-I1) |
 | any | `PATCH` `archived: true` | Archived: counts for nothing |
+| any | `PATCH` `agreementInCab: true` without `rates:read` | refused, 403, unless on already |
 | Archived | `PATCH` `archived: false` | by its dates, or refused (LE-I1) |
 | Archived, or `addedOn` after `ends_on` | `POST …/trucks` | refused, 409 `lease-state` |
 
@@ -2463,4 +2464,6 @@ Status is derived when read (`statusSql`), never stored, on the fleet's today:
 - **LE-I2.** Who a truck is leased to is answered by `src/leases/on.ts` alone and stored nowhere.
 - **LE-I3.** Dispatch refuses by the lease on today; warnings go by the one on the trip's first day, and one says when a lease ends before the last appointment and none with the same carrier follows.
 - **LE-I4.** The permit book prints a lease's `lease_statement` documents, and its `lease_agreement` ones only while `agreement_in_cab`.
-- **LE-I5.** `compliance.scan` raises `compliance.expiring` (entity `lease`) before `ends_on` of a lease that a truck not archived is on at its end.
+- **LE-I5.** `compliance.scan` raises `compliance.expiring` (entity `lease`) before `ends_on` of a lease that a truck not archived is on at its end, unless a lease to the same carrier has the truck the day after.
+- **LE-I6.** An entry whose `added_on` is the lease's `starts_on` moves with it. A customer with a lease not over isn't archived (409 `lease-state`).
+- **LE-I7.** A carrier's paper stands in for the company's only when either names no jurisdictions or the carrier's include all of the company's.

@@ -494,6 +494,125 @@ describe("the permit book of a leased truck", () => {
   });
 });
 
+// Each of these was found by a review of the first version.
+describe("leases, the harder cases", () => {
+  const patch = (id: string, body: unknown, h = safety) => send(h, "PATCH", `/v1/leases/${id}`, body);
+  const leasedTo = async (truck: Rec) =>
+    (await ok(send(owner, "GET", `/v1/trucks/${truck.id}`))).leasedTo as Rec | null;
+
+  it("moves the trucks that were on it from the start along with the start", async () => {
+    const c = await carrier("Moving Carrier");
+    const [a, b] = [await newTruck(), await newTruck()];
+    const made = await lease(c.id, { startsOn: days(5), truckIds: [a.id] });
+    await ok(send(safety, "POST", `/v1/leases/${made.id}/trucks`, { truckIds: [b.id], addedOn: days(8) }));
+    const moved = await ok(patch(made.id, { startsOn: days(-1) }));
+    expect((moved.trucks as Rec[]).map((x) => x.addedOn)).toEqual([days(-1), days(8)]);
+    expect(await leasedTo(a)).toMatchObject({ carrierId: c.id });
+    expect(await leasedTo(b)).toBeNull();
+  });
+
+  it("changes the day a truck comes off, unless it is on another lease by then", async () => {
+    const c = await carrier("Leaving Carrier");
+    const next = await carrier("Next Carrier");
+    const truck = await newTruck();
+    const made = await lease(c.id, { truckIds: [truck.id] });
+    const entry = (made.trucks as Rec[])[0]?.id;
+    const off = (body: unknown) => send(safety, "POST", `/v1/leases/${made.id}/trucks/${entry}/remove`, body);
+    await ok(off({ removedOn: days(30) }));
+    expect((await ok(off({ removedOn: days(3) }))).trucks).toMatchObject([{ removedOn: days(3) }]);
+    await lease(next.id, { startsOn: days(3), truckIds: [truck.id] });
+    await refused(off({ removedOn: days(4) }), 409, "lease-state");
+    expect((await ok(off({}))).trucks).toMatchObject([{ removedOn: days(0) }]);
+    await refused(off({}), 409, "lease-state");
+  });
+
+  it("lets only who sees rates show the agreement to a crew", async () => {
+    const c = await carrier("Private Carrier");
+    const made = await lease(c.id);
+    expect((await patch(made.id, { agreementInCab: true })).status).toBe(403);
+    await ok(patch(made.id, { agreementInCab: true }, owner));
+    // One already shown doesn't stop other changes, or turning it off.
+    await ok(patch(made.id, { agreementInCab: true, notes: "x" }));
+    await ok(patch(made.id, { agreementInCab: false }));
+    const body = { carrierId: c.id, startsOn: days(0), agreementInCab: true };
+    expect((await send(safety, "POST", "/v1/leases", body)).status).toBe(403);
+  });
+
+  it("keeps a carrier unarchived while a lease to it runs", async () => {
+    const c = await carrier("Kept Carrier");
+    const made = await lease(c.id);
+    const archive = () => send(owner, "PATCH", `/v1/customers/${c.id}`, { archived: true });
+    await refused(archive(), 409, "lease-state");
+    await ok(patch(made.id, { endsOn: days(-1) }));
+    await ok(archive());
+  });
+
+  it("warns at dispatch by the carrier the trip starts under", async () => {
+    const c = await carrier("Coming Carrier");
+    const truck = await newTruck();
+    await lease(c.id, { startsOn: days(5), truckIds: [truck.id] });
+    await ok(record(safety, { kind: "filing", type: "ucr", carrierId: c.id, expiresOn: days(-20) }), 201);
+    const planned = await trip(truck.id, (await newDriver()).id);
+    const said = ((await ok(dispatch(planned.id))).warnings as string[]).join(" ");
+    expect(said).toMatch(/Coming Carrier: UCR registration ran out/);
+    await undispatch(planned.id);
+  });
+
+  it("does not email certificates in our name for a carrier's policy", async () => {
+    const c = await carrier("Certified Carrier");
+    const policy = await ok(
+      record(safety, { kind: "insurance", type: "general_liability", carrierId: c.id, coverages: [] }),
+      201,
+    );
+    await refused(
+      send(safety, "POST", `/v1/compliance/records/${policy.id}/certificates/send`, {
+        to: ["a@example.com"],
+      }),
+      409,
+      "compliance-state",
+    );
+  });
+
+  it("hides a company permit from the book only for one of the carrier's as good", async () => {
+    const c = await carrier("Permit Carrier");
+    const me = await crew();
+    await lease(c.id, { truckIds: [me.truck.id] });
+    const authority = async (states: string[], more: Record<string, unknown> = {}) =>
+      (
+        await ok(
+          record(safety, {
+            kind: "permit",
+            type: "intrastate_authority",
+            jurisdictions: states,
+            carryInCab: true,
+            ...more,
+          }),
+          201,
+        )
+      ).id;
+    const theirs = await authority(["TX", "OK"], { carrierId: c.id });
+    const ca = await authority(["CA"], { number: "1" });
+    const tx = await authority(["TX"], { number: "2" });
+    // The carrier's fuel tax licence ran out; ours is no answer to that.
+    await ok(
+      record(safety, { kind: "filing", type: "ifta_license", carrierId: c.id, expiresOn: days(-3) }),
+      201,
+    );
+    const ours = await ok(record(safety, { kind: "filing", type: "ifta_license", number: "OWN" }), 201);
+    const book = await ok(send(me.headers, "GET", "/v1/me/permit-book"));
+    const ids = (book.items as Rec[]).map((i) => i.id);
+    expect(ids).toContain(theirs);
+    expect(ids).toContain(ca);
+    expect(ids).not.toContain(tx);
+    expect(book.missing).toContainEqual(
+      expect.objectContaining({ type: "ifta_license", holder: expect.objectContaining({ id: c.id }) }),
+    );
+    for (const id of [ours.id, ca, tx]) {
+      await ok(send(safety, "PATCH", `/v1/compliance/records/${id}`, { archived: true }));
+    }
+  });
+});
+
 describe("reminders", () => {
   it("tells of a lease about to end, and of a carrier's paper only while trucks are leased to it", async () => {
     const c = await carrier("Ending Carrier");
@@ -501,6 +620,10 @@ describe("reminders", () => {
     const truck = await newTruck();
     const made = await lease(c.id, { endsOn: days(7), truckIds: [truck.id] });
     const empty = await lease(c.id, { startsOn: days(-2), endsOn: days(7) });
+    // Renewed: a lease to the same carrier follows the next day.
+    const kept = await newTruck();
+    const renewed = await lease(c.id, { endsOn: days(7), truckIds: [kept.id] });
+    await lease(c.id, { startsOn: days(8), truckIds: [kept.id] });
     const paper = (carrierId: string) =>
       ok(record(safety, { kind: "filing", type: "hazmat_registration", carrierId, expiresOn: days(7) }), 201);
     const counts = await paper(c.id);
@@ -519,6 +642,7 @@ describe("reminders", () => {
     expect((await told(counts.id)).length).toBeGreaterThan(0);
     expect(await told(not.id)).toEqual([]);
     expect(await told(empty.id)).toEqual([]);
+    expect(await told(renewed.id)).toEqual([]);
   });
 });
 

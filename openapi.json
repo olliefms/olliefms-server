@@ -3244,7 +3244,7 @@
               "properties": {
                 "what": {
                   "type": "string",
-                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, loads_shared"
+                  "description": "One of invoices_unpaid, invoices_factored, schedules_not_funded, expenses_to_review, settlements_draft, settlements_unpaid, escrow_held, bills_unpaid, returns_not_filed, defects_open, maintenance_open, compliance_records, leases, loads_shared"
                 },
                 "count": {
                   "type": "integer"
@@ -22494,7 +22494,7 @@
           },
           "agreementInCab": {
             "type": "boolean",
-            "description": "Let the crew see the agreement in their permit book, pay terms included. Default false"
+            "description": "Let the crew see the agreement in their permit book, pay terms included. Turning it on needs rates:read. Default false"
           },
           "notes": {
             "type": ["string", "null"],
@@ -22532,7 +22532,7 @@
           },
           "agreementInCab": {
             "type": "boolean",
-            "description": "Let the crew see the agreement in their permit book, pay terms included. Default false"
+            "description": "Let the crew see the agreement in their permit book, pay terms included. Turning it on needs rates:read. Default false"
           },
           "notes": {
             "type": ["string", "null"],
@@ -67030,7 +67030,7 @@
             }
           },
           "409": {
-            "description": "An active customer has the name (name-taken), or idempotency-in-progress",
+            "description": "An active customer has the name (name-taken), archiving a carrier with a lease that is not over (lease-state), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -113503,15 +113503,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -113528,15 +113520,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -113890,15 +113873,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -113915,15 +113890,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -114153,15 +114119,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "Without the scope, or agreementInCab turned on without rates:read (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -114178,15 +114136,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -114314,7 +114263,7 @@
       "post": {
         "tags": ["leases"],
         "operationId": "leases.removeTruck",
-        "summary": "Take a truck off a lease",
+        "summary": "Take a truck off a lease, or change the day it comes off",
         "description": "The entry stays as history, with removedOn. Accepts Idempotency-Key.",
         "parameters": [
           {

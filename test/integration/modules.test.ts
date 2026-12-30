@@ -260,21 +260,23 @@ describe("module host", () => {
     );
 
     const back = await t.app.request(
-      `/v1/modules/hello/connect/callback?state=${state}&code=abc&account=Acme`,
+      `/v1/modules/hello/connect/callback?state=${state}&code=code-from-provider&account=Acme`,
     );
     expect(back.status).toBe(303);
     expect(back.headers.get("location")).toBe(
       "http://localhost:3000/settings/modules?module=hello&connect=connected",
     );
-    const again = await t.app.request(`/v1/modules/hello/connect/callback?state=${state}&code=abc`);
+    const again = await t.app.request(
+      `/v1/modules/hello/connect/callback?state=${state}&code=code-from-provider`,
+    );
     expect(again.status).toBe(400);
 
     const m = t.modules?.find("hello");
     if (!m || !t.modules) throw new Error("hello not loaded");
-    expect(await t.modules.contextFor(m).credentials()).toEqual({ code: "abc" });
+    expect(await t.modules.contextFor(m).credentials()).toEqual({ code: "code-from-provider" });
     const [row] = await t.db.select().from(moduleState).where(eq(moduleState.name, "hello"));
     expect(row).toMatchObject({ connectionStatus: "connected", connectionAccount: "Acme" });
-    expect(row?.credentials).not.toContain("abc");
+    expect(row?.credentials).not.toContain("code-from-provider");
     const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module connect"));
     expect(audit.at(-1)).toMatchObject({
       result: "ok",

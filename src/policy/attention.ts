@@ -29,6 +29,7 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "trips.create": { all: [SCOPE.tripsWrite] },
   "trips.confirmFor": { all: [SCOPE.tripsWrite] },
   "trips.update": { all: [SCOPE.tripsWrite] },
+  "trips.correctPay": { all: [SCOPE.payWrite] },
   "trips.dispatch": { all: [SCOPE.tripsWrite] },
   "trips.cancel": { all: [SCOPE.tripsWrite] },
   "trips.updateStop": { all: [SCOPE.stopsWrite], own: true },
@@ -57,6 +58,7 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "ifta.returns.file": { all: [SCOPE.iftaWrite] },
   "devices.createPairingCode": { all: [SCOPE.devicesWrite] },
   "devices.revoke": { all: [SCOPE.devicesWrite] },
+  "expenses.review": { all: [SCOPE.expensesReview] },
 };
 
 const READS: Record<Reading, PlainScope> = {
@@ -73,6 +75,7 @@ const READS: Record<Reading, PlainScope> = {
   asset: SCOPE.assetsRead,
   ifta: SCOPE.iftaRead,
   device: SCOPE.devicesRead,
+  expense: SCOPE.expensesRead,
 };
 
 // Setting a load's revenue lines needs rates:write beside the route's scope.
@@ -166,10 +169,12 @@ const SECTION_READS: Record<AttentionSection, readonly PlainScope[]> = {
   billing: [SCOPE.loadsRead],
   maintenance: [SCOPE.maintenanceRead],
   compliance: [SCOPE.complianceRead, SCOPE.driversRead, SCOPE.assetsRead, SCOPE.iftaRead],
+  expenses: [SCOPE.expensesRead],
 };
 const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
   trips: [
     SCOPE.tripsWrite,
+    SCOPE.payWrite,
     SCOPE.stopsWrite,
     SCOPE.checkCallsWrite,
     SCOPE.hosWrite,
@@ -180,6 +185,7 @@ const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
   billing: [SCOPE.loadsInvoice, SCOPE.revenueSettlementsWrite],
   maintenance: [SCOPE.maintenanceWrite],
   compliance: [SCOPE.complianceWrite, SCOPE.driversWrite, SCOPE.assetsWrite, SCOPE.iftaWrite],
+  expenses: [SCOPE.expensesReview],
 };
 // Only trips have an own form: a :self scope elsewhere opens nothing here.
 export const mayHaveSection = (p: SignedIn, section: AttentionSection) => {

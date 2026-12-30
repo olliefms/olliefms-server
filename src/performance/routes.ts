@@ -135,7 +135,7 @@ const getRoute = classifyRoute(
       200: { description: "The figures", content: { "application/json": { schema: PerformanceBody } } },
       400: problemResponse("Days that are out of order, too many or not over yet (validation)"),
       422: problemResponse("Too much to add up in time: ask for fewer days (list-too-slow)"),
-      429: problemResponse("The company is reading many long lists at once (rate-limited)"),
+      429: problemResponse("The company is reading many long lists at once (too-many-requests)"),
     },
   }),
   { kind: "scoped", scopes: SCOPES },

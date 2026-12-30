@@ -51,6 +51,12 @@ the second.
 - **HP11. Limited as a list is** ([list-limits.md](list-limits.md)): each query
   in time, and how many a company runs at once, because many people open their
   home page at the same hour. At most 366 days and 100 parts.
+- **HP12. What a figure lacks can be put right from the needs-attention list.** A
+  load with no charges was there already (`load_rate_missing`). A delivered trip
+  with no miles now is too (`trip_miles_missing`), as far back as the office
+  app's figures reach, unless an approved pay statement counts it, since its
+  miles can't change then. The owner asked for it: a warning beside the figures
+  said that something was missing and led nowhere.
 
 ## What it costs
 

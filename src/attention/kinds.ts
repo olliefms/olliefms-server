@@ -8,7 +8,14 @@ import type { ToConfirm } from "../trips/planChanges.js";
 // item is worked out from the records when asked, so an item goes when its
 // cause does. Who sees one is src/policy/attention.ts's to say.
 
-export const ATTENTION_SECTIONS = ["trips", "loads", "billing", "maintenance", "compliance"] as const;
+export const ATTENTION_SECTIONS = [
+  "trips",
+  "loads",
+  "billing",
+  "maintenance",
+  "compliance",
+  "expenses",
+] as const;
 export type AttentionSection = (typeof ATTENTION_SECTIONS)[number];
 
 // In this order in the list.
@@ -22,6 +29,7 @@ export const ATTENTION_KINDS = {
   trip_unassigned: "trips",
   trip_held: "trips",
   trip_unconfirmed: "trips",
+  trip_miles_missing: "trips",
   tablet_silent: "trips",
   load_uncovered: "loads",
   load_papers_missing: "loads",
@@ -36,6 +44,7 @@ export const ATTENTION_KINDS = {
   compliance_expired: "compliance",
   compliance_expiring: "compliance",
   ifta_return_due: "compliance",
+  expense_to_review: "expenses",
 } as const satisfies Record<string, AttentionSection>;
 // Kinds of a feature the company can switch off (src/features/catalog.ts). The
 // papers of a compliance record are left out where they are read.
@@ -49,6 +58,7 @@ export const KIND_FEATURES: Partial<Record<AttentionKind, Feature>> = {
   maintenance_due_soon: "maintenance",
   defect_open: "maintenance",
   ifta_return_due: "ifta",
+  expense_to_review: "expenses",
 };
 export const kindOn = (kind: AttentionKind, off: FeaturesOff) => {
   const feature = KIND_FEATURES[kind];
@@ -73,6 +83,7 @@ export const SUBJECT_TYPES = [
   "compliance_record",
   "ifta_return",
   "device",
+  "expense",
 ] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 export type Ref = { type: SubjectType; id: string; label: string };
@@ -80,6 +91,7 @@ export type Ref = { type: SubjectType; id: string; label: string };
 // How a trip is known to be late: the appointment has passed with no arrival;
 // the ETA is past it; or a plan from the driver's hours gets there too late.
 export const LATE_BASES = ["passed", "eta", "plan", "best_case"] as const;
+export const MILES = ["loaded", "deadhead"] as const;
 export const COMPLIANCE_ITEMS = [
   "license",
   "medical_card",
@@ -115,6 +127,7 @@ export type Facts = {
   minutesOver?: number;
   toConfirm?: ToConfirm;
   minutesWaiting?: number;
+  missingMiles?: Array<(typeof MILES)[number]>;
   missingDocuments?: string[];
   deliveredAt?: string;
   amount?: number;
@@ -137,6 +150,9 @@ export type Facts = {
   recordType?: string;
   recordName?: string | null;
   quarter?: string;
+  vendor?: string | null;
+  cost?: number;
+  incurredOn?: string;
 };
 
 // What a caller must be able to read to be told of an item.
@@ -153,12 +169,14 @@ export type Reading =
   | typeof DRIVER_KIND
   | "asset"
   | "ifta"
-  | "device";
+  | "device"
+  | "expense";
 
 // The operations that put items right, by operation id. What each asks of its
 // caller is in src/policy/attention.ts, held to the routes by a test.
 export const FIXES = [
   "trips.update",
+  "trips.correctPay",
   "trips.dispatch",
   "trips.cancel",
   "trips.updateStop",
@@ -189,6 +207,7 @@ export const FIXES = [
   "ifta.returns.file",
   "devices.createPairingCode",
   "devices.revoke",
+  "expenses.review",
 ] as const;
 export type Fix = (typeof FIXES)[number];
 
@@ -209,6 +228,7 @@ export const FIX_FEATURES: Partial<Record<Fix, Feature>> = {
   "compliance.records.renew": "compliance",
   "compliance.records.update": "compliance",
   "ifta.returns.file": "ifta",
+  "expenses.review": "expenses",
 };
 
 // An item before anybody is asked about: everything known, for the policy to

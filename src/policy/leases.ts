@@ -46,7 +46,7 @@ const ALL = fields<LeaseView>()(
 );
 const NOTHING = fields<LeaseView>()();
 
-// A writer is shown what it wrote, which is all it gets: the reads ask for compliance:read.
+// A writer is answered with the lease it wrote. The routes that read ask for compliance:read.
 const mask = (p: SignedIn) =>
   hasScope(p.scopes, SCOPE.complianceRead) || hasScope(p.scopes, SCOPE.complianceWrite) ? ALL : NOTHING;
 

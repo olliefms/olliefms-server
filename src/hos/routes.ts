@@ -202,7 +202,7 @@ const Plan = z
   .object({
     verdict: z.enum(PLAN_VERDICTS).openapi({
       description:
-        "late: an appointment is missed. on_time: every one is made with the hours entered. unknown: nothing " +
+        "late: an appointment is missed, by more than the stop's arrivalGrace. on_time: every one is made with the hours entered. unknown: nothing " +
         "says late, but hours, miles or appointments are missing",
     }),
     notice: z.string(),

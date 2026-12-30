@@ -145,6 +145,34 @@ managers and dispatchers hold.
    counting up each year. With your own numbers (often the broker's), a number
    is unique per customer among loads that are not cancelled.
 
+## Customers with loose appointments
+
+Some customers put a set time on every rate confirmation, whether or not the dock
+keeps to it. Enter the time as given, and give the customer an
+`arrivalGraceMinutes` (`PATCH /v1/customers/{id}`): how long after the appointment
+its trucks may come and not be late, up to 10080 minutes (a week).
+
+- A load can have its own, and so can one of its stops; the stop's counts before the
+  load's, and the load's before the customer's. 0 is a strict appointment, and
+  `null` goes back to the next one up. Each stop's `arrivalGrace` says what counts
+  and whose it is.
+- It decides on-time figures, running-late notices, the needs-attention list,
+  hours plans and bonuses. Minutes late are counted from the appointment, not
+  from the end of the grace.
+- It counts for past loads too, as soon as it is set. Bonuses already
+  approved don't change. A bonus not decided yet may.
+- It doesn't change detention pay, which has its own `lateGraceMinutes`
+  ([trips.md](trips.md)).
+- Drivers and the customer's tracking page aren't shown it.
+
+An invoiced load's own can still be changed, its stops' no longer.
+
+Why it works this way: [design/arrival-grace.md](../design/arrival-grace.md).
+Upgrade: migration 0118 adds the three empty columns and changes no row. There is
+no setting for the server, and nothing changes until a grace is set, except that
+stops with the same arrival and departure, mostly moved from v2 with only one of
+the two known, are no longer counted as late or on time.
+
 ## Day to day
 
 - **Changing a load**: a `PATCH` changes only the fields it names. Nothing is

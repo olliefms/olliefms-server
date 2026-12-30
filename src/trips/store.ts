@@ -20,6 +20,7 @@ import type { Tx } from "../db/client.js";
 import {
   type AppointmentKind,
   type CancelReason,
+  customer,
   driver,
   type FacilityContact,
   facility,
@@ -95,6 +96,7 @@ import {
   sharesSettledOn,
 } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
+import { type ArrivalGrace, graceOf } from "./lateness.js";
 import { facilityWarnings, tripNotices } from "./notices.js";
 import { inWindow, tripMatches } from "./search.js";
 
@@ -136,6 +138,8 @@ export type TripStopRecord = TripStopRow & {
   serviceType: ServiceType | null;
   plannedStart: Date | null;
   plannedEnd: Date | null;
+  // How long after its appointment a truck is not late (src/trips/lateness.ts).
+  grace: ArrivalGrace;
   // A load's stop whose appointment is not booked yet.
   unscheduled: boolean;
   loadStop: {
@@ -354,6 +358,9 @@ const stopColumns = {
   loadStopReference: loadStop.reference,
   loadStopLabel: loadStop.label,
   loadStopNotes: loadStop.notes,
+  loadStopGrace: loadStop.arrivalGraceMinutes,
+  loadGrace: load.arrivalGraceMinutes,
+  customerGrace: customer.arrivalGraceMinutes,
   loadId: load.id,
   loadNumber: load.loadNumber,
   loadStatus: load.status,
@@ -392,6 +399,7 @@ export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promis
     .from(tripStop)
     .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
     .leftJoin(load, eq(load.id, loadStop.loadId))
+    .leftJoin(customer, eq(customer.id, load.customerId))
     .innerJoin(facility, eq(facility.id, sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})`))
     .where(inArray(tripStop.tripId, tripIds))
     .orderBy(asc(tripStop.tripId), asc(tripStop.position));
@@ -416,6 +424,7 @@ export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promis
     unscheduled: r.loadStopKind === "to_schedule",
     plannedStart: r.stop.loadStopId ? r.loadStopStart : r.stop.appointmentStart,
     plannedEnd: r.stop.loadStopId ? r.loadStopEnd : r.stop.appointmentEnd,
+    grace: graceOf({ stop: r.loadStopGrace, load: r.loadGrace, customer: r.customerGrace }),
     loadStop:
       r.stop.loadStopId && r.loadId && r.loadNumber && r.loadStatus
         ? {

@@ -244,6 +244,28 @@ describe("the latest start", () => {
     expect(leaveBy(input(), HORIZON)).toBeNull();
     expect(leaveBy(input({ stops: [stop(700, { due: h(10) })] }), HORIZON)).toBeNull();
   });
+
+  it("is late only past a stop's grace, but still aims for the appointment", () => {
+    const loose = (grace: number) => input({ stops: [stop(100, { due: h(1), grace })] });
+    expect(plan(loose(HOUR), HORIZON).stops[0]?.lateBy).toBe(0);
+    expect(plan(loose(HOUR - MINUTE), HORIZON).stops[0]?.lateBy).toBe(HOUR);
+    const strict = leaveBy(input({ stops: [stop(100, { due: h(10) })] }), HORIZON);
+    const eased = leaveBy(input({ stops: [stop(100, { due: h(10), grace: 5 * HOUR })] }), HORIZON);
+    expect(eased?.startAt).toBe(strict?.startAt);
+    // Of two answers to a used-up cycle, the one that makes the appointment.
+    const cycle = (grace: number) =>
+      input({
+        crew: [from({ cycle: 3 * HOUR, recap: Array(8).fill(4 * HOUR) })],
+        stops: [stop(200, { due: h(24), grace }), stop(500)],
+      });
+    expect(plan(cycle(24 * HOUR), HORIZON).stops[0]?.arrive).toBe(plan(cycle(0), HORIZON).stops[0]?.arrive);
+    // Within the grace, but the gate is shut until after it.
+    const opensAt = (n: number) => () => ({ start: h(n), end: h(n + 8) });
+    const shut = (n: number) =>
+      plan(input({ stops: [stop(100, { due: h(1), grace: 2 * HOUR, hours: opensAt(n) })] }), HORIZON);
+    expect(shut(20).stops[0]?.lateBy).toBe(HOUR);
+    expect(shut(2.5).stops[0]?.lateBy).toBe(0);
+  });
 });
 
 it("gives up on a run longer than the days given", () => {

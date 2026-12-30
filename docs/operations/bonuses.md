@@ -53,7 +53,7 @@ a mile with no preventable accident or violation, and on top 1 cent a mile at 95
 | `base` | What it pays when the musts are met |
 | `extras` | What it pays on top, each by itself, at the best step reached |
 | `maxAmount` | The most for one period |
-| `graceMinutes` | How late still counts as on time; 15 when left out |
+| `graceMinutes` | How late still counts as on time; 15 when left out. A stop within its own [grace](loads-and-customers.md#customers-with-loose-appointments) is on time whatever this says |
 | `paperworkHours` | How long after leaving a delivery its POD is on time; 24 when left out |
 
 Pay is `per_mile` (dollars for each mile, loaded and deadhead), `amount` (dollars) or

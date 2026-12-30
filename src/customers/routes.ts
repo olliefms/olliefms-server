@@ -8,7 +8,7 @@ import { DOCUMENT_TYPES, INVOICE_DELIVERY_METHODS, REQUIRABLE_TYPES } from "../d
 import { fleetToday } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { address, addressInput } from "../http/address.js";
-import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
+import { archivedFilter, arrivalGrace, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
@@ -60,6 +60,15 @@ const Customer = z
         "Document types an invoice for this customer needs on the load first (409 documents-missing)",
     }),
     podFromBol: z.boolean().openapi({ description: "A BOL stands in for a missing POD" }),
+    arrivalGraceMinutes: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({
+        description:
+          "How long after an appointment this customer's trucks may come and not be late, unless the load or the " +
+          "stop sets its own. Null: no grace",
+      }),
     invoiceDelivery: z
       .object({
         method: z.enum(INVOICE_DELIVERY_METHODS).nullable().openapi({
@@ -124,6 +133,11 @@ const fieldsIn = {
         "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)",
     }),
   podFromBol: z.boolean(),
+  arrivalGraceMinutes: arrivalGrace.openapi({
+    description:
+      "For a customer whose appointments are loose. Counts for all its loads that set none of their own, past " +
+      "ones too; bonuses already approved stay as they are. Null: no grace",
+  }),
   invoiceDelivery: z
     .object({
       method: z
@@ -161,6 +175,7 @@ const CreateBody = z
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
+    arrivalGraceMinutes: fieldsIn.arrivalGraceMinutes.optional(),
     invoiceDelivery: fieldsIn.invoiceDelivery.optional(),
   })
   .strict()
@@ -179,6 +194,7 @@ const PatchBody = z
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
+    arrivalGraceMinutes: fieldsIn.arrivalGraceMinutes.optional(),
     invoiceDelivery: fieldsIn.invoiceDelivery.optional(),
     archived: z
       .boolean()

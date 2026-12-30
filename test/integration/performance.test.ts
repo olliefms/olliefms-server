@@ -72,6 +72,8 @@ async function run(o: {
   pickup: string;
   delivery: string;
   lateMinutes?: number;
+  // false: only when it left is known.
+  seen?: boolean;
   rate?: number;
   customer?: string;
   miles?: [number, number] | null;
@@ -106,7 +108,7 @@ async function run(o: {
     await ok(
       send(as.owner, "PATCH", `/v1/trips/${trip.id}/stops/${stop.id}`, {
         actualArrival: time,
-        actualDeparture: time,
+        actualDeparture: o.seen === false ? time : new Date(Date.parse(time) + 60_000).toISOString(),
       }),
     );
   return { load, trip };
@@ -203,6 +205,59 @@ describe("GET /v1/performance", () => {
       { id: zenith, name: "Zenith", total: 2000.2, loads: 1, loadsWithoutRevenue: 0 },
       { id: acme, name: "Acme", total: 1000.1, loads: 2, loadsWithoutRevenue: 1 },
     ]);
+  });
+
+  it("lets a customer, a load or a stop have a grace, past stops included, and leaves out arrivals nobody saw", async () => {
+    const { id: loose } = await ok(send(as.owner, "POST", "/v1/customers", { name: "Loose" }), 201);
+    const day = (n: number) => `2026-10-${n}T15:00:00Z`;
+    const one = await run({ pickup: day(10), delivery: day(11), lateMinutes: 90, customer: loose });
+    await run({ pickup: day(12), delivery: day(13), lateMinutes: 91, customer: loose });
+    await run({ pickup: day(14), delivery: day(15), lateMinutes: 600, customer: loose, seen: false });
+    const october = async () =>
+      (await read(as.owner, "from=2026-10-01&to=2026-10-31")).current.work?.deliveries;
+    const lateOf = async () => {
+      const trip = await ok(send(as.owner, "GET", `/v1/trips/${one.trip.id}`));
+      return (trip.stops as Rec[])[1];
+    };
+    expect(await october()).toEqual({ onTime: 0, of: 2 });
+    expect(await lateOf()).toMatchObject({ lateMinutes: 90, arrivalGrace: { minutes: 0, source: null } });
+
+    const customer = await ok(send(as.owner, "PATCH", `/v1/customers/${loose}`, { arrivalGraceMinutes: 90 }));
+    expect(customer.arrivalGraceMinutes).toBe(90);
+    expect(await october()).toEqual({ onTime: 1, of: 2 });
+    expect(await lateOf()).toMatchObject({
+      lateMinutes: 0,
+      arrivalGrace: { minutes: 90, source: "customer" },
+    });
+
+    // The load's own wins, a stop's over that; 0 is a strict one.
+    const set = (path: string, arrivalGraceMinutes: number | null) =>
+      ok(send(as.owner, "PATCH", `/v1/loads/${one.load.id}${path}`, { arrivalGraceMinutes }));
+    await set("", 0);
+    expect(await october()).toEqual({ onTime: 0, of: 2 });
+    const delivery = (one.load.stops as Rec[])[1]?.id;
+    const after = await set(`/stops/${delivery}`, 240);
+    expect(after.arrivalGraceMinutes).toBe(0);
+    expect(after.stops).toMatchObject([
+      { arrivalGraceMinutes: null, arrivalGrace: { minutes: 0, source: "load" } },
+      { arrivalGraceMinutes: 240, arrivalGrace: { minutes: 240, source: "stop" } },
+    ]);
+    expect(await october()).toEqual({ onTime: 1, of: 2 });
+    await set(`/stops/${delivery}`, null);
+    await set("", null);
+    expect(await lateOf()).toMatchObject({ arrivalGrace: { minutes: 90, source: "customer" } });
+
+    // The booked time stays, and bad values are refused.
+    expect((await lateOf())?.appointmentStart).toBe("2026-10-11T08:30:00-05:00");
+    for (const bad of [-1, 10_081, 1.5])
+      await ok(send(as.owner, "PATCH", `/v1/customers/${loose}`, { arrivalGraceMinutes: bad }), 400);
+
+    // Billing doesn't close it: it changes no money.
+    await ok(
+      send(as.owner, "PATCH", `/v1/loads/${one.load.id}`, { rateItems: [{ type: "linehaul", amount: 5 }] }),
+    );
+    await ok(send(as.owner, "POST", "/v1/invoices", { loadId: one.load.id, invoicedOn: "2026-10-20" }), 201);
+    expect((await set("", 30)).arrivalGraceMinutes).toBe(30);
   });
 
   it("counts an administrative load and a truck ordered and not used, and no other cancelled one", async () => {

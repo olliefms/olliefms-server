@@ -9,6 +9,7 @@ import { type FacilityIssue, facilityIssues } from "../facilities/hours.js";
 import { LOAD_KIND, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
 import type { ReviewedLoadSuggestion } from "../routing/legs.js";
+import { type ArrivalGrace, graceOf } from "../trips/lateness.js";
 import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 
@@ -32,6 +33,8 @@ export type StopView = {
   reference: string | null;
   label: string | null;
   notes: string | null;
+  arrivalGraceMinutes: number | null;
+  arrivalGrace: ArrivalGrace;
   facilityIssues: FacilityIssue[];
   trip: {
     id: string;
@@ -67,6 +70,7 @@ export type LoadView = {
   hazmat: boolean;
   specialInstructions: string | null;
   notes: string | null;
+  arrivalGraceMinutes: number | null;
   tags: string[];
   deliveredAt: string | null;
   stops: StopView[];
@@ -98,6 +102,7 @@ const BASE = fields<LoadView>()(
   "hazmat",
   "specialInstructions",
   "notes",
+  "arrivalGraceMinutes",
   "tags",
   "deliveredAt",
   "stops",
@@ -157,6 +162,7 @@ function viewOf(row: LoadRecord, suggested: ReviewedLoadSuggestion | null = null
     hazmat: row.hazmat,
     specialInstructions: row.specialInstructions,
     notes: row.notes,
+    arrivalGraceMinutes: row.arrivalGraceMinutes,
     tags: row.tags,
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     stops: row.stops.map((s) => ({
@@ -172,6 +178,12 @@ function viewOf(row: LoadRecord, suggested: ReviewedLoadSuggestion | null = null
       reference: s.reference,
       label: s.label,
       notes: s.notes,
+      arrivalGraceMinutes: s.arrivalGraceMinutes,
+      arrivalGrace: graceOf({
+        stop: s.arrivalGraceMinutes,
+        load: row.arrivalGraceMinutes,
+        customer: row.customerGrace,
+      }),
       facilityIssues:
         row.status === "cancelled" || s.trip?.actualArrival
           ? []

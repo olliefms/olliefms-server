@@ -36,6 +36,7 @@ export type CustomerInput = {
   // Left out on create: the fleet's default (documentDefaults).
   requiredDocuments?: string[] | undefined;
   podFromBol?: boolean | undefined;
+  arrivalGraceMinutes?: number | null | undefined;
   // How invoices reach it (decision IV1); only the fields given change.
   invoiceDelivery?: InvoiceDeliveryInput | undefined;
 };
@@ -60,7 +61,16 @@ export type CustomerPatch = { [K in keyof CustomerInput]?: CustomerInput[K] | un
   archived?: boolean | undefined;
 };
 
-const PLAIN = ["name", "phone", "paymentTermsDays", "mcNumber", "dotNumber", "notes", "podFromBol"] as const;
+const PLAIN = [
+  "name",
+  "phone",
+  "paymentTermsDays",
+  "mcNumber",
+  "dotNumber",
+  "notes",
+  "podFromBol",
+  "arrivalGraceMinutes",
+] as const;
 
 // The required documents a new customer gets when it names none (review D3):
 // kept in the tenant_setting table, changed through PUT /v1/settings/required-documents.
@@ -163,6 +173,7 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
         notes: input.notes ?? null,
         requiredDocuments: input.requiredDocuments ?? defaults?.requiredDocuments ?? [],
         podFromBol: input.podFromBol ?? defaults?.podFromBol ?? false,
+        arrivalGraceMinutes: input.arrivalGraceMinutes ?? null,
         invoiceDeliveryMethod: input.invoiceDelivery?.method ?? null,
         invoiceAutoSend: input.invoiceDelivery?.autoSend ?? false,
         invoiceAttachments: input.invoiceDelivery?.attachments ?? "combined",

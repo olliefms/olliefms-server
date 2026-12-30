@@ -226,7 +226,7 @@ of which changes the verdict:
 | `closed_on_arrival` | The truck gets there while it is closed, and waits |
 | `outside_hours` | The appointment itself is for when it is closed: check it |
 | `closes_before_done` | It closes before the work there is likely done |
-| `rebook` | Late at a facility that takes trucks by appointment only |
+| `rebook` | Late, past any [grace](loads-and-customers.md#customers-with-loose-appointments), at a facility that takes trucks by appointment only |
 
 `POST /v1/hos/plan` takes a `facilityId` and `type` (`pickup` or `delivery`) on
 each stop, to plan a load not booked yet with that facility's hours and usual

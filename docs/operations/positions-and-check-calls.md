@@ -38,11 +38,13 @@ For whoever sets up and administers an olliefms server. The rules are in
   truck they once sat in, when they are not on the trip now, are stored but
   never move its stops.
 - **Running late**: a stop not yet reached whose ETA is past the end of its
-  appointment window (or its set time) shows `runningLateMinutes`. It is
+  appointment window (or its set time), by more than its
+  [grace](loads-and-customers.md#customers-with-loose-appointments), shows `runningLateMinutes`. It is
   worked out on every read. Once it passes `RUNNING_LATE_NOTIFY_MINUTES`,
   the office gets a `stop.running_late` notification, once while it stays late;
   late again after being back under says so again at most hourly, and a new
-  appointment starts over. A stop late at all, whose facility is closed by its
+  appointment starts over. A grace set or changed doesn't: the needs-attention
+  list goes by it at once, but a stop already notified of is not notified of afresh. A stop late at all, whose facility is closed by its
   ETA, says so whatever the setting ([facilities.md](facilities.md#what-they-do)); a delayed or issue check call notifies
   the office too ([notifications-and-webhooks.md](notifications-and-webhooks.md)).
 - **Provisional time zones**: a new facility without coordinates or a zone

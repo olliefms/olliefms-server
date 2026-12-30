@@ -162,6 +162,7 @@ export async function hoursShortfalls(
         s.place.id,
         s.plannedStart,
         s.plannedEnd,
+        s.grace.minutes,
         s.actualArrival,
         s.actualDeparture,
         s.skippedAt,

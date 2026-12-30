@@ -108,7 +108,7 @@ phone.
 - **At dispatch.** The same, as `warnings` in the answer.
 - **On the road.** A stop whose ETA finds the facility closed shows
   `etaOpensAt`, when it next opens. The `stop.running_late` notification is
-  then sent however few minutes late the truck is, not only past
+  then sent however few minutes past its [grace](loads-and-customers.md#customers-with-loose-appointments) the truck will be served, not only past
   `RUNNING_LATE_NOTIFY_MINUTES`: ten minutes after the gate shuts is a night.
   It carries `opensAt` and `appointmentRequired`. A stop already reported late
   is reported once more when its ETA first slips past closing.

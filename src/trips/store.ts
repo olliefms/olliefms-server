@@ -13,7 +13,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { crewOf, rosterAt } from "../assets/store.js";
-import { insuranceWarnings } from "../compliance/insurance.js";
+import { coversOn, insuranceWarnings } from "../compliance/insurance.js";
 import { lapsedRecords, complianceWarnings as recordWarnings } from "../compliance/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -82,7 +82,7 @@ import {
 } from "../http/problems.js";
 import { byInstant, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
 import { addDays } from "../invoices/store.js";
-import { carrierOf, type LeasedTo } from "../leases/on.js";
+import { carrierOf, type LeasedTo, lastLease } from "../leases/on.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
@@ -1041,6 +1041,14 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
           `Truck ${row.truck?.unitNumber ?? ""}: its lease to ${held.carrierName} ends on ${held.endsOn}, before the last appointment`,
         ]
       : [];
+  // One long over, with no cover of the company's own to run under instead.
+  const left = row.truckId && !held ? await lastLease(tx, row.truckId, from) : null;
+  const ours = { truckId: row.truckId, trailerIds: [], driverIds: on.driverIds, carrierId: null };
+  if (left && !(await coversOn(tx, "auto_liability", from, ours)).length) {
+    leaving.push(
+      `Truck ${row.truck?.unitNumber ?? ""}: its lease to ${left.carrierName} ended on ${left.endedOn}, and no auto liability policy of your own is in force`,
+    );
+  }
   return [...expiring, ...overdue, ...records, ...insurance, ...leaving];
 }
 

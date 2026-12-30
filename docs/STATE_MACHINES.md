@@ -2463,7 +2463,7 @@ Status is derived when read (`statusSql`), never stored, on the fleet's today:
 
 - **LE-I1.** A truck is on a lease on a day when the lease isn't archived, the day is in `starts_on` to `ends_on`, and the entry's `added_on` is on or before it and `removed_on` after it. It is on at most one lease a day (`assertAlone`, checked after each write under the fleet lock; 409 `lease-state`).
 - **LE-I2.** Who a truck is leased to is answered by `src/leases/on.ts` alone and stored nowhere.
-- **LE-I3.** Dispatch refuses by the lease on today; warnings go by the one on the trip's first day, and one says when a lease ends before the last appointment and none with the same carrier follows.
+- **LE-I3.** Dispatch refuses by the lease on today; warnings go by the one on the trip's first day, and one says when a lease ends before the last appointment and none with the same carrier follows. One more names a truck on no lease whose last one ended, while no auto liability of the company's own is in force for it.
 - **LE-I4.** The permit book prints a lease's `lease_statement` documents, and its `lease_agreement` ones only while `agreement_in_cab`.
 - **LE-I5.** `compliance.scan` raises `compliance.expiring` (entity `lease`) before `ends_on` of a lease that a truck not archived is on at its end, unless a lease to the same carrier has the truck the day after.
 - **LE-I6.** An entry whose `added_on` is the lease's `starts_on` moves with it. A customer with a lease not over isn't archived (409 `lease-state`).

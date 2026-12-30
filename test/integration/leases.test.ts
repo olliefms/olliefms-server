@@ -559,6 +559,76 @@ describe("leases, the harder cases", () => {
     await undispatch(planned.id);
   });
 
+  it("warns of a truck off its lease with no liability cover of the company's own", async () => {
+    const c = await carrier("Former Carrier");
+    const truck = await newTruck();
+    const made = await lease(c.id, { truckIds: [truck.id] });
+    const planned = await trip(truck.id, (await newDriver()).id);
+    const said = async (id = planned.id) => {
+      const warnings = ((await ok(dispatch(id))).warnings ?? []) as string[];
+      await undispatch(id);
+      return warnings.filter((w) => /its lease to/.test(w));
+    };
+    expect(await said()).toEqual([]);
+    await ok(patch(made.id, { endsOn: days(-1) }));
+    const warning = `Truck ${truck.unitNumber}: its lease to Former Carrier ended on ${days(-1)}, and no auto liability policy of your own is in force`;
+    expect(await said()).toEqual([warning]);
+    // One never leased to anyone is dispatched without a word.
+    expect(await said((await trip((await newTruck()).id, (await newDriver()).id)).id)).toEqual([]);
+
+    const cover = (more: Record<string, unknown>) =>
+      ok(record(safety, { kind: "insurance", type: "auto_liability", coverages: [], ...more }), 201);
+    // The carrier's own policy is no cover any more, and one yet to start is none yet.
+    await cover({ carrierId: c.id });
+    const later = await cover({ truckId: truck.id, validFrom: days(60) });
+    expect(await said()).toEqual([warning]);
+    await ok(send(safety, "PATCH", `/v1/compliance/records/${later.id}`, { validFrom: days(-1) }));
+    expect(await said()).toEqual([]);
+    await ok(send(safety, "PATCH", `/v1/compliance/records/${later.id}`, { archived: true }));
+    expect(await said()).toEqual([warning]);
+    // Cover as a line of another policy is cover too.
+    const package_ = await cover({
+      type: "general_liability",
+      coverages: [{ type: "auto_liability", limit: 1_000_000 }],
+    });
+    expect(await said()).toEqual([]);
+    await ok(send(safety, "PATCH", `/v1/compliance/records/${package_.id}`, { archived: true }));
+    // Back on a lease, or the old one a mistake.
+    const back = await lease(c.id, { startsOn: days(0), truckIds: [truck.id] });
+    expect(await said()).toEqual([]);
+    await ok(patch(back.id, { archived: true }));
+    await ok(patch(made.id, { archived: true }));
+    expect(await said()).toEqual([]);
+  });
+
+  it("goes by the last day the truck itself was on a lease", async () => {
+    const c = await carrier("Long Haul Carrier");
+    const first = await carrier("Earlier Carrier");
+    const truck = await newTruck();
+    await lease(first.id, { startsOn: days(-90), endsOn: days(-40), truckIds: [truck.id] });
+    const made = await lease(c.id, { truckIds: [truck.id] });
+    const planned = await trip(truck.id, (await newDriver()).id);
+    const said = async () => {
+      const warnings = ((await ok(dispatch(planned.id))).warnings ?? []) as string[];
+      await undispatch(planned.id);
+      return warnings.filter((w) => /its lease to/.test(w));
+    };
+    // Over between today and the trip: said once, by its end.
+    await ok(patch(made.id, { endsOn: days(0) }));
+    expect(await said()).toEqual([expect.stringMatching(/its lease to Long Haul Carrier ends on/)]);
+    await ok(patch(made.id, { endsOn: null }));
+    // Taken off a lease that runs on for others, and put on one for no day at all since.
+    const entry = (made.trucks as Rec[])[0]?.id;
+    const off = (id: string, e: unknown, removedOn: string) =>
+      ok(send(safety, "POST", `/v1/leases/${id}/trucks/${e}/remove`, { removedOn }));
+    await off(made.id, entry, days(-5));
+    const none = await lease(first.id, { startsOn: days(-3), truckIds: [truck.id] });
+    await off(none.id, (none.trucks as Rec[])[0]?.id, days(-3));
+    expect(await said()).toEqual([
+      expect.stringContaining(`its lease to Long Haul Carrier ended on ${days(-6)},`),
+    ]);
+  });
+
   it("does not email certificates in our name for a carrier's policy", async () => {
     const c = await carrier("Certified Carrier");
     const policy = await ok(

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import { carrierLease, carrierLeaseTruck, customer } from "../db/schema/index.js";
 
@@ -48,3 +48,29 @@ export async function leasedTo(
 
 export const carrierOf = async (db: Pick<Tx, "select">, truckId: string | null, day: string) =>
   truckId ? ((await leasedTo(db, [truckId], day)).get(truckId) ?? null) : null;
+
+// The last lease the truck was on that was over before `day`. An archived one
+// was a mistake and doesn't count.
+export async function lastLease(
+  db: Pick<Tx, "select">,
+  truckId: string,
+  day: string,
+): Promise<{ carrierName: string; endedOn: string } | null> {
+  const ended = sql<string>`least(${carrierLease.endsOn}, ${carrierLeaseTruck.removedOn} - 1)`;
+  const [row] = await db
+    .select({ carrierName: customer.name, endedOn: sql<string>`${ended}::text` })
+    .from(carrierLeaseTruck)
+    .innerJoin(carrierLease, eq(carrierLease.id, carrierLeaseTruck.leaseId))
+    .innerJoin(customer, eq(customer.id, carrierLease.carrierId))
+    .where(
+      and(
+        eq(carrierLeaseTruck.truckId, truckId),
+        isNull(carrierLease.archivedAt),
+        sql`${ended} < ${day}::date`,
+        sql`${ended} >= greatest(${carrierLease.startsOn}, ${carrierLeaseTruck.addedOn})`,
+      ),
+    )
+    .orderBy(desc(ended))
+    .limit(1);
+  return row ?? null;
+}

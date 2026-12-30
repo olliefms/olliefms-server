@@ -15,6 +15,11 @@ export const ATTENTION_SECTIONS = [
   "maintenance",
   "compliance",
   "expenses",
+  "driver_pay",
+  "fuel_tax",
+  "accounting",
+  "equipment",
+  "facilities",
 ] as const;
 export type AttentionSection = (typeof ATTENTION_SECTIONS)[number];
 
@@ -30,6 +35,7 @@ export const ATTENTION_KINDS = {
   trip_held: "trips",
   trip_unconfirmed: "trips",
   trip_miles_missing: "trips",
+  trip_dispatch_due: "trips",
   tablet_silent: "trips",
   load_uncovered: "loads",
   load_papers_missing: "loads",
@@ -43,8 +49,16 @@ export const ATTENTION_KINDS = {
   defect_open: "maintenance",
   compliance_expired: "compliance",
   compliance_expiring: "compliance",
-  ifta_return_due: "compliance",
+  ifta_return_due: "fuel_tax",
+  invoice_unsent: "billing",
   expense_to_review: "expenses",
+  settlement_to_approve: "driver_pay",
+  settlement_to_pay: "driver_pay",
+  bonus_to_review: "driver_pay",
+  bill_due: "accounting",
+  bank_lines_to_match: "accounting",
+  trailer_to_check: "equipment",
+  tip_to_review: "facilities",
 } as const satisfies Record<string, AttentionSection>;
 // Kinds of a feature the company can switch off (src/features/catalog.ts). The
 // papers of a compliance record are left out where they are read.
@@ -59,6 +73,13 @@ export const KIND_FEATURES: Partial<Record<AttentionKind, Feature>> = {
   defect_open: "maintenance",
   ifta_return_due: "ifta",
   expense_to_review: "expenses",
+  invoice_unsent: "invoicing",
+  settlement_to_approve: "driver_pay",
+  settlement_to_pay: "driver_pay",
+  bonus_to_review: "driver_pay",
+  bill_due: "accounting",
+  bank_lines_to_match: "accounting",
+  tip_to_review: "driver_tips",
 };
 export const kindOn = (kind: AttentionKind, off: FeaturesOff) => {
   const feature = KIND_FEATURES[kind];
@@ -84,6 +105,11 @@ export const SUBJECT_TYPES = [
   "ifta_return",
   "device",
   "expense",
+  "settlement",
+  "bonus_program",
+  "bill",
+  "bank_account",
+  "facility_tip",
 ] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 export type Ref = { type: SubjectType; id: string; label: string };
@@ -153,6 +179,12 @@ export type Facts = {
   vendor?: string | null;
   cost?: number;
   incurredOn?: string;
+  periodStart?: string;
+  periodEnd?: string;
+  lines?: number;
+  topic?: string;
+  review?: "to_review" | "waiting" | "changed";
+  awardId?: string;
 };
 
 // What a caller must be able to read to be told of an item.
@@ -170,7 +202,10 @@ export type Reading =
   | "asset"
   | "ifta"
   | "device"
-  | "expense";
+  | "expense"
+  | "driver_pay"
+  | "books"
+  | "facility";
 
 // The operations that put items right, by operation id. What each asks of its
 // caller is in src/policy/attention.ts, held to the routes by a test.
@@ -208,6 +243,14 @@ export const FIXES = [
   "devices.createPairingCode",
   "devices.revoke",
   "expenses.review",
+  "settlements.approve",
+  "settlements.pay",
+  "bonusAwards.decide",
+  "bonusAwards.keep",
+  "bonusAwards.undo",
+  "accounting.createBillPayment",
+  "accounting.matchBankLines",
+  "facilityTips.update",
 ] as const;
 export type Fix = (typeof FIXES)[number];
 
@@ -229,6 +272,13 @@ export const FIX_FEATURES: Partial<Record<Fix, Feature>> = {
   "compliance.records.update": "compliance",
   "ifta.returns.file": "ifta",
   "expenses.review": "expenses",
+  "settlements.approve": "driver_pay",
+  "settlements.pay": "driver_pay",
+  "bonusAwards.decide": "driver_pay",
+  "bonusAwards.keep": "driver_pay",
+  "accounting.createBillPayment": "accounting",
+  "accounting.matchBankLines": "accounting",
+  "facilityTips.update": "driver_tips",
 };
 
 // An item before anybody is asked about: everything known, for the policy to
@@ -254,6 +304,9 @@ export type Candidate = {
   // The key of an item that says the same and more: whoever is given that one
   // is not given this.
   unless?: string;
+  // Not for whoever is given another item of the same trip that says how it
+  // goes. That a driver has not confirmed a change says nothing of that.
+  alone?: true;
   // Given in its place to a caller who may not be given this one.
   otherwise?: Candidate;
 };

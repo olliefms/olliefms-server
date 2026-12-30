@@ -49,7 +49,7 @@ const Reference = z
     label: z.string().openapi({
       description:
         "What people call it: a trip, load, invoice or unit number, a name, a record's paper, a quarter. " +
-        "A defect's is its unit's number, a device's the tablet's name, an expense's who was paid, else its category",
+        "A defect's is its unit's number, a device's the tablet's name, an expense's who was paid, else its category, a statement's the driver, a bill's number, a tip's facility",
     }),
   })
   .openapi("AttentionReference");
@@ -152,7 +152,7 @@ const FactsBody = z
     amountPaid: z.number().optional(),
     dueOn: z.string().nullable().optional().openapi({
       description:
-        "YYYY-MM-DD: when an invoice, service or return is due or a paper runs out. Null: due by miles or hours only",
+        "YYYY-MM-DD: when an invoice, bill, service or return is due, a driver is to be paid, or a paper runs out. Null: due by miles or hours only",
     }),
     daysLeft: count.nullable().optional().openapi({ description: "To dueOn; negative once past" }),
     promisedOn: z.string().nullable().optional().openapi({
@@ -180,8 +180,24 @@ const FactsBody = z
     recordType: z.string().optional(),
     recordName: z.string().nullable().optional().openapi({ description: "Given for type other" }),
     quarter: z.string().optional(),
-    vendor: z.string().nullable().optional().openapi({ description: "expense_to_review: who was paid" }),
-    cost: z.number().optional().openapi({ description: "expense_to_review: what the receipt says was paid" }),
+    vendor: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ description: "expense_to_review: who was paid; bill_due: who is to be" }),
+    cost: z.number().optional().openapi({
+      description:
+        "expense_to_review: what the receipt says was paid; settlement_to_pay: the net pay; bonus_to_review: what it comes to; bill_due: what is still owed",
+    }),
+    periodStart: at("settlement_* and bonus_to_review: the first day it is for, YYYY-MM-DD"),
+    periodEnd: at("The last day it is for"),
+    lines: count.optional().openapi({ description: "bank_lines_to_match: how many are not matched yet" }),
+    topic: at("tip_to_review: what it is about, as a facility tip's topic"),
+    review: z.enum(["to_review", "waiting", "changed"]).optional().openapi({
+      description:
+        "bonus_to_review: not decided yet, short of something, or decided and changed since: as GET /v1/bonus-awards/review",
+    }),
+    awardId: at("bonus_to_review, changed: the decision to keep or undo"),
     incurredOn: at("expense_to_review: the day it was spent, YYYY-MM-DD"),
   })
   .openapi("AttentionFacts");
@@ -208,7 +224,7 @@ const Item = z
     related: z.array(Reference).openapi({
       description:
         "What else it touches: a trip's truck, drivers and the load of that stop; a load's or invoice's customer " +
-        "and loads; a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer",
+        "and loads (one never sent: its customer); a defect's unit; a record's holder; a tablet's truck, with its trip under way and drivers; an expense's driver, truck and trailer; a statement's or bonus's driver; a bill's nothing",
     }),
     facts: FactsBody,
     operations: z
@@ -329,11 +345,16 @@ async function itemsFor(deps: AppDeps, p: SignedIn, only: AttentionSection | und
   // Loads and billing are read together: keep only the sections asked for.
   const mine = found.flatMap((c) => {
     const item = presentAttention(p, c);
-    return item ? [{ item, unless: c.unless }] : [];
+    return item ? [{ item, unless: c.unless, alone: c.alone }] : [];
   });
   const keys = new Set(mine.map(({ item }) => item.key));
+  const told = new Set(
+    mine.flatMap(({ item, alone }) => (alone || item.kind === "trip_unconfirmed" ? [] : [item.subject.id])),
+  );
   const items = mine
-    .filter(({ unless }) => !unless || !keys.has(unless))
+    .filter(
+      ({ item, unless, alone }) => !(unless && keys.has(unless)) && !(alone && told.has(item.subject.id)),
+    )
     .map(({ item }) => item)
     .filter((i) => sections.includes(i.section));
   return { sections, items };

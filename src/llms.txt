@@ -1409,7 +1409,8 @@ the last report that lists a defect on that truck or trailer). GET /v1/me/inspec
 `awaitsReview`, `from`, `to`), /{id}, /{id}/pdf, and /checklist (PATCH with `maintenance:write`: own `truck` and `trailer` items,
 `askPreTrip`, `askPostTrip`). Completing a work order or closing a defect is the carrier's certification on the report.
 
-What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance|expenses, `kind`,
+What needs attention: GET /v1/attention (filters `section` trips|loads|billing|maintenance|compliance|expenses|
+driver_pay|fuel_tax|accounting|equipment|facilities, `kind`,
 `urgency` now|today|soon) lists the work that needs this caller, most urgent first; start here when asked "what should
 I do next". Each item has a stable `key`, `kind`, `subject` and `related` records, typed `facts` and `operations`: the
 operation ids, likeliest first, that put it right and that this caller may call. Any signed-in caller may ask and gets

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { forgetPlans, hoursShortfalls } from "../../src/attention/hours.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import {
   iftaProfile,
   invoice,
@@ -268,7 +269,7 @@ describe("trips", () => {
   it("sees from the hours entered that a trip can't make it, only for those who may read hours", async () => {
     const who = await newDriver();
     const trip = await crewed(await loadFor({ pickup: ahead(1), delivery: ahead(14) }), who.id);
-    expect(await about(as.dispatcher, trip.id)).toEqual([]);
+    expect(await about(as.dispatcher, trip.id)).toMatchObject([{ kind: "trip_dispatch_due" }]);
     await ok(
       send(as.dispatcher, "POST", "/v1/hos/hours", {
         driverId: who.id,
@@ -291,6 +292,14 @@ describe("trips", () => {
       },
       operations: ["trips.update", "hos.hours.create", "loads.updateStop"],
     });
+    // It stands in the place of "dispatch it soon", but only for those who get it.
+    expect(await one(as.dispatcher, trip.id, "trip_dispatch_due")).toBeUndefined();
+    const noHours = await accessTokenFor(t, "at-dispatcher", [
+      SCOPE.tripsRead,
+      SCOPE.stopsRead,
+      SCOPE.tripsWrite,
+    ]);
+    expect(await about(noHours.headers, trip.id)).toMatchObject([{ kind: "trip_dispatch_due" }]);
     // Fresh hours change the answer at once: the plan kept is not reused.
     await ok(
       send(as.dispatcher, "POST", "/v1/hos/hours", {
@@ -635,7 +644,7 @@ describe("loads and billing", () => {
       201,
     );
     const inv = await ok(send(as.owner, "POST", "/v1/invoices", { loadId: load.id }), 201);
-    expect(await about(as.owner, inv.id)).toEqual([]);
+    expect(await about(as.owner, inv.id)).toMatchObject([{ kind: "invoice_unsent" }]);
     await t.db
       .update(invoice)
       .set({ invoicedOn: day(-40), dueOn: day(-10) })
@@ -853,8 +862,7 @@ describe("maintenance and compliance", () => {
     await ok(send(as.owner, "PUT", "/v1/ifta/profile", { baseJurisdiction: "TX" }));
     await t.db.update(iftaProfile).set({ createdAt: new Date(ago(24 * 200)) });
     const due = (await list(as.owner)).filter((i) => i.kind === "ifta_return_due");
-    for (const i of due)
-      expect(i).toMatchObject({ operations: ["ifta.returns.file"], section: "compliance" });
+    for (const i of due) expect(i).toMatchObject({ operations: ["ifta.returns.file"], section: "fuel_tax" });
     expect(due.length).toBeGreaterThan(0);
     const quarters = due.map((i) => i.subject.id);
     expect(new Set(quarters).size).toBe(quarters.length);

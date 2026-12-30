@@ -59,6 +59,14 @@ export const FIX_NEEDS: Record<Fix, Need> = {
   "devices.createPairingCode": { all: [SCOPE.devicesWrite] },
   "devices.revoke": { all: [SCOPE.devicesWrite] },
   "expenses.review": { all: [SCOPE.expensesReview] },
+  "settlements.approve": { all: [SCOPE.driverSettlementsWrite] },
+  "settlements.pay": { all: [SCOPE.driverSettlementsWrite] },
+  "bonusAwards.decide": { all: [SCOPE.driverSettlementsWrite] },
+  "bonusAwards.keep": { all: [SCOPE.driverSettlementsWrite] },
+  "bonusAwards.undo": { all: [SCOPE.driverSettlementsWrite] },
+  "accounting.createBillPayment": { all: [SCOPE.accountingWrite] },
+  "accounting.matchBankLines": { all: [SCOPE.accountingWrite] },
+  "facilityTips.update": { all: [SCOPE.facilitiesWrite] },
 };
 
 const READS: Record<Reading, PlainScope> = {
@@ -76,6 +84,9 @@ const READS: Record<Reading, PlainScope> = {
   ifta: SCOPE.iftaRead,
   device: SCOPE.devicesRead,
   expense: SCOPE.expensesRead,
+  driver_pay: SCOPE.driverSettlementsRead,
+  books: SCOPE.accountingRead,
+  facility: SCOPE.facilitiesRead,
 };
 
 // Setting a load's revenue lines needs rates:write beside the route's scope.
@@ -168,8 +179,13 @@ const SECTION_READS: Record<AttentionSection, readonly PlainScope[]> = {
   loads: [SCOPE.loadsRead],
   billing: [SCOPE.loadsRead],
   maintenance: [SCOPE.maintenanceRead],
-  compliance: [SCOPE.complianceRead, SCOPE.driversRead, SCOPE.assetsRead, SCOPE.iftaRead],
+  compliance: [SCOPE.complianceRead, SCOPE.driversRead, SCOPE.assetsRead],
   expenses: [SCOPE.expensesRead],
+  driver_pay: [SCOPE.driverSettlementsRead],
+  fuel_tax: [SCOPE.iftaRead],
+  accounting: [SCOPE.accountingRead],
+  equipment: [SCOPE.assetsRead],
+  facilities: [SCOPE.facilitiesRead],
 };
 const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
   trips: [
@@ -184,8 +200,13 @@ const SECTION_FIXES: Record<AttentionSection, readonly PlainScope[]> = {
   loads: [SCOPE.tripsWrite, SCOPE.loadsWrite, SCOPE.loadsCancel, SCOPE.blobsWrite],
   billing: [SCOPE.loadsInvoice, SCOPE.revenueSettlementsWrite],
   maintenance: [SCOPE.maintenanceWrite],
-  compliance: [SCOPE.complianceWrite, SCOPE.driversWrite, SCOPE.assetsWrite, SCOPE.iftaWrite],
+  compliance: [SCOPE.complianceWrite, SCOPE.driversWrite, SCOPE.assetsWrite],
   expenses: [SCOPE.expensesReview],
+  driver_pay: [SCOPE.driverSettlementsWrite],
+  fuel_tax: [SCOPE.iftaWrite],
+  accounting: [SCOPE.accountingWrite],
+  equipment: [SCOPE.assetsWrite],
+  facilities: [SCOPE.facilitiesWrite],
 };
 // Only trips have an own form: a :self scope elsewhere opens nothing here.
 export const mayHaveSection = (p: SignedIn, section: AttentionSection) => {

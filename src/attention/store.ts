@@ -35,7 +35,6 @@ import type { FeaturesOff } from "../features/catalog.js";
 import { featuresOff } from "../features/store.js";
 import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
-import { midnights } from "../hos/rules.js";
 import { unfiledReturns } from "../ifta/due.js";
 import { formatInZone } from "../loads/time.js";
 import { dueItems } from "../maintenance/due.js";
@@ -48,6 +47,7 @@ import { waitingTrips } from "../trips/plans.js";
 import { lateToOpen, pastDueMinutes } from "../trips/site.js";
 import { stopsOf, type TripStopRecord } from "../trips/store.js";
 import { certainlyLate } from "./certain.js";
+import { dayOver, daysBetween } from "./days.js";
 import { type HoursTrip, hoursShortfalls, type Shortfall } from "./hours.js";
 import {
   type AttentionSection,
@@ -58,6 +58,15 @@ import {
   type Ref,
   type Urgency,
 } from "./kinds.js";
+import {
+  bankItems,
+  billItems,
+  bonusItems,
+  statementsToSettle,
+  tipItems,
+  trailerItems,
+  unsentInvoices,
+} from "./office.js";
 import { latestOf, pairedTablets, quietSince, type Tablet } from "./tablets.js";
 
 // What needs attention, worked out from the records now (docs/STATE_MACHINES.md
@@ -69,7 +78,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-type Ctx = {
+export type Ctx = {
   db: Db;
   now: Date;
   zone: string;
@@ -90,17 +99,6 @@ const minutesSince = (from: Date | number, now: Date) => Math.floor((now.getTime
 // hours, today when it comes before the fleet's day is out.
 const byWhen = (at: number, ctx: Ctx): Urgency =>
   at <= ctx.now.getTime() + 4 * HOUR ? "now" : at < ctx.dayEnds ? "today" : "soon";
-
-const daysBetween = (from: string, to: string) =>
-  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
-
-// The moment a day is over where the fleet is: when something due that day is late.
-function dayOver(day: string, zone: string): Date {
-  const noon = Date.parse(`${day}T12:00:00Z`);
-  const next = new Date(noon + DAY).toISOString().slice(0, 10);
-  const start = midnights(noon, 3, zone).find((at) => formatInZone(new Date(at), zone).startsWith(next));
-  return new Date(start ?? noon + DAY / 2);
-}
 
 // ---- trips ----
 
@@ -249,6 +247,9 @@ export function workSince(
   return times.length ? new Date(Math.max(t.dispatchedAt?.getTime() ?? 0, Math.min(...times))) : null;
 }
 
+// So long before its first stop a trip with truck and driver should be dispatched.
+const DISPATCH_BEFORE = 4 * HOUR;
+
 async function tripItems(ctx: Ctx): Promise<Candidate[]> {
   const { db, now, tunables } = ctx;
   const trips = await openTrips(db, ctx.trips);
@@ -337,7 +338,10 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
     underWay(t) ? {} : { officeOnly: ["trips.updateStop"] };
   for (const t of trips) {
     const { at, ahead } = progress(t.stops);
-    type Said = Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">;
+    type Said = Pick<
+      Candidate,
+      "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly" | "alone"
+    >;
     const itemOf = (c: Said, stop: TripStopRecord, reads: Candidate["reads"] = []): Candidate => {
       const related: Ref[] = [];
       if (t.truckId) related.push({ type: "truck", id: t.truckId, label: t.unitNumber ?? "" });
@@ -513,6 +517,24 @@ async function tripItems(ctx: Ctx): Promise<Candidate[]> {
           fixes: ["checkCalls.create", "trips.updateStop"],
         },
         next,
+      );
+    }
+
+    // Nearly time to go. A yard it starts from has no appointment.
+    const first = ahead.find((s) => s.eta ?? s.plannedStart);
+    const starts = first && (first.eta ?? first.plannedStart);
+    if (t.status === "assigned" && starts && starts.getTime() < now.getTime() + DISPATCH_BEFORE && free(t)) {
+      add(
+        {
+          kind: "trip_dispatch_due",
+          key: `trip_dispatch_due:${t.id}`,
+          urgency: "now",
+          dueAt: starts,
+          facts: stopFacts(first),
+          fixes: ["trips.dispatch", "trips.update"],
+          alone: true,
+        },
+        first,
       );
     }
   }
@@ -1024,19 +1046,6 @@ async function complianceSection(ctx: Ctx): Promise<Candidate[]> {
       },
     });
   }
-  for (const r of await unfiledReturns(db, today)) {
-    out.push({
-      kind: "ifta_return_due",
-      key: `ifta_return_due:${r.quarter}`,
-      urgency: r.daysLeft < 0 ? "now" : r.daysLeft <= 3 ? "today" : "soon",
-      dueAt: dayOver(r.dueOn, zone),
-      subject: { type: "ifta_return", id: r.quarter, label: r.quarter },
-      related: [],
-      facts: { quarter: r.quarter, dueOn: r.dueOn, daysLeft: r.daysLeft },
-      reads: ["ifta"],
-      fixes: ["ifta.returns.file"],
-    });
-  }
   return out;
 }
 
@@ -1185,6 +1194,26 @@ async function milesItems(ctx: Ctx): Promise<Candidate[]> {
   }));
 }
 
+// ---- fuel tax ----
+
+async function fuelTaxItems({ db, today, zone }: Ctx): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  for (const r of await unfiledReturns(db, today)) {
+    out.push({
+      kind: "ifta_return_due",
+      key: `ifta_return_due:${r.quarter}`,
+      urgency: r.daysLeft < 0 ? "now" : r.daysLeft <= 3 ? "today" : "soon",
+      dueAt: dayOver(r.dueOn, zone),
+      subject: { type: "ifta_return", id: r.quarter, label: r.quarter },
+      related: [],
+      facts: { quarter: r.quarter, dueOn: r.dueOn, daysLeft: r.daysLeft },
+      reads: ["ifta"],
+      fixes: ["ifta.returns.file"],
+    });
+  }
+  return out;
+}
+
 // ---- expenses to review ----
 
 // The longest waiting first; past this many the count stops.
@@ -1258,10 +1287,18 @@ export async function needsAttention(
   if (want.has("trips"))
     out.push(...(await tripItems(ctx)), ...(await unconfirmedItems(ctx)), ...(await milesItems(ctx)));
   if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
-  if (want.has("billing")) out.push(...(await invoiceItems(ctx)), ...(await statementItems(ctx)));
+  if (want.has("billing"))
+    out.push(...(await invoiceItems(ctx)), ...(await unsentInvoices(ctx)), ...(await statementItems(ctx)));
   if (want.has("maintenance") && !off.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
   if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
   if (want.has("expenses") && !off.has("expenses")) out.push(...(await expenseItems(ctx)));
+  if (want.has("fuel_tax") && !off.has("ifta")) out.push(...(await fuelTaxItems(ctx)));
+  if (want.has("driver_pay") && !off.has("driver_pay"))
+    out.push(...(await statementsToSettle(ctx)), ...(await bonusItems(ctx)));
+  if (want.has("accounting") && !off.has("accounting"))
+    out.push(...(await billItems(ctx)), ...(await bankItems(ctx)));
+  if (want.has("equipment")) out.push(...(await trailerItems(ctx)));
+  if (want.has("facilities") && !off.has("driver_tips")) out.push(...(await tipItems(ctx)));
   if (!off.size) return out;
   // Nothing of a feature that is off, nor a way to put things right in one.
   return out.flatMap((c) => {

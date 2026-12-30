@@ -210,6 +210,9 @@ describe("needs-attention sections", () => {
     expect(sectionOn("billing", off("invoicing", "receivables", "carrier_statements"))).toBe(false);
     expect(sectionOn("expenses", off("expenses"))).toBe(false);
     expect(sectionOn("trips", off(...FEATURE_NAMES))).toBe(true);
-    expect(sectionOn("compliance", off(...FEATURE_NAMES))).toBe(true);
+    for (const section of ["compliance", "equipment"] as const)
+      expect(sectionOn(section, off(...FEATURE_NAMES)), section).toBe(true);
+    for (const section of ["driver_pay", "fuel_tax", "accounting", "facilities"] as const)
+      expect(sectionOn(section, off(...FEATURE_NAMES)), section).toBe(false);
   });
 });

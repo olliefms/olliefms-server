@@ -1,6 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { type CarrierProfile, carrierProfileOf } from "../customers/carrier.js";
 import { billingAddressOf, CUSTOMER_KIND, type CustomerRow } from "../customers/store.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
@@ -34,6 +35,7 @@ export type CustomerView = {
   creditExposure: CreditExposure | null;
   mcNumber: string | null;
   dotNumber: string | null;
+  carrier: CarrierProfile | null;
   notes: string | null;
   requiredDocuments: string[];
   podFromBol: boolean;
@@ -63,6 +65,7 @@ const ALL = fields<CustomerView>()(
   "creditLimit",
   "mcNumber",
   "dotNumber",
+  "carrier",
   "notes",
   "requiredDocuments",
   "podFromBol",
@@ -114,6 +117,7 @@ function viewOf(row: CustomerRow, exposure: Exposure | undefined): CustomerView 
     creditExposure: exposureView(row, exposure),
     mcNumber: row.mcNumber,
     dotNumber: row.dotNumber,
+    carrier: carrierProfileOf(row),
     notes: row.notes,
     requiredDocuments: row.requiredDocuments,
     podFromBol: row.podFromBol,

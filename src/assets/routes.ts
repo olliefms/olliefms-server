@@ -102,6 +102,15 @@ const Truck = z
       .nullable()
       .openapi({ description: "Registered gross (combined) weight in pounds" }),
     sleeperBerth: z.boolean().nullable().openapi({ description: SLEEPER_BERTH }),
+    leasedTo: z
+      .object({
+        leaseId: z.string(),
+        carrierId: z.string(),
+        carrierName: z.string(),
+        endsOn: z.string().nullable().openapi({ description: "Its last day on the lease, when one is set" }),
+      })
+      .nullable()
+      .openapi({ description: "The carrier it is leased to today (GET /v1/leases); null: none" }),
     driverIds: z.array(z.string()).openapi({
       description: `The drivers seated in it now, none, one, or a team of ${MAX_SEATED}: in the order they were seated, and drivers seated together in id order`,
     }),
@@ -323,6 +332,7 @@ const listQuery = listParamsSchema.extend({
 });
 const TruckListQuery = listQuery.extend({
   ownership: z.enum(TRUCK_OWNERSHIPS).optional().openapi({ description: "Only trucks owned this way" }),
+  carrierId: idField.optional().openapi({ description: "Only trucks leased to this carrier today" }),
 });
 const TrailerListQuery = listQuery.extend({
   type: trailerType.optional(),

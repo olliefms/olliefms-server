@@ -109,7 +109,11 @@ export async function putProfile(tx: Tx, actor: SignedIn, input: ProfileInput, n
   }
   if (input.licenseRecordId) {
     const [rec] = await tx
-      .select({ type: complianceRecord.type, archivedAt: complianceRecord.archivedAt })
+      .select({
+        type: complianceRecord.type,
+        archivedAt: complianceRecord.archivedAt,
+        carrierId: complianceRecord.carrierId,
+      })
       .from(complianceRecord)
       .where(eq(complianceRecord.id, input.licenseRecordId))
       .for("share");
@@ -117,6 +121,9 @@ export async function putProfile(tx: Tx, actor: SignedIn, input: ProfileInput, n
       throw unavailable("licenseRecordId", "No IFTA licence compliance record has this id");
     }
     if (rec.archivedAt) throw unavailable("licenseRecordId", "The IFTA licence record is archived");
+    if (rec.carrierId) {
+      throw unavailable("licenseRecordId", "That licence is a carrier's; the return is filed under your own");
+    }
   }
   // One row per tenant: the unique index serialises two first writes.
   const [before] = await tx.select().from(iftaProfile).for("update");

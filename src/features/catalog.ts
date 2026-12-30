@@ -45,7 +45,7 @@ export const FEATURES = {
   },
   compliance: {
     summary:
-      "Permits, filings and insurance records. Driver licences, medical cards, registrations and annual " +
+      "Permits, filings, insurance records and leases to carriers. Driver licences, medical cards, registrations and annual " +
       "inspections are always watched",
   },
   hours_of_service: { summary: "Drivers' available hours and trip plans that keep to them" },
@@ -110,6 +110,7 @@ const ROUTES: ReadonlyArray<readonly [path: string, feature: Feature]> = [
   ["/v1/maintenance", "maintenance"],
   ["/v1/me/defects", "maintenance"],
   ["/v1/compliance", "compliance"],
+  ["/v1/leases", "compliance"],
   ["/v1/customers/*/insurance-requirements", "compliance"],
   ["/v1/customers/*/insurance-check", "compliance"],
   ["/v1/hos", "hours_of_service"],

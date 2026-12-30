@@ -29,6 +29,7 @@ import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page, pageSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
+import { carrierOf } from "../leases/on.js";
 import { presentCompliance } from "../policy/compliance.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDocument } from "../policy/documents.js";
@@ -184,6 +185,9 @@ const CreateBody = z
     truckId: idField.optional(),
     trailerId: idField.optional(),
     driverId: idField.optional(),
+    carrierId: idField.optional().openapi({
+      description: "A carrier the company is leased to (a customer): counts for every truck leased to it",
+    }),
     ...optionalShapes,
   })
   .strict()
@@ -202,10 +206,15 @@ const ListQuery = listParamsSchema.extend({
   kind: z.enum(COMPLIANCE_KINDS).optional(),
   type: z.enum(COMPLIANCE_TYPES).optional(),
   status: z.enum(COMPLIANCE_STATUSES).optional(),
-  company: bool.openapi({ description: "true: the company's own (no truck, trailer or driver)" }),
+  company: bool.openapi({ description: "true: the company's own (no truck, trailer, driver or carrier)" }),
   truckId: idField.optional(),
   trailerId: idField.optional(),
   driverId: idField.optional(),
+  carrierId: idField.optional().openapi({ description: "Held by this carrier (a customer)" }),
+  forTruckId: idField.optional().openapi({
+    description:
+      "What counts for this truck today: its own, the company's, and those of the carrier it is leased to",
+  }),
   tripId: idField.optional(),
   expiresBy: day("Runs out on or before").optional(),
   archived: z.enum(["false", "true", "any"]).default("false"),
@@ -242,7 +251,7 @@ const route = <T extends Parameters<typeof createRoute>[0]>(r: T, scope: Scope) 
 const one = (description: string) => ({ description, content: json(Record_) });
 const missing = problemResponse("No such record (not-found)");
 const linkProblem = problemResponse(
-  "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+  "A truck, trailer, driver, carrier, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
 );
 
 const typesRoute = route(
@@ -293,7 +302,7 @@ const createRecordRoute = route(
     operationId: "compliance.records.create",
     summary: "Record a permit, filing or insurance policy",
     description:
-      "Held by the company (name no holder), or by one truckId, trailerId or driverId, as the type allows " +
+      "Held by the company (name no holder), or by one truckId, trailerId, driverId or carrierId, as the type allows " +
       "(GET /v1/compliance/types); the holder never changes. carryInCab and enforcement default from the type. " +
       `Insurance fields and coverages are for kind insurance only. ${IDEMPOTENT}`,
     request: { body: { content: json(CreateBody), required: true } },
@@ -605,7 +614,8 @@ const checkRoute = customerRoute(
     operationId: "customers.insuranceCheck",
     summary: "Whether the fleet's policies meet a customer's insurance requirements",
     description:
-      "On a day (default today), counting the company's policies and those of the truck, trailer or driver given.",
+      "On a day (default today), counting the company's policies, those of the truck, trailer or driver given, and those of the carrier the " +
+      "truck is leased to.",
     request: { params: Id, query: CheckQuery },
     responses: {
       200: { description: "The check", content: json(Check_) },
@@ -621,7 +631,7 @@ const entryBody = (e: ScheduleEntry) => ({ ...e, createdAt: e.createdAt.toISOStr
 type Body = z.infer<typeof Record_>;
 const noSuchRecord = () => notFound("Compliance record not found");
 
-const writerOf = (current: SignedIn): ComplianceWriter => ({
+export const writerOf = (current: SignedIn): ComplianceWriter => ({
   actor: current,
   mayAttach: async (tx, documentId) => {
     const doc = await findDocument(tx, documentId);
@@ -636,7 +646,16 @@ export async function complianceClock(tx: Pick<Tx, "select">, now = new Date()):
 }
 
 const toFields = (input: Record<string, unknown>): ComplianceFields => {
-  const { kind: _k, type: _y, truckId: _t, trailerId: _r, driverId: _d, coverages, ...rest } = input;
+  const {
+    kind: _k,
+    type: _y,
+    truckId: _t,
+    trailerId: _r,
+    driverId: _d,
+    carrierId: _c,
+    coverages,
+    ...rest
+  } = input;
   return {
     ...(rest as ComplianceFields),
     ...(coverages === undefined
@@ -683,8 +702,9 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const q = c.req.valid("query");
-    const rows = await deps.db.transaction(async (tx) =>
-      listComplianceRecords(
+    const rows = await deps.db.transaction(async (tx) => {
+      const clock = await complianceClock(tx);
+      return listComplianceRecords(
         tx,
         {
           limit: q.limit,
@@ -697,14 +717,21 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
           truckId: q.truckId,
           trailerId: q.trailerId,
           driverId: q.driverId,
+          carrierId: q.carrierId,
+          forTruck: q.forTruckId
+            ? {
+                truckId: q.forTruckId,
+                carrierId: (await carrierOf(tx, q.forTruckId, clock.today))?.carrierId ?? null,
+              }
+            : undefined,
           tripId: q.tripId,
           expiresBy: q.expiresBy,
           archived: q.archived,
           ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
         },
-        await complianceClock(tx),
-      ),
-    );
+        clock,
+      );
+    });
     const { items, ...more } = page(rows, q.limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentCompliance(p, row) as Body), ...more }, 200);
   });
@@ -732,6 +759,7 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
           truckId: input.truckId,
           trailerId: input.trailerId,
           driverId: input.driverId,
+          carrierId: input.carrierId,
         },
         clock,
       ),
@@ -921,6 +949,7 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
             truckId: q.truckId ?? null,
             trailerIds: q.trailerId ? [q.trailerId] : [],
             driverIds: q.driverId ? [q.driverId] : [],
+            carrierId: (await carrierOf(tx, q.truckId ?? null, on))?.carrierId ?? null,
           });
           return { customerId: id, on, met: items.every((i) => i.met), items };
         })

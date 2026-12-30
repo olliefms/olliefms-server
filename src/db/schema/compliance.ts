@@ -23,7 +23,7 @@ import { trip } from "./trip.js";
 
 // Permits, filings and insurance policies (decisions PI1-PI15): one record
 // for every paper a carrier must hold and renew, issued to the company, a
-// truck, a trailer or a driver. src/compliance/store.ts writes both tables.
+// truck, a trailer, a driver or a carrier it is leased to. src/compliance/store.ts writes both tables.
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -116,6 +116,9 @@ export const complianceRecord = pgTable(
     truckId: uuid("truck_id").references(() => truck.id),
     trailerId: uuid("trailer_id").references(() => trailer.id),
     driverId: uuid("driver_id").references(() => driver.id),
+    // A carrier the company is leased to: its paper counts for every truck
+    // leased to it (src/leases).
+    carrierId: uuid("carrier_id").references(() => customer.id),
     // A permit for one move (oversize, trip or fuel permit).
     tripId: uuid("trip_id").references(() => trip.id),
     validFrom: date("valid_from", { mode: "string" }),
@@ -154,6 +157,7 @@ export const complianceRecord = pgTable(
     index("compliance_record_truck_idx").on(t.truckId).where(sql`${t.truckId} is not null`),
     index("compliance_record_trailer_idx").on(t.trailerId).where(sql`${t.trailerId} is not null`),
     index("compliance_record_driver_idx").on(t.driverId).where(sql`${t.driverId} is not null`),
+    index("compliance_record_carrier_idx").on(t.carrierId).where(sql`${t.carrierId} is not null`),
     index("compliance_record_trip_idx").on(t.tripId).where(sql`${t.tripId} is not null`),
     check("compliance_record_kind_known", sql`${t.kind} in (${listOf(COMPLIANCE_KINDS)})`),
     check("compliance_record_type_known", sql`${t.type} in (${listOf(COMPLIANCE_TYPES)})`),
@@ -163,7 +167,7 @@ export const complianceRecord = pgTable(
     ),
     check(
       "compliance_record_one_holder",
-      sql`num_nonnulls(${t.truckId}, ${t.trailerId}, ${t.driverId}) <= 1`,
+      sql`num_nonnulls(${t.truckId}, ${t.trailerId}, ${t.driverId}, ${t.carrierId}) <= 1`,
     ),
     check(
       "compliance_record_dates",

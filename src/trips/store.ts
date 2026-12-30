@@ -81,6 +81,7 @@ import {
   tripState,
 } from "../http/problems.js";
 import { byInstant, naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
+import { carrierOf, type LeasedTo } from "../leases/on.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { NO_PAY_RATES, type PayRatesPatch, payRateChanges, payRatesOf } from "../pay/rates.js";
@@ -867,7 +868,13 @@ async function assertDispatchable(tx: Tx, row: TripRow) {
     ...((await featureOn(tx, "compliance"))
       ? await lapsedRecords(
           tx,
-          { tripId: row.id, truckId: row.truckId, trailerIds, driverIds: ownersOf(row).driverIds },
+          {
+            tripId: row.id,
+            truckId: row.truckId,
+            trailerIds,
+            driverIds: ownersOf(row).driverIds,
+            carrierId: (await carrierOf(tx, row.truckId, today))?.carrierId ?? null,
+          },
           today,
         )
       : []),
@@ -998,15 +1005,19 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   const live = row.stops.filter((s) => s.skippedAt === null);
   const first = live.find((s) => s.plannedStart ?? s.plannedEnd);
   const firstAt = first ? ((first.plannedStart ?? first.plannedEnd) as Date) : null;
+  const today = await fleetToday(tx, new Date());
+  const firstDay =
+    first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null;
+  const from = firstDay && firstDay > today ? firstDay : today;
+  // Under whose papers it runs: the carrier it is leased to as the trip starts.
+  const lease = await carrierOf(tx, row.truckId, from);
   const on = {
     tripId: row.id,
     truckId: row.truckId,
     trailerIds: row.trailers.map((t) => t.id),
     driverIds: ownersOf(row).driverIds,
+    carrierId: lease?.carrierId ?? null,
   };
-  const firstDay =
-    first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null;
-  const today = await fleetToday(tx, new Date());
   const records = await recordWarnings(
     tx,
     on,
@@ -1019,10 +1030,22 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
     today,
   );
   // Insurance: schedules, owner-operators, cargo value, hazmat, customers (PI16-PI18).
-  const from = firstDay && firstDay > today ? firstDay : today;
   const insurance = await insuranceWarnings(tx, on, from, lastDay > from ? lastDay : from);
-  return [...expiring, ...overdue, ...records, ...insurance];
+  // One that ends before the trip starts is said too: who booked it may have
+  // counted on the carrier's authority.
+  const held = lease ?? (await carrierOf(tx, row.truckId, today));
+  const leaving =
+    held?.endsOn && held.endsOn < lastDay && !(await sameCarrierOn(tx, row.truckId, lastDay, held))
+      ? [
+          `Truck ${row.truck?.unitNumber ?? ""}: its lease to ${held.carrierName} ends on ${held.endsOn}, before the last appointment`,
+        ]
+      : [];
+  return [...expiring, ...overdue, ...records, ...insurance, ...leaving];
 }
+
+// Whether a lease that follows keeps the truck with the same carrier.
+const sameCarrierOn = async (tx: Tx, truckId: string | null, day: string, lease: LeasedTo) =>
+  (await carrierOf(tx, truckId, day))?.carrierId === lease.carrierId;
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose
 // own chain leads back to this trip.

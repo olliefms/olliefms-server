@@ -22,7 +22,7 @@ roles come from an external identity provider, look at who holds `revenue-settle
 
 ## Before you start
 
-- Have the carrier as a customer, and its loads under it, with the carrier's freight bill
+- Have the carrier as a customer (its details, the [lease](leases.md) and its permits go with it), and its loads under it, with the carrier's freight bill
   number as the customer's reference.
 - Enter as revenue on a load what the carrier should pay **you**, after its share. That is
   what the statement is compared with.

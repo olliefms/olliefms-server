@@ -1006,7 +1006,15 @@ function paperOf(i: ComplianceItem): Pick<Candidate, "subject" | "related" | "re
       const holder = i.record?.holder;
       return {
         subject: { type: "compliance_record", id: i.id, label: i.itemLabel },
-        related: holder ? [{ type: holder.kind, id: holder.id, label: holder.label }] : [],
+        related: holder
+          ? [
+              {
+                type: holder.kind === "carrier" ? "customer" : holder.kind,
+                id: holder.id,
+                label: holder.label,
+              },
+            ]
+          : [],
         reads: ["compliance"],
         fixes: ["compliance.records.renew", "compliance.records.update"],
       };

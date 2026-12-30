@@ -14,11 +14,12 @@ live, and how to look into one.
   `scale_ticket`, `fuel_receipt`, `toll_receipt`, `parking_receipt`,
   `receipt` (repairs, parts and supplies bought on the road), `accessorial`,
   `invoice_backup`, `permit`, `registration`, `insurance`, `inspection`,
-  `ifta`, `license`, `medical_card`, `manual`, `policy`, `photo` (a picture
+  `ifta`, `license`, `medical_card`, `manual`, `policy`, `lease_agreement` and
+  `lease_statement` (a [lease to a carrier](leases.md)), `photo` (a picture
   of a defect or damage), `other`.
 - **Links** say what a document is about: any number of loads, load stops,
   trips, trip stops, drivers, trucks, trailers, customers, expenses,
-  maintenance records and defects. One BOL that
+  maintenance records, defects and leases. One BOL that
   covers two loads is stored once and linked to both. Each link is a real
   foreign key, so a link never names a record that is gone.
 - **Pages** are PDF, JPEG, PNG, HEIC, WebP or TIFF, told by the file's own
@@ -57,7 +58,7 @@ live, and how to look into one.
 | Archive | any | any | own upload, within a day | own upload, within a day | own upload, within a day | own upload, within a day |
 
 - **Money documents** (`rate_confirmation`, `accessorial`,
-  `invoice_backup`) need `rates:read` as well as the document scope: without
+  `invoice_backup`, `lease_agreement`) need `rates:read` as well as the document scope: without
   it they are absent from lists and reads, and can't be uploaded.
 - **A driver or truck device** (`blobs:read:self`) sees the documents it
   uploaded and those linked to its own trips (as a driver on the trip, or the

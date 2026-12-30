@@ -1,4 +1,4 @@
-import { and, eq, ilike, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, ilike, isNotNull, isNull, not, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -14,6 +14,7 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { customerUnavailable, nameTaken } from "../http/problems.js";
 import { naturally, type Place, sortedBy, sorting } from "../http/sorting.js";
+import { type CarrierProfileInput, carrierColumns, carrierProfileOf } from "./carrier.js";
 
 // Every write to the customer table. Each runs in its caller's transaction
 // and queues its one event, which the journal writes at commit. Names are unique among active customers, ignoring
@@ -32,6 +33,9 @@ export type CustomerInput = {
   creditLimit?: number | null | undefined;
   mcNumber?: string | null | undefined;
   dotNumber?: string | null | undefined;
+  // What it has as a carrier the company is leased to; only the fields given
+  // change, null clears them all.
+  carrier?: CarrierProfileInput | null | undefined;
   notes?: string | null | undefined;
   // Left out on create: the fleet's default (documentDefaults).
   requiredDocuments?: string[] | undefined;
@@ -170,6 +174,7 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
         creditLimit: moneyColumn(input.creditLimit ?? null),
         mcNumber: input.mcNumber ?? null,
         dotNumber: input.dotNumber ?? null,
+        ...(input.carrier ? carrierColumns(input.carrier) : {}),
         notes: input.notes ?? null,
         requiredDocuments: input.requiredDocuments ?? defaults?.requiredDocuments ?? [],
         podFromBol: input.podFromBol ?? defaults?.podFromBol ?? false,
@@ -229,6 +234,15 @@ export async function updateCustomer(
     next.requiredDocuments = patch.requiredDocuments;
     changed.push("requiredDocuments");
   }
+  if (patch.carrier !== undefined) {
+    const columns = carrierColumns(patch.carrier);
+    if (
+      JSON.stringify(carrierProfileOf({ ...before, ...columns })) !== JSON.stringify(carrierProfileOf(before))
+    ) {
+      Object.assign(next, columns);
+      changed.push("carrier");
+    }
+  }
   if (patch.creditLimit !== undefined && !sameMoney(moneyColumn(patch.creditLimit), before.creditLimit)) {
     next.creditLimit = moneyColumn(patch.creditLimit);
     changed.push("creditLimit");
@@ -276,6 +290,12 @@ export async function findCustomer(db: Pick<Tx, "select">, id: string): Promise<
 
 const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 
+// Has details of a carrier, or a lease or a paper of its own.
+const isCarrier = sql`(num_nonnulls(${customer.carrierLegalName}, ${customer.carrierScac}, ${customer.carrierLine1},
+    ${customer.carrierPhone}, ${customer.carrierEmail}) > 0
+  or exists (select 1 from carrier_lease l where l.carrier_id = "customer"."id" and l.archived_at is null)
+  or exists (select 1 from compliance_record r where r.carrier_id = "customer"."id" and r.archived_at is null))`;
+
 // What the list can be sorted by (src/http/sorting.ts).
 const CUSTOMER_SORTS = { name: [naturally(customer.name)] };
 
@@ -285,12 +305,15 @@ export async function listCustomers(
     Place & {
       archived: "false" | "true" | "any";
       q?: string | undefined;
+      // Carriers the company is or was leased to, or the rest.
+      carrier?: boolean | undefined;
     },
 ): Promise<Listed<CustomerRow>> {
   const filters = and(
     q.archived === "false" ? isNull(customer.archivedAt) : undefined,
     q.archived === "true" ? isNotNull(customer.archivedAt) : undefined,
     q.q ? ilike(customer.name, containing(q.q)) : undefined,
+    q.carrier === undefined ? undefined : q.carrier ? isCarrier : not(isCarrier),
   );
   const by = sorting(customer.id, CUSTOMER_SORTS, q);
   const rows = await db

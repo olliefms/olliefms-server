@@ -524,13 +524,13 @@ needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates give
 
 GET /v1/trucks and GET /v1/trailers (cursor pages, oldest first; `q` finds text in the unit number, VIN or plate;
 `terminalId`; `fleetId`; `outOfService=true|false`; `complianceDueBy=YYYY-MM-DD`, inspection due or registration running out on or
-before it; `archived`; trucks also `ownership`; trailers also `type` and `droppedFacilityId`) and GET /v1/trucks/{id},
+before it; `archived`; trucks also `ownership` and `carrierId` (leased to it today); trailers also `type` and `droppedFacilityId`) and GET /v1/trucks/{id},
 /v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher, safety):
 a truck is `{unitNumber, terminalId?, fleetId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
 inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?, iftaCoverage?, axles?,
 registeredWeightLbs?, sleeperBerth? (null: not known)}`, `ownership` being `fleet` (default), `leased` or `owner_operator`, and `iftaCoverage` who
 reports its fuel tax: `own` (default; this fleet's IFTA return), `carrier` (leased onto a carrier that files) or
-`none` (not a qualified vehicle); a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
+`none` (not a qualified vehicle); it answers `leasedTo` `{leaseId, carrierId, carrierName, endsOn?}` or null; a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
 tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `ownership?` (fleet by default,
 carrier, customer or other) and `ownerName?` instead of `model` and the truck's ownership. A unit number is unique among active trucks (and
 among active trailers) ignoring case: 409 `name-taken`. `outOfService: true` marks it out of service from now,
@@ -603,13 +603,14 @@ for 24 hours, until it is checked). Never deleted. Events `facility_tip.created|
 ## Customers
 
 A customer is a bill-to party: the shipper, broker or agent a load is invoiced to. GET /v1/customers (cursor pages,
-oldest first; `q` finds text in the name; `archived` as for terminals) and GET /v1/customers/{id} need
+oldest first; `q` finds text in the name; `carrier=true|false`; `archived` as for terminals) and GET /v1/customers/{id} need
 `customers:read`. POST /v1/customers `{name, billingAddress?, invoiceEmails?, phone?, paymentTermsDays?,
-creditLimit?, mcNumber?, dotNumber?, notes?}` and PATCH /v1/customers/{id} need `customers:write` (owner, fleet
+creditLimit?, mcNumber?, dotNumber?, carrier?, notes?}` and PATCH /v1/customers/{id} need `customers:write` (owner, fleet
 manager, dispatcher, billing). `billingAddress` is shaped like a facility's address, or null; a PATCH replaces it whole.
 `invoiceEmails` is the whole list (up to 10, stored lowercase, each once). `paymentTermsDays` (0 to 365, or null
 for due on receipt) sets an invoice's due date. `mcNumber` and `dotNumber` are stored as digits ("MC-123456" is
-123456). `creditLimit` is shown, never enforced: with `rates:read` a customer also answers `creditExposure`
+123456). `carrier` `{legalName?, scac?, address?, phone?, email?}` is for one the company is leased to; a PATCH changes the
+fields it names, null clears all. `creditLimit` is shown, never enforced: with `rates:read` a customer also answers `creditExposure`
 `{overdue, invoiced, uninvoiced, total, overLimit}`: what is still owed on invoices past due, what is owed on ones not
 yet due, and revenue lines no live invoice bills (open loads', and lines added to invoiced loads). Names are unique among active customers, ignoring case (409 `name-taken`).
 `archived: true` archives: the customer keeps its loads but gets no new ones (409 `customer-unavailable`). There is
@@ -842,8 +843,8 @@ GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET 
 
 A document is one paper (`type`: rate_confirmation, bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
 toll_receipt, parking_receipt, receipt, accessorial, invoice_backup, permit, registration, insurance, inspection,
-ifta, license, medical_card, manual, policy, other) with ordered `pages` and `links` to what it is about
-(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance, scaleTicket, facilityTip). POST /v1/documents is
+ifta, license, medical_card, manual, policy, lease_agreement, lease_statement, other) with ordered `pages` and `links` to what it is about
+(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance, scaleTicket, facilityTip, lease). POST /v1/documents is
 multipart: a `metadata` part (JSON `{type, title?, notes?, tags?, expiresOn?, links?, audience?}`) and one `file`
 part per page, in order (PDF, JPEG, PNG, HEIC, WebP, TIFF, judged by their bytes, else 415
 `unsupported-media-type`; at most 50 pages and DOCUMENT_MAX_MB in all, else 413). GET /v1/documents (cursor pages,
@@ -854,7 +855,7 @@ newest first; `type`, `loadId`, `loadStopId`, `tripId`, `tripStopId`, `driverId`
 archived document leaves the lists unless `archived=true`, and a `:self` caller no longer reads it; `archived=true` gives it an empty list. One backing a live invoice is
 409 `document-in-use`, and so is a PATCH of links that takes it off the invoiced load.
 `blobs:write` changes any document and `blobs:delete` archives any; others change and archive their own upload for
-24 hours. Money documents (rate_confirmation, accessorial, invoice_backup) also need `rates:read`, else they are
+24 hours. Money documents (rate_confirmation, accessorial, invoice_backup, lease_agreement) also need `rates:read`, else they are
 absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not
 cancelled (and their trip stops, and the loads and load stops they carry on stops not skipped) or its own scale tickets, and driver
 resources whose audience reaches it; it uploads bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
@@ -1191,19 +1192,34 @@ naming records, with a truck's `miles` over the period and `costPerMile`. Dispat
 Permits, filings and insurance policies. GET /v1/compliance/types (`compliance:read`) lists the catalog: `{kind
 permit|filing|insurance, type, label, holders, carryInCab, enforcement block|warn, forTrip, requiredIn}`. GET
 /v1/compliance/records (cursor pages, oldest first; filters `kind`, `type`, `status`, `company=true`, `truckId`,
-`trailerId`, `driverId`, `tripId`, `expiresBy`, `archived=false|true|any`) and GET /v1/compliance/records/{id} need
+`trailerId`, `driverId`, `carrierId`, `forTruckId` (all that counts for the truck today), `tripId`, `expiresBy`,
+`archived=false|true|any`) and GET /v1/compliance/records/{id} need
 `compliance:read`. A record: `{id, kind, type, name?, label, number?, issuer?, jurisdictions, holder: {kind
-company|truck|trailer|driver, id?, label}, tripId?, validFrom?, expiresOn?, status
+company|truck|trailer|driver|carrier, id?, label}, tripId?, validFrom?, expiresOn?, status
 pending|active|expiring|expired|renewed|archived, carryInCab, enforcement, renewedFromId?, renewedById?, insurance:
 {namedInsured?, agentName?, agentEmail?, agentPhone?, premium?, fmcsaFiling?, coverages: [{type, limit?, aggregate?,
 deductible?}]}? (insurance only), notes?, documentIds, archived}`. POST /v1/compliance/records (`compliance:write`,
-Idempotency-Key) `{kind, type, truckId?|trailerId?|driverId? (at most one, as the type allows, fixed), ...}`; `other`
+Idempotency-Key) `{kind, type, truckId?|trailerId?|driverId?|carrierId? (at most one, as the type allows, fixed), ...}`; `other`
 needs `name`; 422 `link-unavailable` for a missing or archived holder, trip or document. PATCH changes what it names
 (`archived: true` archives). POST /v1/compliance/records/{id}/renew `{expiresOn?, validFrom? (default the day after the
 old one runs out), number?, ...}` makes a new record naming the old one; 409 `compliance-state` when archived or already
 renewed. Status is derived on the fleet's today: `renewed` once run out with a later live record of the same paper and
 holder; `expiring` within the longest COMPLIANCE_NOTICE_DAYS. Events `compliance_record.created|updated`, shown to
 `compliance:read`; the compliance scan raises `compliance.expiring` for records.
+
+Leases to a carrier: the company's trucks running under another carrier's authority. The carrier is a customer. GET
+/v1/leases (cursor pages, oldest first; `carrierId`, `truckId`, `status`, `archived=false|true|any`) and GET
+/v1/leases/{id} need `compliance:read`: `{id, carrier: {id, name, legalName?, mcNumber?, dotNumber?, scac?, address?,
+phone?, email?}, number?, startsOn, endsOn? (the last day), status upcoming|active|ending|ended|archived, trucks: [{id
+(the entry), truckId, unitNumber, iftaCoverage, addedOn, removedOn?}], agreementInCab, notes?, documentIds, archived}`.
+POST /v1/leases `{carrierId, startsOn, endsOn?, number?, truckIds?, agreementInCab?, notes?, documentIds?}`, PATCH
+/v1/leases/{id} (all but the carrier and trucks; `archived`), POST …/{id}/trucks `{truckIds, addedOn?}` and POST
+…/{id}/trucks/{entryId}/remove `{removedOn?}` need `compliance:write` (Idempotency-Key). A truck is on one lease at a
+time: 409 `lease-state`. While a truck is on one, compliance records held by that carrier (`carrierId`) count for it: in its
+permit book, at dispatch (where the company's own don't stand in for them) and in insurance checks. Documents: type
+`lease_agreement` (needs `rates:read`; in the crew's book only with `agreementInCab`) and `lease_statement`, link kind
+`lease`. Events `lease.created|updated|truck_added|truck_removed`, shown to `compliance:read`; `compliance.expiring`
+before one ends.
 
 Insurance depth. A company policy with `insurance.schedulesUnits|schedulesDrivers` lists what it covers: GET
 /v1/compliance/records/{id}/schedule?on= (`compliance:read`) gives `{items: [{id, recordId, holder, statedValue?,
@@ -1340,9 +1356,9 @@ Events `accounting_book.opened|updated|closed|reopened|rule_changed|exported`, `
 `bill_payment.created|voided`, `bank_account.created|updated|imported|import_undone|matched|unmatched|cleared|line_ignored|
 line_restored`, `bank_reconciliation.closed|reopened`, shown to `accounting:read`.
 
-Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
+Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{lease? (number?, startsOn, endsOn?, carrier, documents), truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:
-[{id, type, pages}]}], missing: [{kind, type, label, holder}]}`: live `carryInCab` records not run out for the company,
+[{id, type, pages}]}], missing: [{kind, type, label, holder}]}`: live `carryInCab` records not run out for the company, the carrier the truck is leased to (its permit or filing in place of the company's same one),
 the truck, its trailers, the crew and the truck's open trips; no insurance money. GET /v1/me/permit-book/pdf prints it
 (cover page plus documents; each page logged with `via` `permit_book`), and GET
 /v1/me/permit-book/documents/{id}/pages/{page} is one page of a document it lists, logged the same. A driver-held `carryInCab` record's

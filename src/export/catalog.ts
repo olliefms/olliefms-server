@@ -151,6 +151,8 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
   // Compliance and fuel tax
   compliance_record: { about: "Permits, filings and insurance policies" },
   compliance_coverage: { about: "What an insurance policy covers" },
+  carrier_lease: { about: "Leases of the company's trucks to a carrier" },
+  carrier_lease_truck: { about: "The trucks on a lease, and when" },
   compliance_schedule: { about: "Units and drivers listed on a policy" },
   ifta_profile: { about: "The fleet's IFTA licence" },
   ifta_trip_sheet: { about: "Trip sheets kept by hand" },

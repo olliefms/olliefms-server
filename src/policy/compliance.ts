@@ -148,5 +148,6 @@ registerChangeView<ComplianceRecordView>(COMPLIANCE_KIND, {
     truckId: ["holder"],
     trailerId: ["holder"],
     driverId: ["holder"],
+    carrierId: ["holder"],
   },
 });

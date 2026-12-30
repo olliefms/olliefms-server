@@ -55,6 +55,19 @@ export const customer = pgTable(
     // The customer's FMCSA docket (MC) and USDOT numbers, digits only.
     mcNumber: text("mc_number"),
     dotNumber: text("dot_number"),
+    // For a carrier the company is leased to (src/leases): the name on its
+    // authority when that isn't the customer's, its SCAC, where it is based and
+    // whom to call on the road. All null: none given.
+    carrierLegalName: text("carrier_legal_name"),
+    carrierScac: text("carrier_scac"),
+    carrierLine1: text("carrier_line1"),
+    carrierLine2: text("carrier_line2"),
+    carrierCity: text("carrier_city"),
+    carrierState: text("carrier_state"),
+    carrierPostalCode: text("carrier_postal_code"),
+    carrierCountry: text("carrier_country"),
+    carrierPhone: text("carrier_phone"),
+    carrierEmail: text("carrier_email"),
     notes: text("notes"),
     // Minutes past the appointment its trucks may come and not be late
     // (src/trips/lateness.ts). Null: none. A load or a stop may set its own.
@@ -101,6 +114,14 @@ export const customer = pgTable(
         and (${table.billingLine1} is null) = (${table.billingCountry} is null)
         and (${table.billingLine1} is not null or (${table.billingLine2} is null and ${table.billingPostalCode} is null))`,
     ),
+    check(
+      "customer_carrier_address_whole",
+      sql`(${table.carrierLine1} is null) = (${table.carrierCity} is null)
+        and (${table.carrierLine1} is null) = (${table.carrierState} is null)
+        and (${table.carrierLine1} is null) = (${table.carrierCountry} is null)
+        and (${table.carrierLine1} is not null or (${table.carrierLine2} is null and ${table.carrierPostalCode} is null))`,
+    ),
+    check("customer_carrier_scac", sql`${table.carrierScac} ~ '^[A-Z]{2,4}$'`),
     check("customer_billing_country_code", sql`${table.billingCountry} ~ '^[A-Z]{2}$'`),
     check("customer_payment_terms_range", sql`${table.paymentTermsDays} between 0 and 365`),
     check(

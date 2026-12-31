@@ -253,6 +253,13 @@ function viewOf(row: ExpenseRecord): ExpenseView {
 export const presentExpense = (p: SignedIn, row: ExpenseRecord) =>
   present(internal(viewOf(row)), expenseFieldMask(p));
 
+// The answer to a write: a caller who may write expenses and read none (a
+// program that only records them) gets the one it wrote, without its pay effect.
+export const presentWrittenExpense = (p: SignedIn, row: ExpenseRecord) =>
+  expenseReadReach(p).kind === "none" && canWriteExpense(p, row)
+    ? present(internal(viewOf(row)), BASE)
+    : presentExpense(p, row);
+
 // Expense events go to whoever reads every expense, old and new values masked
 // like the expense (payEffect needs pay:read). Drivers hold no events:read.
 registerEventVisibility(

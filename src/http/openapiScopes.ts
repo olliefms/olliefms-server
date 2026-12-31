@@ -28,11 +28,17 @@ const problem = (extra: Record<string, object> = {}) => ({
   },
 });
 
+const SCOPE_FIELDS = {
+  requiredScope: { type: "string" },
+  alsoAccepted: { type: "array", items: { type: "string" } },
+};
+
 const challengeHeader = (description: string) => ({
   "WWW-Authenticate": { description, schema: { type: "string" } },
 });
 
-// What every protected operation can answer. A route's own 401 or 403 stands.
+// What every protected operation can answer. A route's own 401 stands; its own
+// 403 says more about the same answer (refusal403).
 const REFUSALS = {
   "401": {
     description: "No usable credential (unauthenticated), or a bad access token (invalid_token)",
@@ -44,12 +50,42 @@ const REFUSALS = {
       "A good credential that is refused: a missing scope (insufficient_scope), a principal that is " +
       "disabled, unknown or ambiguous, or another rule of the operation",
     headers: challengeHeader("A Bearer challenge, sent with insufficient_scope only"),
-    content: problem({
-      requiredScope: { type: "string" },
-      alsoAccepted: { type: "array", items: { type: "string" } },
-    }),
+    content: problem(SCOPE_FIELDS),
   },
 };
+
+type OwnRefusal = {
+  description?: string;
+  headers?: object;
+  content?: Record<string, { schema?: { properties?: object } }>;
+};
+
+// A route's own 403 is one more reason, never the only one: a missing scope is
+// refused on every operation, with the header and the fields that name it.
+function refusal403(own: OwnRefusal | undefined): object {
+  const all = REFUSALS["403"];
+  if (!own) return all;
+  const type = "application/problem+json";
+  const media = own.content?.[type];
+  return {
+    ...own,
+    headers: { ...all.headers, ...own.headers },
+    ...(media?.schema?.properties
+      ? {
+          content: {
+            ...own.content,
+            [type]: {
+              ...media,
+              schema: {
+                ...media.schema,
+                properties: { ...media.schema.properties, ...SCOPE_FIELDS },
+              },
+            },
+          },
+        }
+      : {}),
+  };
+}
 
 const BEARER_SCHEME = "bearer";
 const OIDC_SCHEME = "oidc";
@@ -82,9 +118,10 @@ export function annotateScopes<D extends Annotatable>(
     if (!auth) throw new Error(`OpenAPI operation ${method} ${path} has no declared auth requirement`);
     if (auth.kind === "public") return operation;
     const scopes = auth.kind === "scoped" ? auth.scopes.map((scope) => toWire(scope, prefix)) : [];
+    const own = (operation as { responses?: Record<string, OwnRefusal> }).responses;
     return {
       ...operation,
-      responses: { ...REFUSALS, ...(operation as { responses?: object }).responses },
+      responses: { ...REFUSALS, ...own, "403": refusal403(own?.["403"]) },
       security: security(scopes),
       "x-required-scopes": scopes,
     };

@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
+  driver,
   driverReimbursement,
   type ExpenseCategory,
   expense,
@@ -14,7 +15,9 @@ import { fleetToday } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { countOf, type Listed, type Paging } from "../http/pagination.js";
 import { cents } from "../loads/store.js";
+import { raiseNotification } from "../notifications/raise.js";
 import { assertNotSettled } from "../settlements/lock.js";
+import { addDays } from "../settlements/schedule.js";
 import {
   badInput,
   EXPENSE_KIND,
@@ -72,6 +75,37 @@ function noteChange(tx: Tx, actor: SignedIn, before: ExpenseRecord[], after: Exp
       payload: changePayload(EXPENSE_KIND, was, now, ["reimbursement"]),
     });
   }
+}
+
+// A payment recorded this many days after it was made is an old one put on
+// record, which the driver isn't told of.
+const TELL_WITHIN_DAYS = 30;
+
+// Tells the driver that a payment was recorded, or that it was undone. An undo
+// is told only when the recording was, so it never answers something the driver
+// didn't hear. Nobody is told what they did themselves.
+async function tellDriver(tx: Tx, actor: SignedIn, row: ReimbursementRow, expenseIds: string[]) {
+  if (row.paidOn < addDays(await fleetToday(tx, row.createdAt), -TELL_WITHIN_DAYS)) return;
+  const [d] = await tx
+    .select({ principalId: driver.principalId })
+    .from(driver)
+    .where(eq(driver.id, row.driverId));
+  if (!d?.principalId || d.principalId === actor.principalId) return;
+  const undone = row.undoneAt !== null;
+  raiseNotification(tx, {
+    type: "expense.reimbursed",
+    entity: { kind: "driver_reimbursement", id: row.id },
+    data: {
+      amount: Number(row.amount),
+      paidOn: row.paidOn,
+      method: row.method,
+      expenses: expenseIds.length,
+      expenseId: expenseIds.length === 1 ? expenseIds[0] : null,
+      undone,
+    },
+    target: { kind: "principal", principalId: d.principalId },
+    key: `expense.reimbursed:${row.id}${undone ? ":undone" : ""}`,
+  });
 }
 
 // Record that one payment outside a statement paid these expenses back.
@@ -137,6 +171,7 @@ export async function recordReimbursement(
   if (!row) throw new Error("recordReimbursement: insert returned no row");
   await tx.insert(reimbursedExpense).values(lines.map((l) => ({ ...l, reimbursementId: row.id })));
   noteChange(tx, actor, before, await findExpenses(tx, ids));
+  await tellDriver(tx, actor, row, ids);
   return (await findReimbursement(tx, row.id)) as ReimbursementRecord;
 }
 
@@ -165,13 +200,12 @@ export async function undoReimbursement(
     await lockExpenses(tx, ids);
     const before = await findExpenses(tx, ids);
     await tx.update(reimbursedExpense).set({ live: false }).where(eq(reimbursedExpense.reimbursementId, id));
-    await tx
-      .update(driverReimbursement)
-      .set({ undoneAt: now, undoneBy: actor.principalId, undoReason: reason })
-      .where(eq(driverReimbursement.id, id));
+    const undone = { undoneAt: now, undoneBy: actor.principalId, undoReason: reason };
+    await tx.update(driverReimbursement).set(undone).where(eq(driverReimbursement.id, id));
     // The reason stays on the payment: who reads the expense's history may not
     // be allowed to see how the driver was paid.
     noteChange(tx, actor, before, await findExpenses(tx, ids));
+    await tellDriver(tx, actor, { ...row, ...undone }, ids);
   }
   return findReimbursement(tx, id);
 }

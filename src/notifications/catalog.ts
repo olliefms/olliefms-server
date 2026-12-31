@@ -41,6 +41,14 @@ const dollars = (v: unknown) => `$${(Number(v) || 0).toFixed(2)}`;
 
 const tripPath = (_e: { kind: string; id: string }, d: Record<string, unknown>) => `/trips/${str(d.tripId)}`;
 
+// A day as people say it: "Sep 16".
+const monthDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
 type ToldValue = { text?: string | null; start?: string | null; end?: string | null } | null;
 type ToldChange = { what?: string; stopName?: string | null; was?: ToldValue; now?: ToldValue };
 
@@ -209,6 +217,24 @@ export const NOTIFICATION_TYPES = {
       return `${part}$${amount.toFixed(2)}${d.note ? `. ${str(d.note)}` : ""}`;
     },
     path: (e) => `/expenses/${e.id}`,
+  },
+  "expense.reimbursed": {
+    scopes: [SCOPE.expensesReadSelf, SCOPE.expensesRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.undone === true
+        ? `Reimbursement undone: ${dollars(d.amount)}`
+        : `You were paid back ${dollars(d.amount)}`,
+    body: (d) => {
+      const n = Number(d.expenses) || 1;
+      const what = `${n} expense${n === 1 ? "" : "s"}`;
+      if (d.undone === true) return `${what} owed to you again`;
+      const how = { ach: ", by bank transfer", check: ", by check", cash: ", in cash", card: ", to a card" };
+      const by = how[d.method as keyof typeof how] ?? "";
+      return `${what}${by}${d.paidOn ? `, ${monthDay(str(d.paidOn))}` : ""}`;
+    },
+    path: (_e, d) => (d.expenseId ? `/expenses/${str(d.expenseId)}` : "/expenses"),
   },
   "maintenance.due": {
     scopes: [SCOPE.maintenanceRead],

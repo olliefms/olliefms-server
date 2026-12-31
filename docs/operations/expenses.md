@@ -158,6 +158,10 @@ owed again and the next draft counts them. The payment stays, marked undone; wha
 it posted is reversed. There is no edit: undo and record it again. The reason is
 shown on the payment, not in the expense's history.
 
+**The driver is told** (`expense.reimbursed`) when a payment made in the last 30
+days is recorded, and when it is undone, without the reason. An older one put on
+record tells nobody.
+
 **One transfer for several drivers** (an owner who settles for them): record one
 payment for each driver, with the same `reference`.
 

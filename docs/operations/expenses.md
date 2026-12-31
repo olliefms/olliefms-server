@@ -96,6 +96,9 @@ submitted ── delete ──▶ gone
   reviewing it again or voiding it answers 409 `settled` until the statement is reopened
   ([settlements](settlements.md#life-of-a-statement)).
 
+- **Paid back outside a statement.** The same lock, 409 `expense-state`, until
+  that payment is undone ([below](#paid-back-outside-a-statement)).
+
 ## What it does to pay
 
 `payEffect` on each expense, and `reimbursements` and `deductions` on the
@@ -120,6 +123,48 @@ reason, which is kept on the expense and in its event (409
 `documents-missing` otherwise). Truth in Leasing (49 CFR 376.12) expects
 chargebacks to leased owner-operators to be itemized with the documents behind
 them; this is that paper trail. A review with no pay effect needs no receipt.
+
+## Paid back outside a statement
+
+A driver may have been paid back some other way: a bank transfer, a check,
+cash. Record it, or every new statement goes on counting the expense.
+
+1. `GET /v1/expenses?owedToDriver=true&driverId=…` lists what the driver is still
+   owed: approved, on no approved statement, not paid back otherwise.
+2. `POST /v1/driver-reimbursements {expenseIds, paidOn, method, reference?,
+   amount?, inBooks?}` records one payment for up to 200 of them. `method` is
+   `ach`, `check`, `cash`, `card` or `other`; `reference` holds a trace number or
+   a link to the bank's transaction (the driver sees it). Give `amount`, what
+   was paid, to have it checked: 409 `expense-state` when the expenses come to
+   something else.
+
+It sends no money and changes no pay or tax figure. Each expense stays approved
+and reimbursable, with who paid it, and shows the payment in `reimbursement`.
+Open drafts drop it at once. While the payment stands the expense is locked, but
+for its notes and receipts.
+
+**The books.** Left out, `inBooks` is false: nothing is posted. Use that when the
+payment is in the books already, or the books are kept elsewhere. If you use the
+[built-in books](accounting.md), they then go on showing the expenses in *Driver
+expenses to settle* (1200), and on the cash basis the cost is not counted. Send
+`inBooks: true` to post the payment out of the bank account and clear them. To
+change your mind, undo the payment and record it again.
+
+**Undo.** `POST /v1/driver-reimbursements/{id}/undo {reason}`. The expenses are
+owed again and the next draft counts them. The payment stays, marked undone; what
+it posted is reversed. There is no edit: undo and record it again.
+
+`GET /v1/driver-reimbursements` lists the payments (`driverId`, `undone`).
+Reading takes `driver-settlements:read`, recording and undoing
+`driver-settlements:write` (owner, fleet manager, billing). An expense the
+company paid, one the driver carries, or one not approved can't be on one (409
+`expense-state`), nor one an approved statement counts (409 `settled`).
+
+Migration 0120 (`0120_paid_outside`) adds the tables `driver_reimbursement` and
+`reimbursed_expense`. No setting. While an upgrade runs, a server of the version
+before still counts these expenses on drafts, so record the first payment once
+the upgrade is over, and before going back to an older version look at open
+drafts. The decisions: [paid-outside.md](../design/paid-outside.md).
 
 ## Who may do what
 
@@ -200,6 +245,13 @@ select d.id, d.type, d.archived_at
  where l.expense_id = '<expense id>';
 ```
 
+- Payments outside statements, and what they covered:
+
+  ```sql
+  select r.id, r.paid_on, r.method, r.reference, r.amount, r.undone_at, x.expense_id, x.amount
+    from driver_reimbursement r join reimbursed_expense x on x.reimbursement_id = r.id
+   where r.driver_id = '<driver id>' order by r.id, x.expense_id;
+  ```
 - A wrong amount after approval: edit it as a reviewer (it goes back to
   submitted) and review again, or void it and enter a new one.
 - A receipt archived after review stays counted as reviewed; the review is not

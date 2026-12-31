@@ -13,6 +13,7 @@ import {
   EXPENSE_STATUSES,
   FUEL_TYPES,
   FUEL_UNITS,
+  SETTLEMENT_PAY_METHODS,
 } from "../db/schema/index.js";
 import { findDocument } from "../documents/store.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine, regionCode } from "../fleet/http.js";
@@ -26,6 +27,7 @@ import {
   canReadExpense,
   canWriteExpense,
   expenseListFilter,
+  mayAskOwed,
   mayDeleteExpense,
   mayReview,
   OFFICE_FIELDS,
@@ -131,6 +133,21 @@ const Expense = z
       description:
         "What it does to the driver's pay: reimburse or deduct, and how much. With pay:read, or the driver's own",
     }),
+    reimbursement: z
+      .object({
+        id: z.string().openapi({ description: "The payment, which may cover other expenses too" }),
+        paidOn: z.string(),
+        method: z.enum(SETTLEMENT_PAY_METHODS),
+        reference: z.string().nullable(),
+        amount: z.number().openapi({ description: "What of the payment was for this expense" }),
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "How the driver was paid back outside a settlement statement; no statement counts the expense while " +
+          "this stands. Null: not paid that way. With pay:read or driver-settlements:read, or the driver's own",
+      }),
     submittedBy: z.string(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -276,6 +293,14 @@ const ListQuery = listParamsSchema.extend({
   paidBy: z.enum(EXPENSE_PAYERS).optional(),
   chargeTo: z.enum(EXPENSE_CHARGE_TO).optional(),
   billable: bool,
+  owedToDriver: z
+    .enum(["true"])
+    .optional()
+    .openapi({
+      description:
+        "true: what drivers spent for the fleet and are still owed: approved, on no approved statement and not paid " +
+        "back outside one. Needs pay:read or driver-settlements:read, except for a driver's own",
+    }),
   from: day("Incurred on or after").optional(),
   to: day("Incurred on or before").optional(),
 });
@@ -336,6 +361,7 @@ const listRoute = classifyRoute(
         content: json(pageSchema(Expense)),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+      403: problemResponse("owedToDriver without a scope for it (insufficient_scope)"),
     },
   }),
   scoped(...readScopes),
@@ -503,7 +529,9 @@ const voidRoute = classifyRoute(
       200: answer("The expense as it is now"),
       400: problemResponse("No reason (validation)"),
       404: missing,
-      409: problemResponse("idempotency-in-progress"),
+      409: problemResponse(
+        "expense-state (paid back outside a statement), settled, accounting-state, or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -624,6 +652,9 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const q = c.req.valid("query");
+    if (q.owedToDriver && !mayAskOwed(p)) {
+      throw insufficientScope(SCOPE.payRead, c.get("scopePrefix"), [SCOPE.driverSettlementsRead]);
+    }
     const rows = await listExpenses(deps.db, {
       limit: q.limit,
       offset: q.offset,
@@ -640,6 +671,7 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       paidBy: q.paidBy,
       chargeTo: q.chargeTo,
       billable: q.billable,
+      owedToDriver: q.owedToDriver === "true",
       from: q.from,
       to: q.to,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),

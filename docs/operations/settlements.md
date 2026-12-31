@@ -54,7 +54,8 @@ period's end and on no approved statement:
   pay, hours), so the statement shows how it was worked out.
 - **Expenses** with a pay effect ([expenses](expenses.md#what-it-does-to-pay)):
   a reimbursement for money the driver spent for the fleet, or a deduction for
-  a cost charged to them. Only reviewed expenses count.
+  a cost charged to them. Only reviewed expenses count, and not those the
+  driver was [paid back for outside a statement](expenses.md#paid-back-outside-a-statement).
 - **Pay adjustments**: one-off amounts (below).
 - **Recurring deductions** that are due (below).
 - **Per diem**, for company drivers where it is turned on: see
@@ -262,7 +263,7 @@ Events (`settlement.*`, `pay_adjustment.*`, `pay_deduction.*`,
 - **Why something isn't on a draft.** It is dated after the period's end,
   held (`settlement_hold`), already on an approved statement (a
   `settlement_line` names it), a trip not completed, or an expense not
-  reviewed or with no pay effect. An escrow deposit is left off while its
+  reviewed, with no pay effect or paid back outside a statement. An escrow deposit is left off while its
   account is at its `targetAmount`.
 - **Why something can't change (409 `settled`).** The problem names the
   statement. Reopen it, change the item, approve it again; its number stays.

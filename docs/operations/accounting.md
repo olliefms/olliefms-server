@@ -269,9 +269,10 @@ All under `/v1/accounting/reports`, on either basis (`basis=accrual|cash`):
   balance.
 
 On the cash basis revenue counts when a payment is applied to an invoice,
-driver pay and reimbursed costs when the statement is paid, costs the company
-paid when they were incurred, and a [carrier's statement](carrier-statements.md)
-when the carrier's money came.
+driver pay and reimbursed costs when the statement (or a payment outside one,
+recorded with `inBooks`) is paid, costs the company paid when they were
+incurred, and a [carrier's statement](carrier-statements.md) when the carrier's
+money came.
 
 `GET /v1/accounting/checks?asOf=` works out receivables, payables, customer
 credit, advances, expenses to settle, driver pay, escrow and factoring again from their
@@ -297,6 +298,10 @@ so. Live connections to accounting programs are separate modules.
   the error, usually a missing account or rule. It is tried again every hour,
   when the record changes, and when a posting rule is changed. Reports leave
   it out meanwhile.
+- *Driver expenses to settle* (1200) still shows an expense the driver was paid
+  back for outside a statement: that payment was recorded without `inBooks`
+  ([expenses](expenses.md#paid-back-outside-a-statement)). Undo it and record it
+  again with it.
 - `difference` not 0 with nothing failed or waiting: report it, with the check
   and day. The ledger is derived: `PATCH /v1/accounting/books` with another
   `startsOn` and back (no month closed) compares every record again.

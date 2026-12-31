@@ -1436,7 +1436,7 @@ Push subscriptions (`push_subscription`) are one per browser endpoint, at most 1
 
 ## 33. Expense
 
-Since migration 0044 (resubmission: 0080). One `expense` row per cost, any category (fuel and tolls included; there are no separate fuel or toll records). Receipts are documents linked through `document_link.expense_id` (section 31). `submitted_by`, `reviewed_by` and `voided_by` reference `principal.id`. Every write goes through `src/expenses/store.ts`, which locks the expense row for update and writes one event. Explicit: `expense.status`, a generated column (`voided` when `voided_at` is set, else `submitted` when `decision` is null, else `decision`: `approved` or `rejected`). `disposition` (approved, partial, rejected) and `payEffect` are worked out when read, never stored.
+Since migration 0044 (resubmission: 0080). One `expense` row per cost, any category (fuel and tolls included; there are no separate fuel or toll records). Receipts are documents linked through `document_link.expense_id` (section 31). `submitted_by`, `reviewed_by` and `voided_by` reference `principal.id`. Every write goes through `src/expenses/store.ts`, which locks the expense row for update and writes one event; being paid back outside a statement is section 67. Explicit: `expense.status`, a generated column (`voided` when `voided_at` is set, else `submitted` when `decision` is null, else `decision`: `approved` or `rejected`). `disposition` (approved, partial, rejected) and `payEffect` are worked out when read, never stored.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1470,6 +1470,7 @@ Invariants:
 - **X9.** A review by someone other than the submitter raises `expense.reviewed` to the submitter (section 17).
 - **X10.** An expense on an approved settlement statement's line is locked (section 41, ST-I3): `PATCH` naming anything but `notes` or `documentIds`, `…/resubmit`, `…/review` and `…/void` answer 409 `settled` until the statement is reopened. One a live vendor bill counts refuses `…/resubmit` too (409 `accounting-state`, section 49).
 - **X11.** Every resubmission, by the call or by an edit, records `resubmitted_at`, `resubmitted_by`, `resubmit_note` (the call's, null for an edit) and `rejection_note` (the cleared review's note), shown as `resubmission`. It stays through later reviews and is replaced by the next resubmission; a reviewer's edit of an approved expense is not one. Moving the expense to another driver clears it, so nobody reads what was said about someone else's (the journal keeps it). Every review taken away sets `reviewed_before`, which nothing clears. The time and the person are set together, and no note without them (CHECK `expense_resubmission_whole`). It writes `expense.updated`, `changed` naming `status`, `review` and `resubmission`.
+- **X12.** An expense paid back outside a statement refuses the same changes, 409 `expense-state`, until that payment is undone (section 67).
 
 ---
 
@@ -2468,3 +2469,22 @@ Status is derived when read (`statusSql`), never stored, on the fleet's today:
 - **LE-I5.** `compliance.scan` raises `compliance.expiring` (entity `lease`) before `ends_on` of a lease that a truck not archived is on at its end, unless a lease to the same carrier has the truck the day after.
 - **LE-I6.** An entry whose `added_on` is the lease's `starts_on` moves with it. A customer with a lease not over isn't archived (409 `lease-state`).
 - **LE-I7.** A carrier's paper stands in for the company's only when either names no jurisdictions or the carrier's include all of the company's.
+
+---
+
+## 67. Driver paid back outside a statement
+
+Since migration 0120 (decisions PO1 to PO12, docs/design/paid-outside.md; operations: docs/operations/expenses.md). One `driver_reimbursement` per payment that paid a driver back for expenses other than by a settlement statement, with a `reimbursed_expense` per expense it covered. It records money already sent and moves none. Every write goes through `src/expenses/reimbursements.ts`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/driver-reimbursements` (`driver-settlements:write`) | Recorded |
+| Recorded | `POST …/undo` `{reason}` (`driver-settlements:write`) | Undone (*terminal*) |
+| Undone | `POST …/undo` | Undone, unchanged (the first reason kept) |
+
+- **PO-I1.** An expense is on at most one payment that stands (`live`, unique index `reimbursed_expense_live`), and never both on one and on an approved statement. Recording locks the expenses in id order, as an approval does, and refuses one an approved statement counts (409 `settled`); a draft leaves out those on a payment that stands (`workOut`), and an approval works the draft out again under the same locks.
+- **PO-I2.** Each expense, when recorded, has a pay effect of `reimburse` and a driver, the same driver for all; its `amount` is that effect's, and the payment's is their sum. `paid_on` is not after the fleet's today nor before any of them.
+- **PO-I3.** While the payment stands, its expenses refuse the changes an approved statement would (`assertNotSettled`), 409 `expense-state` naming the payment.
+- **PO-I4.** Never edited or deleted. `undone_at`, `undone_by` and `undo_reason` are set together (CHECK `driver_reimbursement_undo_whole`), and with them `live` is cleared.
+- **PO-I5.** It posts to the ledger only with `in_books`: on `paid_on`, out of the bank, against `driver_clearing` (accrual) and the expense's category (cash). Undoing it reverses that. Without it nothing is posted, and `driver_clearing` and its check go on counting the expenses as unsettled.
+- **PO-I6.** Recording and undoing write `expense.updated` on each expense, `changed` naming `reimbursement`; an undo's payload has the `reason`.

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { settlement, settlementLine } from "../db/schema/index.js";
+import { driverReimbursement, reimbursedExpense, settlement, settlementLine } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
 
 // The settlement lock (ST9): what an approved statement counts doesn't change
@@ -49,7 +49,27 @@ export async function assertSharesNotSettled(tx: Pick<Tx, "select">, otherTripId
   }
 }
 
-// Refuses a change to something an approved statement counts. Called by the
+// Refuses a change to an expense a payment outside a statement paid back.
+async function assertNotPaidOutside(tx: Pick<Tx, "select">, expenseId: string, what: string) {
+  const [on] = await tx
+    .select({ id: driverReimbursement.id, paidOn: driverReimbursement.paidOn })
+    .from(reimbursedExpense)
+    .innerJoin(driverReimbursement, eq(driverReimbursement.id, reimbursedExpense.reimbursementId))
+    .where(and(eq(reimbursedExpense.expenseId, expenseId), eq(reimbursedExpense.live, true)))
+    .limit(1);
+  if (on) {
+    throw new Problem(
+      409,
+      "expense-state",
+      "Conflict",
+      `${what}: it was paid back on ${on.paidOn}, outside a statement. Undo that payment first`,
+      { reimbursementId: on.id },
+    );
+  }
+}
+
+// Refuses a change to something an approved statement counts, or to an expense
+// paid back outside one. Called by the
 // trip, expense and adjustment writers after they lock their row; approval
 // takes the fleet lock and then locks the expense and adjustment rows it
 // counts, so the two never interleave.
@@ -59,6 +79,7 @@ export async function assertNotSettled(
   source: { tripId: string; driverId?: string } | { expenseId: string } | { adjustmentId: string },
   what: string,
 ) {
+  if ("expenseId" in source) await assertNotPaidOutside(tx, source.expenseId, what);
   const where =
     "tripId" in source
       ? and(

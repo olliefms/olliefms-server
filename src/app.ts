@@ -69,6 +69,7 @@ import { brandShown } from "./email/brand.js";
 import { menuColorField, paletteField } from "./email/paletteSchema.js";
 import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
+import { mountReimbursementRoutes } from "./expenses/reimbursementRoutes.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
 import { mountExportRoutes } from "./export/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
@@ -636,6 +637,7 @@ export function buildApp(given: AppDeps) {
   mountCarrierStatementRoutes(app, bound);
   mountFactoringRoutes(app, bound);
   mountExpenseRoutes(app, bound);
+  mountReimbursementRoutes(app, bound);
   mountTollRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountPerDiemRoutes(app, bound);

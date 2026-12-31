@@ -13755,7 +13755,8 @@
           },
           "chargeTo": {
             "type": "string",
-            "enum": ["fleet", "driver"]
+            "enum": ["fleet", "driver"],
+            "description": "Left out for a caller who may write expenses but read none"
           },
           "billable": {
             "type": "boolean"
@@ -13764,13 +13765,16 @@
             "type": ["string", "null"]
           },
           "truckId": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Left out for a caller who may write expenses but read none"
           },
           "trailerId": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Left out for a caller who may write expenses but read none"
           },
           "tripId": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Left out for a caller who may write expenses but read none"
           },
           "loadId": {
             "type": ["string", "null"]
@@ -13930,12 +13934,8 @@
           "notes",
           "paidBy",
           "paymentRef",
-          "chargeTo",
           "billable",
           "driverId",
-          "truckId",
-          "trailerId",
-          "tripId",
           "loadId",
           "maintenanceId",
           "jurisdiction",

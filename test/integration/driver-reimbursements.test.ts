@@ -411,6 +411,11 @@ it("answers a program that may only record expenses with the one it recorded", a
   // Nothing about pay, nor what the server filled in from other records.
   for (const hidden of ["payEffect", "reimbursement", "tripId", "truckId", "trailerId", "chargeTo"])
     expect(made).not.toHaveProperty(hidden);
+  // The API document promises none of those, or a typed client could not read the answer.
+  const doc = (await (await t.app.request("/openapi.json")).json()) as {
+    components: { schemas: { Expense: { required: string[] } } };
+  };
+  expect(Object.keys(made)).toEqual(expect.arrayContaining(doc.components.schemas.Expense.required));
   await refused(send(writer, "GET", `/v1/expenses/${made.id}`), 403, "insufficient_scope");
 });
 

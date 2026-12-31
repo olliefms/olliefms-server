@@ -73,6 +73,9 @@ const PayEffect = z
   .nullable()
   .openapi("ExpensePayEffect");
 
+const WRITE_ONLY =
+  "Left out only in the answer to a write, for a caller who may write the expense but not read it";
+
 const Expense = z
   .object({
     id: z.string(),
@@ -90,12 +93,13 @@ const Expense = z
     notes: z.string().nullable(),
     paidBy: z.enum(EXPENSE_PAYERS),
     paymentRef: z.string().nullable(),
-    chargeTo: z.enum(EXPENSE_CHARGE_TO),
+    // What the server may fill in is left out for who writes and may not read (policy/expenses.ts).
+    chargeTo: z.enum(EXPENSE_CHARGE_TO).optional().openapi({ description: WRITE_ONLY }),
     billable: z.boolean(),
     driverId: z.string().nullable(),
-    truckId: z.string().nullable(),
-    trailerId: z.string().nullable(),
-    tripId: z.string().nullable(),
+    truckId: z.string().nullable().optional().openapi({ description: WRITE_ONLY }),
+    trailerId: z.string().nullable().optional().openapi({ description: WRITE_ONLY }),
+    tripId: z.string().nullable().optional().openapi({ description: WRITE_ONLY }),
     loadId: z.string().nullable(),
     maintenanceId: z.string().nullable().openapi({ description: "The maintenance record it pays for" }),
     jurisdiction: z.string().nullable(),

@@ -253,14 +253,15 @@ function viewOf(row: ExpenseRecord): ExpenseView {
 export const presentExpense = (p: SignedIn, row: ExpenseRecord) =>
   present(internal(viewOf(row)), expenseFieldMask(p));
 
-// The answer to a write: a caller who may write expenses and read none (a
-// program that only records them) gets the one it wrote, without its pay effect
+// The answer to a write: a caller who may write the expense and not read it (a
+// program that only records them, or a driver's token that may write everyone's)
+// gets the one it wrote, without its pay effect
 // and without what the server fills in from records the caller may not read:
 // the driver's trip and equipment, and who carries the cost.
 const FILLED_IN: ReadonlySet<string> = new Set(["tripId", "truckId", "trailerId", "chargeTo"]);
 const WRITTEN: FieldSet<ExpenseView> = new Set([...BASE].filter((f) => !FILLED_IN.has(f)));
 export const presentWrittenExpense = (p: SignedIn, row: ExpenseRecord) =>
-  expenseReadReach(p).kind === "none" && canWriteExpense(p, row)
+  !canReadExpense(p, row) && canWriteExpense(p, row)
     ? present(internal(viewOf(row)), WRITTEN)
     : presentExpense(p, row);
 

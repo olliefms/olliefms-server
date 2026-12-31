@@ -1025,7 +1025,8 @@ the caller's own (its `driverId` is their driver profile). POST /v1/expenses `{c
 incurredAt?, vendor?, notes?, paymentRef?, chargeTo?, billable?, driverId?, truckId?, trailerId?, tripId?, loadId?,
 jurisdiction?, fuelType?, quantity?, unit?, unitPrice?, odometer?, externalRef?, documentIds?, approve?}` records one
 (`expenses:write`, or `expenses:write:self` as the caller's own driver; `driverId`, `chargeTo`, `billable`, `loadId`,
-`externalRef` need `expenses:write`, else 403). `amount` is US dollars, above zero, two decimals. `paidBy` company|driver;
+`externalRef` need `expenses:write`, else 403). A caller who may write it but not read it (no `expenses:read`) is answered
+without `chargeTo`, `truckId`, `trailerId`, `tripId`, `payEffect` and `reimbursement`, and can't read or change it later. `amount` is US dollars, above zero, two decimals. `paidBy` company|driver;
 `chargeTo` fleet|driver, left out: driver for an owner_operator or lease_purchase driver except lumper and scale,
 else fleet. A driver's own expense fills `tripId` and `truckId` from the trip they were on and the truck they sat in
 at `incurredAt` (or now, dated today); a trip, truck or trailer they name must be theirs around that day (422

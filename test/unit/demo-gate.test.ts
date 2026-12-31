@@ -26,6 +26,7 @@ const OPEN_AREAS = new Set([
   "devices",
   "documents",
   "driver-measures",
+  "driver-reimbursements",
   "drivers",
   "escrow-accounts",
   "expenses",

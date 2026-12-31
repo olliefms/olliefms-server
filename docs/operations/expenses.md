@@ -143,16 +143,23 @@ and reimbursable, with who paid it, and shows the payment in `reimbursement`.
 Open drafts drop it at once. While the payment stands the expense is locked, but
 for its notes and receipts.
 
-**The books.** Left out, `inBooks` is false: nothing is posted. Use that when the
-payment is in the books already, or the books are kept elsewhere. If you use the
+**The books.** Left out, `inBooks` is false: nothing is posted. Use that when
+the books are kept elsewhere. If you use the
 [built-in books](accounting.md), they then go on showing the expenses in *Driver
 expenses to settle* (1200), and on the cash basis the cost is not counted. Send
-`inBooks: true` to post the payment out of the bank account and clear them. To
+`inBooks: true` to post the payment out of the bank account and clear them. If you
+entered the payment there by hand already, reverse that entry and send
+`inBooks: true`: approving the expense posted its cost, so a hand entry counts it
+twice. To
 change your mind, undo the payment and record it again.
 
 **Undo.** `POST /v1/driver-reimbursements/{id}/undo {reason}`. The expenses are
 owed again and the next draft counts them. The payment stays, marked undone; what
-it posted is reversed. There is no edit: undo and record it again.
+it posted is reversed. There is no edit: undo and record it again. The reason is
+shown on the payment, not in the expense's history.
+
+**One transfer for several drivers** (an owner who settles for them): record one
+payment for each driver, with the same `reference`.
 
 `GET /v1/driver-reimbursements` lists the payments (`driverId`, `undone`).
 Reading takes `driver-settlements:read`, recording and undoing
@@ -162,9 +169,11 @@ company paid, one the driver carries, or one not approved can't be on one (409
 
 Migration 0120 (`0120_paid_outside`) adds the tables `driver_reimbursement` and
 `reimbursed_expense`. No setting. While an upgrade runs, a server of the version
-before still counts these expenses on drafts, so record the first payment once
-the upgrade is over, and before going back to an older version look at open
-drafts. The decisions: [paid-outside.md](../design/paid-outside.md).
+before still counts these expenses on drafts, and so does an older version you go back
+to. Neither can pay one again: the database refuses the statement line, and
+approving that draft fails with an error until the expense is held over or the
+payment undone. An older version does let such an expense be changed or voided,
+so record the first payment once the upgrade is over. The decisions: [paid-outside.md](../design/paid-outside.md).
 
 ## Who may do what
 

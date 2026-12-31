@@ -1,7 +1,8 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { markStatements } from "../../src/accounting/post.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { events } from "../../src/db/schema/index.js";
+import { events, ledgerDirty, settlementLine } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { expectPages } from "../helpers/pages.js";
@@ -161,11 +162,15 @@ describe("a reimbursement paid outside a statement", () => {
           changed: ["reimbursement"],
           before: { reimbursement: { id: paid.id } },
           after: { reimbursement: null },
-          reason: "Wrong driver",
         },
       },
     ]);
     expect(log.filter((e) => e.type === "expense.updated")).toHaveLength(2);
+    // Whoever reads the history without the driver's pay learns neither the
+    // payment nor why it was undone.
+    const seen = await itemsOf(dispatcher, `/v1/events?entityKind=expense&entityId=${ids[0]}`);
+    expect(seen.filter((x) => x.type === "expense.updated")).toHaveLength(2);
+    expect(JSON.stringify(seen)).not.toMatch(/Wrong driver|mercury/);
 
     // And it can be recorded again.
     const again = await ok(pay(ids), 201);
@@ -257,6 +262,65 @@ describe("a reimbursement paid outside a statement", () => {
     expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
   });
 
+  it("is never paid both ways when an approval, a payment and an undo meet", async () => {
+    for (let round = 0; round < 8; round++) {
+      const d = await newDriver();
+      const ids = [await spent(d.id, 40, "2026-09-02"), await spent(d.id, 5, "2026-09-03")].map((e) => e.id);
+      const s = await draft(d.id, "2026-09-01", "2026-09-07");
+      const first = round % 2 ? await ok(pay([ids[0] as string]), 201) : undefined;
+      const all = await Promise.all([
+        send(billing, "POST", `/v1/settlements/${s.id}/approve`),
+        pay([...ids].reverse()),
+        ...(first ? [send(billing, "POST", `${PAID}/${first.id}/undo`, { reason: "Race" })] : []),
+      ]);
+      for (const r of all) expect([200, 201, 409], await r.clone().text()).toContain(r.status);
+      const { rows } = await t.db.execute(sql`
+        select r.expense_id from reimbursed_expense r
+        join settlement_line l on l.expense_id = r.expense_id where r.live`);
+      expect(rows).toEqual([]);
+    }
+  });
+
+  it("can't be paid again by an older server, which doesn't know of the payment", async () => {
+    const d = await newDriver();
+    const e = await spent(d.id, 40, "2026-09-02");
+    const paid = await ok(pay([e.id]), 201);
+    const s = await draft(d.id, "2026-09-01", "2026-09-07");
+    const line = () =>
+      t.db.insert(settlementLine).values({
+        settlementId: s.id,
+        position: 1,
+        kind: "reimbursement",
+        driverId: d.id,
+        occurredOn: "2026-09-02",
+        description: "Other",
+        amount: "40.00",
+        expenseId: e.id,
+      });
+    await expect(line()).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("paid back outside a statement") },
+    });
+    await ok(send(billing, "POST", `${PAID}/${paid.id}/undo`, { reason: "Mistake" }));
+    await line();
+  });
+
+  it("can be undone, not recorded, while expenses are switched off", async () => {
+    const d = await newDriver();
+    const [one, two] = [await spent(d.id, 40, "2026-09-02"), await spent(d.id, 5, "2026-09-03")];
+    const paid = await ok(pay([one.id]), 201);
+    const turn = (on: boolean) =>
+      ok(send(owner, "PATCH", "/v1/settings/features", { expenses: on, carrier_statements: on, ifta: on }));
+    await turn(false);
+    try {
+      const no = await pay([two.id]);
+      expect(no.status, await no.clone().text()).toBeGreaterThanOrEqual(400);
+      await ok(send(billing, "POST", `${PAID}/${paid.id}/undo`, { reason: "Mistake" }));
+    } finally {
+      await turn(true);
+    }
+    expect(await owed(d.id)).toHaveLength(2);
+  });
+
   it("is the pay office's to record; the driver sees their own", async () => {
     const d = await newDriver();
     const [me] = (await itemsOf(owner, "/v1/idp/users")).filter((u) => u.username === "dr-driver");
@@ -334,6 +398,23 @@ describe("the books", () => {
     expect(await balance("1200", "2026-10-10")).toBe(base - 125);
     expect(await balance("1000", "2026-10-10")).toBe(0);
     await agree("2026-10-10");
+
+    // Into a closed month and out of one: both land on the first open day. What
+    // an older server wrote without a mark is found by the repair.
+    const late = await ok(pay([lumper.id, parking.id], { paidOn: "2026-10-10", inBooks: true }), 201);
+    expect(await posted(late.id)).toHaveLength(1);
+    await ok(send(owner, "POST", `${A}/close`, { through: "2026-10-31" }), 201);
+    await ok(send(billing, "POST", `${PAID}/${late.id}/undo`, { reason: "Bounced" }));
+    expect(await balance("1200", "2026-10-31")).toBe(base);
+    expect(await balance("1200", "2026-11-01")).toBe(base - 125);
+    const again = await ok(pay([lumper.id, parking.id], { paidOn: "2026-10-10", inBooks: true }), 201);
+    expect(await balance("1200", "2026-11-01")).toBe(base);
+    await agree("2026-10-31");
+    await agree("2026-11-01");
+    await t.db.delete(ledgerDirty);
+    await markStatements(t.db);
+    const marked = await t.db.select().from(ledgerDirty);
+    expect(marked.map((m) => m.sourceId)).toContain(again.id);
   });
 });
 

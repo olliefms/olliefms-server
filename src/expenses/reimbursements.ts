@@ -61,13 +61,7 @@ async function lockExpenses(tx: Tx, ids: string[]) {
   return tx.select().from(expense).where(inArray(expense.id, ids)).orderBy(asc(expense.id)).for("update");
 }
 
-function noteChange(
-  tx: Tx,
-  actor: SignedIn,
-  before: ExpenseRecord[],
-  after: ExpenseRecord[],
-  more: Record<string, unknown> = {},
-) {
+function noteChange(tx: Tx, actor: SignedIn, before: ExpenseRecord[], after: ExpenseRecord[]) {
   for (const was of before) {
     const now = after.find((e) => e.id === was.id) as ExpenseRecord;
     writeEvent(tx, {
@@ -75,7 +69,7 @@ function noteChange(
       entityKind: EXPENSE_KIND,
       entityId: was.id,
       actor,
-      payload: { ...changePayload(EXPENSE_KIND, was, now, ["reimbursement"]), ...more },
+      payload: changePayload(EXPENSE_KIND, was, now, ["reimbursement"]),
     });
   }
 }
@@ -175,7 +169,9 @@ export async function undoReimbursement(
       .update(driverReimbursement)
       .set({ undoneAt: now, undoneBy: actor.principalId, undoReason: reason })
       .where(eq(driverReimbursement.id, id));
-    noteChange(tx, actor, before, await findExpenses(tx, ids), { reason });
+    // The reason stays on the payment: who reads the expense's history may not
+    // be allowed to see how the driver was paid.
+    noteChange(tx, actor, before, await findExpenses(tx, ids));
   }
   return findReimbursement(tx, id);
 }

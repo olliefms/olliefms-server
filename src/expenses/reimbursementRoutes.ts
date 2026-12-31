@@ -98,8 +98,9 @@ const CreateBody = z
       .openapi({
         description:
           "true: post the payment to the books, out of the bank account their rules name, clearing what the driver " +
-          "was owed. false: post nothing, for a payment the books have already or books kept elsewhere; the " +
-          "built-in books then go on showing the expenses as owed to the driver",
+          "was owed. false: post nothing, for books kept elsewhere; the built-in books then go on showing the " +
+          "expenses as owed to the driver. Entered in the built-in books by hand already: reverse that entry and " +
+          "send true, or the cost counts twice",
       }),
   })
   .strict()

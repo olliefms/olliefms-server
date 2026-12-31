@@ -47,3 +47,16 @@ CREATE POLICY "tenant_isolation" ON "reimbursed_expense" USING (ollie_tenant_vis
 -- The ledger follows a payment recorded for the books like every other money
 -- record (ledger_mark_dirty, migration 0068). One kept out of them marks nothing.
 CREATE TRIGGER driver_reimbursement_ledger_dirty AFTER INSERT OR UPDATE OF undone_at ON "driver_reimbursement" FOR EACH ROW WHEN (NEW.in_books) EXECUTE FUNCTION ledger_mark_dirty('driver_reimbursement', 'id');
+--> statement-breakpoint
+-- A server of the version before knows nothing of these payments, so while an
+-- upgrade runs, or after going back, its approval would pay the expense again.
+-- This refuses the line. This version leaves such expenses out (workOut).
+CREATE FUNCTION settlement_line_not_paid_outside() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM reimbursed_expense r WHERE r.expense_id = NEW.expense_id AND r.live) THEN
+		RAISE EXCEPTION 'expense % was paid back outside a statement', NEW.expense_id USING ERRCODE = 'check_violation';
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER settlement_line_not_paid_outside BEFORE INSERT ON "settlement_line" FOR EACH ROW WHEN (NEW.expense_id IS NOT NULL) EXECUTE FUNCTION settlement_line_not_paid_outside();

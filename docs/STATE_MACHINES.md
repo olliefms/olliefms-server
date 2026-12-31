@@ -2474,7 +2474,7 @@ Status is derived when read (`statusSql`), never stored, on the fleet's today:
 
 ## 67. Driver paid back outside a statement
 
-Since migration 0120 (decisions PO1 to PO12, docs/design/paid-outside.md; operations: docs/operations/expenses.md). One `driver_reimbursement` per payment that paid a driver back for expenses other than by a settlement statement, with a `reimbursed_expense` per expense it covered. It records money already sent and moves none. Every write goes through `src/expenses/reimbursements.ts`.
+Since migration 0120 (decisions PO1 to PO13, docs/design/paid-outside.md; operations: docs/operations/expenses.md). One `driver_reimbursement` per payment that paid a driver back for expenses other than by a settlement statement, with a `reimbursed_expense` per expense it covered. It records money already sent and moves none. Every write goes through `src/expenses/reimbursements.ts`.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -2482,9 +2482,9 @@ Since migration 0120 (decisions PO1 to PO12, docs/design/paid-outside.md; operat
 | Recorded | `POST …/undo` `{reason}` (`driver-settlements:write`) | Undone (*terminal*) |
 | Undone | `POST …/undo` | Undone, unchanged (the first reason kept) |
 
-- **PO-I1.** An expense is on at most one payment that stands (`live`, unique index `reimbursed_expense_live`), and never both on one and on an approved statement. Recording locks the expenses in id order, as an approval does, and refuses one an approved statement counts (409 `settled`); a draft leaves out those on a payment that stands (`workOut`), and an approval works the draft out again under the same locks.
+- **PO-I1.** An expense is on at most one payment that stands (`live`, unique index `reimbursed_expense_live`), and never both on one and on an approved statement. Recording locks the expenses in id order, as an approval does, and refuses one an approved statement counts (409 `settled`); a draft leaves out those on a payment that stands (`workOut`), and an approval works the draft out again under the same locks. The trigger `settlement_line_not_paid_outside` refuses the statement line if a server of an older version tries to write it.
 - **PO-I2.** Each expense, when recorded, has a pay effect of `reimburse` and a driver, the same driver for all; its `amount` is that effect's, and the payment's is their sum. `paid_on` is not after the fleet's today nor before any of them.
 - **PO-I3.** While the payment stands, its expenses refuse the changes an approved statement would (`assertNotSettled`), 409 `expense-state` naming the payment.
 - **PO-I4.** Never edited or deleted. `undone_at`, `undone_by` and `undo_reason` are set together (CHECK `driver_reimbursement_undo_whole`), and with them `live` is cleared.
 - **PO-I5.** It posts to the ledger only with `in_books`: on `paid_on`, out of the bank, against `driver_clearing` (accrual) and the expense's category (cash). Undoing it reverses that. Without it nothing is posted, and `driver_clearing` and its check go on counting the expenses as unsettled.
-- **PO-I6.** Recording and undoing write `expense.updated` on each expense, `changed` naming `reimbursement`; an undo's payload has the `reason`.
+- **PO-I6.** Recording and undoing write `expense.updated` on each expense, `changed` naming `reimbursement`. An undo's reason is on the payment alone, since readers of the expense may not be allowed to see its pay.

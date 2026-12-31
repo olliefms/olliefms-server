@@ -33,6 +33,7 @@ import {
   OFFICE_FIELDS,
   ownDriverOf,
   presentExpense,
+  presentWrittenExpense,
 } from "../policy/expenses.js";
 import {
   createExpense,
@@ -629,7 +630,7 @@ export function mountExpenseRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       async (tx, current) => {
         const row = await work(tx, current);
         if (!row) throw noSuchExpense();
-        return { status, body: presentExpense(current, row) };
+        return { status, body: presentWrittenExpense(current, row) };
       },
       authority.config,
       authority.current,

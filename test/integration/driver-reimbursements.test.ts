@@ -2,7 +2,8 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { markStatements } from "../../src/accounting/post.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { events, ledgerDirty, settlementLine } from "../../src/db/schema/index.js";
+import { events, job, ledgerDirty, settlementLine } from "../../src/db/schema/index.js";
+import { NOTIFICATION_TYPES } from "../../src/notifications/catalog.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { expectPages } from "../helpers/pages.js";
@@ -331,7 +332,43 @@ describe("a reimbursement paid outside a statement", () => {
     await refused(send(dispatcher, "GET", PAID), 403, "insufficient_scope");
     expect((await itemsOf(driverUser, "/v1/expenses?owedToDriver=true")).map((x) => x.id)).toEqual([e.id]);
     await refused(send(dispatcher, "GET", "/v1/expenses?owedToDriver=true"), 403, "insufficient_scope");
-    const paid = await ok(pay([e.id]), 201);
+    const told = async (id: unknown) =>
+      (await t.db.select().from(job).where(eq(job.kind, "notifications.fanout")))
+        .map((j) => j.payload as { type: string; entity: { id: string }; data: Rec; target: Rec })
+        .filter((p) => p.type === "expense.reimbursed" && p.entity.id === id);
+    const today = new Date().toISOString().slice(0, 10);
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+
+    // Told of a payment made lately, and of its undo; not of an old one put on record.
+    const old = await ok(pay([e.id], { paidOn: ago(40) }), 201);
+    await ok(send(billing, "POST", `${PAID}/${old.id}/undo`, { reason: "Wrong day" }));
+    expect(await told(old.id)).toEqual([]);
+    const lately = await ok(pay([e.id], { paidOn: ago(3) }), 201);
+    const data = { amount: 40, paidOn: ago(3), method: "ach", expenses: 1, expenseId: e.id };
+    const target = { kind: "principal", principalId: me?.principalId ?? me?.id };
+    expect(await told(lately.id)).toMatchObject([{ data: { ...data, undone: false }, target }]);
+    await ok(send(billing, "POST", `${PAID}/${lately.id}/undo`, { reason: "Bounced" }));
+    await ok(send(billing, "POST", `${PAID}/${lately.id}/undo`, { reason: "Again" }));
+    const both = await told(lately.id);
+    expect(both.map((n) => n.data.undone)).toEqual([false, true]);
+    expect(JSON.stringify(both)).not.toMatch(/Bounced/);
+    // Nor a driver whose pay goes to an owner-operator: that one got the money.
+    const boss = await newDriver({ classification: "owner_operator" });
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { settlesThroughDriverId: boss.id }));
+    const through = await ok(pay([e.id], { paidOn: ago(2) }), 201);
+    await ok(send(billing, "POST", `${PAID}/${through.id}/undo`, { reason: "Test" }));
+    expect(await told(through.id)).toEqual([]);
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { settlesThroughDriverId: null }));
+    // Nobody is told what they recorded themselves.
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { principalId: null }));
+    const [office] = (await itemsOf(owner, "/v1/idp/users")).filter((u) => u.username === "dr-billing");
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { principalId: office?.principalId ?? office?.id }));
+    const own = await ok(pay([e.id], { paidOn: ago(1) }), 201);
+    expect(await told(own.id)).toEqual([]);
+    await ok(send(billing, "POST", `${PAID}/${own.id}/undo`, { reason: "Test" }));
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { principalId: me?.principalId ?? me?.id }));
+
+    const paid = await ok(pay([e.id], { paidOn: today }), 201);
     const path = `/v1/expenses/${e.id}`;
     expect(await ok(send(driverUser, "GET", path))).toMatchObject({ reimbursement: { id: paid.id } });
     expect(await ok(send(billing, "GET", path))).toMatchObject({ reimbursement: { id: paid.id } });
@@ -339,6 +376,42 @@ describe("a reimbursement paid outside a statement", () => {
     const blind = (await accessTokenFor(t, "dr-owner", [SCOPE.expensesRead])).headers;
     expect(await ok(send(blind, "GET", path))).not.toHaveProperty("reimbursement");
   });
+});
+
+it("words the driver's alert", () => {
+  const { title, body, path } = NOTIFICATION_TYPES["expense.reimbursed"];
+  const entity = { kind: "driver_reimbursement", id: "r1" };
+  const many = { amount: 822.1, paidOn: "2026-09-16", method: "ach", expenses: 11, expenseId: null };
+  expect([title(many), body(many), path(entity, many)]).toEqual([
+    "You were paid back $822.10",
+    "11 expenses, by bank transfer, Sep 16",
+    "/expenses",
+  ]);
+  const one = { amount: 40, paidOn: "2026-09-16", method: "other", expenses: 1, expenseId: "e1" };
+  expect([body(one), path(entity, one)]).toEqual(["1 expense, Sep 16", "/expenses/e1"]);
+  const undone = { ...many, undone: true };
+  expect([title(undone), body(undone)]).toEqual([
+    "Reimbursement undone: $822.10",
+    "The office took back its record. 11 expenses still owed to you",
+  ]);
+});
+
+it("answers a program that may only record expenses with the one it recorded", async () => {
+  const writer = (await accessTokenFor(t, "dr-owner", [SCOPE.expensesWrite])).headers;
+  const made = await ok(
+    send(writer, "POST", "/v1/expenses", {
+      category: "other",
+      amount: 12,
+      incurredOn: "2026-09-02",
+      paidBy: "company",
+    }),
+    201,
+  );
+  expect(made).toMatchObject({ id: expect.any(String), amount: 12, status: "submitted" });
+  // Nothing about pay, nor what the server filled in from other records.
+  for (const hidden of ["payEffect", "reimbursement", "tripId", "truckId", "trailerId", "chargeTo"])
+    expect(made).not.toHaveProperty(hidden);
+  await refused(send(writer, "GET", `/v1/expenses/${made.id}`), 403, "insufficient_scope");
 });
 
 describe("the books", () => {

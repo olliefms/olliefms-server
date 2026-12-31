@@ -94,16 +94,27 @@ describe("annotateScopes", () => {
     expect(input).toEqual(document());
   });
 
-  it("keeps the 401 or 403 a route declares itself", () => {
+  it("keeps the 401 or 403 a route declares itself, and says there too what a missing scope sends", () => {
     const doc = document();
-    const own = { description: "Own" };
+    const media = (properties: object) => ({
+      "application/problem+json": { schema: { type: "object", properties } },
+    });
+    const own = { description: "Own", content: media({ detail: { type: "string" } }) };
     const paths = {
       ...doc.paths,
       "/signed-in": { get: { operationId: "signedIn", responses: { "403": own } } },
     };
     expect(annotate("p:", { ...doc, paths }).paths["/signed-in"]?.get?.responses).toEqual({
       "401": expect.any(Object),
-      "403": own,
+      "403": {
+        description: "Own",
+        headers: { "WWW-Authenticate": expect.any(Object) },
+        content: media({
+          detail: { type: "string" },
+          requiredScope: { type: "string" },
+          alsoAccepted: { type: "array", items: { type: "string" } },
+        }),
+      },
     });
   });
 

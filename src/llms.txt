@@ -220,7 +220,8 @@ hazard|reported|conflicting, `text`; to `facilities:write` holders);
 `weightLbs`, `limitLbs`, `overLbs`; weighed in the last 24 hours, once per ticket, to `scale-tickets:read` holders);
 `invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders); `ifta.due` (`quarter`,
 `dueOn`, `daysLeft`, `stage` soon|overdue; to `ifta:read` holders while the tenant has an `own` truck and the quarter has no filing; once per stage);
-`settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `bonus.approved` (`name`, `period`,
+`settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `expense.reimbursed` (`amount`, `paidOn`, `method`, `expenses`
+how many, `expenseId` when one, `undone`; to the driver paid back outside a statement in the last 30 days); `bonus.approved` (`name`, `period`,
 `amount`; to the driver); `bonus.review_ready` (`name`, `period`, `from`, `drivers`, `total`; to `driver-settlements:read` holders); `settlement.pay_due` (`number`,
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,

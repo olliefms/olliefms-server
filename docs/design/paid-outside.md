@@ -69,6 +69,14 @@ and the reason. The office says whether the books post it.
   after going back a version, an older server doesn't know of these payments. A
   trigger refuses the statement line it would write, so its approval fails
   instead of paying the driver twice.
+- **PO14. The driver is told** (added 2026-12-31): one alert per payment,
+  `expense.reimbursed`, whatever number of expenses it covered, so they can tie
+  the money in their bank to their receipts. An undo tells them that the
+  expenses are owed again, without the office's reason. A payment dated more than
+  30 days before it was recorded is an old one put on record: neither it nor its
+  undo is told. Nor is a
+  payment the driver recorded, nor one for a driver who settles through another:
+  that one got the money.
 
 ## Left out
 
@@ -76,4 +84,3 @@ and the reason. The office says whether the books post it.
   chargeback). Nobody has asked; an adjustment covers it.
 - **Finding the bank's transaction by itself.** Bank reconciliation matches a
   payment that is in the books.
-- **A notification.** The driver has the money already.

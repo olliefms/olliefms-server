@@ -25,6 +25,9 @@ import type { FieldSet } from "./types.js";
 // - expenses:review approves, rejects, voids, and edits an approved expense
 //   (which sends it back for review). expenses:delete deletes any submitted
 //   expense; whoever submitted one may delete it while it is submitted.
+// - How a driver was paid back outside a statement (reimbursement) is shown
+//   with pay:read or driver-settlements:read, and to the driver. Recording and
+//   undoing such a payment is the settlements' to allow (driver-settlements:write).
 // - Amounts are not masked. What an expense does to a driver's pay
 //   (payEffect) needs pay:read, except a driver's own.
 
@@ -68,6 +71,12 @@ export const OFFICE_FIELDS = [
 
 // Whether the caller reads every expense (the summaries on trips and loads).
 export const mayReadAllExpenses = (p: SignedIn) => expenseReadReach(p).kind === "all";
+
+// Whether the caller may ask which expenses their drivers are still owed.
+export const mayAskOwed = (p: SignedIn) =>
+  expenseReadReach(p).kind !== "all" ||
+  hasScope(p.scopes, SCOPE.payRead) ||
+  hasScope(p.scopes, SCOPE.driverSettlementsRead);
 
 export const mayReview = (p: SignedIn) => hasScope(p.scopes, SCOPE.expensesReview);
 
@@ -116,6 +125,13 @@ export type ExpenseView = {
   documentsWaived: { reason: string } | null;
   voided: { reason: string; voidedAt: string; voidedBy: string } | null;
   payEffect: PayEffect | null;
+  reimbursement: {
+    id: string;
+    paidOn: string;
+    method: string;
+    reference: string | null;
+    amount: number;
+  } | null;
   submittedBy: string;
   createdAt: string;
   updatedAt: string;
@@ -159,13 +175,17 @@ const BASE = fields<ExpenseView>()(
   "createdAt",
   "updatedAt",
 );
-const PAY = fields<ExpenseView>()("payEffect");
+const PAY = fields<ExpenseView>()("payEffect", "reimbursement");
+const PAID_BACK = fields<ExpenseView>()("reimbursement");
 const NOTHING = fields<ExpenseView>()();
 
 export function expenseFieldMask(p: SignedIn): FieldSet<ExpenseView> {
   const reach = expenseReadReach(p);
   if (reach.kind === "none") return NOTHING;
-  const mask = scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }]);
+  const mask = scopeMask(p.scopes, BASE, [
+    { scope: SCOPE.payRead, fields: PAY },
+    { scope: SCOPE.driverSettlementsRead, fields: PAID_BACK },
+  ]);
   // A driver sees what their own expenses do to their pay.
   if (reach.kind === "own") return new Set([...mask, ...PAY]);
   return mask;
@@ -223,6 +243,7 @@ function viewOf(row: ExpenseRecord): ExpenseView {
         ? { reason: row.voidReason, voidedAt: row.voidedAt.toISOString(), voidedBy: row.voidedBy }
         : null,
     payEffect: payEffectOf(row),
+    reimbursement: row.reimbursement && { ...row.reimbursement, amount: Number(row.reimbursement.amount) },
     submittedBy: row.submittedBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -1,4 +1,4 @@
-import { and, asc, between, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, between, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { assertNotBilled } from "../accounting/billed.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -6,6 +6,7 @@ import {
   document,
   documentLink,
   driver,
+  driverReimbursement,
   type ExpenseCategory,
   type ExpenseChargeTo,
   type ExpensePayer,
@@ -17,6 +18,9 @@ import {
   loadRateItem,
   maintenanceRecord,
   type RateItemType,
+  reimbursedExpense,
+  settlement,
+  settlementLine,
   tollCharge,
   trailer,
   trailerHitch,
@@ -47,7 +51,15 @@ import { assertNotSettled } from "../settlements/lock.js";
 export const EXPENSE_KIND = "expense" as const;
 
 export type ExpenseRow = typeof expense.$inferSelect;
-export type ExpenseRecord = ExpenseRow & { documentIds: string[] };
+export type ExpenseRecord = ExpenseRow & {
+  documentIds: string[];
+  // The payment outside a statement that paid it back, while it stands.
+  reimbursement: PaidOutside | null;
+};
+export type PaidOutside = Pick<
+  typeof driverReimbursement.$inferSelect,
+  "id" | "paidOn" | "method" | "reference"
+> & { amount: string };
 
 // What a driver is reimbursed, or has deducted, for an expense (decision E5).
 export type PayEffect = { kind: "reimburse" | "deduct"; amount: number };
@@ -104,15 +116,16 @@ export type ExpenseWriter = {
   mayAttach: (tx: Tx, documentId: string) => Promise<boolean>;
 };
 
-const badInput = (path: string, message: string) =>
+export const badInput = (path: string, message: string) =>
   new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
     errors: [{ path, message }],
   });
-const unavailable = (path: string, detail: string) =>
+export const unavailable = (path: string, detail: string) =>
   new Problem(422, "link-unavailable", "Unprocessable Content", detail, {
     errors: [{ path, message: detail }],
   });
-export const expenseState = (detail: string) => new Problem(409, "expense-state", "Conflict", detail);
+export const expenseState = (detail: string, extra?: Record<string, unknown>) =>
+  new Problem(409, "expense-state", "Conflict", detail, extra);
 
 const money = (amount: number) => (cents(amount) / 100).toFixed(2);
 const optionalNumber = (v: number | null | undefined, digits: number) =>
@@ -795,7 +808,7 @@ export async function deleteExpense(tx: Tx, actor: SignedIn, id: string): Promis
 
 // ---- reads ----
 
-async function withDocuments(db: Pick<Tx, "select">, rows: ExpenseRow[]): Promise<ExpenseRecord[]> {
+async function withLinks(db: Pick<Tx, "select">, rows: ExpenseRow[]): Promise<ExpenseRecord[]> {
   if (!rows.length) return [];
   const links = await db
     .select({ expenseId: documentLink.expenseId, documentId: documentLink.documentId })
@@ -807,16 +820,57 @@ async function withDocuments(db: Pick<Tx, "select">, rows: ExpenseRow[]): Promis
       ),
     )
     .orderBy(asc(documentLink.documentId));
+  const paid = await db
+    .select({
+      expenseId: reimbursedExpense.expenseId,
+      id: driverReimbursement.id,
+      paidOn: driverReimbursement.paidOn,
+      method: driverReimbursement.method,
+      reference: driverReimbursement.reference,
+      amount: reimbursedExpense.amount,
+    })
+    .from(reimbursedExpense)
+    .innerJoin(driverReimbursement, eq(driverReimbursement.id, reimbursedExpense.reimbursementId))
+    .where(
+      and(
+        eq(reimbursedExpense.live, true),
+        inArray(
+          reimbursedExpense.expenseId,
+          rows.map((r) => r.id),
+        ),
+      ),
+    );
+  const paidBack = new Map(paid.map(({ expenseId, ...p }) => [expenseId, p]));
   return rows.map((r) => ({
     ...r,
+    reimbursement: paidBack.get(r.id) ?? null,
     documentIds: links.filter((l) => l.expenseId === r.id).map((l) => l.documentId),
   }));
 }
 
 export async function findExpense(db: Pick<Tx, "select">, id: string): Promise<ExpenseRecord | undefined> {
-  const rows = await db.select().from(expense).where(eq(expense.id, id));
-  return (await withDocuments(db, rows))[0];
+  return (await findExpenses(db, [id]))[0];
 }
+
+export async function findExpenses(db: Pick<Tx, "select">, ids: string[]): Promise<ExpenseRecord[]> {
+  if (!ids.length) return [];
+  return withLinks(
+    db,
+    await db.select().from(expense).where(inArray(expense.id, ids)).orderBy(asc(expense.id)),
+  );
+}
+
+// Money a driver spent for the fleet, approved and not paid back yet: on no
+// approved statement, and by no payment outside one.
+const owedToDriver = and(
+  eq(expense.status, "approved"),
+  eq(expense.paidBy, DRIVER_KIND),
+  eq(expense.chargeTo, "fleet"),
+  isNotNull(expense.driverId),
+  sql`not exists (select 1 from ${reimbursedExpense} r where r.expense_id = ${expense}.id and r.live)`,
+  sql`not exists (select 1 from ${settlementLine} l join ${settlement} s on s.id = l.settlement_id
+    where l.expense_id = ${expense}.id and s.approved_at is not null)`,
+);
 
 export type ExpenseQuery = Paging & {
   after?: string | undefined;
@@ -833,6 +887,7 @@ export type ExpenseQuery = Paging & {
   paidBy?: ExpensePayer | undefined;
   chargeTo?: ExpenseChargeTo | undefined;
   billable?: boolean | undefined;
+  owedToDriver?: boolean | undefined;
   from?: string | undefined;
   to?: string | undefined;
 };
@@ -853,6 +908,7 @@ export async function listExpenses(db: Pick<Tx, "select">, q: ExpenseQuery): Pro
     q.paidBy ? eq(expense.paidBy, q.paidBy) : undefined,
     q.chargeTo ? eq(expense.chargeTo, q.chargeTo) : undefined,
     q.billable === undefined ? undefined : eq(expense.billable, q.billable),
+    q.owedToDriver ? owedToDriver : undefined,
     q.from ? gte(expense.incurredOn, q.from) : undefined,
     q.to ? lte(expense.incurredOn, q.to) : undefined,
   );
@@ -863,7 +919,7 @@ export async function listExpenses(db: Pick<Tx, "select">, q: ExpenseQuery): Pro
     .orderBy(asc(expense.id))
     .limit(q.limit + 1)
     .offset(q.offset ?? 0);
-  return { rows: await withDocuments(db, rows), total: await countOf(db, q, expense, filters) };
+  return { rows: await withLinks(db, rows), total: await countOf(db, q, expense, filters) };
 }
 
 export const TOTAL_GROUPS = ["category", "truck", "trailer", "trip", DRIVER_KIND, "load"] as const;

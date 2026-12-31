@@ -1009,7 +1009,9 @@ resubmitted. What an expense does to the driver's pay (a reimbursement or a
 deduction) follows from that and is never typed in; a review that changes pay
 needs a receipt or a waiver with a reason. `/v1/expenses/totals` adds up a
 period by category, truck, trailer, trip, driver or load; reviewed expenses
-with a pay effect go on the driver's settlement statement. Trips and loads show their
+with a pay effect go on the driver's settlement statement, and one the driver was
+paid back for some other way is recorded as such
+(`/v1/driver-reimbursements`). Trips and loads show their
 approved expenses, and a load lists the billable ones (a lumper to bill back)
 with whether a revenue line bills each.
 
@@ -1019,12 +1021,14 @@ with whether a revenue line bills each.
 | Record and change | yes | yes | yes | no | no | own, until approved |
 | Approve, reject, void | yes | yes | yes | no | no | no |
 | See reimbursements and deductions (`pay:read`) | yes | yes | no | no | no | own |
+| Record a driver paid back outside a statement | yes | yes | no | yes | no | no |
 | Delete a submitted expense | yes | yes | no | no | no | own |
 
 This feature adds no setting. Migration 0044 adds the `expense` table and a
 document link to it. The `fuel:*` and `tolls:*` scopes are gone from the
 catalog (fuel and tolls are expense categories); remove them from an external
-identity provider's role mappings. The admin guide:
+identity provider's role mappings. Migration 0120 adds the payments outside
+statements. The admin guide:
 [docs/operations/expenses.md](docs/operations/expenses.md).
 
 ### Tolls plaza by plaza

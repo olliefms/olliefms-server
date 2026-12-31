@@ -478,7 +478,8 @@ async function drainOne(db: Db, row: Taken): Promise<void> {
 
 // During an upgrade, a server from before carriers' statements takes their
 // marks off the queue without posting them, and posts their payments to the
-// bank. So those of the last days are looked at again now and then; what is
+// bank. One from before payments to drivers outside statements takes theirs off
+// too. So those of the last days are looked at again now and then; what is
 // posted already stays as it is.
 export async function markStatements(db: Pick<Tx, "execute">): Promise<void> {
   await db.execute(sql`
@@ -493,7 +494,11 @@ export async function markStatements(db: Pick<Tx, "execute">): Promise<void> {
     select 'payment', p.id from payment p join recent r on r.id = p.carrier_statement_id
     union all
     select 'expense', c.expense_id from carrier_statement_expense c join recent r on r.id = c.statement_id
-    where c.made and c.expense_id is not null`);
+    where c.made and c.expense_id is not null
+    union all
+    select 'driver_reimbursement', d.id from driver_reimbursement d
+    where d.in_books and greatest(d.created_at, d.undone_at) > now() - interval '3 days'
+      and exists (select 1 from accounting_book)`);
 }
 
 export async function pendingCounts(db: Pick<Tx, "select">): Promise<{ waiting: number; failed: number }> {

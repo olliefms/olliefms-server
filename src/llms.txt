@@ -1018,7 +1018,7 @@ reserveHeld, costPercent, chargebackPercent, per customer). A debtor's payment t
 
 One ledger for every cost: `category` fuel|toll|scale|lumper|parking|repair|parts|supplies|permit|insurance|wash|fuel_tax|other. GET
 /v1/expenses (cursor pages, oldest first; filters `status` submitted|approved|rejected|voided, `category`, `driverId`,
-`truckId`, `trailerId`, `tripId`, `loadId`, `paidBy`, `chargeTo`, `billable`, `from`/`to` on `incurredOn`;
+`truckId`, `trailerId`, `tripId`, `loadId`, `paidBy`, `chargeTo`, `billable`, `owedToDriver=true`, `from`/`to` on `incurredOn`;
 `status=submitted` is the review queue) and GET /v1/expenses/{id} need `expenses:read`, or `expenses:read:self` for
 the caller's own (its `driverId` is their driver profile). POST /v1/expenses `{category, amount, paidBy, incurredOn?,
 incurredAt?, vendor?, notes?, paymentRef?, chargeTo?, billable?, driverId?, truckId?, trailerId?, tripId?, loadId?,
@@ -1054,6 +1054,17 @@ holders, and the load `billableExpenses: [{id, category, amount, billed}]`. Even
 someone else raises `expense.reviewed` to the submitter. `maintenanceId` (`expenses:write`) names the maintenance
 record an expense pays for; the expense must be on its truck or trailer (filled in when left out; 422
 `link-unavailable` otherwise); filter `maintenanceId`.
+
+Paid back outside a statement: when a driver already has the money for expenses they paid (a bank transfer, a check), record
+it, or every settlement draft counts them again. GET /v1/expenses?owedToDriver=true&driverId= lists what is still owed (`pay:read` or
+`driver-settlements:read`, or a driver's own). POST /v1/driver-reimbursements `{expenseIds (1 to 200, one driver's), paidOn, method
+ach|check|cash|card|other, reference?, amount?, inBooks?}` (`driver-settlements:write`) records one payment for all of them: send
+`amount` as the bank has it (409 `expense-state` with the right `amount` when it doesn't match). It moves no money. `inBooks` false (the
+default) posts nothing; true posts it to the built-in books: ask which when the books are open. The expenses stay approved, show
+`reimbursement` `{id, paidOn, method, reference, amount}`, leave open drafts and refuse changes but notes and receipts (409
+`expense-state`, `reimbursementId`). An expense not owed to a driver is 409 `expense-state` (`expenseId`), one an approved statement counts
+409 `settled`. Nothing is edited: POST /v1/driver-reimbursements/{id}/undo `{reason}` and record it again. GET
+/v1/driver-reimbursements?driverId&undone and /{id} (`driver-settlements:read`). History: `expense.updated` naming `reimbursement`.
 
 Tolls plaza by plaza (`expenses:read` to read, `expenses:write` to change): a charge is detail behind a `toll` expense and moves no
 money itself. Steps for a statement: POST /v1/tolls/accounts/{id}/import-preview `{csv, format?}` and look at what was read; the

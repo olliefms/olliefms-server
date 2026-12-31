@@ -13880,6 +13880,31 @@
           "payEffect": {
             "$ref": "#/components/schemas/ExpensePayEffect"
           },
+          "reimbursement": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The payment, which may cover other expenses too"
+              },
+              "paidOn": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string",
+                "enum": ["ach", "check", "cash", "card", "other"]
+              },
+              "reference": {
+                "type": ["string", "null"]
+              },
+              "amount": {
+                "type": "number",
+                "description": "What of the payment was for this expense"
+              }
+            },
+            "required": ["id", "paidOn", "method", "reference", "amount"],
+            "description": "How the driver was paid back outside a settlement statement; no statement counts the expense while this stands. Null: not paid that way. With pay:read or driver-settlements:read, or the driver's own"
+          },
           "submittedBy": {
             "type": "string"
           },
@@ -14364,6 +14389,166 @@
         "properties": {
           "reason": {
             "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "DriverReimbursement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "driverId": {
+            "type": "string"
+          },
+          "paidOn": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": ["ach", "check", "cash", "card", "other"]
+          },
+          "reference": {
+            "type": ["string", "null"]
+          },
+          "amount": {
+            "type": "number",
+            "description": "What its expenses come to, US dollars"
+          },
+          "inBooks": {
+            "type": "boolean",
+            "description": "The books post it. False: it posts nothing"
+          },
+          "expenses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "fuel",
+                    "toll",
+                    "scale",
+                    "lumper",
+                    "parking",
+                    "repair",
+                    "parts",
+                    "supplies",
+                    "permit",
+                    "insurance",
+                    "wash",
+                    "fuel_tax",
+                    "other"
+                  ]
+                },
+                "vendor": {
+                  "type": ["string", "null"]
+                },
+                "incurredOn": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "number",
+                  "description": "The approved amount, paid back in full"
+                }
+              },
+              "required": ["id", "category", "vendor", "incurredOn", "amount"]
+            }
+          },
+          "recordedBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "undone": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "undoneAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "undoneBy": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "undoneAt", "undoneBy"],
+            "description": "Taken back: its expenses are owed again"
+          }
+        },
+        "required": [
+          "id",
+          "driverId",
+          "paidOn",
+          "method",
+          "reference",
+          "amount",
+          "inBooks",
+          "expenses",
+          "recordedBy",
+          "createdAt",
+          "undone"
+        ]
+      },
+      "DriverReimbursementCreate": {
+        "type": "object",
+        "properties": {
+          "expenseIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "The expenses the payment covered: one driver's, each paid back in full"
+          },
+          "paidOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it was paid, YYYY-MM-DD"
+          },
+          "method": {
+            "type": "string",
+            "enum": ["ach", "check", "cash", "card", "other"]
+          },
+          "reference": {
+            "type": ["string", "null"],
+            "maxLength": 500,
+            "description": "A check or trace number, or a link to the bank's transaction. The driver sees it"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100000000,
+            "description": "What was paid. Checked against what the expenses come to; left out: not checked"
+          },
+          "inBooks": {
+            "type": "boolean",
+            "default": false,
+            "description": "true: post the payment to the books, out of the bank account their rules name, clearing what the driver was owed. false: post nothing, for books kept elsewhere; the built-in books then go on showing the expenses as owed to the driver. Entered in the built-in books by hand already: reverse that entry and send true, or the cost counts twice"
+          }
+        },
+        "required": ["expenseIds", "paidOn", "method"],
+        "additionalProperties": false
+      },
+      "DriverReimbursementUndo": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
             "maxLength": 500
           }
         },
@@ -82519,6 +82704,17 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["true"],
+              "description": "true: what drivers spent for the fleet and are still owed: approved, on no approved statement and not paid back outside one. Needs pay:read or driver-settlements:read, except for a driver's own"
+            },
+            "required": false,
+            "description": "true: what drivers spent for the fleet and are still owed: approved, on no approved statement and not paid back outside one. Needs pay:read or driver-settlements:read, except for a driver's own",
+            "name": "owedToDriver",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "date",
               "description": "Incurred on or after, YYYY-MM-DD"
             },
@@ -82625,15 +82821,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "owedToDriver without a scope for it (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -82650,15 +82838,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -84303,7 +84482,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "expense-state (paid back outside a statement), settled, accounting-state, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -84389,6 +84568,845 @@
           }
         ],
         "x-required-scopes": ["olliefms:expenses:review"],
+        "x-feature": "expenses",
+        "x-taken-while-off": true,
+        "x-idempotent": true
+      }
+    },
+    "/v1/driver-reimbursements": {
+      "get": {
+        "tags": ["expenses"],
+        "operationId": "driverReimbursements.list",
+        "summary": "List payments to drivers for expenses outside their statements, newest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor."
+            },
+            "required": false,
+            "description": "Skip this many records of the list, in its own order, to open a page by its number. Not with cursor.",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the answer also has total, how many records match the filters on all pages together"
+            },
+            "required": false,
+            "description": "true: the answer also has total, how many records match the filters on all pages together",
+            "name": "total",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "false: only those that stand; true: only those taken back"
+            },
+            "required": false,
+            "description": "false: only those that stand; true: only those taken back",
+            "name": "undone",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reimbursements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DriverReimbursement"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Only with total=true: how many records match the filters, on all pages together"
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:driver-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:driver-settlements:read"],
+        "x-feature": "expenses"
+      },
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "driverReimbursements.record",
+        "summary": "Record that expenses were paid back to the driver outside a statement",
+        "description": "For money the driver already has. It moves no money and changes no pay. Each expense stays approved, reimbursable and paid by the driver, and shows the payment in `reimbursement`; settlement drafts no longer count it, and it doesn't change until the payment is undone. Each must be owed to the driver: GET /v1/expenses?owedToDriver=true lists them. All of them are recorded, or none. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriverReimbursementCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The payment recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriverReimbursement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, a day ahead or before an expense, or expenses of several drivers (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An expense not owed to a driver or paid back already, or an amount that doesn't match (expense-state), one an approved statement counts (settled), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An expense that does not exist (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:driver-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:driver-settlements:write"],
+        "x-feature": "expenses",
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/v1/driver-reimbursements/{id}": {
+      "get": {
+        "tags": ["expenses"],
+        "operationId": "driverReimbursements.get",
+        "summary": "Read one payment to a driver outside their statements",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reimbursement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriverReimbursement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such reimbursement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:driver-settlements:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:driver-settlements:read"],
+        "x-feature": "expenses"
+      }
+    },
+    "/v1/driver-reimbursements/{id}/undo": {
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "driverReimbursements.undo",
+        "summary": "Take back a payment recorded outside a statement",
+        "description": "Its expenses are owed again, and the driver's next statement counts them. The payment stays, marked undone, and what it posted to the books is reversed. One undone already is left as it is. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriverReimbursementUndo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The payment, undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DriverReimbursement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such reimbursement (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:driver-settlements:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:driver-settlements:write"],
         "x-feature": "expenses",
         "x-taken-while-off": true,
         "x-idempotent": true
@@ -124105,6 +125123,7 @@
                 "bill",
                 "bill_payment",
                 "carrier_statement",
+                "driver_reimbursement",
                 "accounting_close"
               ]
             },

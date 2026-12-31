@@ -164,6 +164,8 @@ export const EXPORTED: Readonly<Record<string, ExportedTable>> = {
 
   // Expenses and books
   expense: { about: "Expenses" },
+  driver_reimbursement: { about: "Payments to drivers for expenses, outside their statements" },
+  reimbursed_expense: { about: "The expenses each of those payments covered" },
   toll_account: { about: "Accounts with toll companies" },
   toll_tag: { about: "Transponders" },
   toll_tag_span: { about: "Which truck or trailer a transponder was in, and when" },

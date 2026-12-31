@@ -14,6 +14,7 @@ import {
   type PayDeductionKind,
   payAdjustment,
   payDeduction,
+  reimbursedExpense,
   type SettlementLineKind,
   settlement,
   settlementHold,
@@ -320,7 +321,8 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     });
   }
 
-  // Expenses with a pay effect (reimbursed or deducted).
+  // Expenses with a pay effect (reimbursed or deducted), but for those paid
+  // back outside a statement.
   const expenses = await db
     .select()
     .from(expense)
@@ -332,6 +334,7 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
         lte(expense.incurredOn, s.periodEnd),
         sql`not exists (select 1 from ${settlementLine} l join ${settlement} st on st.id = l.settlement_id
           where l.expense_id = ${expense}.id and st.approved_at is not null)`,
+        sql`not exists (select 1 from ${reimbursedExpense} r where r.expense_id = ${expense}.id and r.live)`,
       ),
     );
   for (const e of expenses) {

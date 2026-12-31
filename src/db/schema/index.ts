@@ -42,6 +42,7 @@ export * from "./perDiem.js";
 export * from "./position.js";
 export * from "./principal.js";
 export * from "./receivable.js";
+export * from "./reimbursement.js";
 export * from "./routeLeg.js";
 export * from "./scaleTicket.js";
 export * from "./settings.js";

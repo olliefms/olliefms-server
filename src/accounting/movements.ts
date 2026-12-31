@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
   bill,
@@ -11,6 +11,7 @@ import {
   carrierStatementLoad,
   customer,
   driver,
+  driverReimbursement,
   type ExpenseCategory,
   escrowAccount,
   escrowEntry,
@@ -28,6 +29,7 @@ import {
   paymentApplication,
   paymentRefund,
   type RateItemType,
+  reimbursedExpense,
   settlement,
   settlementLine,
   trip,
@@ -58,6 +60,7 @@ export const SOURCE_KINDS = [
   "bill",
   "bill_payment",
   "carrier_statement",
+  "driver_reimbursement",
   // The accruals of a close (AC8): made by src/accounting/close.ts, not here.
   "accounting_close",
 ] as const;
@@ -464,6 +467,55 @@ const expenses: Loader = async (db, ids) => {
     ];
     const by = makers.find((m) => m.expenseId === e.id);
     out.set(e.id, by ? whenPaid(by.s, movements) : movements);
+  }
+  return out;
+};
+
+// A payment outside a statement that paid a driver back, recorded for the books:
+// it clears what the expenses put to settle, and on the cash basis the costs
+// are spent that day, as when a statement pays them. One kept out of the books
+// posts nothing, and its expenses stay to settle.
+const reimbursements: Loader = async (db, ids) => {
+  const rows = await db
+    .select({ r: driverReimbursement, x: expense, amount: reimbursedExpense.amount })
+    .from(driverReimbursement)
+    .innerJoin(reimbursedExpense, eq(reimbursedExpense.reimbursementId, driverReimbursement.id))
+    .innerJoin(expense, eq(expense.id, reimbursedExpense.expenseId))
+    .where(
+      and(
+        inArray(driverReimbursement.id, ids),
+        eq(driverReimbursement.inBooks, true),
+        isNull(driverReimbursement.undoneAt),
+      ),
+    )
+    .orderBy(reimbursedExpense.expenseId);
+  const out = new Map<string, Movement[]>();
+  for (const id of ids) {
+    const mine = rows.filter((row) => row.r.id === id);
+    const r = mine[0]?.r;
+    if (!r) continue;
+    const lines = mine.flatMap(({ x, amount }): MovementLine[] => {
+      const dims: Dims = {
+        driverId: x.driverId,
+        truckId: x.truckId,
+        trailerId: x.trailerId,
+        tripId: x.tripId,
+        loadId: x.loadId,
+      };
+      return [
+        { rule: "driver_clearing", cents: cents(amount), basis: "accrual", ...dims },
+        { rule: `expense.${x.category}`, cents: cents(amount), basis: "cash", ...dims },
+      ];
+    });
+    lines.push({ rule: "bank", cents: -cents(r.amount), basis: "both", driverId: r.driverId });
+    out.set(id, [
+      {
+        key: "pay",
+        on: r.paidOn,
+        memo: `Driver reimbursed${r.reference ? ` (${r.reference})` : ""}`,
+        lines,
+      },
+    ]);
   }
   return out;
 };
@@ -918,6 +970,7 @@ const LOADERS: Record<Exclude<SourceKind, "accounting_close">, Loader> = {
   bill: bills,
   bill_payment: billPayments,
   carrier_statement: carrierStatements,
+  driver_reimbursement: reimbursements,
 };
 
 // What these records of one kind should have posted. A record that is gone, or

@@ -534,10 +534,15 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
       coalesce(sum(a.amount) filter (where a.occurred_on <= ${asOf}::date), 0)
       - coalesce(sum(a.amount) filter (where ${settledBy("adjustment_id", "a.id")}), 0)
     )::text as n from ${payAdjustment} a where a.kind = 'advance' and a.voided_at is null`);
+  // Paid back outside a statement, when that was recorded for the books.
+  const paidOutside = sql`exists (
+    select 1 from reimbursed_expense p join driver_reimbursement r on r.id = p.reimbursement_id
+    where p.expense_id = x.id and p.live and r.in_books and r.paid_on <= ${asOf}::date)`;
   const open = await db.execute(sql`
     select * from (
       select x.status, x.paid_by, x.charge_to, x.amount::text as amount, x.approved_amount::text as approved_amount,
-        (x.incurred_on <= ${asOf}::date)::int - (${settledBy("expense_id", "x.id")})::int as times
+        (x.incurred_on <= ${asOf}::date)::int - (${settledBy("expense_id", "x.id")})::int
+          - (${paidOutside})::int as times
       from ${expense} x where x.driver_id is not null and x.status in ('approved', 'rejected')) y
     where y.times <> 0`);
   const clearing = total(

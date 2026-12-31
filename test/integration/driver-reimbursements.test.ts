@@ -373,6 +373,18 @@ describe("a reimbursement paid outside a statement", () => {
     expect(await ok(send(driverUser, "GET", path))).toMatchObject({ reimbursement: { id: paid.id } });
     expect(await ok(send(billing, "GET", path))).toMatchObject({ reimbursement: { id: paid.id } });
     expect(await ok(send(dispatcher, "GET", path))).not.toHaveProperty("reimbursement");
+    // One who may write everyone's and read only their own learns nothing of another driver's pay.
+    const half = await accessTokenFor(t, "dr-owner", [SCOPE.expensesReadSelf, SCOPE.expensesWrite]);
+    const theirs = {
+      category: "supplies",
+      amount: 5,
+      incurredOn: "2026-09-02",
+      paidBy: "driver",
+      driverId: d.id,
+    };
+    const made = await ok(send(half.headers, "POST", "/v1/expenses", theirs), 201);
+    expect(made).toMatchObject({ driverId: d.id, amount: 5 });
+    for (const hidden of ["payEffect", "reimbursement", "chargeTo"]) expect(made).not.toHaveProperty(hidden);
     const blind = (await accessTokenFor(t, "dr-owner", [SCOPE.expensesRead])).headers;
     expect(await ok(send(blind, "GET", path))).not.toHaveProperty("reimbursement");
   });

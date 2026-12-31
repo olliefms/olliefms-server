@@ -203,6 +203,10 @@ so record the first payment once the upgrade is over. The decisions: [paid-outsi
   to a day they were not in the truck clears the truck, or asks the office.
 - A driver cannot set `driverId`, `chargeTo`, `billable`, `loadId` or
   `externalRef` (403 naming `expenses:write`), and cannot review.
+- A program with only a write scope, such as one that imports card purchases,
+  is answered with the expense it recorded, without `chargeTo`, `truckId`,
+  `trailerId`, `tripId`, `payEffect` and `reimbursement`. It can't read or
+  change the expense later: give it `expenses:read` too if it must.
 - Whoever submitted an expense may withdraw it until it is first reviewed.
 - Self-approval is allowed: in a small fleet one person does everything. The
   event journal records who reviewed.

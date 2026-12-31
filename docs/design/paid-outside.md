@@ -74,7 +74,9 @@ and the reason. The office says whether the books post it.
   the money in their bank to their receipts. An undo tells them that the
   expenses are owed again, without the office's reason. A payment dated more than
   30 days before it was recorded is an old one put on record: neither it nor its
-  undo is told. Nor is a payment the driver recorded.
+  undo is told. Nor is a
+  payment the driver recorded, nor one for a driver who settles through another:
+  that one got the money.
 
 ## Left out
 

@@ -352,6 +352,13 @@ describe("a reimbursement paid outside a statement", () => {
     const both = await told(lately.id);
     expect(both.map((n) => n.data.undone)).toEqual([false, true]);
     expect(JSON.stringify(both)).not.toMatch(/Bounced/);
+    // Nor a driver whose pay goes to an owner-operator: that one got the money.
+    const boss = await newDriver({ classification: "owner_operator" });
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { settlesThroughDriverId: boss.id }));
+    const through = await ok(pay([e.id], { paidOn: ago(2) }), 201);
+    await ok(send(billing, "POST", `${PAID}/${through.id}/undo`, { reason: "Test" }));
+    expect(await told(through.id)).toEqual([]);
+    await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { settlesThroughDriverId: null }));
     // Nobody is told what they recorded themselves.
     await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { principalId: null }));
     const [office] = (await itemsOf(owner, "/v1/idp/users")).filter((u) => u.username === "dr-billing");
@@ -385,7 +392,7 @@ it("words the driver's alert", () => {
   const undone = { ...many, undone: true };
   expect([title(undone), body(undone)]).toEqual([
     "Reimbursement undone: $822.10",
-    "11 expenses owed to you again",
+    "The office took back its record. 11 expenses still owed to you",
   ]);
 });
 
@@ -401,8 +408,9 @@ it("answers a program that may only record expenses with the one it recorded", a
     201,
   );
   expect(made).toMatchObject({ id: expect.any(String), amount: 12, status: "submitted" });
-  expect(made).not.toHaveProperty("payEffect");
-  expect(made).not.toHaveProperty("reimbursement");
+  // Nothing about pay, nor what the server filled in from other records.
+  for (const hidden of ["payEffect", "reimbursement", "tripId", "truckId", "trailerId", "chargeTo"])
+    expect(made).not.toHaveProperty(hidden);
   await refused(send(writer, "GET", `/v1/expenses/${made.id}`), 403, "insufficient_scope");
 });
 

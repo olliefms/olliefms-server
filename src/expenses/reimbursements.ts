@@ -81,16 +81,16 @@ function noteChange(tx: Tx, actor: SignedIn, before: ExpenseRecord[], after: Exp
 // record, which the driver isn't told of.
 const TELL_WITHIN_DAYS = 30;
 
-// Tells the driver that a payment was recorded, or that it was undone. An undo
-// is told only when the recording was, so it never answers something the driver
-// didn't hear. Nobody is told what they did themselves.
+// Tells the driver that a payment was recorded, or that it was undone, by the
+// same rule for both. Nobody is told what they did themselves. A driver who
+// settles through another isn't told: the money went to that other one.
 async function tellDriver(tx: Tx, actor: SignedIn, row: ReimbursementRow, expenseIds: string[]) {
   if (row.paidOn < addDays(await fleetToday(tx, row.createdAt), -TELL_WITHIN_DAYS)) return;
   const [d] = await tx
-    .select({ principalId: driver.principalId })
+    .select({ principalId: driver.principalId, through: driver.settlesThroughDriverId })
     .from(driver)
     .where(eq(driver.id, row.driverId));
-  if (!d?.principalId || d.principalId === actor.principalId) return;
+  if (!d?.principalId || d.through !== null || d.principalId === actor.principalId) return;
   const undone = row.undoneAt !== null;
   raiseNotification(tx, {
     type: "expense.reimbursed",

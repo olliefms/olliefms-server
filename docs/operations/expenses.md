@@ -160,7 +160,9 @@ shown on the payment, not in the expense's history.
 
 **The driver is told** (`expense.reimbursed`) when a payment made in the last 30
 days is recorded, and when it is undone, without the reason. An older one put on
-record tells nobody.
+record tells nobody, and neither does one for a driver who settles through
+another. A date put right by undoing and recording again tells them each step.
+While an upgrade to the version with this alert runs, one may be lost.
 
 **One transfer for several drivers** (an owner who settles for them): record one
 payment for each driver, with the same `reference`.

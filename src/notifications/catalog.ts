@@ -229,7 +229,7 @@ export const NOTIFICATION_TYPES = {
     body: (d) => {
       const n = Number(d.expenses) || 1;
       const what = `${n} expense${n === 1 ? "" : "s"}`;
-      if (d.undone === true) return `${what} owed to you again`;
+      if (d.undone === true) return `The office took back its record. ${what} still owed to you`;
       const how = { ach: ", by bank transfer", check: ", by check", cash: ", in cash", card: ", to a card" };
       const by = how[d.method as keyof typeof how] ?? "";
       return `${what}${by}${d.paidOn ? `, ${monthDay(str(d.paidOn))}` : ""}`;
